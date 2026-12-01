@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=75.8"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nba-win-estimator"
+version = "3.0.0.dev0"
+description = "Reproducible NBA game forecasts and chronological model evaluation"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "numpy>=2.1,<3",
+    "scikit-learn>=1.6.1,<2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.4,<10",
+    "ruff>=0.11,<1",
+]
+plots = ["matplotlib>=3.10,<4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--strict-config --strict-markers"
+markers = [
+    "excel_com: desktop Excel integration on Windows with a COM-capable session",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP"]

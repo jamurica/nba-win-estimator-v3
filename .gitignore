@@ -221,3 +221,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local NBA data, reports, and working files
+/legacy/
+/data/
+/reports_local/
+/cache/
+/outputs/
+/tmp/
+/temp/
+NBA_Win_Estimator_v2*.xls*
+~$*.xls*
+*.tmp
+*.temp
+*.bak
+*~
+
+# Local credentials
+.env.*
+!.env.example
+/.aws/

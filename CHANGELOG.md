@@ -1,0 +1,9 @@
+# Changelog
+
+## Unreleased
+
+- Audited the legacy workbook and verified a native Excel save on a disposable copy.
+- Documented the historical data source, known legacy issues, and chronological evaluation protocol.
+- Set up Python packaging, lint configuration, and a separate marker for desktop Excel integration tests.
+- Added a strict five-season results import with a checksum-verified cache and date-grouped pregame features.
+- Reproduced the legacy formulas and checked selected corrections against desktop Excel using synthetic inputs.

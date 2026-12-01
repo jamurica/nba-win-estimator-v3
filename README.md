@@ -6,7 +6,19 @@ The goal of v3 is to keep Excel as the main interface and add a reproducible Pyt
 
 ## Development status
 
-The v3 modernization is in its initial setup. The workbook audit and historical data review will establish which legacy calculations can be reproduced and which sources can support a chronological backtest.
+The workbook audit, a native Excel save test on a disposable copy, and the five-season historical import are complete. The Python implementation of selected legacy calculations matches desktop Excel on synthetic cases. Historical model evaluation is the next milestone. [Legacy findings](docs/KNOWN_ISSUES.md) · [Data source](docs/DATA_SOURCES.md) · [Evaluation protocol](docs/METHODOLOGY.md)
+
+## Run the historical import
+
+Create and activate a Python 3.13 virtual environment, then run these commands from the repository root.
+
+```shell
+python -m pip install -e ".[dev,plots]"
+python -m nba_win_estimator.data --fetch --output data/processed/games.csv --manifest data/processed/games.manifest.json
+python -m pytest -m "not excel_com"
+```
+
+The first import downloads the pinned archive. Subsequent runs reuse the local cache after checking its checksum. Use `--input PATH` in place of `--fetch` to import a local copy. The normalized games and provenance manifest are written under `data/`.
 
 ## Roadmap
 
