@@ -7,7 +7,7 @@ The read-only v2 audit counted 61 worksheets, including three hidden sheets, 47 
 | Area | Finding |
 | --- | --- |
 | Point margin | The 803 complete game rows from October 21, 2025 through February 10, 2026 store an absolute margin of victory. Its population standard deviation is 9.4217 points. The signed Team A minus Team B margin has a population standard deviation of 15.4641 points. Team A is the designated home or neutral side in the source transformation. These are descriptive statistics for the saved sample. |
-| `Calc!Y2:Y15` | Parentheses apply the weight denominator to only one term in the intended inverse-weighted mean. Empty inputs in some rows produce division errors. |
+| `Calc!Y2:Y15` | Parentheses apply the weight denominator to only one term in the intended inverse-weighted mean. Empty inputs in some rows produce division errors in the calculation and its downstream summaries. |
 | `ATS Data!F2:G10` | Formulas select the home split for the away team. The lookup needs the away split and an explicit missing-match outcome. |
 | Saved formula errors | The original package contains 384 `#REF!`, 375 `#DIV/0!`, and 104 `#N/A` values. These counts describe the stored results. |
 | Probability and identity | The workbook uses raw strength factors, normalized probabilities, odds, and multiple missing-value defaults. Wildcard name matching can obscure the identity of a team. |
@@ -21,4 +21,8 @@ The archived prediction logs contain 24 ATS hits and 21 points hits in 34 rows. 
 
 ## Excel integration status
 
-Microsoft 365 Excel opened and saved a disposable copy. The test confirmed the Power Query package, connection definitions, query tables, pivot layouts and chart links, plus the names, columns and record counts of all four data model tables. External refresh, full recalculation, and the v3 dashboard require their own checks. [Excel workbook opening documentation](https://learn.microsoft.com/en-us/office/vba/api/excel.workbooks.open)
+The public workbook uses eight sheets with five visible tabs. Desktop Excel recalculated the dashboard and refreshed its local CSV query using a synthetic file. Forecasts agreed with Python, including a missing predictor and a genuine zero.
+
+The private build keeps the 61 legacy sheets hidden. It retains all 72 legacy Power Queries, 74 connections, 47 tables, 16 pivot tables, and four data model tables. The corrected weighted mean and its deviation return a blank for missing inputs. The away ATS lookup uses the away favorite or away underdog split and preserves numeric zero.
+
+The archived sheets have 839 saved formula errors after the targeted corrections, including 384 `#REF!` values. Excel excludes 72 legacy connections from **Refresh All**. Two internal PowerPivot connections keep their Excel settings. External legacy refresh remains unverified. For replay, refresh only **V3ForecastArchive** in **Data → Queries & Connections**. [Excel connection types](https://learn.microsoft.com/en-us/office/vba/api/excel.xlconnectiontype)
