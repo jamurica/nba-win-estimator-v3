@@ -11,3 +11,4 @@
 - Exported per-game forecasts and fitted parameters for Excel, and generated aggregate calibration, point-error and uncertainty diagnostics.
 - Added the macro-free Excel v3 dashboard, fictional matchups, local CSV replay via Power Query, and desktop Excel integration checks.
 - Added a private build that retains the legacy workbook objects and corrects the weighted mean and away ATS formulas.
+- Licensed the original source code, tests, and workbook build script under MIT.

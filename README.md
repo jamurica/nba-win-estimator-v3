@@ -54,8 +54,10 @@ On 1,228 games from the 2022–23 regular season, the selected Ridge margin prob
 
 ![Point margin and total forecast errors on the 2022–23 holdout](assets/holdout_point_errors.png)
 
-## Data and intended use
+## Data, license, and intended use
 
 The published workbook contains fictional sample matchups and fitted model parameters. The historical results are from FiveThirtyEight's NBA Elo archive, republished by Item Response Warehouse under CC BY 4.0. Raw and processed data, historical game exports, and the legacy workbook are stored locally. [Data attribution and usage terms](docs/DATA_SOURCES.md)
+
+The MIT license covers the original Python code in `src/`, the tests in `tests/`, and the PowerShell builder `excel/build_excel.ps1`. [MIT license](LICENSE)
 
 This is an educational portfolio project in sports analytics and statistical forecasting.
