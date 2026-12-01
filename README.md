@@ -1,10 +1,29 @@
-# NBA Win Estimator v3
+# NBA Win Estimator v3 and v3.1
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
 
-## Use the Excel workbook
+## Daily forecasts in v3.1
+
+The v3.1 updater reads the BALLDONTLIE Free Games feed, extends the pinned v3 Elo history, and applies the exact frozen v3 fit. Run it before tipoff. The first run downloads three completed seasons and the current season to a local cache. Later runs reuse verified history. The updater does not fit a model.
+
+The downloadable template opens in Demo mode. Use the private build below to connect your exports. [Download the v3.1 Demo workbook](excel/NBA_Win_Estimator_v3.1.xlsx)
+
+1. Install the project in `.venv` and set `BALLDONTLIE_API_KEY` in your Windows user environment. The original v3 snapshot and frozen `data/exports/modeling/holdout/model_parameters.json` are required. See the historical evaluation commands below.
+2. From the project directory, run the updater.
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\update_forecasts.ps1
+   ```
+
+3. Open the v3.1 workbook and select **Data > Refresh All**. **Daily Forecasts** uses the NBA Eastern date in the export and shows the upcoming slate. On **Game Inputs**, select **Current Forecast** and choose a matchup. **Dashboard** shows its score, probabilities, predictors and issuance timestamps.
+
+The private workbook is built with `excel/build_excel_v31.ps1`. Its default input is the clean, published v3 template. Supply `-DailyCsvPath` and `-LiveQualityCsvPath` with absolute paths to `data/exports/current/daily_forecasts.csv` and `data/exports/current/live_quality.csv`. For historical data, point `-ReplayCsvPath` and `-HistoryQualityCsvPath` to the corresponding CSVs under `data/exports/v31/holdout/`. Choose a new `-OutputPath` under `outputs/` for a build with local data. Run the builder in desktop Excel on Windows with existing Excel sessions closed. Each new query reads the local file configured at build time. Rebuild the private workbook to move those files. **Historical Replay** uses fold-specific stored forecasts. **Demo** contains the fictional examples.
+
+Use the optional `-GameDate yyyy-MM-dd` for the next NBA Eastern date once the previous slate has finished. The updater currently validates the calendar through the 2026–27 season. The data source, usage terms and coverage checks are documented here. [Data sources](docs/DATA_SOURCES.md)
+
+## Use the published v3 workbook
 
 Open the macro-free workbook in Microsoft 365 Excel for Windows. It opens on the **Dashboard** with a fictional BOS–NYK matchup. The **Guide** lists three examples. On **Game Inputs**, select the date and the home and away team IDs. The dashboard shows the exclusive data cutoff, the model version, and any missing predictors replaced by their training medians. A recorded zero stays zero. [Download the workbook](excel/NBA_Win_Estimator_v3.xlsx)
 

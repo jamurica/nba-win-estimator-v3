@@ -59,3 +59,32 @@ The historical archive supplies scores and dates. Exact pregame power rankings, 
 `data/exports/modeling/holdout/games.csv` carries matchup identifiers, dates and exclusive cutoffs, observed scores, model probabilities, margin, total, projected scores, and four raw pregame predictors. Blank predictors represent missing inputs. `model_parameters.json` gives the fitted medians, centers, scales, intercepts and ordered coefficients, plus the margin residual sigma and the SHA-256 of the frozen selection. A spreadsheet can recover a fitted linear score by imputing from the exported medians, applying `(value - center) / scale` to each input, and appending the corresponding missing indicators before the coefficient product. Observed outcomes in the file support evaluation and display.
 
 Replaying the exported coefficients reproduced all six outputs for each of the 1,228 fixtures. A separate desktop Excel check matched those outputs on two complete and two missing-input fixtures within an absolute tolerance of `1e-10`.
+
+## v3.1 live forecasting
+
+The original v3 fit is the live baseline. Every update replays eligible final scores from 2018–19 to the current season. Following the v3 rules, Elo carries across seasons with shrinkage toward 1,500. Recent form, scoring and rest start fresh each season. Play-in, playoff and NBA Cup championship scores update the state, and neutral games receive zero Elo home advantage. Pregame values use only completed games with an earlier NBA league date. Scheduled fixtures have separate identities and carry no outcome. The UTC feature cutoff records the end of the source extraction that supplied the prior-date results.
+
+The updater stores forecast IDs, league date, schedule revision, source and model fingerprints, generation time and projections in SQLite before writing the workbook export. It verifies a scheduled status and issuance before the reported tipoff. A repeated issuance with the same fixture revision, model and inputs reuses the saved projection. Final scores and subsequent corrections are appended as independent observations. Live metrics use the earliest forecast for the matching fixture, league date, home/away identities and active model that precedes the final observation's tipoff timestamp. Coverage denominators are observed finals since the first update with a usable tipoff. Live evaluation begins when a result arrives.
+
+## v3.1 expanded score experiment
+
+The experiment uses eight completed seasons, 2018–19 through 2025–26. It fits each fold using only earlier seasons and scores non-neutral regular-season games. Fold-specific parameters and cohort IDs are stored with each export. After four development folds in 2021–22 through 2024–25, the selection and input fingerprint are frozen. The separately invoked final evaluation uses 2025–26. The original 2022–23 v3 test remains the published v3 benchmark.
+
+The baseline refits the four original predictors. Expanded models also use pregame season scoring and venue-specific scoring offsets. Neutral games contribute to overall points per game and are excluded from home and away samples. The prior-weight candidate blends previous-season averages with the current rolling window while a team has fewer than five completed games. The previous-season weight is `max(5 - n, 0)` for `n` current games. The development comparison prefers the unweighted model when it is within 0.001 log loss of the best expanded candidate. The existing model remains the live default.
+
+| Evaluation | Model | Games | Log loss | Brier | Margin MAE | Total MAE |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Development | Four predictors | 4,909 | 0.62628 | 0.21844 | 10.85 | 15.02 |
+| Development | PPG and venue | 4,909 | 0.62605 | 0.21818 | 10.86 | 14.91 |
+| Development | PPG, venue and prior weighting | 4,909 | 0.62547 | 0.21798 | 10.85 | 14.89 |
+| 2025–26 holdout | Four predictors | 1,225 | 0.60382 | 0.20805 | 11.45 | 15.61 |
+| 2025–26 holdout | PPG and venue | 1,225 | 0.60024 | 0.20639 | 11.42 | 15.65 |
+
+Prior weighting reduced development log loss from 0.70130 to 0.69258 in the 315 early-season games. The four-predictor baseline recorded 0.66490 there. The pooled difference between expanded variants was below the 0.001 selection threshold, so the final test compared the unweighted model with the baseline. The unweighted model improved holdout win-probability metrics and slightly reduced margin error. The baseline had lower total-points MAE.
+
+To reproduce the experiment after downloading the historical bridge, run these offline commands in order. The holdout export contains 6,134 unique out-of-sample baseline forecasts, with 1,225 rows marked as the independent test. Expanded comparison forecasts have their own export.
+
+```powershell
+python -m nba_win_estimator.v31_experiment develop
+python -m nba_win_estimator.v31_experiment holdout
+```

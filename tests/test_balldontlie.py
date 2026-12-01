@@ -1,0 +1,227 @@
+import io
+import json
+from datetime import UTC, datetime, timedelta
+from email.message import Message
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from nba_win_estimator import balldontlie
+from nba_win_estimator.balldontlie import (
+    BallDontLieError,
+    fetch_games_snapshot,
+    load_games_snapshot,
+)
+
+TEST_KEY = "test-credential-that-must-not-be-saved"
+SEASON = {"seasons[]": [2025]}
+
+
+class Clock:
+    def __init__(self):
+        self.seconds = 1_800_000_000.0
+
+    def time(self):
+        return self.seconds
+
+    def monotonic(self):
+        return self.seconds
+
+    def sleep(self, seconds):
+        self.seconds += seconds
+
+
+class Response(io.BytesIO):
+    status = 200
+
+    def __init__(self, value):
+        super().__init__(value if isinstance(value, bytes) else json.dumps(value).encode())
+        self.headers = Message()
+        self.headers["Content-Type"] = "application/json"
+
+
+class Transport:
+    def __init__(self, clock):
+        self.clock = clock
+        self.responses = []
+        self.calls = []
+
+    def opener(self, proxy, redirects):
+        assert not proxy.proxies
+        assert isinstance(redirects, balldontlie._NoRedirect)
+        assert redirects.redirect_request(None, None, 302, "", None, "https://example.com") is None
+        return self
+
+    def open(self, request, timeout):
+        url = urlsplit(request.full_url)
+        assert (url.scheme, url.netloc, url.path) == ("https", "api.balldontlie.io", "/v1/games")
+        assert TEST_KEY not in request.full_url
+        assert "Authorization" not in request.headers
+        assert request.unredirected_hdrs["Authorization"] == TEST_KEY
+        assert timeout == balldontlie.REQUEST_TIMEOUT
+        self.calls.append((self.clock.time(), parse_qs(url.query)))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return Response(response)
+
+
+@pytest.fixture
+def transport(monkeypatch, tmp_path):
+    clock = Clock()
+    transport = Transport(clock)
+    monkeypatch.setattr(balldontlie, "time", clock)
+    monkeypatch.setattr(balldontlie, "_rate_dir", lambda: tmp_path / "rate")
+    monkeypatch.setattr(balldontlie, "build_opener", transport.opener)
+    monkeypatch.setenv(balldontlie.API_KEY_ENV, TEST_KEY)
+    return transport
+
+
+def _game(game_id, **fields):
+    return {
+        "id": game_id,
+        "status_state": "scheduled",
+        "home_team": {"id": 2, "abbreviation": "BOS", "extra": TEST_KEY},
+        "visitor_team": {"id": 23, "abbreviation": "PHI"},
+        "secret": TEST_KEY,
+        **fields,
+    }
+
+
+def _page(*rows, cursor=None):
+    return {"data": list(rows), "meta": {"next_cursor": cursor}, "secret": TEST_KEY}
+
+
+def _http_error(code, retry_after=None):
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return HTTPError(f"https://example.com/{TEST_KEY}", code, TEST_KEY, headers, io.BytesIO())
+
+
+def test_snapshot_is_redacted_and_reused_offline(transport, tmp_path, monkeypatch):
+    transport.responses.extend([_page(_game(3), cursor=3), _page(_game(2))])
+    cache = tmp_path / "cache"
+    snapshot = fetch_games_snapshot(cache, SEASON)
+
+    assert [row["id"] for row in snapshot.games] == [2, 3]
+    assert snapshot.manifest["request_parameters"] == {"per_page": 100, **SEASON}
+    assert snapshot.manifest["page_count"] == 2
+    assert snapshot.manifest["game_count"] == 2
+    assert snapshot.path.stem == snapshot.manifest["sha256"]
+    assert snapshot.manifest["extraction_started_at_utc"] <= (
+        snapshot.manifest["extraction_completed_at_utc"]
+    )
+    assert transport.calls[1][1]["cursor"] == ["3"]
+    assert transport.calls[1][0] - transport.calls[0][0] == 15
+    assert all(TEST_KEY.encode() not in path.read_bytes() for path in cache.rglob("*.json"))
+    assert not list((cache / "progress").glob("*.json"))
+
+    monkeypatch.delenv(balldontlie.API_KEY_ENV)
+    assert fetch_games_snapshot(cache, SEASON, offline=True) == snapshot
+    assert fetch_games_snapshot(cache, SEASON) == snapshot
+    assert len(transport.calls) == 2
+
+    snapshot.path.write_text('{"data":[]}', encoding="utf-8")
+    with pytest.raises(BallDontLieError, match="checksum or size"):
+        fetch_games_snapshot(cache, SEASON, offline=True)
+
+
+def test_restarts_at_last_verified_page(transport, tmp_path):
+    transport.responses.extend([_page(_game(3), cursor=3), URLError(TEST_KEY)])
+    cache = tmp_path / "cache"
+
+    with pytest.raises(BallDontLieError, match="Could not retrieve") as exc:
+        fetch_games_snapshot(cache, SEASON)
+    assert TEST_KEY not in str(exc.value)
+    with pytest.raises(BallDontLieError, match="No verified"):
+        fetch_games_snapshot(cache, SEASON, offline=True)
+
+    transport.responses.append(_page(_game(4)))
+    snapshot = fetch_games_snapshot(cache, SEASON)
+    assert [row["id"] for row in snapshot.games] == [3, 4]
+    assert [params.get("cursor") for _, params in transport.calls] == [None, ["3"], ["3"]]
+
+
+def test_live_fetch_does_not_resume_a_stale_checkpoint(transport, tmp_path, monkeypatch):
+    transport.responses.extend([_page(_game(3), cursor=3), URLError(TEST_KEY)])
+    cache = tmp_path / "cache"
+    started = datetime.now(UTC) - timedelta(minutes=10)
+    monkeypatch.setattr(balldontlie, "_utc_now", lambda: started.isoformat())
+    with pytest.raises(BallDontLieError, match="Could not retrieve"):
+        fetch_games_snapshot(cache, SEASON)
+
+    monkeypatch.setattr(balldontlie, "_utc_now", lambda: datetime.now(UTC).isoformat())
+    transport.responses.append(_page(_game(4)))
+    snapshot = fetch_games_snapshot(cache, SEASON, max_checkpoint_age=300)
+    assert [row["id"] for row in snapshot.games] == [4]
+    assert "cursor" not in transport.calls[-1][1]
+
+
+def test_refresh_preserves_old_manifest_and_rate_across_cache_directories(transport, tmp_path):
+    transport.responses.extend([_page(_game(3)), _page(_game(4)), _page(_game(5))])
+    cache = tmp_path / "cache"
+    original = fetch_games_snapshot(cache, SEASON)
+    refreshed = fetch_games_snapshot(cache, SEASON, force_refresh=True)
+    fetch_games_snapshot(tmp_path / "other", SEASON)
+
+    assert refreshed.path != original.path
+    assert load_games_snapshot(original.manifest_path) == original
+    assert fetch_games_snapshot(cache, SEASON, offline=True) == refreshed
+    timestamps = [timestamp for timestamp, _ in transport.calls]
+    assert timestamps == [timestamps[0], timestamps[0] + 15, timestamps[0] + 30]
+
+    original.manifest_path.write_bytes(original.manifest_path.read_bytes() + b"\n")
+    with pytest.raises(BallDontLieError, match="manifest failed checksum"):
+        load_games_snapshot(original.manifest_path)
+
+
+def test_rate_limit_retry_after_is_honored_without_credential_diagnostics(transport, tmp_path):
+    transport.responses.extend([_http_error(429, "42"), _page(_game(3)), _http_error(403)])
+    fetch_games_snapshot(tmp_path / "first", {"dates[]": ["2026-12-01"]})
+    assert transport.calls[1][0] - transport.calls[0][0] == 42
+
+    with pytest.raises(BallDontLieError, match="HTTP 403") as exc:
+        fetch_games_snapshot(tmp_path / "second", SEASON)
+    assert TEST_KEY not in str(exc.value)
+
+
+def test_rate_limit_remains_bounded_across_windows(transport, tmp_path):
+    transport.responses.append(_http_error(429, "600"))
+    with pytest.raises(BallDontLieError, match="Retry-After exceeds"):
+        fetch_games_snapshot(tmp_path / "first", SEASON)
+    with pytest.raises(BallDontLieError, match="cooldown exceeds"):
+        fetch_games_snapshot(tmp_path / "second", SEASON)
+    assert len(transport.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("responses", "error"),
+    [
+        ([_page(_game(3), cursor=3), _page(_game(4), cursor=3)], "repeated"),
+        ([_page(_game(3), cursor=3), _page(_game(3))], "repeated"),
+        ([_page(_game(3, status_state=TEST_KEY))], "unsafe"),
+        ([_page(_game(3), cursor="3")], "cursor"),
+        ([_page(*(_game(i) for i in range(1, 102)))], "page"),
+        ([b" " * (balldontlie.MAX_PAGE_BYTES + 1)], "byte limit"),
+    ],
+)
+def test_unsafe_pages_never_become_snapshots(transport, tmp_path, responses, error):
+    transport.responses.extend(responses)
+    cache = tmp_path / "cache"
+    with pytest.raises(BallDontLieError, match=error) as exc:
+        fetch_games_snapshot(cache, SEASON)
+    assert TEST_KEY not in str(exc.value)
+    assert not list((cache / "manifests").glob("*.json"))
+    assert all(TEST_KEY.encode() not in path.read_bytes() for path in cache.rglob("*.json"))
+
+
+@pytest.mark.parametrize(
+    "query", [{}, {"seasons[]": [2024, 2025]}, {"dates[]": ["2026-02-29"]}, {"key": TEST_KEY}]
+)
+def test_only_bounded_known_query_values_are_accepted(transport, tmp_path, query):
+    with pytest.raises(BallDontLieError) as exc:
+        fetch_games_snapshot(tmp_path / "cache", query)
+    assert TEST_KEY not in str(exc.value)
+    assert not transport.calls

@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 WORKBOOK = Path(__file__).resolve().parents[1] / "excel" / "NBA_Win_Estimator_v3.xlsx"
+V31_WORKBOOK = WORKBOOK.with_name("NBA_Win_Estimator_v3.1.xlsx")
 
 
 def test_published_workbook_package_and_saved_dashboard():
@@ -76,3 +77,41 @@ def test_published_workbook_has_local_query_and_only_synthetic_rows():
         strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
         assert not re.search(r"(?i)\b[A-Z]:[\\/](?:Users|Projekty_Repo)[\\/]", strings + query)
         assert not re.search(r"\b538:20\d\d:", strings)
+
+
+def test_v31_demo_workbook_has_local_connections_and_empty_live_sources():
+    with ZipFile(V31_WORKBOOK) as workbook:
+        assert workbook.testzip() is None
+        manifest = ET.fromstring(workbook.read("xl/workbook.xml"))
+        sheets = {sheet.get("name") for sheet in manifest.findall(".//{*}sheet")}
+        assert {"Daily Forecasts", "History Quality", "Live Quality", "Dashboard", "Game Inputs"} <= sheets
+        connections = ET.fromstring(workbook.read("xl/connections.xml"))
+        commands = {
+            entry.find("{*}dbPr").get("command"): entry.get("excludeFromRefreshAll")
+            for entry in connections.findall("{*}connection")
+        }
+        sources = ("V3ForecastArchive", "V31DailyForecasts", "V31HistoricalReplay",
+                   "V31HistoryQuality", "V31LiveQuality")
+        assert set(commands) == {f"SELECT * FROM [{source}]" for source in sources}
+        for part in workbook.namelist():
+            if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", part):
+                sheet = ET.fromstring(workbook.read(part))
+                assert not any(cell.get("t") == "e" for cell in sheet.findall(".//{*}c")), part
+            if re.fullmatch(r"xl/tables/table\d+\.xml", part):
+                table = ET.fromstring(workbook.read(part))
+                if table.get("name", "").startswith("V31"):
+                    assert re.fullmatch(r"[A-Z]+1:[A-Z]+2", table.get("ref", "")), part
+            if re.fullmatch(r"customXml/item\d+\.xml", part):
+                item = ET.fromstring(workbook.read(part))
+                if item.tag == "{http://schemas.microsoft.com/DataMashup}DataMashup":
+                    payload = base64.b64decode(item.text)
+                    _, length = struct.unpack_from("<II", payload)
+                    with ZipFile(io.BytesIO(payload[8:8 + length])) as mashup:
+                        query = mashup.read("Formulas/Section1.m").decode("utf-8-sig")
+                    assert all(source in query for source in sources)
+                    assert not re.search(r'(?i)"[A-Z]:[\\/](?:Users|Projekty_Repo)[\\/]', query)
+                    assert not re.search(r"\b(?:Web|Odbc|OleDb|Sql|SharePoint|Folder)\.", query)
+        strings = workbook.read("xl/sharedStrings.xml").decode("utf-8")
+        assert "Current Forecast" in strings and "Historical Replay" in strings
+        assert not re.search(r"(?i)\b[A-Z]:[\\/](?:Users|Projekty_Repo)[\\/]", strings)
+        assert not re.search(r"\bbdl:\d+|\b538:20\d\d:", strings)

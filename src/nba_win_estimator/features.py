@@ -46,8 +46,21 @@ class EloConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class FeatureRow:
-    game: Game
+class Fixture:
+    """The known matchup metadata without a result or a publication timestamp."""
+
+    game_id: str
+    season_end_year: int
+    game_date: date
+    home_team_id: str
+    away_team_id: str
+    neutral_site: bool = False
+    stage: str = "regular"
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureRow[Matchup: (Game, Fixture) = Game]:
+    game: Matchup
     features: dict[str, int | float | None]
     elo_home_win_probability: float
 
@@ -91,61 +104,125 @@ class _TeamHistory:
         return {f"{side}_{name}": value for name, value in values.items()}
 
 
-def build_features(games: Iterable[Game], config: EloConfig = EloConfig()) -> list[FeatureRow]:
-    """Build ordered features using prior dates only.
-
-    Results update Elo after the entire date group is emitted. Elo carries
-    forward across seasons with shrinkage toward the initial rating. Form,
-    counts and rest start fresh each season. Form averages use at most five
-    completed games and are missing until a result is available.
-    """
-    ordered_games = sorted(games, key=lambda game: (game.game_date, game.game_id))
-    if len({game.game_id for game in ordered_games}) != len(ordered_games):
+def _ordered[Matchup: (Game, Fixture)](games: Iterable[Matchup]) -> list[Matchup]:
+    ordered = sorted(games, key=lambda game: (game.game_date, game.game_id))
+    if len({game.game_id for game in ordered}) != len(ordered):
         raise ValueError("Game IDs must be unique")
-    ratings: dict[str, float] = defaultdict(lambda: config.initial_rating)
-    history: dict[str, _TeamHistory] = defaultdict(_TeamHistory)
-    feature_rows: list[FeatureRow] = []
-    previous_season: int | None = None
+    return ordered
 
-    for day, date_games in groupby(ordered_games, key=lambda game: game.game_date):
-        slate = list(date_games)
-        season = slate[0].season_end_year
-        if any(game.season_end_year != season for game in slate):
-            raise ValueError(f"Games on {day} belong to multiple seasons")
-        if previous_season is not None and season != previous_season:
-            if season < previous_season:
-                raise ValueError("Seasons must progress in chronological order")
-            carryover = config.season_carryover ** (season - previous_season)
-            for team, rating in ratings.items():
-                ratings[team] = config.initial_rating + carryover * (rating - config.initial_rating)
-            history.clear()
-        previous_season = season
 
-        day_rows: list[FeatureRow] = []
-        for game in slate:
-            home = game.home_team_id
-            away = game.away_team_id
-            difference = ratings[home] - ratings[away]
-            adjusted = difference if game.neutral_site else difference + config.home_advantage
-            factor = 10 ** (-abs(adjusted) / 400)
-            probability = (1 if adjusted >= 0 else factor) / (1 + factor)
-            values = {
-                "elo_diff": difference,
-                "neutral_site": int(game.neutral_site),
-                **history[home].features("home", day, ratings[home]),
-                **history[away].features("away", day, ratings[away]),
-            }
-            day_rows.append(FeatureRow(game, values, probability))
+def _slate_season(slate: list[Game] | list[Fixture]) -> int:
+    season = slate[0].season_end_year
+    if any(game.season_end_year != season for game in slate):
+        raise ValueError(f"Games on {slate[0].game_date} belong to multiple seasons")
+    return season
 
-        feature_rows.extend(day_rows)
+
+class _PregameState:
+    def __init__(self, config: EloConfig) -> None:
+        self.config = config
+        self.ratings: dict[str, float] = defaultdict(lambda: config.initial_rating)
+        self.history: dict[str, _TeamHistory] = defaultdict(_TeamHistory)
+        self.empty_history = _TeamHistory()
+        self.season: int | None = None
+
+    def _carry(self, rating: float, season: int) -> float:
+        if self.season is None or season == self.season:
+            return rating
+        if season < self.season:
+            raise ValueError("Seasons must progress in chronological order")
+        carryover = self.config.season_carryover ** (season - self.season)
+        return self.config.initial_rating + carryover * (rating - self.config.initial_rating)
+
+    def enter_season(self, season: int) -> None:
+        if self.season is not None and season != self.season:
+            for team, rating in self.ratings.items():
+                self.ratings[team] = self._carry(rating, season)
+            self.history.clear()
+        self.season = season
+
+    def _elo(self, game: Game | Fixture) -> tuple[float, float, float]:
+        home = self._carry(
+            self.ratings.get(game.home_team_id, self.config.initial_rating), game.season_end_year
+        )
+        away = self._carry(
+            self.ratings.get(game.away_team_id, self.config.initial_rating), game.season_end_year
+        )
+        difference = home - away
+        adjusted = difference if game.neutral_site else difference + self.config.home_advantage
+        factor = 10 ** (-abs(adjusted) / 400)
+        probability = (1 if adjusted >= 0 else factor) / (1 + factor)
+        return home, away, probability
+
+    def snapshot[Matchup: (Game, Fixture)](self, game: Matchup) -> FeatureRow[Matchup]:
+        home, away, probability = self._elo(game)
+        histories = self.history if game.season_end_year == self.season else {}
+        values = {
+            "elo_diff": home - away,
+            "neutral_site": int(game.neutral_site),
+            **histories.get(game.home_team_id, self.empty_history).features("home", game.game_date, home),
+            **histories.get(game.away_team_id, self.empty_history).features("away", game.game_date, away),
+        }
+        return FeatureRow(game, values, probability)
+
+    def apply_results(self, probabilities: Iterable[tuple[Game, float]]) -> None:
         day_updates: dict[str, float] = defaultdict(float)
-        for row in day_rows:
-            game = row.game
-            delta = config.k_factor * (game.home_win - row.elo_home_win_probability)
+        for game, probability in probabilities:
+            delta = self.config.k_factor * (game.home_win - probability)
             day_updates[game.home_team_id] += delta
             day_updates[game.away_team_id] -= delta
-            history[game.home_team_id].record(day, game.home_score, game.away_score)
-            history[game.away_team_id].record(day, game.away_score, game.home_score)
+            self.history[game.home_team_id].record(game.game_date, game.home_score, game.away_score)
+            self.history[game.away_team_id].record(game.game_date, game.away_score, game.home_score)
         for team, update in day_updates.items():
-            ratings[team] += update
+            self.ratings[team] += update
+
+    def replay_day(self, slate: list[Game]) -> None:
+        self.enter_season(_slate_season(slate))
+        self.apply_results((game, self._elo(game)[2]) for game in slate)
+
+
+def build_features(games: Iterable[Game], config: EloConfig = EloConfig()) -> list[FeatureRow]:
+    """Build date-grouped historical features and update histories after each slate."""
+    state = _PregameState(config)
+    feature_rows: list[FeatureRow] = []
+    for _, date_games in groupby(_ordered(games), key=lambda game: game.game_date):
+        slate = list(date_games)
+        state.enter_season(_slate_season(slate))
+        day_rows = [state.snapshot(game) for game in slate]
+        feature_rows.extend(day_rows)
+        state.apply_results((row.game, row.elo_home_win_probability) for row in day_rows)
     return feature_rows
+
+
+def build_fixture_features(
+    history: Iterable[Game], fixtures: Iterable[Fixture], config: EloConfig = EloConfig()
+) -> list[FeatureRow[Fixture]]:
+    """Score ordered fixtures with results from strictly earlier league dates.
+
+    The caller limits history to final results already available at its cutoff.
+    Fixture snapshots leave history unchanged, including across season breaks.
+    """
+    ordered = _ordered(fixtures)
+    if not ordered:
+        return []
+
+    last_date = ordered[-1].game_date
+    past = _ordered(game for game in history if game.game_date < last_date)
+    result_dates = groupby(past, key=lambda game: game.game_date)
+    pending = next(result_dates, None)
+    state = _PregameState(config)
+    rows: list[FeatureRow[Fixture]] = []
+    played_ids: set[str] = set()
+    for day, date_fixtures in groupby(ordered, key=lambda fixture: fixture.game_date):
+        while pending is not None and pending[0] < day:
+            result_slate = list(pending[1])
+            state.replay_day(result_slate)
+            played_ids.update(game.game_id for game in result_slate)
+            pending = next(result_dates, None)
+
+        slate = list(date_fixtures)
+        _slate_season(slate)
+        if any(fixture.game_id in played_ids for fixture in slate):
+            raise ValueError("A fixture already has a result from an earlier date")
+        rows.extend(state.snapshot(fixture) for fixture in slate)
+    return rows
