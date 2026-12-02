@@ -10,6 +10,7 @@ import re
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
@@ -69,6 +70,27 @@ class GameSnapshot:
     manifest_path: Path
     games: tuple[dict, ...]
     manifest: dict
+
+
+@dataclass(slots=True)
+class RequestUsage:
+    attempts: int = 0
+    rate_limited: int = 0
+    cache_hits: int = 0
+
+
+_REQUEST_USAGE: ContextVar[RequestUsage | None] = ContextVar("nba_games_request_usage", default=None)
+
+
+@contextmanager
+def track_requests():
+    """Count transport attempts and verified cache reads for one operation."""
+    usage = RequestUsage()
+    token = _REQUEST_USAGE.set(usage)
+    try:
+        yield usage
+    finally:
+        _REQUEST_USAGE.reset(token)
 
 
 def _json_bytes(value) -> bytes:
@@ -344,11 +366,14 @@ def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], 
     request.add_unredirected_header("Authorization", key)
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     rate_path = _rate_dir() / "next-request"
+    usage = _REQUEST_USAGE.get()
     for _ in range(MAX_ATTEMPTS):
         with _locked(rate_path.with_suffix(".lock")):
             time.sleep(_rate_file_delay(rate_path))
             _set_rate_time(rate_path, MIN_REQUEST_INTERVAL)
             try:
+                if usage is not None:
+                    usage.attempts += 1
                 with opener.open(request, timeout=REQUEST_TIMEOUT) as response:
                     if response.status != 200 or response.headers.get_content_type() != "application/json":
                         raise BallDontLieError("Expected HTTP 200 application/json from BALLDONTLIE")
@@ -357,6 +382,8 @@ def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], 
                 with error:
                     if error.code != 429:
                         raise BallDontLieError(f"BALLDONTLIE Games returned HTTP {error.code}") from None
+                    if usage is not None:
+                        usage.rate_limited += 1
                     retry = _retry_after(error.headers.get("Retry-After"))
                 _set_rate_time(rate_path, max(MIN_REQUEST_INTERVAL, retry))
                 if retry > MAX_RETRY_AFTER:
@@ -506,4 +533,7 @@ def _load_window(latest: Path, query: dict) -> GameSnapshot:
     snapshot = load_games_snapshot(manifest_path)
     if snapshot.manifest["request_parameters"] != query:
         raise BallDontLieError("BALLDONTLIE cache manifest is for a different window")
+    usage = _REQUEST_USAGE.get()
+    if usage is not None:
+        usage.cache_hits += 1
     return snapshot

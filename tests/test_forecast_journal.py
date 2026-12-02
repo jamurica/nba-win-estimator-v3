@@ -1,0 +1,247 @@
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from nba_win_estimator.current_data import GameObservation
+from nba_win_estimator.features import Fixture
+from nba_win_estimator.forecast_ledger import (
+    _SCHEMA,
+    SCHEMA_VERSION,
+    earliest_forecasts,
+    fixture_key,
+    migrate_ledger,
+    read_snapshot,
+    record_update,
+    resolve_result_conflict,
+    results_queue,
+    settle_results,
+    utc_text,
+)
+
+DAY = date(2026, 12, 1)
+TIP = datetime(2026, 12, 2, 2, tzinfo=UTC)
+ISSUE = TIP - timedelta(hours=5)
+MATURE = TIP + timedelta(hours=4)
+FIXTURE = Fixture("bdl:123", 2027, DAY, "BOS", "PHI")
+
+
+def observation(state="scheduled", *, seen=ISSUE, fixture=FIXTURE, tip=TIP, scores=None):
+    return GameObservation(fixture, state, tip, seen, "a" * 64, *(scores or (None, None)))
+
+
+def manual(home=103, away=100, **changes):
+    identity = {
+        "fixture_id": FIXTURE.game_id,
+        "game_date": DAY.isoformat(),
+        "home_team_id": "BOS",
+        "away_team_id": "PHI",
+        "tipoff_utc": utc_text(TIP),
+    }
+    return {
+        **identity, "fixture_key": fixture_key(identity),
+        "home_score": home, "away_score": away, **changes,
+    }
+
+
+def forecast(identifier="v3-f1", version="v3", moment=ISSUE, **changes):
+    return {
+        **{key: manual()[key] for key in ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")},
+        "forecast_id": identifier,
+        "model_version": version,
+        "generated_at_utc": utc_text(moment),
+        "p_selected_home": 0.63,
+        "projected_margin": 6.0,
+        "projected_total": 211.0,
+        **changes,
+    }
+
+
+def issue(ledger, rows, moment=ISSUE, shadow=()):
+    return record_update(
+        ledger, provenance={}, forecasts=rows, observations=(), generated_at=moment,
+        model="v3", season=2027, shadow_forecasts=shadow,
+    )
+
+
+def test_v31_migration_backup_and_immutable_payloads(tmp_path):
+    ledger = tmp_path / "existing.sqlite3"
+    payload = json.dumps(forecast(), indent=4)
+    with closing(sqlite3.connect(ledger)) as conn, conn:
+        conn.executescript(_SCHEMA)
+        conn.execute("INSERT INTO forecasts VALUES (?, ?, ?, ?, ?, ?)",
+                     ("v3-f1", FIXTURE.game_id, "v3", utc_text(ISSUE), utc_text(TIP), payload))
+        conn.execute("INSERT INTO updates VALUES (?, ?)", (utc_text(ISSUE), '{"original":true}'))
+    assert read_snapshot(ledger, now=ISSUE).forecasts == [forecast()]
+    backup_path = migrate_ledger(ledger, backup_dir=tmp_path / "protected")
+    assert backup_path and backup_path.is_file()
+    with closing(sqlite3.connect(backup_path)) as backup, closing(sqlite3.connect(ledger)) as conn:
+        assert backup.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert backup.execute("PRAGMA user_version").fetchone() == (0,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,)
+        for db in (backup, conn):
+            assert db.execute("SELECT payload FROM forecasts").fetchone() == (payload,)
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute("UPDATE forecasts SET payload = '{}'")
+        conn.rollback()
+    assert migrate_ledger(ledger, backup_dir=tmp_path / "protected") is None
+
+
+def test_manual_result_from_known_schedule_is_idempotent_and_api_confirms(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    issue(ledger, [forecast()])
+    pending = read_snapshot(ledger, now=MATURE)
+    row, = results_queue(pending, now=MATURE)
+    assert row["fixture_key"] == manual()["fixture_key"]
+    assert (row["fixture_state"], row["result_status"], row["can_report"]) == ("scheduled", "awaiting_result", True)
+    manual_report = settle_results(ledger, manual_entries=[manual()], now=MATURE)
+    later = MATURE + timedelta(minutes=5)
+    repeated = settle_results(ledger, manual_entries=[manual()], now=later)
+    assert manual_report.manual_issues == repeated.manual_issues == []
+    assert repeated.snapshot.results == manual_report.snapshot.results
+    result, = repeated.snapshot.results
+    assert (result["result_status"], result["result_source"]) == ("user_reported_final", "manual")
+    game, = repeated.games
+    assert (game.home_score, game.away_score, game.game_date) == (103, 100, DAY)
+    confirmed = settle_results(
+        ledger, observations=[observation("final", seen=later, scores=(103, 100))], now=later,
+    )
+    official, = confirmed.snapshot.results
+    assert (official["result_status"], official["result_source"]) == ("api_confirmed", "balldontlie")
+    assert confirmed.games == manual_report.games
+    assert confirmed.snapshot.forecasts == [forecast()]
+    with closing(sqlite3.connect(ledger)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM results").fetchone() == (2,)
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        (manual(home=103.5), "positive whole numbers"),
+        (manual(home=0), "positive whole numbers"),
+        (manual(home=251), "require an official result"),
+        (manual(home=True), "positive whole numbers"),
+        (manual(home=100), "cannot be tied"),
+        (manual(away=None), "positive whole numbers"),
+        (manual(game_date="2026-12-02"), "identity differs"),
+        (manual(home_team_id="PHI", away_team_id="BOS"), "identity differs"),
+        (manual(fixture_id="bdl:456"), "not in the schedule"),
+        (manual(fixture_key="bad"), "identity differs"),
+    ],
+)
+def test_manual_validation_keeps_local_date_roles_and_scores_bound_to_fixture(tmp_path, entry, message):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    result = settle_results(ledger, manual_entries=[entry], now=MATURE)
+    assert not result.games
+    assert message in result.manual_issues[0]["message"]
+
+
+@pytest.mark.parametrize("state", ["scheduled", "in_progress", "postponed", "abandoned", "delayed"])
+def test_fresh_unfinished_state_blocks_reports_even_after_nominal_tipoff(tmp_path, state):
+    ledger = tmp_path / "journal.sqlite3"
+    existing = settle_results(
+        ledger, observations=[observation(state, seen=MATURE)], manual_entries=[manual()], now=MATURE,
+    )
+    assert not existing.games
+    assert "unfinished or inactive" in existing.manual_issues[0]["message"]
+    queue, = results_queue(existing.snapshot, now=MATURE)
+    assert queue["fixture_state"] == state and not queue["can_report"]
+
+
+def test_unknown_status_does_not_clear_a_known_postponement(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    postponed = observation("postponed", seen=TIP + timedelta(minutes=5))
+    ambiguous = replace(postponed, state="unknown", observed_at=MATURE)
+    state = settle_results(
+        ledger, observations=[postponed, ambiguous], manual_entries=[manual()], now=MATURE,
+    )
+    assert not state.games
+    assert "unfinished or inactive" in state.manual_issues[0]["message"]
+    assert state.snapshot.fixtures[0]["fixture_state"] == "unknown"
+
+
+def test_pregame_and_immature_manual_guard_and_duplicate_rows(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    early = settle_results(ledger, manual_entries=[manual()], now=ISSUE)
+    assert "verified past tipoff" in early.manual_issues[0]["message"]
+    new = settle_results(ledger, manual_entries=[manual()], now=TIP + timedelta(hours=1))
+    assert "three hours" in new.manual_issues[0]["message"]
+    duplicates = settle_results(ledger, manual_entries=[manual(), manual(104)], now=MATURE)
+    assert not duplicates.games
+    assert all("Multiple result entries" in row["message"] for row in duplicates.manual_issues)
+
+
+def test_api_can_record_real_history_before_any_forecast_and_reject_pre_tip_finals(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    with pytest.raises(ValueError, match="observed before tipoff"):
+        settle_results(ledger, observations=[observation("final", seen=ISSUE, scores=(107, 101))], now=ISSUE)
+    assert not read_snapshot(ledger, now=MATURE).results
+    restored = settle_results(
+        ledger, observations=[observation("final", seen=MATURE, scores=(107, 101))], now=MATURE,
+    )
+    assert len(restored.games) == 1
+    assert not restored.snapshot.forecasts
+
+
+def test_kickoff_revision_keeps_disagreement_visible_until_specific_decision(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    issue(ledger, [forecast()])
+    settle_results(ledger, manual_entries=[manual()], now=MATURE)
+    revised_tip = TIP + timedelta(minutes=10)
+    later = MATURE + timedelta(minutes=15)
+    disagreement = settle_results(
+        ledger, observations=[observation("final", seen=later, tip=revised_tip, scores=(102, 101))],
+        manual_entries=[manual()], now=later,
+    )
+    assert not disagreement.manual_issues
+    assert not disagreement.games
+    row, = disagreement.snapshot.conflicts
+    queue, = results_queue(disagreement.snapshot, now=later)
+    assert queue["result_status"] == "conflict" and not queue["can_report"]
+    resolve_result_conflict(ledger, row["conflict_id"], prefer="api", reason="Verified official score", now=later)
+    official = read_snapshot(ledger, now=later)
+    assert not official.conflicts
+    [(issued, actual)] = earliest_forecasts(official.forecasts, official.results)
+    assert issued == forecast()
+    assert actual["tipoff_utc"] == utc_text(revised_tip)
+    assert actual["home_score"] == 102
+    with pytest.raises(ValueError, match="resolved or stale"):
+        resolve_result_conflict(ledger, row["conflict_id"], prefer="manual", reason="Repeat decision", now=later)
+    corrected = settle_results(
+        ledger, observations=[observation("final", seen=later + timedelta(minutes=10),
+                                         tip=revised_tip, scores=(105, 101))],
+        now=later + timedelta(minutes=10),
+    )
+    new_conflict, = corrected.snapshot.conflicts
+    assert new_conflict["conflict_id"] != row["conflict_id"]
+    assert corrected.snapshot.forecasts == [forecast()]
+    with closing(sqlite3.connect(ledger)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM results").fetchone() == (3,)
+        assert conn.execute("SELECT COUNT(*) FROM result_resolutions").fetchone() == (1,)
+
+
+def test_shadow_issuance_and_earliest_selection_require_pre_tipoff_matching_orientation(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    shadow = forecast("candidate-f1", "candidate")
+    issue(ledger, [forecast()], shadow=[shadow])
+    later = ISSUE + timedelta(minutes=30)
+    issue(ledger, [forecast("v3-f2", moment=later)], moment=later)
+    with pytest.raises(ValueError, match="pre-tipoff"):
+        issue(ledger, [forecast("late", moment=TIP)], moment=TIP)
+    settled = settle_results(
+        ledger, observations=[observation("final", seen=MATURE, scores=(107, 101))], now=MATURE,
+    )
+    blocked = [
+        forecast("reconstructed", moment=ISSUE - timedelta(days=1), forecast_kind="historical"),
+        forecast("wrong-order", moment=ISSUE - timedelta(minutes=1), home_team_id="PHI", away_team_id="BOS"),
+        forecast("late", version="late", moment=TIP),
+    ]
+    pairs = earliest_forecasts([*settled.snapshot.forecasts, *blocked], settled.snapshot.results)
+    assert [row["forecast_id"] for row, _ in pairs] == ["candidate-f1", "v3-f1"]

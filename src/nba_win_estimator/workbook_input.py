@@ -1,0 +1,173 @@
+"""Read saved Excel controls and identity-bound result entries without recalculation."""
+
+import posixpath
+import re
+import xml.etree.ElementTree as ET
+from datetime import date, timedelta
+from pathlib import Path
+from zipfile import ZipFile
+
+CONTROL_NAMES = {
+    "start_season": "V32TrainingStartSeason",
+    "end_season": "V32TrainingEndSeason",
+    "window": "V32TrainingWindow",
+    "rolling_seasons": "V32RollingSeasons",
+    "elo_variant": "V32EloVariant",
+    "model_family": "V32ModelFamily",
+    "review_after": "V32ReviewAfter",
+    "train_after": "V32TrainAfter",
+    "auto_train": "V32AutoTrain",
+    "model_id": "V32SelectedModel",
+    "reason": "V32OperationReason",
+    "refresh_start": "V32RefreshStart",
+    "refresh_end": "V32RefreshEnd",
+    "conflict_id": "V32ConflictId",
+    "conflict_preference": "V32ConflictPreference",
+}
+RESULT_TABLE = "V32ResultsInput"
+RESULT_HEADERS = {
+    "Fixture ID": "fixture_id",
+    "NBA Date": "game_date",
+    "Home": "home_team_id",
+    "Away": "away_team_id",
+    "Tipoff UTC": "tipoff_utc",
+    "Home Score": "home_score",
+    "Away Score": "away_score",
+    "Fixture Key": "fixture_key",
+}
+_REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
+_CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
+_INVALID = "A formula or error value"
+
+
+def _column(number: int) -> str:
+    labels = ""
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        labels = chr(65 + remainder) + labels
+    return labels
+
+
+def _column_number(label: str) -> int:
+    number = 0
+    for character in label:
+        number = 26 * number + ord(character) - 64
+    return number
+
+
+def _rels(package: ZipFile, part: str) -> dict[str, str]:
+    parent, filename = posixpath.split(part)
+    path = posixpath.join(parent, "_rels", filename + ".rels")
+    if path not in package.namelist():
+        return {}
+    return {
+        row.get("Id"): (
+            target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(parent, target))
+        )
+        for row in ET.fromstring(package.read(path))
+        if row.get("TargetMode") != "External" and (target := row.get("Target"))
+    }
+
+
+def _flat_text(node: ET.Element) -> str:
+    return "".join(part.text or "" for part in node.iterfind(".//{*}t"))
+
+
+def _read_cells(sheet: ET.Element, strings: list[str]) -> dict[str, object]:
+    cells = {}
+    for cell in sheet.iterfind(".//{*}sheetData/{*}row/{*}c"):
+        address = cell.get("r")
+        kind = cell.get("t", "n")
+        cached = cell.findtext("{*}v")
+        if kind == "e" or cell.find("{*}f") is not None:
+            cells[address] = _INVALID
+        elif kind == "s" and cached is not None:
+            cells[address] = strings[int(cached)]
+        elif kind == "inlineStr":
+            cells[address] = _flat_text(cell)
+        elif kind == "n" and cached is not None:
+            number = float(cached)
+            cells[address] = int(number) if number.is_integer() else number
+        elif kind == "b":
+            cells[address] = _INVALID
+        elif cached is not None:
+            cells[address] = cached
+    return cells
+
+
+def excel_date(value: object) -> str:
+    if type(value) is int and value > 60:
+        return (date(1899, 12, 30) + timedelta(days=value)).isoformat()
+    if isinstance(value, str):
+        return date.fromisoformat(value.strip()).isoformat()
+    raise ValueError("Enter a complete date")
+
+
+def read_workbook_inputs(workbook: Path) -> tuple[dict, list[dict]]:
+    """Return user-saved controls and only score rows with at least one entry."""
+    with ZipFile(workbook) as package:
+        manifest = ET.fromstring(package.read("xl/workbook.xml"))
+        props = manifest.find("{*}workbookPr")
+        if props is not None and props.get("date1904") in {"1", "true"}:
+            raise ValueError("Daily workbook uses an unexpected Excel date system")
+        relationships = _rels(package, "xl/workbook.xml")
+        sheets = {row.get("name"): relationships[row.get(_REL_ID)]
+                  for row in manifest.iterfind(".//{*}sheets/{*}sheet")}
+        strings = []
+        if "xl/sharedStrings.xml" in package.namelist():
+            strings = [_flat_text(row) for row in ET.fromstring(package.read("xl/sharedStrings.xml"))]
+        try:
+            control = ET.fromstring(package.read(sheets["Control Panel"]))
+            results_path = sheets["Results Input"]
+        except KeyError:
+            raise ValueError("Select the v3.2 daily workbook with Control Panel and Results Input") from None
+        named = {row.get("name"): row.text for row in manifest.iterfind(".//{*}definedName")
+                 if row.get("localSheetId") is None}
+        control_cells = _read_cells(control, strings)
+        settings = {}
+        for name, named_cell in CONTROL_NAMES.items():
+            match = _CONTROL_REF.fullmatch(named.get(named_cell) or "")
+            if not match:
+                raise ValueError(f"Daily workbook is missing its control {named_cell}")
+            settings[name] = control_cells.get("".join(match.groups()))
+        entries = _results_rows(package, results_path, strings)
+    return settings, entries
+
+
+def _results_rows(package: ZipFile, path: str, strings: list[str]) -> list[dict]:
+    sheet = ET.fromstring(package.read(path))
+    relationships = _rels(package, path)
+    for link in sheet.iterfind(".//{*}tablePart"):
+        table = ET.fromstring(package.read(relationships[link.get(_REL_ID)]))
+        if table.get("name") == RESULT_TABLE:
+            break
+    else:
+        raise ValueError("Results Input is missing the editable results table")
+    start, end = table.get("ref", "").split(":")
+    first = _CELL.fullmatch(start)
+    last = _CELL.fullmatch(end)
+    if not first or not last:
+        raise ValueError("Results Input has an invalid table range")
+    cells = _read_cells(sheet, strings)
+    left = _column_number(first[1])
+    headings = {
+        column.get("name"): _column(left + index)
+        for index, column in enumerate(table.iterfind(".//{*}tableColumn"))
+    }
+    if not set(RESULT_HEADERS) <= headings.keys():
+        raise ValueError("Results Input table headers are incomplete")
+    entries = []
+    for row in range(int(first[2]) + 1, int(last[2]) + 1):
+        entry = {
+            target: cells.get(f"{headings[label]}{row}")
+            for label, target in RESULT_HEADERS.items()
+        }
+        if entry["home_score"] in (None, "") and entry["away_score"] in (None, ""):
+            continue
+        try:
+            entry["game_date"] = excel_date(entry["game_date"])
+        except (ValueError, OverflowError):
+            entry["game_date"] = _INVALID
+        entries.append(entry)
+    return entries

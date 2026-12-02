@@ -1,13 +1,15 @@
 """Pregame features from completed games, with one information cutoff per date."""
 
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import groupby
 from math import isfinite
 
 from .data import Game
+
+type RatingMultiplier = Callable[[Game, float], float]
 
 TEAM_FEATURES = (
     "elo",
@@ -119,8 +121,9 @@ def _slate_season(slate: list[Game] | list[Fixture]) -> int:
 
 
 class _PregameState:
-    def __init__(self, config: EloConfig) -> None:
+    def __init__(self, config: EloConfig, rating_multiplier: RatingMultiplier | None = None) -> None:
         self.config = config
+        self.rating_multiplier = rating_multiplier
         self.ratings: dict[str, float] = defaultdict(lambda: config.initial_rating)
         self.history: dict[str, _TeamHistory] = defaultdict(_TeamHistory)
         self.empty_history = _TeamHistory()
@@ -165,10 +168,19 @@ class _PregameState:
         }
         return FeatureRow(game, values, probability)
 
-    def apply_results(self, probabilities: Iterable[tuple[Game, float]]) -> None:
+    def apply_results(
+        self, probabilities: Iterable[tuple[Game, float]], *, game_deltas: dict[str, float] | None = None
+    ) -> None:
         day_updates: dict[str, float] = defaultdict(float)
         for game, probability in probabilities:
             delta = self.config.k_factor * (game.home_win - probability)
+            if self.rating_multiplier is not None:
+                multiplier = self.rating_multiplier(game, probability)
+                if not isfinite(multiplier) or multiplier < 0:
+                    raise ValueError("An Elo update multiplier must be finite and nonnegative")
+                delta *= multiplier
+            if game_deltas is not None:
+                game_deltas[game.game_id] = delta
             day_updates[game.home_team_id] += delta
             day_updates[game.away_team_id] -= delta
             self.history[game.home_team_id].record(game.game_date, game.home_score, game.away_score)
@@ -181,9 +193,14 @@ class _PregameState:
         self.apply_results((game, self._elo(game)[2]) for game in slate)
 
 
-def build_features(games: Iterable[Game], config: EloConfig = EloConfig()) -> list[FeatureRow]:
+def build_features(
+    games: Iterable[Game],
+    config: EloConfig = EloConfig(),
+    *,
+    rating_multiplier: RatingMultiplier | None = None,
+) -> list[FeatureRow]:
     """Build date-grouped historical features and update histories after each slate."""
-    state = _PregameState(config)
+    state = _PregameState(config, rating_multiplier)
     feature_rows: list[FeatureRow] = []
     for _, date_games in groupby(_ordered(games), key=lambda game: game.game_date):
         slate = list(date_games)
@@ -195,7 +212,11 @@ def build_features(games: Iterable[Game], config: EloConfig = EloConfig()) -> li
 
 
 def build_fixture_features(
-    history: Iterable[Game], fixtures: Iterable[Fixture], config: EloConfig = EloConfig()
+    history: Iterable[Game],
+    fixtures: Iterable[Fixture],
+    config: EloConfig = EloConfig(),
+    *,
+    rating_multiplier: RatingMultiplier | None = None,
 ) -> list[FeatureRow[Fixture]]:
     """Score ordered fixtures with results from strictly earlier league dates.
 
@@ -210,7 +231,7 @@ def build_fixture_features(
     past = _ordered(game for game in history if game.game_date < last_date)
     result_dates = groupby(past, key=lambda game: game.game_date)
     pending = next(result_dates, None)
-    state = _PregameState(config)
+    state = _PregameState(config, rating_multiplier)
     rows: list[FeatureRow[Fixture]] = []
     played_ids: set[str] = set()
     for day, date_fixtures in groupby(ordered, key=lambda fixture: fixture.game_date):

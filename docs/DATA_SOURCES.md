@@ -44,3 +44,9 @@ The latest live window includes a rolling recent-results interval. Past months a
 Game scores support earlier scoring averages and home/away splits. ORTG, DRTG and Pace require team possessions and playing time or verified team-level advanced stats. Free Games does not provide those inputs. The documented `nba_api` client offers LeagueGameLog, ScheduleLeagueV2, ScoreboardV3 and BoxScoreAdvancedV3. Its MIT license covers the client code. A read-only transport check on December 1, 2026 received a timeout from Stats and HTTP 403 from the CDN. Automated use would require a dependable endpoint and applicable rights from the data provider. [nba_api endpoint guide](https://github.com/swar/nba_api/blob/master/docs/nba_api/stats/endpoint_guide.md) · [NBA Terms of Use](https://www.nba.com/termsofuse)
 
 The local legacy workbook includes cached results and historic Power Query connections from several sources. Use the workbook for the structural and formula audit. The historical evaluation uses the separately published archive above.
+
+## v3.2 cache and exports
+
+Daily Update reuses checked, completed seasons. Its ordinary current-season window includes seven NBA dates and can extend back to fill a gap or recheck an earlier pending fixture. A very recent verified identical request can be reused. Force API Refresh selects an NBA Eastern date range, and Full Data Refresh replaces the provider coverage starting with the 2023–24 season after confirmation. The pinned earlier archive continues to anchor the Elo history. Replacement data must pass validation before the active catalogue changes.
+
+The Control Panel reports actual HTTP attempts, including retries, and shows the latest verified observation time. Local rebuilds, result imports, training and comparisons use stored data. The `data/` directory, SQLite backups, snapshots, CSV exports, restricted artifacts and operational workbook stay local. The public workbook contains fictional demo rows.

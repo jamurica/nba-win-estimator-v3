@@ -5,22 +5,45 @@ import hashlib
 import io
 import json
 import sqlite3
-from collections.abc import Iterable
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from contextlib import closing
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
 from .backtest import _binary_metrics, _point_metrics
-from .current_data import GameObservation
-from .data import _atomic_write
+from .current_data import (
+    CALENDARS,
+    INACTIVE_STATES,
+    LEAGUE_ZONE,
+    NEUTRAL_GAMES,
+    GameObservation,
+    _stage,
+    utc_datetime,
+)
+from .data import Game, _atomic_write
 
 QUALITY_COLUMNS = (
     "cohort", "season_end_year", "model_version", "games", "covered_games", "log_loss", "brier",
     "accuracy", "ece_10", "margin_mae", "margin_rmse", "total_mae", "total_rmse",
     "mean_home_probability", "actual_home_rate", "as_of_utc",
 )
+SCHEMA_VERSION = 1
+MANUAL_MIN_AGE = timedelta(hours=3)
+MANUAL_MAX_SCORE = 250
+FIXTURE_KEYS = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
+_OUTCOME_KEYS = FIXTURE_KEYS[:-1]
+QUEUE_COLUMNS = (
+    *FIXTURE_KEYS, "fixture_key", "fixture_state", "result_status", "can_report",
+    "source_observed_at_utc", "snapshot_sha256", "conflict_id",
+)
+
+API_RESULT = "balldontlie"
+MANUAL_RESULT = "manual"
+_UNFINISHED = INACTIVE_STATES | {"in_progress", "delayed", "suspended"}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS updates (
@@ -46,6 +69,46 @@ CREATE TABLE IF NOT EXISTS results (
 CREATE INDEX IF NOT EXISTS results_fixture ON results (fixture_id, observed_at);
 """
 
+_JOURNAL_SCHEMA = """
+CREATE TABLE fixture_observations (
+    observation_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX fixture_observations_latest ON fixture_observations (fixture_id, observed_at);
+CREATE TABLE result_resolutions (
+    conflict_id TEXT PRIMARY KEY,
+    result_id TEXT NOT NULL REFERENCES results(result_id),
+    decided_at TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)
+);
+"""
+
+_JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
+_V31_COLUMNS = {
+    "updates": ("generated_at", "provenance"),
+    "forecasts": ("forecast_id", "fixture_id", "model_version", "generated_at", "tipoff", "payload"),
+    "results": ("result_id", "fixture_id", "observed_at", "payload"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerSnapshot:
+    """Current journal views with original forecasts and uncontested results."""
+
+    forecasts: list[dict]
+    results: list[dict]
+    fixtures: list[dict]
+    conflicts: list[dict]
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    snapshot: LedgerSnapshot
+    games: list[Game]
+    manual_issues: list[dict]
+
 
 def canonical_json(value: dict) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -69,6 +132,66 @@ def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> Non
     _atomic_write(path, buffer.getvalue().encode("utf-8"))
 
 
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", timeout=30, uri=True)
+
+
+def _sqlite_backup(source: Path, destination: Path) -> Path:
+    destination.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    backup_path = destination / f"{source.stem}_pre_v32_{stamp}.sqlite3"
+    backup_path.touch(exist_ok=False)
+    with closing(_read_only(source)) as original, closing(sqlite3.connect(backup_path)) as backup:
+        original.backup(backup)
+        if backup.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+            raise ValueError("The forecast journal backup failed its integrity check")
+        for table in _V31_COLUMNS:
+            query = f"SELECT COUNT(*) FROM {table}"
+            if original.execute(query).fetchone() != backup.execute(query).fetchone():
+                raise ValueError("The forecast journal backup has different row counts")
+    return backup_path
+
+
+def _create_tables(connection: sqlite3.Connection) -> None:
+    for sql in (_SCHEMA + _JOURNAL_SCHEMA).split(";"):
+        if sql.strip():
+            connection.execute(sql)
+    for table in sorted(_JOURNAL_TABLES):
+        for action in ("UPDATE", "DELETE"):
+            connection.execute(
+                f"CREATE TRIGGER {table}_no_{action.lower()} BEFORE {action} ON {table} "
+                f"BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END"
+            )
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | None:
+    """Upgrade in one SQLite transaction, with a coherent backup of any v3.1 database."""
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        version, = connection.execute("PRAGMA user_version").fetchone()
+        names = {name for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )}
+        if version == SCHEMA_VERSION:
+            if not _JOURNAL_TABLES <= names:
+                raise ValueError("The forecast journal schema is incomplete")
+            return None
+        if version != 0 or (names and set(_V31_COLUMNS) != names):
+            raise ValueError("The existing database does not have a supported forecast journal schema")
+        backup = None
+        if names:
+            for table, columns in _V31_COLUMNS.items():
+                actual = tuple(row[1] for row in connection.execute(f"PRAGMA table_info({table})"))
+                if actual != columns:
+                    raise ValueError("The existing v3.1 forecast journal has unexpected columns")
+            # The reserved write lock keeps the source stable while the backup connection reads it.
+            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups")
+        _create_tables(connection)
+    return backup
+
+
 def score_quality(predictions: list[dict], results: list[dict]) -> dict:
     """Score paired observations already checked for fixture and outcome integrity."""
     probability = np.array([row["p_selected_home"] for row in predictions])
@@ -88,72 +211,472 @@ def score_quality(predictions: list[dict], results: list[dict]) -> dict:
     }
 
 
-def _result_record(observation: GameObservation) -> dict:
+def fixture_key(identity: Mapping) -> str:
+    """Fingerprint the exact row identity shown beside editable result cells."""
+    return fingerprint({key: identity[key] for key in FIXTURE_KEYS})
+
+
+def _fixture_record(observation: GameObservation) -> dict:
     fixture = observation.fixture
-    return {
+    row = {
         "fixture_id": fixture.game_id,
         "game_date": fixture.game_date.isoformat(),
         "season_end_year": fixture.season_end_year,
         "home_team_id": fixture.home_team_id,
         "away_team_id": fixture.away_team_id,
         "tipoff_utc": utc_text(observation.tipoff_utc) if observation.tipoff_utc else None,
-        "observed_at_utc": utc_text(observation.observed_at),
+        "source_observed_at_utc": utc_text(observation.observed_at),
         "snapshot_sha256": observation.snapshot_sha256,
-        "home_score": observation.home_score,
-        "away_score": observation.away_score,
+        "fixture_state": observation.state,
+        "neutral_site": fixture.neutral_site,
+        "stage": fixture.stage,
+    }
+    return {**row, "fixture_key": fixture_key(row)}
+
+
+def _legacy_fixture(source: Mapping, state: str) -> dict:
+    """Read schedule evidence already present in an issued v3.1 record."""
+    day = date.fromisoformat(source["game_date"])
+    season = source.get("season_end_year", day.year + (day.month >= 7))
+    stage = _stage(day, CALENDARS[season]) if season in CALENDARS else "regular"
+    neutral_site = stage == "cup_final" or (
+        day, frozenset({source["home_team_id"], source["away_team_id"]})
+    ) in NEUTRAL_GAMES
+    tipoff = source.get("tipoff_utc")
+    row = {
+        **{key: source[key] for key in FIXTURE_KEYS if key != "tipoff_utc"},
+        "tipoff_utc": utc_text(utc_datetime(tipoff)) if tipoff else None,
+        "fixture_state": state,
+        "season_end_year": season,
+        "stage": source.get("stage", stage),
+        "neutral_site": source.get("neutral_site", neutral_site),
+        "source_observed_at_utc": (
+            source.get("source_observed_at_utc")
+            or source.get("observed_at_utc")
+            or source["generated_at_utc"]
+        ),
+        "snapshot_sha256": source.get("snapshot_sha256") or source.get("source_snapshot_sha256"),
+    }
+    return {**row, "fixture_key": fixture_key(row)}
+
+
+def _forecast_rows(connection: sqlite3.Connection, now: str) -> list[dict]:
+    return [json.loads(payload) for (payload,) in connection.execute(
+        "SELECT payload FROM forecasts WHERE generated_at <= ? ORDER BY generated_at, forecast_id",
+        (now,),
+    )]
+
+
+def _stored_results(connection: sqlite3.Connection, now: str) -> list[dict]:
+    results = []
+    for result_id, payload in connection.execute(
+        "SELECT result_id, payload FROM results WHERE observed_at <= ? ORDER BY observed_at, result_id",
+        (now,),
+    ):
+        row = json.loads(payload)
+        if "fixture_key" not in row:
+            row = {**_legacy_fixture(row, "final"), **row}
+        results.append({
+            "result_source": API_RESULT,
+            **row,
+            "result_id": result_id,
+        })
+    return results
+
+
+def _latest_fixtures(
+    connection: sqlite3.Connection, now: str, forecasts: Iterable[dict], stored_results: Iterable[dict],
+) -> dict[str, dict]:
+    # Published v3.1 forecasts and results are schedule evidence without a schema rewrite.
+    fixtures = {}
+    for forecast in forecasts:
+        if forecast.get("forecast_kind", "prospective") == "prospective":
+            fixtures[forecast["fixture_id"]] = _legacy_fixture(forecast, "scheduled")
+    for result in stored_results:
+        if result["result_source"] == API_RESULT:
+            candidate = _legacy_fixture(result, "final")
+            older = fixtures.get(result["fixture_id"])
+            if older is None or candidate["source_observed_at_utc"] >= older["source_observed_at_utc"]:
+                fixtures[result["fixture_id"]] = candidate
+    version, = connection.execute("PRAGMA user_version").fetchone()
+    if version >= SCHEMA_VERSION:
+        for fixture_id, payload in connection.execute(
+            """SELECT fixture_id, payload FROM fixture_observations WHERE observed_at <= ?
+            ORDER BY observed_at, observation_id""",
+            (now,),
+        ):
+            row = json.loads(payload)
+            older = fixtures.get(fixture_id)
+            if older is None or row["source_observed_at_utc"] >= older["source_observed_at_utc"]:
+                fixtures[fixture_id] = row
+    return fixtures
+
+
+type _OutcomeSourceKey = tuple[str, ...]
+
+
+def _outcome_source_key(row: Mapping, source: str) -> _OutcomeSourceKey:
+    # A corrected minute on the same Eastern date does not create a new game.
+    return (*tuple(row[field] for field in _OUTCOME_KEYS), source)
+
+
+def _latest_by_source(stored_results: Iterable[dict]) -> dict[_OutcomeSourceKey, dict]:
+    return {_outcome_source_key(row, row["result_source"]): row for row in stored_results}
+
+
+def _scores(row: Mapping) -> tuple[int, int]:
+    points = []
+    for key in ("home_score", "away_score"):
+        value = row.get(key)
+        if isinstance(value, str) and value.isascii() and value.isdecimal() and len(value) <= 10:
+            value = int(value)
+        elif type(value) is float and value.is_integer():
+            value = int(value)
+        if type(value) is not int or not 1 <= value <= 2_147_483_647:
+            raise ValueError("Both scores must be positive whole numbers")
+        points.append(value)
+    if points[0] == points[1]:
+        raise ValueError("A final NBA score cannot be tied")
+    return points[0], points[1]
+
+
+def _append_result(
+    connection: sqlite3.Connection,
+    latest: dict[_OutcomeSourceKey, dict],
+    fixture: dict,
+    scores: tuple[int, int],
+    source: str,
+    observed_at: str,
+) -> None:
+    key = _outcome_source_key(fixture, source)
+    payload = {
+        **fixture,
+        "result_source": source,
+        "observed_at_utc": observed_at,
+        "home_score": scores[0],
+        "away_score": scores[1],
+    }
+    old = latest.get(key)
+    if old is not None and (
+        old["observed_at_utc"] >= observed_at
+        or (
+            (old["home_score"], old["away_score"]) == scores
+            and old["neutral_site"] == payload["neutral_site"]
+            and old["stage"] == payload["stage"]
+            and old["tipoff_utc"] == payload["tipoff_utc"]
+        )
+    ):
+        return
+    result_id = fingerprint(payload)
+    connection.execute(
+        "INSERT INTO results VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        (result_id, payload["fixture_id"], observed_at, canonical_json(payload)),
+    )
+    latest[key] = {**payload, "result_id": result_id}
+
+
+def _observe(
+    connection: sqlite3.Connection,
+    observations: Iterable[GameObservation],
+    fixtures: dict[str, dict],
+    latest: dict[_OutcomeSourceKey, dict],
+    now: str,
+) -> None:
+    for observation in sorted(observations, key=lambda row: row.observed_at):
+        row = _fixture_record(observation)
+        observed_at = row["source_observed_at_utc"]
+        if observed_at > now:
+            raise ValueError("The provider observation is later than the update")
+        fixture_id = row["fixture_id"]
+        prior = fixtures.get(fixture_id)
+        if prior is not None and observed_at < prior["source_observed_at_utc"]:
+            continue
+        if prior and row["tipoff_utc"] is None and all(
+            row[field] == prior[field] for field in ("game_date", "home_team_id", "away_team_id")
+        ):
+            row["tipoff_utc"] = prior["tipoff_utc"]
+            row["fixture_key"] = fixture_key(row)
+        if prior and row["fixture_state"] == "unknown" and row["fixture_key"] == prior["fixture_key"]:
+            row["last_known_state"] = prior.get("last_known_state", prior["fixture_state"])
+            row["last_known_observed_at_utc"] = prior.get(
+                "last_known_observed_at_utc", prior["source_observed_at_utc"]
+            )
+        connection.execute(
+            "INSERT INTO fixture_observations VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            (fingerprint(row), fixture_id, observed_at, canonical_json(row)),
+        )
+        fixtures[fixture_id] = row
+        if row["fixture_state"] == "final":
+            if row["tipoff_utc"] is not None:
+                if observed_at <= row["tipoff_utc"]:
+                    raise ValueError("A final provider result was observed before tipoff")
+            elif observation.fixture.game_date >= observation.observed_at.astimezone(LEAGUE_ZONE).date():
+                # Date-only observations need a closed Eastern date to enter effective history.
+                continue
+            scores = _scores({"home_score": observation.home_score, "away_score": observation.away_score})
+            _append_result(connection, latest, row, scores, API_RESULT, observed_at)
+
+
+def _known_unfinished(fixture: dict) -> bool:
+    state = fixture.get("last_known_state", fixture["fixture_state"])
+    observed_at = fixture.get("last_known_observed_at_utc", fixture["source_observed_at_utc"])
+    return state in _UNFINISHED or (
+        state == "scheduled" and bool(fixture["tipoff_utc"]) and observed_at >= fixture["tipoff_utc"]
+    )
+
+
+def _manual_block(fixture: dict, now: datetime) -> str | None:
+    tipoff = fixture["tipoff_utc"]
+    if not tipoff or utc_datetime(tipoff) >= now:
+        return "Fixture has no verified past tipoff"
+    if _known_unfinished(fixture):
+        return "Provider still lists the fixture as unfinished or inactive"
+    if fixture.get("last_known_state", fixture["fixture_state"]) != "final" and (
+        now < utc_datetime(tipoff) + MANUAL_MIN_AGE
+    ):
+        return "Manual fallback opens three hours after scheduled tipoff"
+    return None
+
+
+def _apply_manual(
+    connection: sqlite3.Connection,
+    entries: Iterable[Mapping],
+    fixtures: dict[str, dict],
+    latest: dict[_OutcomeSourceKey, dict],
+    now: datetime,
+) -> list[dict]:
+    submitted = [row for row in entries if any(row.get(field) not in (None, "")
+                 for field in ("home_score", "away_score")) or row.get("entry_error")]
+    counts = Counter(row.get("fixture_id") for row in submitted)
+    issues = []
+    for row in submitted:
+        identifier = row.get("fixture_id")
+        try:
+            if row.get("entry_error"):
+                raise ValueError("Workbook row contains an invalid entry")
+            if counts[identifier] > 1:
+                raise ValueError("Multiple result entries refer to this fixture")
+            fixture = fixtures.get(identifier)
+            if fixture is None:
+                raise ValueError("Fixture ID is not in the schedule")
+            identity = {key: row[key] for key in FIXTURE_KEYS}
+            identity["tipoff_utc"] = utc_text(utc_datetime(identity["tipoff_utc"]))
+            submitted_key = fixture_key(identity)
+            if row.get("fixture_key") != submitted_key:
+                raise ValueError("Fixture identity differs from the verified schedule")
+            scores = _scores(row)
+            if max(scores) > MANUAL_MAX_SCORE:
+                raise ValueError(f"Manual scores above {MANUAL_MAX_SCORE} points require an official result")
+            previous = latest.get(_outcome_source_key(identity, MANUAL_RESULT))
+            if previous and previous["fixture_key"] == submitted_key and _scores(previous) == scores:
+                # The saved workbook can legitimately retain a previously imported schedule revision.
+                continue
+            if submitted_key != fixture["fixture_key"]:
+                raise ValueError("Fixture identity differs from the verified schedule")
+            reason = _manual_block(fixture, now)
+            if reason:
+                raise ValueError(reason)
+            _append_result(connection, latest, fixture, scores, MANUAL_RESULT, utc_text(now))
+        except (ValueError, KeyError, TypeError) as error:
+            issues.append({
+                "fixture_id": identifier,
+                "fixture_key": row.get("fixture_key"),
+                "message": str(error) if isinstance(error, ValueError) else "Invalid fixture or score fields",
+            })
+    return issues
+
+
+def _result_conflict(fixture: dict, api: dict, manual: dict) -> dict:
+    conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"]})
+    return {
+        **fixture,
+        "conflict_id": conflict_id,
+        "api_result_id": api["result_id"],
+        "manual_result_id": manual["result_id"],
+        "api_home_score": api["home_score"],
+        "api_away_score": api["away_score"],
+        "manual_home_score": manual["home_score"],
+        "manual_away_score": manual["away_score"],
     }
 
 
-def _latest_results(connection: sqlite3.Connection) -> list[dict]:
-    rows = connection.execute(
-        """SELECT payload FROM (
-            SELECT payload, ROW_NUMBER() OVER (
-                PARTITION BY fixture_id ORDER BY observed_at DESC, result_id DESC
-            ) AS position FROM results
-        ) WHERE position = 1"""
+def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
+    forecasts = _forecast_rows(connection, now)
+    stored = _stored_results(connection, now)
+    latest = _latest_by_source(stored)
+    fixtures = _latest_fixtures(connection, now, forecasts, stored)
+    results, conflicts = [], []
+    version, = connection.execute("PRAGMA user_version").fetchone()
+    decisions = dict(connection.execute(
+        "SELECT conflict_id, result_id FROM result_resolutions WHERE decided_at <= ?", (now,),
+    )) if version >= SCHEMA_VERSION else {}
+    for row in fixtures.values():
+        if _known_unfinished(row):
+            continue
+        api = latest.get(_outcome_source_key(row, API_RESULT))
+        manual = latest.get(_outcome_source_key(row, MANUAL_RESULT))
+        if row["tipoff_utc"]:
+            if api and api["observed_at_utc"] <= row["tipoff_utc"]:
+                api = None
+            if manual and manual["observed_at_utc"] <= row["tipoff_utc"]:
+                manual = None
+        chosen = api or manual
+        if chosen is None:
+            continue
+        resolution = None
+        if api and manual and _scores(api) != _scores(manual):
+            conflict = _result_conflict(row, api, manual)
+            resolution = conflict["conflict_id"]
+            decision = decisions.get(resolution)
+            if decision is None:
+                conflicts.append(conflict)
+                continue
+            if decision not in {api["result_id"], manual["result_id"]}:
+                raise ValueError("The chosen result does not belong to the recorded conflict")
+            chosen = api if decision == api["result_id"] else manual
+        status = "api_confirmed" if chosen["result_source"] == API_RESULT else "user_reported_final"
+        results.append({
+            **chosen,
+            "tipoff_utc": row["tipoff_utc"],
+            "fixture_key": row["fixture_key"],
+            "reported_fixture_key": chosen["fixture_key"],
+            "neutral_site": row["neutral_site"],
+            "stage": row["stage"],
+            "result_status": status,
+            "resolved_conflict_id": resolution,
+        })
+    return LedgerSnapshot(
+        forecasts,
+        sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
+        sorted(fixtures.values(), key=lambda row: (row["game_date"], row["fixture_id"])),
+        sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"])),
     )
-    return [json.loads(payload) for (payload,) in rows]
+
+
+def read_snapshot(ledger: Path, *, now: datetime | None = None) -> LedgerSnapshot:
+    """Read a consistent view without updating or migrating the source database."""
+    if not ledger.is_file():
+        return LedgerSnapshot([], [], [], [])
+    with closing(_read_only(ledger)) as connection, connection:
+        connection.execute("BEGIN")
+        return _snapshot(connection, utc_text(now or datetime.now(UTC)))
+
+
+def settle_results(
+    ledger: Path, *, observations: Iterable[GameObservation] = (),
+    manual_entries: Iterable[Mapping] = (), now: datetime, backup_dir: Path | None = None,
+) -> Settlement:
+    """Append observations and return one accepted game per fixture for feature replay."""
+    migrate_ledger(ledger, backup_dir=backup_dir)
+    stamp = utc_text(now)
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        forecasts = _forecast_rows(connection, stamp)
+        stored = _stored_results(connection, stamp)
+        latest = _latest_by_source(stored)
+        fixtures = _latest_fixtures(connection, stamp, forecasts, stored)
+        _observe(connection, observations, fixtures, latest, stamp)
+        issues = _apply_manual(connection, manual_entries, fixtures, latest, now)
+        snapshot = _snapshot(connection, stamp)
+    games = [Game(
+        row["fixture_id"], row["season_end_year"], date.fromisoformat(row["game_date"]),
+        row["home_team_id"], row["away_team_id"], row["home_score"], row["away_score"],
+        bool(row["neutral_site"]), row["stage"], row["stage"],
+    ) for row in snapshot.results]
+    return Settlement(snapshot, games, issues)
+
+
+def results_queue(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
+    """Return stable score-entry rows for past fixtures still awaiting a resolution."""
+    finalized = {row["fixture_id"] for row in snapshot.results}
+    conflicts = {row["fixture_id"]: row["conflict_id"] for row in snapshot.conflicts}
+    queue = []
+    for fixture in snapshot.fixtures:
+        identifier = fixture["fixture_id"]
+        tipoff = fixture["tipoff_utc"]
+        if identifier in finalized or not tipoff or utc_datetime(tipoff) >= now:
+            continue
+        conflict = conflicts.get(identifier)
+        block = _manual_block(fixture, now)
+        status = "conflict" if conflict else "awaiting_result" if not block else "not_eligible"
+        queue.append({
+            **fixture,
+            "result_status": status,
+            "can_report": not (block or conflict),
+            "conflict_id": conflict,
+        })
+    return queue
+
+
+def resolve_result_conflict(
+    ledger: Path, conflict_id: str, *, prefer: str, reason: str, now: datetime | None = None,
+) -> dict:
+    """Append a human decision for one exact pair of conflicting reports."""
+    if prefer not in {"api", "manual"} or not reason.strip():
+        raise ValueError("A conflict decision requires api or manual and a reason")
+    if not ledger.is_file():
+        raise ValueError("The forecast journal is missing")
+    stamp = utc_text(now or datetime.now(UTC))
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        conflict = next((row for row in _snapshot(connection, stamp).conflicts
+                         if row["conflict_id"] == conflict_id), None)
+        if conflict is None:
+            raise ValueError("The result conflict is already resolved or stale")
+        result_id = conflict[f"{prefer}_result_id"]
+        connection.execute(
+            "INSERT INTO result_resolutions VALUES (?, ?, ?, ?)",
+            (conflict_id, result_id, stamp, reason.strip()),
+        )
+    return {"conflict_id": conflict_id, "fixture_id": conflict["fixture_id"], "result_id": result_id}
+
+
+def earliest_forecasts(forecasts: Iterable[dict], results: Iterable[dict]) -> list[tuple[dict, dict]]:
+    """Pair the first eligible prospective forecast per model and actual fixture."""
+    outcomes = {row["fixture_id"]: row for row in results if row.get("tipoff_utc")}
+    pairs = {}
+    for forecast in sorted(forecasts, key=lambda row: (row["generated_at_utc"], row["forecast_id"])):
+        if forecast.get("forecast_kind", "prospective") != "prospective":
+            continue
+        fixture_id = forecast["fixture_id"]
+        key = fixture_id, forecast["model_version"]
+        result = outcomes.get(fixture_id)
+        if key in pairs or result is None:
+            continue
+        if all(forecast[field] == result[field] for field in ("game_date", "home_team_id", "away_team_id")) and (
+            utc_datetime(forecast["generated_at_utc"]) < min(
+                utc_datetime(forecast["tipoff_utc"]), utc_datetime(result["tipoff_utc"])
+            )
+        ):
+            pairs[key] = (forecast, result)
+    return sorted(pairs.values(), key=lambda pair: (
+        pair[1]["tipoff_utc"], pair[0]["fixture_id"], pair[0]["model_version"],
+    ))
 
 
 def _monitor(
     connection: sqlite3.Connection, model: str, now: str, season: int
 ) -> tuple[dict, list[dict]]:
     launch, = connection.execute("SELECT MIN(generated_at) FROM updates").fetchone()
+    snapshot = _snapshot(connection, now)
     final_games = [
-        row for row in _latest_results(connection)
+        row for row in snapshot.results
         if row["tipoff_utc"] and launch <= row["tipoff_utc"] < now
     ]
-    predictions: dict[str, list[dict]] = {}
-    for (payload,) in connection.execute(
-        """SELECT payload FROM forecasts
-        WHERE model_version = ? ORDER BY generated_at, forecast_id""",
-        (model,),
-    ):
-        row = json.loads(payload)
-        predictions.setdefault(row["fixture_id"], []).append(row)
-    paired_forecasts = []
-    paired_results = []
-    for result in final_games:
-        for forecast in predictions.get(result["fixture_id"], ()):
-            if (
-                forecast["generated_at_utc"] < result["tipoff_utc"]
-                and forecast["game_date"] == result["game_date"]
-                and forecast["home_team_id"] == result["home_team_id"]
-                and forecast["away_team_id"] == result["away_team_id"]
-            ):
-                paired_forecasts.append(forecast)
-                paired_results.append(result)
-                break
+    pairs = earliest_forecasts(
+        (row for row in snapshot.forecasts if row["model_version"] == model), final_games,
+    )
     summary = {
         "cohort": "Live since first update",
         "season_end_year": season,
         "model_version": model,
         "games": len(final_games),
-        "covered_games": len(paired_forecasts),
+        "covered_games": len(pairs),
         "as_of_utc": now,
     }
-    if paired_forecasts:
-        summary.update(score_quality(paired_forecasts, paired_results))
+    if pairs:
+        summary.update(score_quality([row[0] for row in pairs], [row[1] for row in pairs]))
     return summary, [{
         **result,
         "forecast_id": forecast["forecast_id"],
@@ -162,7 +685,7 @@ def _monitor(
         "p_selected_home": forecast["p_selected_home"],
         "projected_margin": forecast["projected_margin"],
         "projected_total": forecast["projected_total"],
-    } for forecast, result in zip(paired_forecasts, paired_results, strict=True)]
+    } for forecast, result in pairs]
 
 
 def record_update(
@@ -174,52 +697,45 @@ def record_update(
     generated_at: datetime,
     model: str,
     season: int,
+    shadow_forecasts: Iterable[dict] = (),
 ) -> tuple[list[dict], dict, list[dict]]:
     """Commit first, return the persisted forecasts and current monitoring view."""
-    ledger.parent.mkdir(parents=True, exist_ok=True)
+    migrate_ledger(ledger)
     now = utc_text(generated_at)
     with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
-        connection.executescript(_SCHEMA)
         connection.execute("BEGIN IMMEDIATE")
         connection.execute(
             "INSERT INTO updates VALUES (?, ?) ON CONFLICT DO NOTHING",
             (now, canonical_json(provenance)),
         )
-        launch, = connection.execute("SELECT MIN(generated_at) FROM updates").fetchone()
-        latest = {row["fixture_id"]: row for row in _latest_results(connection)}
-        for observation in observations:
-            if observation.state != "final" or observation.tipoff_utc is None:
-                continue
-            result = _result_record(observation)
-            if not (launch <= result["tipoff_utc"] < result["observed_at_utc"] <= now):
-                continue
-            old = latest.get(result["fixture_id"])
-            if old is not None and (
-                old["observed_at_utc"] >= result["observed_at_utc"]
-                or all(
-                    old[key] == value for key, value in result.items()
-                    if key not in {"observed_at_utc", "snapshot_sha256"}
-                )
-            ):
-                continue
-            result_id = fingerprint(result)
-            connection.execute(
-                "INSERT INTO results VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                (result_id, result["fixture_id"], result["observed_at_utc"], canonical_json(result)),
-            )
-            latest[result["fixture_id"]] = result
+        stored = _stored_results(connection, now)
+        fixtures = _latest_fixtures(connection, now, _forecast_rows(connection, now), stored)
+        _observe(connection, observations, fixtures, _latest_by_source(stored), now)
         persisted = []
-        for row in forecasts:
-            if row["generated_at_utc"] != now or row["model_version"] != model:
-                raise ValueError("Forecast issuance does not match the update")
-            connection.execute(
-                "INSERT INTO forecasts VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                (row["forecast_id"], row["fixture_id"], row["model_version"], now,
-                 row["tipoff_utc"], canonical_json(row)),
-            )
-            payload, = connection.execute(
-                "SELECT payload FROM forecasts WHERE forecast_id = ?", (row["forecast_id"],)
-            ).fetchone()
-            persisted.append(json.loads(payload))
+        for shadow, rows in ((False, forecasts), (True, shadow_forecasts)):
+            for row in rows:
+                tipoff = utc_text(utc_datetime(row["tipoff_utc"]))
+                if (
+                    row["generated_at_utc"] != now or tipoff <= now
+                    or (row["model_version"] == model) == shadow
+                    or row.get("forecast_kind", "prospective") != "prospective"
+                ):
+                    raise ValueError("Forecast issuance does not match the pre-tipoff update")
+                fixture = fixtures.get(row["fixture_id"])
+                if fixture and (
+                    fixture["fixture_state"] != "scheduled"
+                    or fixture_key({**row, "tipoff_utc": tipoff}) != fixture["fixture_key"]
+                ):
+                    raise ValueError("Forecast issuance does not match the verified schedule")
+                connection.execute(
+                    "INSERT INTO forecasts VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                    (row["forecast_id"], row["fixture_id"], row["model_version"], now,
+                     tipoff, canonical_json(row)),
+                )
+                if not shadow:
+                    payload, = connection.execute(
+                        "SELECT payload FROM forecasts WHERE forecast_id = ?", (row["forecast_id"],)
+                    ).fetchone()
+                    persisted.append(json.loads(payload))
         quality, paired = _monitor(connection, model, now, season)
     return persisted, quality, paired

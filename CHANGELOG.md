@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## v3.2.0
+
+- Added an append-only SQLite forecast journal with additive migration and verified backups. It stores model versions, pregame inputs and distinct result revisions.
+- Added manual score entry, API confirmation, explicit conflict resolution and deterministic daily Elo history for all 30 teams.
+- Added prospective quality monitoring by model version and rolling sample, with calibration and common-game comparisons.
+- Added a local model registry, periodic Ridge refits, a shadow challenger and explicit activation and rollback controls.
+- Added an offline chronological experiment for E0–E3 team strength, the v3 and v3.1 models, and expanding and rolling refits.
+- Added a macro-free daily workbook and one Windows launcher for update, training, comparisons and backup. Published an illustrated guide and a fictional Demo workbook.
+
+## v3.1
 
 - Added the rate-limited BALLDONTLIE Free updater, continuous Elo history through the current season and append-only storage for issued forecasts and final scores.
 - Added the v3.1 desktop Excel builder with Current Forecast, date-filtered Daily Forecasts, stored Historical Replay, Demo, History Quality and Live Quality.

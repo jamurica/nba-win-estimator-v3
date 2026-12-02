@@ -88,3 +88,27 @@ To reproduce the experiment after downloading the historical bridge, run these o
 python -m nba_win_estimator.v31_experiment develop
 python -m nba_win_estimator.v31_experiment holdout
 ```
+
+## v3.2 forecast journal and periodic learning
+
+### Forecasts and results
+
+All dates used for feature cutoffs are NBA Eastern league dates. A fixture must have a verified scheduled UTC tipoff later than the forecast timestamp. The feature state for that date contains accepted final results from earlier league dates. Previously observed games that disappear from an active source window block adoption of that window until the schedule is verified. Incomplete earlier days cap the eligible training history.
+
+The SQLite journal stores immutable forecast payloads and a separate history of fixture observations, score revisions and explicit resolutions. Each forecast records the raw predictors, training-median imputation, model version and parameter hash alongside its outputs. The earliest eligible forecast for each fixture and model version is used for monitoring. Identity and orientation must agree with the effective result. A schedule revision must still place the forecast before the earlier known tipoff. v3.1 forecasts retain the inputs that were actually recorded at issuance.
+
+Matching manual and provider scores become API-confirmed. Disagreements remain open until an operator records the chosen source and the reason. All accepted finals feed the same date-grouped feature and Elo replay. The daily Elo export contains before and after ratings, form and game counts for all 30 teams. Season carryover and game deltas are recorded separately.
+
+### Prospective monitoring and registry
+
+The monitor reports issued, unique and settled forecasts and coverage among known finals since the model's first forecast. It reports Accuracy, Brier Score, Log Loss, ROC AUC with two classes, margin and total MAE and RMSE, signed errors and feature completeness. The last 30, 100 and 300 settled fixtures form rolling windows. ECE and calibration bins require at least 100 cases.
+
+The periodic trainer rebuilds valid pregame features and fits the existing Ridge margin and total models. It learns the imputation, scaling and residual dispersion on the fitting segment. An earlier-date fit scores the latest fifth of training dates for chronological validation. The final candidate refits on the full eligible window, so that validation is an internal diagnostic. The versioned registry records the cohort, settings, parameters, checksum and decisions. The default champion is the original frozen v3 fit. The newest eligible candidate can issue shadow forecasts via Daily Update.
+
+Promotion requires at least 100 shared prospectively settled games after candidate training, with both outcome classes. Log Loss must improve by 0.001 over the champion and match or improve on Elo. The allowed increases are 0.001 for Brier Score, 0.02 for ECE and 0.5 points for each point MAE. Applying a change additionally requires explicit confirmation. The previous approved champion can be restored.
+
+### Team strength research
+
+E0 is the original Elo. E1 tunes the update step, home advantage and seasonal carryover on the 2022–23 through 2024–25 development seasons. E2 adjusts E1 updates by a bounded log-margin multiplier and evaluates a correction for the winner's pregame rating. E3 learns a separate matchup probability from Elo, recent form, season record, mean margin and strength of schedule. It compares windows of 5, 10 and 15 games, an exponential mean and selected feature omissions. E3 inputs for Ridge are generated with weights fitted on earlier seasons.
+
+Models are compared on common non-neutral regular-season fixtures. The study also replays the frozen v3, a newer four-predictor fit, the v3.1 scoring and venue variant and expanding or rolling refits every 400 newly available observations. The season ending in 2026 has an existing v3.1 evaluation. The later season is evaluated chronologically as retrospective research. Local receipts preserve input and fixture hashes, ratings, computation times and results. The historical benchmark reports above remain available.

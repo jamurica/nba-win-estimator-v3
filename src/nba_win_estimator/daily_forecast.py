@@ -1,4 +1,4 @@
-"""Refresh local results and issue NBA forecasts with the frozen v3 model."""
+"""Refresh verified results and issue new forecasts with the approved model."""
 
 import argparse
 import csv
@@ -23,6 +23,7 @@ from .balldontlie import (
     GameSnapshot,
     _locked,
     fetch_games_snapshot,
+    track_requests,
 )
 from .current_data import (
     CALENDAR_VERSION,
@@ -43,17 +44,42 @@ from .current_data import (
     validate_live_history,
 )
 from .current_model import FrozenV3Model
-from .data import DEFAULT_SEASONS, DataValidationError, Game
+from .data import DEFAULT_SEASONS, DataValidationError, Game, _atomic_write
+from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
 from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
     fingerprint,
+    read_snapshot,
     record_update,
+    settle_results,
     utc_text,
     write_csv,
 )
+from .journal_views import write_journal_views
+from .learning_monitor import write_learning_exports
+from .model_registry import (
+    REGISTRY_COLUMNS,
+    load_models,
+    model_input_audit,
+    registry_rows,
+    train_challenger,
+)
+from .source_state import (
+    SOURCE_CACHE,
+    VerifiedSources,
+    adopt_catalogue,
+    covered_through,
+    force_catalogue,
+    incremental_snapshot,
+    interval,
+    manifest_references,
+    read_catalogue,
+    refresh_ranges,
+    snapshot_time,
+    verify_catalogue,
+)
 
-SOURCE_CACHE = "cache/balldontlie-nba-v1"
 CURRENT_OUTPUT = "exports/current"
 MODEL_PARAMETERS = "exports/modeling/holdout/model_parameters.json"
 MODEL_SHA256 = "8195bbdd44a0bdbb1483f811aad10ed9983e48ca7364d39dad300c3247934459"
@@ -202,13 +228,12 @@ def _matchup(observation: GameObservation) -> str:
 
 
 def _upcoming(
-    observations: list[GameObservation], day: date, checked_at: datetime
+    observations: list[GameObservation], day: date, checked_at: datetime,
+    *, settled_ids: frozenset[str] = frozenset(),
 ) -> list[GameObservation]:
     """Use only the requested slate's future scheduled games with verified tipoff times."""
-    pending = [
-        row for row in observations
-        if row.fixture.game_date < day and row.state not in INACTIVE_STATES | {FINAL}
-    ]
+    verified = settled_ids | {row.fixture.game_id for row in observations if row.state == FINAL}
+    pending = _earlier_unsettled(observations, verified, day)
     if pending:
         raise DataValidationError(
             f"{len(pending)} earlier NBA results are pending ({pending[0].fixture.game_date})"
@@ -226,6 +251,20 @@ def _upcoming(
         if checked_at < tipoff:
             upcoming.append(row)
     return sorted(upcoming, key=lambda row: (row.tipoff_utc, row.fixture.game_id))
+
+
+def _earlier_unsettled(observations: list[GameObservation], accepted: set[str], day: date) -> list[GameObservation]:
+    return [
+        row for row in observations if row.fixture.game_date < day and row.state not in INACTIVE_STATES
+        and row.fixture.game_id not in accepted
+    ]
+
+
+def _complete_training_history(history: list[Game], pending: list[GameObservation]) -> list[Game]:
+    if not pending:
+        return history
+    first_gap = min(row.fixture.game_date for row in pending)
+    return [game for game in history if game.game_date < first_gap]
 
 
 def _provenance(
@@ -277,46 +316,61 @@ def _validate_continuity(path: Path, final_ids: set[str]) -> None:
         raise DataValidationError(f"{len(missing)} previously verified NBA finals are absent")
 
 
-def _refresh(data_dir: Path, day: date, output: Path) -> tuple[int, str]:
+def load_frozen_model(data_dir: Path) -> FrozenV3Model:
     model = FrozenV3Model.load(data_dir / MODEL_PARAMETERS)
     if model.parameters_sha256 != MODEL_SHA256:
         raise ValueError("Frozen model parameter checksum differs from the v3 benchmark")
-    closed = load_closed_history(data_dir)
-    observations, snapshots = _load_current(data_dir, day)
-    now = datetime.now(UTC)
-    source_time = _extraction_time(snapshots[-1])
-    if not now - RECENT_SNAPSHOT <= _extraction_start(snapshots[-1]) <= source_time <= now:
-        raise DataValidationError("Latest schedule snapshot is too old for issuing forecasts")
-    upcoming = _upcoming(observations, day, now)
-    validate_live_history(observations, day)
-    current_finals = _completed(row for row in observations if row.fixture.game_date < day)
-    final_ids = {row.fixture.game_id for row in observations if row.state == FINAL}
-    _validate_continuity(output / "live_quality.json", final_ids)
-    model_rows = build_fixture_features(
-        [*closed.games, *current_finals],
-        [row.fixture for row in upcoming],
-        model.elo_config,
-    )
-    predictions = model.predict_many(model_rows)
-    generated_at = datetime.now(UTC)
-    checked_at = utc_text(generated_at)
-    observed_at = utc_text(source_time)
-    provenance = _provenance([*closed.snapshots, *snapshots], model, day, generated_at)
-    input_hash = fingerprint({
-        "calendar_version": CALENDAR_VERSION,
-        "archive_sha256": SNAPSHOT_SHA256,
-        "source_sha256": [row["sha256"] for row in provenance["source_manifests"]],
-    })
-    by_id = {row.fixture.game_id: row for row in upcoming}
+    return model
+
+
+def _archive(data_dir: Path) -> list[Game]:
+    games = _snapshot(data_dir / DEFAULT_SNAPSHOT.relative_to("data"), DEFAULT_SEASONS)
+    return [game for game in games if game.stage in HISTORY_STAGES]
+
+
+def _catalogue(data_dir: Path, output: Path, *, offline: bool) -> list[GameSnapshot]:
+    prior = read_catalogue(data_dir, output)
+    if any(covered_through(prior, year) < CALENDARS[year].last_game for year in CLOSED_SEASONS):
+        baseline = load_closed_history(data_dir, offline=offline)
+        prior = [item for item in baseline.snapshots if interval(item)[0] in CLOSED_SEASONS] + prior
+    return prior
+
+
+def _get_sources(
+    data_dir: Path, output: Path, day: date, operation: str, dates: tuple[date, date] | None,
+) -> tuple[VerifiedSources, GameSnapshot | None]:
+    prior = _catalogue(data_dir, output, offline=operation == "offline")
+    previous_day = covered_through(prior, SUPPORTED_SEASON)
+    if operation == "daily":
+        fresh = incremental_snapshot(data_dir / SOURCE_CACHE, prior, day)
+        return verify_catalogue([*prior, fresh], day), fresh
+    if operation == "full":
+        left = CALENDARS[min(CLOSED_SEASONS)].opening_day
+        return force_catalogue(data_dir, prior, refresh_ranges(left, day, day), day), None
+    if operation == "force" and dates is not None:
+        ranges = refresh_ranges(*dates, day)
+        if not ranges:
+            raise DataValidationError("No verified NBA season overlaps the selected dates")
+        return force_catalogue(data_dir, prior, ranges, min(day, previous_day)), None
+    if operation != "offline":
+        raise ValueError("Select a supported data operation")
+    if previous_day < CALENDARS[SUPPORTED_SEASON].opening_day:
+        raise DataValidationError("A daily update must populate the current season cache first")
+    return verify_catalogue(prior, min(previous_day, day)), None
+
+
+def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: datetime, input_hash: str) -> list[dict]:
+    checked_at = utc_text(now)
     scheduled = []
+    by_id = {row.fixture.game_id: row for row in upcoming}
     for row, prediction in zip(model_rows, predictions, strict=True):
         fixture = row.game
         observation = by_id[fixture.game_id]
-        if observation.tipoff_utc <= generated_at:
+        if observation.tipoff_utc <= now:
             continue
         revision = {
             "fixture_id": fixture.game_id,
-            "game_date": day.isoformat(),
+            "game_date": fixture.game_date.isoformat(),
             "home_team_id": fixture.home_team_id,
             "away_team_id": fixture.away_team_id,
             "tipoff_utc": utc_text(observation.tipoff_utc),
@@ -325,6 +379,8 @@ def _refresh(data_dir: Path, day: date, output: Path) -> tuple[int, str]:
             "schedule_revision_sha256": fingerprint(revision),
             "model_parameters_sha256": model.parameters_sha256,
             "input_sha256": input_hash,
+            "model_version": model.model_version,
+            "forecast_role": role,
         }
         scheduled.append({
             "row_type": "forecast",
@@ -332,32 +388,221 @@ def _refresh(data_dir: Path, day: date, output: Path) -> tuple[int, str]:
             **revision,
             **identity,
             "forecast_id": fingerprint(identity),
+            "forecast_kind": "prospective",
+            "forecast_role": role,
             "matchup": _matchup(observation),
             "season_end_year": fixture.season_end_year,
-            "source_observed_at_utc": observed_at,
-            "feature_cutoff_utc": observed_at,
+            "source_observed_at_utc": utc_text(observation.observed_at),
+            "source_id": "balldontlie-nba-v1-games",
+            "source_snapshot_sha256": observation.snapshot_sha256,
+            "feature_cutoff_utc": checked_at,
             "generated_at_utc": checked_at,
             "model_version": model.model_version,
+            "home_elo": row.features["home_elo"],
+            "away_elo": row.features["away_elo"],
+            "pregame_features": row.features,
+            "raw_predictors": prediction.predictors,
+            **model_input_audit(model, prediction.predictors),
             **prediction.excel_fields(),
         })
-    persisted, quality, paired = record_update(
-        output / "forecast_ledger.sqlite3", provenance=provenance,
-        forecasts=scheduled, observations=observations, generated_at=generated_at,
-        model=model.model_version, season=SUPPORTED_SEASON,
+    return scheduled
+
+
+def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
+    """Replay verified scores for training without obtaining or issuing a forecast."""
+    output = data_dir / CURRENT_OUTPUT
+    now = datetime.now(UTC)
+    day = now.astimezone(LEAGUE_ZONE).date()
+    sources, _ = _get_sources(data_dir, output, day, "offline", None)
+    ledger = read_snapshot(output / "forecast_ledger.sqlite3", now=now)
+    by_id = {game.game_id: game for game in _completed(sources.current)}
+    for row in ledger.results:
+        by_id[row["fixture_id"]] = Game(
+            row["fixture_id"], row["season_end_year"], date.fromisoformat(row["game_date"]),
+            row["home_team_id"], row["away_team_id"], row["home_score"], row["away_score"],
+            bool(row["neutral_site"]), row["stage"], row["stage"],
+        )
+    for row in ledger.conflicts:
+        by_id.pop(row["fixture_id"], None)
+    history = _complete_training_history(_archive(data_dir) + _completed(sources.closed) + [
+        game for game in by_id.values() if game.game_date < day
+    ], _earlier_unsettled(sources.current, set(by_id), day))
+    return history, max(game.game_date for game in history), {
+        "archive_sha256": SNAPSHOT_SHA256,
+        "source_manifests": manifest_references(sources.snapshots),
+        "result_ids": [row["result_id"] for row in ledger.results if row["game_date"] < day.isoformat()],
+    }
+
+
+def run_pipeline(
+    data_dir: Path, day: date, *,
+    operation: str = "daily", dates: tuple[date, date] | None = None,
+    manual_entries: Iterable[dict] = (), settings: dict | None = None,
+) -> dict:
+    """Settle, replay and export with one journal and an external operation lock."""
+    settings = settings or {}
+    output = data_dir / CURRENT_OUTPUT
+    journal = output / "forecast_ledger.sqlite3"
+    frozen = load_frozen_model(data_dir)
+    pinned_history = _archive(data_dir)
+    selection = load_models(data_dir, frozen, slate_date=day)
+    sources, fresh = _get_sources(data_dir, output, day, operation, dates)
+    now = datetime.now(UTC)
+    api_finals = {row.fixture.game_id for row in sources.current if row.state == FINAL}
+    _validate_continuity(output / "live_quality.json", api_finals)
+    settlement = settle_results(
+        journal, observations=sources.current, manual_entries=manual_entries, now=now,
+        backup_dir=data_dir / "backups",
     )
-    count = len(persisted)
-    state = "ready" if count else "no_upcoming"
-    message = f"{count} upcoming NBA games" if count else "No upcoming NBA games on this date"
-    status = _status_row(day, state, message, generated_at, observed_at)
-    _write_json(output / "live_quality.json", {
-        "summary": quality, "paired_results": paired, "latest_update": provenance,
-        "history_games": len(closed.games) + len(current_finals),
-        "current_season_final_ids": sorted(final_ids),
-        "status_counts": {key: sum(row.state == key for row in observations) for key in GAME_STATES},
-    })
-    write_csv(output / "live_quality.csv", QUALITY_COLUMNS, [quality])
-    write_csv(output / "daily_forecasts.csv", FORECAST_COLUMNS, [status, *persisted])
-    return count, observed_at
+    history = pinned_history + _completed(sources.closed) + [
+        game for game in settlement.games if game.season_end_year == SUPPORTED_SEASON
+    ]
+    settled_ids = {row["fixture_id"] for row in settlement.snapshot.results}
+    pending = _earlier_unsettled(sources.current, settled_ids, day)
+    eligible_history = _complete_training_history(history, pending)
+    candidate = None
+    learning_notice = ""
+    if operation == "daily":
+        try:
+            candidate = _auto_train(data_dir, eligible_history, day, selection, settings, sources, settlement.snapshot)
+        except (ValueError, OSError) as error:
+            learning_notice = f"Candidate training failed. {error}"
+    if candidate is not None:
+        selection = load_models(data_dir, frozen, slate_date=day)
+    model = selection.champion
+    source_receipt = max((snapshot_time(item) for item in sources.snapshots), default=None)
+    result_sources = {
+        row.fixture.game_id: {
+            "result_source": "balldontlie",
+            "snapshot_sha256": row.snapshot_sha256,
+        } for row in sources.closed
+    }
+    result_sources.update({row["fixture_id"]: row for row in settlement.snapshot.results})
+    timeline = build_elo_history(
+        history, model.elo_config, through=day,
+        provenance={"as_of_utc": utc_text(now), "source_version": CALENDAR_VERSION, "result_sources": result_sources},
+        season_openings={calendar.opening_day: year for year, calendar in CALENDARS.items()},
+    )
+    write_csv(output / "elo_daily.csv", ELO_DAILY_COLUMNS, timeline.daily)
+    write_csv(output / "elo_games.csv", ELO_GAME_COLUMNS, timeline.games)
+    _write_json(output / "elo_provenance.json", timeline.metadata)
+
+    persisted = []
+    reason = ""
+    provenance = _provenance(sources.snapshots, model, day, now)
+    if fresh is not None:
+        observed_at = _extraction_time(fresh)
+        try:
+            if not now - RECENT_SNAPSHOT <= _extraction_start(fresh) <= observed_at <= now:
+                raise DataValidationError("Latest schedule snapshot is too old for issuing forecasts")
+            if any(row["game_date"] < day.isoformat() for row in settlement.snapshot.conflicts):
+                raise DataValidationError("Resolve the earlier score conflict before issuing forecasts")
+            if pending:
+                raise DataValidationError(f"{len(pending)} earlier NBA results are pending ({pending[0].fixture.game_date})")
+            validate_live_history(sources.current, day)
+            upcoming = _upcoming(sources.current, day, now, settled_ids=frozenset(settled_ids))
+        except DataValidationError as error:
+            reason = str(error)
+        else:
+            rows = build_fixture_features(history, [row.fixture for row in upcoming], model.elo_config)
+            models = [(model, "champion"), *(
+                (other, "benchmark" if other.model_version == frozen.model_version else "challenger")
+                for other in selection.challengers
+            )]
+            predictions = [(other, role, other.predict_many(rows)) for other, role in models]
+            issued_at = datetime.now(UTC)
+            provenance = _provenance(sources.snapshots, model, day, issued_at)
+            provenance["resolved_result_ids"] = [row["result_id"] for row in settlement.snapshot.results]
+            input_hash = fingerprint({
+                "calendar_version": CALENDAR_VERSION, "archive_sha256": SNAPSHOT_SHA256,
+                "source_sha256": [row["sha256"] for row in provenance["source_manifests"]],
+                "resolved_result_ids": provenance["resolved_result_ids"], "journal_format": 32,
+            })
+            forecasts, *shadows = [
+                _issue_rows(other, role, rows, values, upcoming, now=issued_at, input_hash=input_hash)
+                for other, role, values in predictions
+            ]
+            persisted, quality, paired = record_update(
+                journal, provenance=provenance, forecasts=forecasts, observations=(),
+                generated_at=issued_at, model=model.model_version, season=SUPPORTED_SEASON,
+                shadow_forecasts=[row for batch in shadows for row in batch],
+            )
+            _write_json(output / "live_quality.json", {
+                "summary": quality, "paired_results": paired, "latest_update": provenance,
+                "history_games": len(history), "current_season_final_ids": sorted(api_finals),
+                "status_counts": {key: sum(row.state == key for row in sources.current) for key in GAME_STATES},
+            })
+            write_csv(output / "live_quality.csv", QUALITY_COLUMNS, [quality])
+        state = "error" if reason else "ready" if persisted else "no_upcoming"
+        message = reason or (f"{len(persisted)} upcoming NBA games" if persisted else "No upcoming NBA games")
+        _write_daily(output, day, state, message, observed_at, persisted)
+
+    snapshot = read_snapshot(journal)
+    status = write_journal_views(output, snapshot, datetime.now(UTC), settlement.manual_issues)
+    learning = write_learning_exports(
+        output, forecasts=snapshot.forecasts, results=snapshot.results, as_of=datetime.now(UTC),
+        champion_version=model.model_version, training_cutoff=selection.last_training_cutoff,
+        review_after=settings.get("review_after", 100), train_after=settings.get("train_after", 400),
+        history=eligible_history,
+    )
+    registry = registry_rows(data_dir, frozen_v3=frozen)
+    write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+    adopt_catalogue(output, sources)
+    active = next(row for row in registry if row["is_active"])
+    return {
+        **status, "learning": learning, "model": active, "upcoming_forecasts": len(persisted),
+        "latest_training": max(registry, key=lambda row: row.get("trained_at_utc") or ""),
+        "results_and_schedule_observed_at_utc": utc_text(source_receipt) if source_receipt else "",
+        "elo_through": max(game.game_date for game in history).isoformat(),
+        "history_games": len(history), "source_through": sources.covered_through.isoformat(),
+        "message": reason, "candidate": candidate, "learning_notice": learning_notice,
+    }
+
+
+def _auto_train(data_dir, history, day, selection, settings, sources, snapshot):
+    if not settings.get("auto_train"):
+        return None
+    last = selection.last_training_cutoff
+    start = settings.get("start_season") or 2019
+    end = settings.get("end_season") or SUPPORTED_SEASON
+    newly_eligible = sum(
+        game.stage == "regular" and not game.neutral_site and game.game_date < day
+        and start <= game.season_end_year <= end
+        and (last is None or game.game_date > last)
+        for game in history
+    )
+    if newly_eligible < settings.get("train_after", 400):
+        return None
+    return train_challenger(
+        data_dir, history, training_cutoff=max(game.game_date for game in history if game.game_date < day),
+        start_season=settings.get("start_season"), end_season=settings.get("end_season"),
+        window_seasons=settings.get("window_seasons"), elo_variant=settings.get("elo_variant", "E0"),
+        reason="Automatic shadow candidate after configured threshold",
+        provenance={"source_manifests": manifest_references(sources.snapshots),
+                    "resolved_result_ids": [row["result_id"] for row in snapshot.results]},
+    )["model_version"]
+
+
+def _write_daily(output: Path, day: date, state: str, message: str, observed: datetime, rows: list[dict]) -> None:
+    path = output / "daily_forecasts.csv"
+    if state == "error" and path.is_file():
+        old = path.read_bytes()
+        with path.open(encoding="utf-8", newline="") as stream:
+            if next(csv.DictReader(stream), {}).get("update_state") == "ready":
+                _atomic_write(output / "daily_forecasts_last_good.csv", old)
+    status = _status_row(day, state, message, datetime.now(UTC), utc_text(observed))
+    write_csv(path, FORECAST_COLUMNS, [status, *rows])
+
+
+def mark_daily_stale(output: Path, day: date) -> None:
+    path = output / "daily_forecasts.csv"
+    previous = _last_source_time(path)
+    if path.is_file() and previous:
+        with path.open(encoding="utf-8", newline="") as stream:
+            if next(csv.DictReader(stream), {}).get("update_state") == "ready":
+                _atomic_write(output / "daily_forecasts_last_good.csv", path.read_bytes())
+    status = _status_row(day, "error", "Update failed. Last verified journal retained.", datetime.now(UTC), previous)
+    write_csv(path, FORECAST_COLUMNS, [status])
 
 
 def refresh(data_dir: Path, day: date | None = None) -> tuple[int, str]:
@@ -372,15 +617,12 @@ def refresh(data_dir: Path, day: date | None = None) -> tuple[int, str]:
         raise ValueError("The live season is outside the verified NBA calendar")
     with _locked(output / "update.lock"):
         try:
-            return _refresh(data_dir, day, output)
+            with track_requests():
+                result = run_pipeline(data_dir, day)
         except (OSError, sqlite3.Error, ValueError, BallDontLieError):
-            daily = output / "daily_forecasts.csv"
-            status = _status_row(
-                day, "error", "Update failed. Run the updater and review its status.",
-                datetime.now(UTC), _last_source_time(daily),
-            )
-            write_csv(daily, FORECAST_COLUMNS, [status])
+            mark_daily_stale(output, day)
             raise
+    return result["upcoming_forecasts"], result["results_and_schedule_observed_at_utc"]
 
 
 def main(argv: list[str] | None = None) -> None:

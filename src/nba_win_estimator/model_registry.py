@@ -1,0 +1,453 @@
+"""Fit, verify and select immutable local model artifacts for live forecasts."""
+
+import hashlib
+import json
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from .balldontlie import _locked
+from .current_data import LEAGUE_ZONE
+from .current_model import FrozenV3Forecast, FrozenV3Model
+from .data import Game, _atomic_write
+from .features import EloConfig, FeatureRow, Fixture, build_features
+from .forecast_ledger import canonical_json, fingerprint, score_quality, utc_text
+from .learning_monitor import promotion_evidence
+from .modeling import PREDICTOR_NAMES, ModelSuite
+from .v31_experiment import HISTORY_STAGES, _eligible, _input_fingerprint
+
+REGISTRY_DIR = Path("models/v32")
+V3_TRAINING_END = date(2022, 4, 10)
+BENCHMARK = FrozenV3Model.model_version
+MODEL_FORMAT = 1
+FEATURE_VERSION = "v3-four-pregame-predictors"
+DEPLOYABLE_ELO = ("E0",)
+REGISTRY_COLUMNS = (
+    "model_version", "status", "is_active", "trained_at_utc", "training_start",
+    "training_end", "training_cutoff", "start_season", "end_season", "observations",
+    "features", "elo_variant", "validation_log_loss", "validation_brier",
+    "parameters_sha256", "reason",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RefitModel:
+    """Four-predictor refit with the same inference schema as frozen v3."""
+
+    model_version: str
+    training_cutoff: date
+    trained_at_utc: datetime
+    _fitted: FrozenV3Model
+
+    @property
+    def parameters_sha256(self) -> str:
+        return self._fitted.parameters_sha256
+
+    @property
+    def selection_sha256(self) -> str:
+        return self._fitted.selection_sha256
+
+    @property
+    def elo_config(self) -> EloConfig:
+        return self._fitted.elo_config
+
+    def predict_many(self, rows: Sequence[FeatureRow | FeatureRow[Fixture]]) -> list[FrozenV3Forecast]:
+        if any(row.game.game_date <= self.training_cutoff for row in rows):
+            raise ValueError(f"{self.model_version} requires a game date after its training cutoff")
+        return self._fitted.predict_many(rows)
+
+    def predict(self, row: FeatureRow | FeatureRow[Fixture]) -> FrozenV3Forecast:
+        return self.predict_many([row])[0]
+
+
+type LiveModel = FrozenV3Model | RefitModel
+
+
+@dataclass(frozen=True, slots=True)
+class ModelSelection:
+    champion: LiveModel
+    challengers: tuple[LiveModel, ...]
+    last_training_cutoff: date | None = None
+
+
+def model_input_audit(model: LiveModel, predictors: Mapping[str, float | None]) -> dict:
+    """Expose the actual training medians applied to missing raw model inputs."""
+    frozen = model._fitted if isinstance(model, RefitModel) else model
+    imputed = {
+        name: float(median)
+        for linear in (frozen._suite.margin, frozen._suite.total)
+        for name, median in zip(linear.names, linear.transform.medians, strict=True)
+        if predictors[name] is None
+    }
+    return {
+        "missing_predictors": list(imputed),
+        "imputed_predictors": imputed,
+        "model_input_values": {**predictors, **imputed},
+    }
+
+
+def _read_manifest(folder: Path) -> dict:
+    path = folder / "registry.json"
+    if not path.exists():
+        return {"format": MODEL_FORMAT, "artifacts": {}, "decisions": []}
+    state = json.loads(path.read_bytes())
+    if not (
+        isinstance(state, dict) and state.get("format") == MODEL_FORMAT
+        and isinstance(state.get("artifacts"), dict) and isinstance(state.get("decisions"), list)
+    ):
+        raise ValueError("Invalid v3.2 model registry")
+    for version, checksum in state["artifacts"].items():
+        if not (
+            re.fullmatch(r"v32-ridge-[0-9]{8}-[a-f0-9]{16}", version)
+            and isinstance(checksum, str) and re.fullmatch(r"[a-f0-9]{64}", checksum)
+        ):
+            raise ValueError("Invalid model registry artifact entry")
+    return state
+
+
+def _registry_state(manifest: dict) -> tuple[str, set[str]]:
+    champion, rejected = BENCHMARK, set()
+    versions = {BENCHMARK, *manifest["artifacts"]}
+    for decision in manifest["decisions"]:
+        action, version = decision["action"], decision["model_version"]
+        if decision["previous_champion"] != champion or version not in versions:
+            raise ValueError("Inconsistent model registry decision history")
+        if action in {"activate", "rollback"} and version != champion and version not in rejected:
+            champion = version
+        elif action == "reject" and version not in {BENCHMARK, champion} and version not in rejected:
+            rejected.add(version)
+        else:
+            raise ValueError("Invalid model registry decision")
+    return champion, rejected
+
+
+def _artifact_version(body: dict) -> str:
+    date_tag = date.fromisoformat(body["training"]["cutoff"]).strftime("%Y%m%d")
+    return f"v32-ridge-{date_tag}-{fingerprint(body)[:16]}"
+
+
+def _read_artifact(folder: Path, manifest: dict, version: str) -> tuple[dict, RefitModel]:
+    if version not in manifest["artifacts"]:
+        raise ValueError(f"Unknown registered model {version}")
+    path = folder / "artifacts" / f"{version}.json"
+    payload = path.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != manifest["artifacts"][version]:
+        raise ValueError(f"Artifact checksum mismatch for {version}")
+    artifact = json.loads(payload)
+    body = {key: value for key, value in artifact.items() if key != "model_version"}
+    if (
+        artifact.get("format") != MODEL_FORMAT or artifact.get("family") != "Ridge"
+        or artifact.get("feature_version") != FEATURE_VERSION
+        or artifact.get("features") != list(PREDICTOR_NAMES)
+        or artifact.get("elo_variant") not in DEPLOYABLE_ELO
+        or artifact.get("model_version") != version or _artifact_version(body) != version
+    ):
+        raise ValueError(f"Invalid model artifact {version}")
+    fitted = FrozenV3Model.from_parameters(artifact["parameters"])
+    if fitted.parameters_sha256 != artifact.get("parameters_sha256"):
+        raise ValueError(f"Parameter checksum mismatch for {version}")
+    training = artifact["training"]
+    start, end, cutoff = (date.fromisoformat(training[key]) for key in ("start", "end", "cutoff"))
+    trained_at = datetime.fromisoformat(artifact["trained_at_utc"])
+    if (
+        trained_at.utcoffset() is None or not start <= end <= cutoff <= trained_at.astimezone(LEAGUE_ZONE).date()
+        or type(training["observations"]) is not int or training["observations"] < 2
+    ):
+        raise ValueError(f"Invalid training provenance for {version}")
+    return artifact, RefitModel(version, cutoff, trained_at, fitted)
+
+
+def load_models(data_dir: Path, frozen_v3: FrozenV3Model, *, slate_date: date | None = None) -> ModelSelection:
+    """Resolve the approved champion and latest usable challenger without changing roles."""
+    folder = data_dir / REGISTRY_DIR
+    manifest = _read_manifest(folder)
+    active, rejected = _registry_state(manifest)
+    models = {
+        version: _read_artifact(folder, manifest, version)[1]
+        for version in manifest["artifacts"] if version not in rejected
+    }
+    champion = frozen_v3 if active == BENCHMARK else models[active]
+    if isinstance(champion, RefitModel) and slate_date is not None and champion.training_cutoff >= slate_date:
+        raise ValueError("The active model was fitted through the requested slate date")
+    eligible = [
+        model for version, model in models.items() if version != active
+        and (slate_date is None or model.training_cutoff < slate_date)
+    ]
+    latest = max(eligible, key=lambda model: (model.trained_at_utc, model.model_version), default=None)
+    challengers = ([frozen_v3] if active != BENCHMARK else []) + ([latest] if latest is not None else [])
+    cutoff = max((model.training_cutoff for model in models.values()), default=V3_TRAINING_END)
+    return ModelSelection(champion, tuple(challengers), cutoff)
+
+
+def _validation(rows: list[FeatureRow]) -> dict:
+    days = sorted({row.game.game_date for row in rows})
+    result = {
+        "status": "insufficient_sample",
+        "protocol": "latest fifth of league dates, scored before the full cohort refit",
+    }
+    if len(days) < 3:
+        return result
+    validation_start = days[-max(1, len(days) // 5)]
+    earlier = [row for row in rows if row.game.game_date < validation_start]
+    later = [row for row in rows if row.game.game_date >= validation_start]
+    if len({row.game.home_win for row in earlier}) != 2:
+        return result
+    try:
+        forecast = ModelSuite.fit(earlier).predict(later)
+    except ValueError as error:
+        if "positive population dispersion" in str(error):
+            return result
+        raise
+    predictions = [{
+        "p_selected_home": float(probability),
+        "projected_margin": float(margin),
+        "projected_total": float(total),
+    } for probability, margin, total in zip(
+        forecast.probabilities["margin_normal"], forecast.projected_margin, forecast.projected_total, strict=True,
+    )]
+    outcomes = [{"home_score": row.game.home_score, "away_score": row.game.away_score} for row in later]
+    return {
+        **result,
+        "status": "chronological_validation_before_full_refit",
+        "training_observations": len(earlier),
+        "training_end": earlier[-1].game.game_date.isoformat(),
+        "observations": len(later),
+        "validation_start": validation_start.isoformat(),
+        "validation_end": later[-1].game.game_date.isoformat(),
+        **score_quality(predictions, outcomes),
+    }
+
+
+def _cohort(
+    games: Iterable[Game], training_cutoff: date, start_season: int | None, end_season: int | None,
+    window_seasons: int | None,
+) -> tuple[list[Game], list[FeatureRow]]:
+    if any(type(value) is not int or value < 1
+           for value in (start_season, end_season, window_seasons) if value is not None):
+        raise ValueError("Training season limits and rolling length must be positive integers")
+    history = sorted(
+        (game for game in games if game.game_date <= training_cutoff and game.stage in HISTORY_STAGES),
+        key=lambda game: (game.game_date, game.game_id),
+    )
+    if not history:
+        raise ValueError("No completed game history through the requested training date")
+    if any(
+        type(game.home_score) is not int or type(game.away_score) is not int
+        or min(game.home_score, game.away_score) <= 0 or game.home_score == game.away_score
+        or game.home_team_id == game.away_team_id
+        for game in history
+    ):
+        raise ValueError("Training requires valid final scores and distinct teams")
+    end = end_season if end_season is not None else max(game.season_end_year for game in history)
+    start = start_season if start_season is not None else min(game.season_end_year for game in history)
+    if window_seasons is not None:
+        start = max(start, end - window_seasons + 1)
+    rows = [
+        row for row in build_features(history)
+        if _eligible(row.game) and start <= row.game.season_end_year <= end
+    ]
+    if not rows:
+        raise ValueError("The requested training range contains no eligible regular-season games")
+    return history, rows
+
+
+def _write_manifest(folder: Path, manifest: dict) -> None:
+    _atomic_write(folder / "registry.json", (canonical_json(manifest) + "\n").encode())
+
+
+def _reason(reason: str) -> str:
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("A reason is required for a model registry action")
+    return reason.strip()
+
+
+def train_challenger(
+    data_dir: Path, games: Iterable[Game], *, training_cutoff: date, start_season: int | None = None,
+    end_season: int | None = None, window_seasons: int | None = None, elo_variant: str = "E0",
+    reason: str = "Manual training", provenance: dict | None = None, trained_at: datetime | None = None,
+) -> dict:
+    """Register a Ridge candidate with date-grouped inputs, without activating it."""
+    trained_at = trained_at or datetime.now(UTC)
+    timestamp = utc_text(trained_at)
+    if type(training_cutoff) is not date or training_cutoff > trained_at.astimezone(LEAGUE_ZONE).date():
+        raise ValueError("Training cutoff must be an NBA league date through today")
+    if elo_variant not in DEPLOYABLE_ELO:
+        raise ValueError("Only verified E0 features are deployable in the v3.2 registry")
+    reason = _reason(reason)
+    history, rows = _cohort(games, training_cutoff, start_season, end_season, window_seasons)
+    training = {
+        "cutoff": training_cutoff.isoformat(),
+        "start": rows[0].game.game_date.isoformat(),
+        "end": rows[-1].game.game_date.isoformat(),
+        "start_season": rows[0].game.season_end_year,
+        "end_season": rows[-1].game.season_end_year,
+        "requested_start_season": start_season,
+        "requested_end_season": end_season,
+        "window_seasons": window_seasons,
+        "observations": len(rows),
+        "history_sha256": _input_fingerprint(history),
+        "cohort_sha256": _input_fingerprint([row.game for row in rows]),
+        "data_kind": "earlier-date reconstruction from accepted final NBA results",
+        "source": provenance if provenance is not None else {},
+    }
+    model = ModelSuite.fit(rows)
+    parameters = {
+        **model.parameters(),
+        "selection_sha256": fingerprint({"training": training, "features": list(PREDICTOR_NAMES)}),
+        "probability_model": "margin_normal",
+        "sigmoid": None,
+        "elo": asdict(EloConfig()),
+    }
+    fitted = FrozenV3Model.from_parameters(parameters)
+    body = {
+        "format": MODEL_FORMAT,
+        "family": "Ridge",
+        "feature_version": FEATURE_VERSION,
+        "features": list(PREDICTOR_NAMES),
+        "elo_variant": elo_variant,
+        "training": training,
+        "trained_at_utc": timestamp,
+        "validation": _validation(rows),
+        "parameters": parameters,
+        "parameters_sha256": fitted.parameters_sha256,
+        "reason": reason,
+    }
+    version = _artifact_version(body)
+    artifact = {**body, "model_version": version}
+    payload = (canonical_json(artifact) + "\n").encode()
+    checksum = hashlib.sha256(payload).hexdigest()
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        state = _read_manifest(folder)
+        _registry_state(state)
+        resource = folder / "artifacts" / f"{version}.json"
+        if resource.exists():
+            if hashlib.sha256(resource.read_bytes()).hexdigest() != checksum:
+                raise ValueError(f"Immutable model artifact already differs for {version}")
+        else:
+            _atomic_write(resource, payload)
+        state["artifacts"][version] = checksum
+        _write_manifest(folder, state)
+    return {**artifact, "artifact_sha256": checksum}
+
+
+def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> list[dict]:
+    folder = data_dir / REGISTRY_DIR
+    manifest = _read_manifest(folder)
+    active, rejected = _registry_state(manifest)
+    rows = [{
+        "model_version": BENCHMARK, "status": "Benchmark", "is_active": int(active == BENCHMARK),
+        "training_start": "2018-10-16", "training_end": V3_TRAINING_END.isoformat(),
+        "training_cutoff": V3_TRAINING_END.isoformat(), "start_season": 2019, "end_season": 2022,
+        "observations": 4505,
+        "features": ", ".join(PREDICTOR_NAMES), "elo_variant": "E0",
+        "parameters_sha256": frozen_v3.parameters_sha256 if frozen_v3 is not None else None,
+        "reason": "Frozen v3 benchmark",
+    }]
+    reasons = {action["model_version"]: action["reason"] for action in manifest["decisions"]}
+    for version in sorted(manifest["artifacts"]):
+        artifact, model = _read_artifact(folder, manifest, version)
+        training = artifact["training"]
+        validation = artifact["validation"]
+        rows.append({
+            "model_version": version,
+            "status": "Active" if version == active else "Rejected" if version in rejected else "Candidate",
+            "is_active": int(version == active),
+            "trained_at_utc": artifact["trained_at_utc"],
+            "training_start": training["start"],
+            "training_end": training["end"],
+            "training_cutoff": training["cutoff"],
+            "start_season": training["start_season"],
+            "end_season": training["end_season"],
+            "observations": training["observations"],
+            "features": ", ".join(artifact["features"]),
+            "elo_variant": artifact["elo_variant"],
+            "validation_log_loss": validation.get("log_loss"),
+            "validation_brier": validation.get("brier"),
+            "parameters_sha256": model.parameters_sha256,
+            "reason": reasons.get(version, artifact["reason"]),
+        })
+    return rows
+
+
+def _decision(manifest: dict, *, action: str, previous: str, version: str, reason: str,
+              as_of: datetime | None, evidence: dict | None = None) -> dict:
+    timestamp = utc_text(as_of or datetime.now(UTC))
+    if manifest["decisions"] and manifest["decisions"][-1]["decided_at_utc"] > timestamp:
+        raise ValueError("Model registry decisions must be chronological")
+    row = {
+        "action": action, "previous_champion": previous, "model_version": version,
+        "reason": _reason(reason), "decided_at_utc": timestamp,
+    }
+    if evidence is not None:
+        row["evidence"] = evidence
+    manifest["decisions"].append(row)
+    return row
+
+
+def activate_model(
+    data_dir: Path, model_version: str, *, forecasts: Iterable[dict], results: Iterable[dict],
+    approved: bool, reason: str, as_of: datetime | None = None,
+) -> dict:
+    """Promote only an explicitly approved candidate that passes the prospective gate."""
+    if approved is not True:
+        raise ValueError("Activating a model requires explicit user approval")
+    folder = data_dir / REGISTRY_DIR
+    moment = as_of or datetime.now(UTC)
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        active, rejected = _registry_state(manifest)
+        if model_version in {BENCHMARK, active} or model_version in rejected:
+            raise ValueError("Select an eligible candidate version for activation")
+        _, model = _read_artifact(folder, manifest, model_version)
+        evidence = promotion_evidence(
+            forecasts, results, champion_version=active, challenger_version=model_version,
+            as_of=moment, training_cutoff=model.training_cutoff, trained_at=model.trained_at_utc,
+        )
+        if not evidence["passed"]:
+            raise ValueError("Activation gate failed. " + ". ".join(evidence["reasons"]))
+        row = _decision(manifest, action="activate", previous=active, version=model_version,
+                        reason=reason, as_of=moment, evidence=evidence)
+        _write_manifest(folder, manifest)
+    return row
+
+
+def rollback_model(data_dir: Path, *, approved: bool, reason: str, as_of: datetime | None = None) -> dict:
+    """Restore the previous verified champion and append the rollback decision."""
+    if approved is not True:
+        raise ValueError("Rolling back a model requires explicit user approval")
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        active, rejected = _registry_state(manifest)
+        previous = next((
+            decision["previous_champion"] for decision in reversed(manifest["decisions"])
+            if decision["action"] in {"activate", "rollback"}
+        ), None)
+        if previous is None or previous in rejected:
+            raise ValueError("No previous approved champion is available for rollback")
+        if previous != BENCHMARK:
+            _read_artifact(folder, manifest, previous)
+        row = _decision(manifest, action="rollback", previous=active, version=previous,
+                        reason=reason, as_of=as_of)
+        _write_manifest(folder, manifest)
+    return row
+
+
+def reject_model(data_dir: Path, model_version: str, *, reason: str, as_of: datetime | None = None) -> dict:
+    """Remove a candidate from shadow selection while preserving its training artifact."""
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        active, rejected = _registry_state(manifest)
+        ever_active = {row["model_version"] for row in manifest["decisions"]
+                       if row["action"] in {"activate", "rollback"}}
+        if model_version in {BENCHMARK, active} or model_version in rejected | ever_active:
+            raise ValueError("Select a candidate that has never been activated")
+        _read_artifact(folder, manifest, model_version)
+        row = _decision(manifest, action="reject", previous=active, version=model_version,
+                        reason=reason, as_of=as_of)
+        _write_manifest(folder, manifest)
+    return row

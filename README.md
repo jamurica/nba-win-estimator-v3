@@ -1,17 +1,30 @@
-# NBA Win Estimator v3 and v3.1
+# NBA Win Estimator v3.2
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
 
-## Daily forecasts in v3.1
+## Daily forecasts and forecast journal
+
+Open the public [v3.2 Demo workbook](excel/NBA_Win_Estimator_v3.2.xlsx) in desktop Excel to explore the interface with fictional data. The [illustrated user guide](docs/USER_GUIDE.md) covers setup, daily use, results, model training and troubleshooting.
+
+For live use on Windows, set up the local history and build `outputs/NBA_Win_Estimator_DAILY.xlsx` as described in the guide. Save and close the workbook, then double-click `update_forecasts.cmd` and select **Daily Update**. The launcher fetches the latest schedule and results with BALLDONTLIE Free, settles previous forecasts, replays Elo, records new pregame predictions and refreshes the workbook. Open the daily workbook to see the updated slate.
+
+- **Results Input** accepts saved scores for eligible fixtures. The API confirms matching scores and surfaces disagreements for review.
+- **Forecast Journal** retains issued forecasts, input provenance, results and error metrics. **Elo Tracker** shows the ratings and form of all 30 teams.
+- **Learning Monitor** measures prospective forecasts. **Historical Replay** and **History Quality** show the separate backtest.
+- **Control Panel** contains training settings and the last operation status. The launcher runs offline rating rebuilds, data refreshes, backups, training, comparisons and approved model changes.
+
+The frozen v3 fit remains the default champion. The daily update uses its stored parameters. Training registers a candidate for shadow forecasts. Activation requires prospective evidence, comparative thresholds and explicit confirmation. [Methodology](docs/METHODOLOGY.md#v32-forecast-journal-and-periodic-learning) · [Changelog](CHANGELOG.md)
+
+## Archived v3.1 workflow
 
 The v3.1 updater reads the BALLDONTLIE Free Games feed, extends the pinned v3 Elo history, and applies the exact frozen v3 fit. Run it before tipoff. The first run downloads three completed seasons and the current season to a local cache. Later runs reuse verified history. The updater does not fit a model.
 
 The downloadable template opens in Demo mode. Use the private build below to connect your exports. [Download the v3.1 Demo workbook](excel/NBA_Win_Estimator_v3.1.xlsx)
 
 1. Install the project in `.venv` and set `BALLDONTLIE_API_KEY` in your Windows user environment. The original v3 snapshot and frozen `data/exports/modeling/holdout/model_parameters.json` are required. See the historical evaluation commands below.
-2. From the project directory, run the updater.
+2. From a v3.1 checkout, run the updater.
 
    ```powershell
    powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\update_forecasts.ps1
