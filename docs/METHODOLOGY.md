@@ -112,3 +112,22 @@ Promotion requires at least 100 shared prospectively settled games after candida
 E0 is the original Elo. E1 tunes the update step, home advantage and seasonal carryover on the 2022–23 through 2024–25 development seasons. E2 adjusts E1 updates by a bounded log-margin multiplier and evaluates a correction for the winner's pregame rating. E3 learns a separate matchup probability from Elo, recent form, season record, mean margin and strength of schedule. It compares windows of 5, 10 and 15 games, an exponential mean and selected feature omissions. E3 inputs for Ridge are generated with weights fitted on earlier seasons.
 
 Models are compared on common non-neutral regular-season fixtures. The study also replays the frozen v3, a newer four-predictor fit, the v3.1 scoring and venue variant and expanding or rolling refits every 400 newly available observations. The season ending in 2026 has an existing v3.1 evaluation. The later season is evaluated chronologically as retrospective research. Local receipts preserve input and fixture hashes, ratings, computation times and results. The historical benchmark reports above remain available.
+
+## v4.0 score ensemble
+
+The score models use the same NBA Eastern cutoff for training and live inference. Games on one NBA date contribute to the state after all fixtures on that date receive their pregame features. Recent form uses earlier results in the current season. Seasonal and venue averages shrink towards prior-season observations when available. Team strength uses E0, season results, average scoring margin, and the earlier pregame Elo of opponents. [Chronological protocol](V40_PROTOCOL.md)
+
+### Score models and weights
+
+- **M1, Ridge margin and total** fits the signed home margin and combined points, using the existing four-predictor representation as its starting point.
+- **M2, opponent-adjusted scoring** uses separate offense and defense team effects with Ridge regularization. It estimates the two scores using points for and against by venue, recent form, opponent strength and league scoring.
+- **M3, possessions and efficiency** estimates team possessions as `FGA + 0.44 * FTA - OREB + TOV` using verified total turnovers. The average across both teams estimates game possessions. Pace scales that estimate to 48 minutes using the verified game duration. The scoring-efficiency target uses 100 times a team's points divided by the shared estimate. The historical rating features use the previous team's and opponent's separate estimated possessions for offense and defense. A fitted full-game possession component and the two scoring-efficiency estimates yield both projected scores. The model also uses eFG, turnover rate, offensive rebounding and free throw rate from earlier dates. The target game's box score supplies the postgame labels.
+- **M4, gradient boosting** fits bounded-depth regressors with a small, predetermined search, using the earlier score, context, strength, pace and efficiency features.
+
+The fusion compares a selected single model, equal weights and constrained common or separate weights for margin and total. Both sets of learned weights are nonnegative and sum to one. The final score pair determines the signed margin and total. Normal, empirical and sigmoid win estimates are compared using later calibration data. The central 80% and 95% score intervals use paired residuals so both score errors contribute to the joint margin and total uncertainty.
+
+### Issuance and evaluation
+
+The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the four-model fusion unavailable and the workbook displays the production fallback.
+
+Use the retrospective and prospective comparison cohorts separately. The latter uses actual issued forecasts, joins finalized results by identity, and evaluates the earliest valid entries per version on common games. The published v3 and v3.1 experiments remain available alongside the v4 reports. A new periodic candidate uses a separate version and an earlier-date fitting, fusion and calibration sequence. The first operational release uses the frozen v3 Champion and allows v4 artifacts for shadow evaluation.

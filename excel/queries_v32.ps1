@@ -163,11 +163,10 @@ function Get-V32SourcePath([string]$ExportsPath, [string]$File) {
     return $path
 }
 
-function Add-V32Query($Book, $View, [string]$ExportsPath) {
+function Add-V32Query($Book, $View, [string]$ExportsPath, [string]$Formula = '') {
     $name = $View.Name
-    $path = Get-V32SourcePath $ExportsPath $View.File
-    $formula = Get-V32Query $View $path
-    $null = $Book.Queries.Add($name, $formula, ('Loads the local ' + $View.File + ' export.'))
+    if (!$Formula) { $Formula = Get-V32Query $View (Get-V32SourcePath $ExportsPath $View.File) }
+    $null = $Book.Queries.Add($name, $Formula, ('Loads the local ' + $View.File + ' export.'))
     $connection = 'OLEDB;Provider=Microsoft.Mashup.OleDb.1;Data Source=$Workbook$;Location=' +
         $name + ';Extended Properties=""'
     $sheet = $Book.Worksheets.Item($View.Sheet)
@@ -182,7 +181,8 @@ function Add-V32Query($Book, $View, [string]$ExportsPath) {
     $query.AdjustColumnWidth = $false
     $query.PreserveFormatting = $true
     Invoke-V32Refresh $table $name
-    if ($table.ListColumns.Count -ne $View.Columns.Count) { throw ('Unexpected query schema for ' + $name + '.') }
+    $extra = if ($View.ContainsKey('DerivedColumns')) { $View.DerivedColumns } else { 0 }
+    if ($table.ListColumns.Count -ne ($View.Columns.Count + $extra)) { throw ('Unexpected query schema for ' + $name + '.') }
     $table.Name = $name
     $table.TableStyle = 'TableStyleMedium2'
 }

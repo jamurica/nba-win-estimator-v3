@@ -36,10 +36,12 @@ from .model_registry import (
     REGISTRY_DIR,
     activate_model,
     registry_rows,
+    rollback_ensemble,
     rollback_model,
     train_challenger,
 )
 from .source_state import estimate_full_requests, read_catalogue
+from .v40_live import mark_slate_stale
 from .workbook_input import excel_date, read_workbook_inputs
 
 OPERATIONS = {
@@ -54,7 +56,10 @@ OPERATIONS = {
     "backup": "Backup Database",
     "resolve": "Resolve Result Conflict",
     "key": "Check API Key",
+    "train-ensemble": "Train Ensemble Candidate",
+    "evaluate-ensemble": "Evaluate Ensemble Models",
 }
+ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
 
 
@@ -171,6 +176,17 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Collecting eligible games"
         ),
     }
+    if values.get("ensemble_status") or values.get("ensemble_candidate"):
+        summary.update({
+            "Ensemble Status": values.get("ensemble_status"),
+            "Ensemble Candidate": values.get("ensemble_candidate"),
+            "Ensemble Forecasts On Slate": values.get("ensemble_forecasts"),
+            "Fallback Games On Slate": values.get("ensemble_fallback_games"),
+            "Team Box Scores Through NBA Date": values.get("advanced_through_nba_date"),
+            "Team Box Score Snapshot Observed UTC": values.get("advanced_observed_at_utc"),
+            "New Eligible Ensemble Training Games": values.get("ensemble_new_eligible_games"),
+            "Ensemble Training Readiness": values.get("ensemble_training_readiness"),
+        })
     write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
         {"item": label, "value": value} for label, value in summary.items()
     ])
@@ -180,6 +196,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
 def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries: list[dict],
               *, confirmed: bool) -> tuple[str, dict]:
     settings = training_settings(controls)
+    settings["ensemble_enabled"] = controls.get("_ensemble", False)
     output = data_dir / CURRENT_OUTPUT
     ledger = output / "forecast_ledger.sqlite3"
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
@@ -206,6 +223,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         )
         if result.get("learning_notice"):
             message += ". " + result["learning_notice"]
+        if result.get("ensemble_status"):
+            message += ". " + result["ensemble_status"]
         if operation in {"force", "full"}:
             message += ". Run Daily Update to issue new forecasts."
         return message, result
@@ -214,16 +233,31 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
 
     frozen = load_frozen_model(data_dir)
     details = {}
-    if operation == "model":
+    if operation in ENSEMBLE_OPERATIONS:
+        from .v40_workflow import evaluate_ensemble, train_ensemble
+
+        current = registry_rows(data_dir, frozen_v3=frozen)
+        champion = next(row["model_version"] for row in current if row["is_active"])
+        if operation == "train-ensemble":
+            notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"])
+            evaluate_ensemble(data_dir, champion=champion)
+        else:
+            notice = evaluate_ensemble(data_dir, champion=champion)
+    elif operation == "model":
         model_id = str(controls.get("model_id") or "").strip()
         reason = _scrub(str(controls.get("reason") or ""))
-        if model_id.upper() == "ROLLBACK":
+        if model_id.upper() == "ROLLBACK SHADOW":
+            version = rollback_ensemble(data_dir, day, approved=confirmed, reason=reason)
+            notice = f"Ensemble shadow restored to {version}" if version else "Ensemble shadow paused after rollback"
+            details.update(ensemble_candidate=version or "", ensemble_status=notice)
+        elif model_id.upper() == "ROLLBACK":
             rollback_model(data_dir, approved=confirmed, reason=reason)
+            notice = "Model selection updated for future forecasts"
         else:
             journal = read_snapshot(ledger)
             activate_model(data_dir, model_id, forecasts=journal.forecasts, results=journal.results,
                            approved=confirmed, reason=reason)
-        notice = "Model selection updated for future forecasts"
+            notice = "Model selection updated for future forecasts"
     else:
         games, cutoff, provenance = history_for_learning(data_dir)
         if operation == "train":
@@ -257,9 +291,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     }
 
 
-def _select_menu() -> str | None:
-    print("NBA Win Estimator v3.2")
-    choices = list(OPERATIONS)
+def _select_menu(*, ensemble: bool = False) -> str | None:
+    print("NBA Win Estimator v4.0" if ensemble else "NBA Win Estimator v3.2")
+    choices = [operation for operation in OPERATIONS if ensemble or operation not in ENSEMBLE_OPERATIONS]
     for index, code in enumerate(choices, start=1):
         print(f"  {index:2}  {OPERATIONS[code]}")
     print("   0  Exit")
@@ -282,9 +316,14 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
         except (OSError, sqlite3.Error, ValueError, BadZipFile) as error:
             if OPERATIONS[operation] in DATA_REFRESH_OPERATIONS:
                 mark_daily_stale(output, day)
-            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, None)
+                if controls.get("_ensemble"):
+                    mark_slate_stale(output, day)
+            details = {"ensemble_status": "Stale. See the latest operation error."} if controls.get("_ensemble") and (
+                OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
+            ) else None
+            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
             return 1
-        review = ("message", "conflicts", "manual_issues", "learning_notice")
+        review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0
@@ -297,10 +336,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--workbook", type=Path)
     parser.add_argument("--sync-flag", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
+    parser.add_argument("--ensemble", action="store_true", help="Use the local v4 shadow-forecast workflow")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
     args = parser.parse_args(argv)
     try:
-        operation = _select_menu() if args.operation == "menu" else args.operation
+        operation = _select_menu(ensemble=args.ensemble) if args.operation == "menu" else args.operation
         if operation is None:
             return
         if operation == "key":
@@ -308,6 +348,7 @@ def main(argv: list[str] | None = None) -> None:
                   else "BALLDONTLIE key is missing.")
             return
         controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
+        controls["_ensemble"] = args.ensemble
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

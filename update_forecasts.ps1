@@ -5,7 +5,9 @@ param(
     [string]$GameDate,
     [string]$WorkbookPath,
     [switch]$Menu,
-    [ValidateSet('daily','manual','force','full','rebuild','train','evaluate','model','backup','resolve','key')]
+    [switch]$Ensemble,
+    [ValidateSet('daily','manual','force','full','rebuild','train','evaluate','model','backup','resolve','key',
+        'train-ensemble','evaluate-ensemble')]
     [string]$Operation = 'daily',
     [switch]$SkipWorkbookSync
 )
@@ -17,15 +19,23 @@ if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
     throw 'Create the project Python environment in .venv or supply -PythonPath.'
 }
 $DataDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
+$ensembleBook = 'NBA_Win_Estimator_V40_DAILY.xlsx'
+$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble')
 if ($WorkbookPath) {
     $WorkbookPath = (Resolve-Path -LiteralPath $WorkbookPath).Path
 } else {
     $defaultData = Join-Path $PSScriptRoot 'data'
     $defaultBook = Join-Path $PSScriptRoot 'outputs\NBA_Win_Estimator_DAILY.xlsx'
-    if ($DataDirectory -eq $defaultData -and (Test-Path -LiteralPath $defaultBook -PathType Leaf)) {
-        $WorkbookPath = $defaultBook
+    $defaultEnsembleBook = Join-Path $PSScriptRoot ('outputs\' + $ensembleBook)
+    if ($DataDirectory -eq $defaultData) {
+        if (Test-Path -LiteralPath $defaultEnsembleBook -PathType Leaf) {
+            $WorkbookPath = $defaultEnsembleBook
+        } elseif (!$Ensemble -and !$ensembleOperation -and (Test-Path -LiteralPath $defaultBook -PathType Leaf)) {
+            $WorkbookPath = $defaultBook
+        }
     }
 }
+$runEnsemble = $Ensemble -or $ensembleOperation -or ([IO.Path]::GetFileName($WorkbookPath) -ieq $ensembleBook)
 $exports = Join-Path $DataDirectory 'exports\current'
 [void][System.IO.Directory]::CreateDirectory($exports)
 $syncFlag = Join-Path $exports ([guid]::NewGuid().ToString() + '.tmp')
@@ -57,6 +67,7 @@ try {
     $env:PYTHONPATH = Join-Path $PSScriptRoot 'src'
     $command = if ($Menu) { 'menu' } else { $Operation }
     $arguments = @('-m', 'nba_win_estimator.control_panel', $command, '--data-dir', $DataDirectory)
+    if ($runEnsemble) { $arguments += '--ensemble' }
     if ($savedWorkbook) {
         $arguments += @('--workbook', $WorkbookPath)
         if (-not $SkipWorkbookSync) { $arguments += @('--sync-flag', $syncFlag) }
@@ -73,7 +84,7 @@ try {
     if (Test-Path -LiteralPath $syncFlag -PathType Leaf) {
         try {
             & (Join-Path $PSScriptRoot 'excel\sync_excel_v32.ps1') -WorkbookPath $WorkbookPath -ExportsPath $exports
-            Write-Host 'Workbook refreshed. Open NBA_Win_Estimator_DAILY.xlsx to view the result.'
+            Write-Host ('Workbook refreshed. Open ' + [IO.Path]::GetFileName($WorkbookPath) + ' to view the result.')
         } catch {
             throw ('Workbook synchronization failed after the operation. Save and close Excel and retry. ' + $_.Exception.Message)
         }

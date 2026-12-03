@@ -124,6 +124,41 @@ def utc_text(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def forecast_envelope(
+    observation: GameObservation, *, role: str, version: str, parameters_sha256: str,
+    input_sha256: str, issued_at: datetime,
+) -> dict:
+    """Use the same schedule identity and issuance fields for every prospective model."""
+    fixture = observation.fixture
+    if observation.tipoff_utc is None or not observation.observed_at <= issued_at < observation.tipoff_utc:
+        raise ValueError("Forecast requires an observed schedule with a future tipoff")
+    timestamp = utc_text(issued_at)
+    revision = {
+        "fixture_id": fixture.game_id,
+        "game_date": fixture.game_date.isoformat(),
+        "home_team_id": fixture.home_team_id,
+        "away_team_id": fixture.away_team_id,
+        "tipoff_utc": utc_text(observation.tipoff_utc),
+    }
+    identity = {
+        "schedule_revision_sha256": fingerprint(revision),
+        "model_parameters_sha256": parameters_sha256,
+        "input_sha256": input_sha256,
+        "model_version": version,
+        "forecast_role": role,
+    }
+    return {
+        "row_type": "forecast", "update_state": "ready", **revision, **identity,
+        "forecast_id": fingerprint(identity), "forecast_kind": "prospective",
+        "matchup": f"{fixture.game_date} {fixture.away_team_id} @ {fixture.home_team_id} [{fixture.game_id}]",
+        "season_end_year": fixture.season_end_year,
+        "source_observed_at_utc": utc_text(observation.observed_at),
+        "source_id": "balldontlie-nba-v1-games",
+        "source_snapshot_sha256": observation.snapshot_sha256,
+        "feature_cutoff_utc": timestamp, "generated_at_utc": timestamp,
+    }
+
+
 def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> None:
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")

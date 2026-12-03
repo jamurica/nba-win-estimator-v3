@@ -1,14 +1,20 @@
-# NBA Win Estimator v3.2
+# NBA Win Estimator v4.0
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
 
-## Daily forecasts and forecast journal
+## Score ensemble and daily use
 
-Open the public [v3.2 Demo workbook](excel/NBA_Win_Estimator_v3.2.xlsx) in desktop Excel to explore the interface with fictional data. The [illustrated user guide](docs/USER_GUIDE.md) covers setup, daily use, results, model training and troubleshooting.
+Open the [v4.0 Demo workbook](excel/NBA_Win_Estimator_v4.0.xlsx) in desktop Excel. **Ensemble Forecast** compares four point predictions, their weights, the combined projection, the win probability and the prediction intervals. **Model Comparison** shows retrospective results and the smaller prospective sample in the journal. Demo fixtures and metrics are fictional. [Illustrated v4.0 guide](docs/USER_GUIDE_V40.md)
 
-For live use on Windows, set up the local history and build `outputs/NBA_Win_Estimator_DAILY.xlsx` as described in the guide. Save and close the workbook, then double-click `update_forecasts.cmd` and select **Daily Update**. The launcher fetches the latest schedule and results with BALLDONTLIE Free, settles previous forecasts, replays Elo, records new pregame predictions and refreshes the workbook. Open the daily workbook to see the updated slate.
+For live use on Windows, set up the private `outputs/NBA_Win_Estimator_V40_DAILY.xlsx`. Save and close it, double-click `update_forecasts.cmd`, and choose **Daily Update**. The update fetches results and the schedule, settles earlier forecasts, replays Elo, records eligible pregame projections and refreshes the workbook. The frozen v3 Champion supplies the production forecast. A registered ensemble issues shadow forecasts while its possession inputs are available. [Training, evaluation, and fallback](docs/V40_PROTOCOL.md)
+
+Use **Train Ensemble Candidate** to create a versioned local candidate and **Evaluate Ensemble Models** to refresh the comparison. The first fit uses the fixed research protocol. Later fits use chronologically ordered fusion and calibration windows. The scheduler uses stored coefficients on daily runs. The launcher offers the existing v3.2 operations in the same menu.
+
+## Forecast journal and rating tools
+
+The [v3.2 Demo workbook](excel/NBA_Win_Estimator_v3.2.xlsx) and its [illustrated guide](docs/USER_GUIDE.md) remain available for the forecast journal workflow. The v4 workbook includes those same results, rating and monitoring tools.
 
 - **Results Input** accepts saved scores for eligible fixtures. The API confirms matching scores and surfaces disagreements for review.
 - **Forecast Journal** retains issued forecasts, input provenance, results and error metrics. **Elo Tracker** shows the ratings and form of all 30 teams.

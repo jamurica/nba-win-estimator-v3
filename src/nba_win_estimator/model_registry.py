@@ -7,9 +7,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .balldontlie import _locked
-from .current_data import LEAGUE_ZONE
+from .current_data import LEAGUE_ZONE, utc_datetime
 from .current_model import FrozenV3Forecast, FrozenV3Model
 from .data import Game, _atomic_write
 from .features import EloConfig, FeatureRow, Fixture, build_features
@@ -18,12 +19,16 @@ from .learning_monitor import promotion_evidence
 from .modeling import PREDICTOR_NAMES, ModelSuite
 from .v31_experiment import HISTORY_STAGES, _eligible, _input_fingerprint
 
+if TYPE_CHECKING:
+    from .v40_model import V40Ensemble
+
 REGISTRY_DIR = Path("models/v32")
 V3_TRAINING_END = date(2022, 4, 10)
 BENCHMARK = FrozenV3Model.model_version
 MODEL_FORMAT = 1
 FEATURE_VERSION = "v3-four-pregame-predictors"
 DEPLOYABLE_ELO = ("E0",)
+ENSEMBLE_VERSION = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
 REGISTRY_COLUMNS = (
     "model_version", "status", "is_active", "trained_at_utc", "training_start",
     "training_end", "training_cutoff", "start_season", "end_season", "observations",
@@ -157,6 +162,117 @@ def _read_artifact(folder: Path, manifest: dict, version: str) -> tuple[dict, Re
     ):
         raise ValueError(f"Invalid training provenance for {version}")
     return artifact, RefitModel(version, cutoff, trained_at, fitted)
+
+
+def _ensemble_entries(manifest: dict) -> dict:
+    entries = manifest.get("ensembles", {})
+    if not isinstance(entries, dict) or any(
+        not ENSEMBLE_VERSION.fullmatch(version) or not isinstance(item, dict)
+        or not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256", "")))
+        or not isinstance(item.get("reason"), str)
+        for version, item in entries.items()
+    ):
+        raise ValueError("Invalid ensemble registry entries")
+    return entries
+
+
+def _ensemble_rollbacks(manifest: dict, entries: dict) -> dict:
+    decisions = manifest.get("ensemble_rollbacks", [])
+    if not isinstance(decisions, list):
+        raise ValueError("Invalid ensemble rollback history")
+    retired = {}
+    last = None
+    for row in decisions:
+        if not (
+            isinstance(row, dict) and isinstance(row.get("model_version"), str)
+            and row["model_version"] in entries and row["model_version"] not in retired
+            and isinstance(row.get("reason"), str) and row["reason"].strip()
+            and isinstance(row.get("decided_at_utc"), str)
+        ):
+            raise ValueError("Invalid ensemble rollback decision")
+        decided = utc_datetime(row["decided_at_utc"])
+        if last is not None and decided < last:
+            raise ValueError("Ensemble rollback decisions must be chronological")
+        last = decided
+        retired[row["model_version"]] = row
+    return retired
+
+
+def _read_ensemble(folder: Path, version: str, entry: dict) -> "V40Ensemble":
+    from .v40_model import V40Ensemble
+
+    candidate = V40Ensemble.load(folder / "artifacts" / f"{version}.json", expected_sha256=entry["sha256"])
+    if candidate.model_version != version:
+        raise ValueError("Ensemble registry version differs from the verified artifact")
+    return candidate
+
+
+def register_ensemble(data_dir: Path, artifact: Path, *, reason: str) -> "V40Ensemble":
+    """Record an immutable shadow candidate in the same registry as the champion."""
+    from .v40_model import V40Ensemble
+
+    reason = _reason(reason)
+    payload = artifact.read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    candidate = V40Ensemble.load(artifact, expected_sha256=digest)
+    version = candidate.model_version
+    if not ENSEMBLE_VERSION.fullmatch(version):
+        raise ValueError("Invalid ensemble model version")
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        _registry_state(manifest)
+        entries = _ensemble_entries(manifest)
+        _ensemble_rollbacks(manifest, entries)
+        target = folder / "artifacts" / f"{version}.json"
+        if target.exists() and target.read_bytes() != payload:
+            raise ValueError(f"Immutable model artifact already differs for {version}")
+        if not target.exists():
+            _atomic_write(target, payload)
+        entries.setdefault(version, {"sha256": digest, "reason": reason})
+        _read_ensemble(folder, version, entries[version])
+        manifest["ensembles"] = entries
+        _write_manifest(folder, manifest)
+    return candidate
+
+
+def _eligible_ensembles(folder: Path, manifest: dict, slate_date: date, as_of: datetime) -> list["V40Ensemble"]:
+    entries = _ensemble_entries(manifest)
+    retired = _ensemble_rollbacks(manifest, entries)
+    excluded = {version for version, row in retired.items() if utc_datetime(row["decided_at_utc"]) <= as_of}
+    candidates = (_read_ensemble(folder, version, entry) for version, entry in entries.items() if version not in excluded)
+    return sorted(
+        (model for model in candidates if model.training_cutoff < slate_date and model.trained_at_utc <= as_of),
+        key=lambda model: (model.trained_at_utc, model.model_version), reverse=True,
+    )
+
+
+def load_ensemble_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "V40Ensemble | None":
+    """Resolve the newest eligible shadow candidate that has not been rolled back."""
+    folder = data_dir / REGISTRY_DIR
+    return next(iter(_eligible_ensembles(folder, _read_manifest(folder), slate_date, as_of)), None)
+
+
+def rollback_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reason: str,
+                      as_of: datetime | None = None) -> str | None:
+    """Retire the current shadow version and return its verified predecessor if available."""
+    if approved is not True:
+        raise ValueError("Rolling back an ensemble shadow requires explicit confirmation")
+    moment = as_of or datetime.now(UTC)
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        eligible = _eligible_ensembles(folder, manifest, slate_date, moment)
+        if not eligible:
+            raise ValueError("There is no eligible ensemble shadow to roll back")
+        version = eligible[1].model_version if len(eligible) > 1 else None
+        manifest.setdefault("ensemble_rollbacks", []).append({
+            "model_version": eligible[0].model_version, "next_version": version,
+            "decided_at_utc": utc_text(moment), "reason": _reason(reason),
+        })
+        _ensemble_rollbacks(manifest, _ensemble_entries(manifest))
+        _write_manifest(folder, manifest)
+    return version
 
 
 def load_models(data_dir: Path, frozen_v3: FrozenV3Model, *, slate_date: date | None = None) -> ModelSelection:
@@ -369,6 +485,33 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
             "parameters_sha256": model.parameters_sha256,
             "reason": reasons.get(version, artifact["reason"]),
         })
+    try:
+        ensembles = _ensemble_entries(manifest)
+        retired = _ensemble_rollbacks(manifest, ensembles)
+    except ValueError:
+        ensembles, retired = {}, {}
+    for version, entry in sorted(ensembles.items()):
+        rollback = retired.get(version)
+        row = {"model_version": version, "is_active": 0, "status": "Rejected" if rollback else "Candidate",
+               "reason": rollback["reason"] if rollback else entry["reason"]}
+        try:
+            candidate = _read_ensemble(folder, version, entry)
+        except (OSError, ValueError):
+            row.update(status="Unavailable", reason="Ensemble artifact verification failed")
+        else:
+            training = candidate.metadata["training"]
+            validation = candidate.metadata.get("validation", {})
+            row.update(
+                trained_at_utc=utc_text(candidate.trained_at_utc),
+                training_start=training["start"], training_end=training["end"],
+                training_cutoff=candidate.training_cutoff.isoformat(),
+                start_season=training.get("start_season"), end_season=training.get("end_season"),
+                observations=training["observations"], features=", ".join(candidate.metadata["features"]),
+                elo_variant=candidate.metadata.get("elo_variant", "E0"),
+                validation_log_loss=validation.get("log_loss"), validation_brier=validation.get("brier_score"),
+                parameters_sha256=candidate.parameters_sha256,
+            )
+        rows.append(row)
     return rows
 
 
@@ -394,6 +537,8 @@ def activate_model(
     """Promote only an explicitly approved candidate that passes the prospective gate."""
     if approved is not True:
         raise ValueError("Activating a model requires explicit user approval")
+    if ENSEMBLE_VERSION.fullmatch(model_version):
+        raise ValueError("This ensemble version is registered for shadow evaluation only")
     folder = data_dir / REGISTRY_DIR
     moment = as_of or datetime.now(UTC)
     with _locked(folder / "registry.lock"):

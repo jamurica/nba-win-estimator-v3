@@ -17,7 +17,7 @@ jobs:
           python-version: '3.13'
           cache: pip
       - name: Install dependencies
-        run: python -m pip install '.[dev,plots]'
+        run: python -m pip install '.[dev,plots,ensemble]'
       - name: Lint
         run: python -m ruff check src tests
       - name: Run offline tests

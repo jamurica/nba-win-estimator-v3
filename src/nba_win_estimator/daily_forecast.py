@@ -50,6 +50,7 @@ from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
     fingerprint,
+    forecast_envelope,
     read_snapshot,
     record_update,
     settle_results,
@@ -78,6 +79,13 @@ from .source_state import (
     refresh_ranges,
     snapshot_time,
     verify_catalogue,
+)
+from .v40_live import (
+    issue_shadow_rows,
+    open_ensemble,
+    predict_slate,
+    write_comparison_view,
+    write_slate_view,
 )
 
 CURRENT_OUTPUT = "exports/current"
@@ -222,11 +230,6 @@ def _load_current(data_dir: Path, slate_date: date) -> tuple[list[GameObservatio
     return reconcile_observations(observations), snapshots
 
 
-def _matchup(observation: GameObservation) -> str:
-    fixture = observation.fixture
-    return f"{fixture.game_date} {fixture.away_team_id} @ {fixture.home_team_id} [{fixture.game_id}]"
-
-
 def _upcoming(
     observations: list[GameObservation], day: date, checked_at: datetime,
     *, settled_ids: frozenset[str] = frozenset(),
@@ -360,7 +363,6 @@ def _get_sources(
 
 
 def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: datetime, input_hash: str) -> list[dict]:
-    checked_at = utc_text(now)
     scheduled = []
     by_id = {row.fixture.game_id: row for row in upcoming}
     for row, prediction in zip(model_rows, predictions, strict=True):
@@ -368,36 +370,9 @@ def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: dat
         observation = by_id[fixture.game_id]
         if observation.tipoff_utc <= now:
             continue
-        revision = {
-            "fixture_id": fixture.game_id,
-            "game_date": fixture.game_date.isoformat(),
-            "home_team_id": fixture.home_team_id,
-            "away_team_id": fixture.away_team_id,
-            "tipoff_utc": utc_text(observation.tipoff_utc),
-        }
-        identity = {
-            "schedule_revision_sha256": fingerprint(revision),
-            "model_parameters_sha256": model.parameters_sha256,
-            "input_sha256": input_hash,
-            "model_version": model.model_version,
-            "forecast_role": role,
-        }
         scheduled.append({
-            "row_type": "forecast",
-            "update_state": "ready",
-            **revision,
-            **identity,
-            "forecast_id": fingerprint(identity),
-            "forecast_kind": "prospective",
-            "forecast_role": role,
-            "matchup": _matchup(observation),
-            "season_end_year": fixture.season_end_year,
-            "source_observed_at_utc": utc_text(observation.observed_at),
-            "source_id": "balldontlie-nba-v1-games",
-            "source_snapshot_sha256": observation.snapshot_sha256,
-            "feature_cutoff_utc": checked_at,
-            "generated_at_utc": checked_at,
-            "model_version": model.model_version,
+            **forecast_envelope(observation, role=role, version=model.model_version,
+                                parameters_sha256=model.parameters_sha256, input_sha256=input_hash, issued_at=now),
             "home_elo": row.features["home_elo"],
             "away_elo": row.features["away_elo"],
             "pregame_features": row.features,
@@ -446,6 +421,7 @@ def run_pipeline(
     frozen = load_frozen_model(data_dir)
     pinned_history = _archive(data_dir)
     selection = load_models(data_dir, frozen, slate_date=day)
+    ensemble_slate = open_ensemble(data_dir, day, online=operation == "daily") if settings.get("ensemble_enabled") else None
     sources, fresh = _get_sources(data_dir, output, day, operation, dates)
     now = datetime.now(UTC)
     api_finals = {row.fixture.game_id for row in sources.current if row.state == FINAL}
@@ -488,6 +464,7 @@ def run_pipeline(
     _write_json(output / "elo_provenance.json", timeline.metadata)
 
     persisted = []
+    ensemble_shadows = []
     reason = ""
     provenance = _provenance(sources.snapshots, model, day, now)
     if fresh is not None:
@@ -510,6 +487,8 @@ def run_pipeline(
                 for other in selection.challengers
             )]
             predictions = [(other, role, other.predict_many(rows)) for other, role in models]
+            if ensemble_slate is not None:
+                predict_slate(ensemble_slate, data_dir, history, upcoming, day)
             issued_at = datetime.now(UTC)
             provenance = _provenance(sources.snapshots, model, day, issued_at)
             provenance["resolved_result_ids"] = [row["result_id"] for row in settlement.snapshot.results]
@@ -522,10 +501,19 @@ def run_pipeline(
                 _issue_rows(other, role, rows, values, upcoming, now=issued_at, input_hash=input_hash)
                 for other, role, values in predictions
             ]
+            if ensemble_slate is not None:
+                try:
+                    ensemble_shadows = issue_shadow_rows(ensemble_slate, upcoming, issued_at=issued_at, input_hash=input_hash)
+                except ValueError:
+                    ensemble_slate.message = "The ensemble prediction could not be issued. Showing the scores-only fallback."
+                provenance["ensemble"] = {
+                    "shadow_forecasts": len(ensemble_shadows), "status": ensemble_slate.message,
+                    "source_references": ensemble_slate.source_references, **ensemble_slate.metadata(),
+                }
             persisted, quality, paired = record_update(
                 journal, provenance=provenance, forecasts=forecasts, observations=(),
                 generated_at=issued_at, model=model.model_version, season=SUPPORTED_SEASON,
-                shadow_forecasts=[row for batch in shadows for row in batch],
+                shadow_forecasts=[*(row for batch in shadows for row in batch), *ensemble_shadows],
             )
             _write_json(output / "live_quality.json", {
                 "summary": quality, "paired_results": paired, "latest_update": provenance,
@@ -547,6 +535,30 @@ def run_pipeline(
     )
     registry = registry_rows(data_dir, frozen_v3=frozen)
     write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+    if ensemble_slate is not None:
+        if fresh is not None:
+            ensemble_games = sum(row["variant"] == "ensemble" for row in ensemble_shadows)
+            fallback_games = len(persisted) - ensemble_games
+            view_state = "Fallback" if fallback_games else state
+            view_message = reason or ensemble_slate.message or f"{ensemble_games} ensemble shadow forecasts. {fallback_games} fallback games."
+            write_slate_view(output, day, slate=ensemble_slate, state=view_state, message=view_message,
+                             champion_rows=persisted, shadows=ensemble_shadows, journal=snapshot)
+            status.update(ensemble_forecasts=ensemble_games, ensemble_fallback_games=fallback_games,
+                          ensemble_status=view_message, **ensemble_slate.metadata())
+        write_comparison_view(output, snapshot, champion=model.model_version,
+                              research=data_dir / "exports/v40/comparisons")
+        if ensemble_slate.candidate is not None:
+            cutoff = ensemble_slate.candidate.training_cutoff
+            new_games = sum(cutoff < game.game_date < day and game.stage == "regular"
+                            and not game.neutral_site for game in eligible_history)
+            status.update(
+                ensemble_candidate=ensemble_slate.candidate.model_version, ensemble_training_cutoff=cutoff.isoformat(),
+                ensemble_new_eligible_games=new_games,
+                ensemble_training_readiness=(
+                    "Candidate training threshold reached" if new_games >= settings.get("train_after", 400) else
+                    "Review due" if new_games >= settings.get("review_after", 100) else "Collecting eligible games"
+                ),
+            )
     adopt_catalogue(output, sources)
     active = next(row for row in registry if row["is_active"])
     return {

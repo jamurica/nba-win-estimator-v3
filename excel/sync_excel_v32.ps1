@@ -8,12 +8,13 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'workbook_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v32.ps1')
+. (Join-Path $PSScriptRoot 'queries_v40.ps1')
 
 $target = Get-V32Path $WorkbookPath
 $exports = Get-V32Path $ExportsPath
 Assert-V32PrivateWorkbook $target
 if (![IO.File]::Exists($target) -or [IO.Path]::GetExtension($target) -ine '.xlsx') {
-    throw 'WorkbookPath must identify a saved private v3.2 .xlsx workbook.'
+    throw 'WorkbookPath must identify a saved private daily .xlsx workbook.'
 }
 $lockFile = Join-Path (Split-Path -Parent $target) ('~$' + [IO.Path]::GetFileName($target))
 if ([IO.File]::Exists($lockFile)) { throw 'Save and close the daily workbook in Excel before running this operation.' }
@@ -36,6 +37,10 @@ try {
     $receipt = Invoke-V32Native $stage {
         param($Book, $Excel)
         Refresh-V32Workbook $Book $exports
+        $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+        if ('Ensemble Forecast' -in $sheets -or 'Model Comparison' -in $sheets) {
+            Refresh-V40Workbook $Book $exports
+        }
         $added = Update-V32Results $Book $exports
         Select-V32CurrentFixture $Book $Excel
         [pscustomobject]@{Path=$target; ResultRowsAdded=$added; Status='Refreshed'}

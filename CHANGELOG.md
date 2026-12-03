@@ -1,5 +1,13 @@
 # Changelog
 
+## v4.0.0
+
+- Added four score models using date-grouped scoring, team effects, verified possession estimates and gradient boosting.
+- Added chronological weight selection, normal and empirical win probability comparisons, and calibrated prediction intervals based on paired score residuals.
+- Registered checksummed ensemble versions and individual components for immutable shadow issuance, with an explicit scores-only fallback when the ensemble is unavailable.
+- Added common-fixture comparisons of score errors, probability quality and coverage in retrospective and prospective cohorts.
+- Added Ensemble Forecast and Model Comparison in the macro-free workbook and ensemble training and evaluation in the daily launcher.
+
 ## v3.2.0
 
 - Added an append-only SQLite forecast journal with additive migration and verified backups. It stores model versions, pregame inputs and distinct result revisions.
