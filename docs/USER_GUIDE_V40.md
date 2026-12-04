@@ -25,7 +25,7 @@ Use the [public v4.0 workbook](../excel/NBA_Win_Estimator_v4.0.xlsx) to explore 
      -OutputPath outputs\NBA_Win_Estimator_V40_DAILY.xlsx -DataDirectory data
    ```
 
-   To carry forward saved inputs and settings from the same data directory, use `-TemplatePath` with the v3.2 workbook or the original private v4.0 workbook. The builder writes to a new path. Keep a backup of the saved workbook when adopting the new copy.
+   To carry forward saved inputs and settings from the same data directory, use `-TemplatePath` with the saved private v3.2 or v4.0 workbook. The builder writes to a new path. Keep a backup of the saved workbook when adopting the new copy.
 
 3. Double-click `update_forecasts.cmd` and choose `11` **Check API Key** to verify setup without printing the key. Run `12` **Train Ensemble Candidate** when the history is ready. Initial training uses the fixed historical protocol and saves the ensemble candidate locally. The first run downloads the seasonal files.
 
@@ -33,15 +33,21 @@ Use the [public v4.0 workbook](../excel/NBA_Win_Estimator_v4.0.xlsx) to explore 
 
 1. Save and close `outputs/NBA_Win_Estimator_V40_DAILY.xlsx`. Double-click `update_forecasts.cmd`. Press Enter to run `1` **Daily Update**.
 2. Check the launcher result, then reopen the workbook. **Daily Ensemble Forecasts** displays one row per fixture. **Latest slate** follows the update. Pick a saved **NBA date** to review earlier issued forecasts. The tipoff column shows Polish local time and can fall on the following calendar day.
-3. Read the highlighted **Ensemble** scores, home-minus-away margin, total, and home win probability. The other columns show both scores from the Champion and M1–M4. Choose **Model metrics** and scroll right to see that model’s margin, total, win probability, and version. The next columns show the recorded issuance, source dates, versions, and applied margin and total weights.
+3. Read the green **Ensemble** forecasts and adjacent **Min** and **Max** values. Scroll right for both scores from the Champion and M1–M4. Choose **Model metrics** to see a model’s margin, total, win probability, and version. The next columns show the recorded issuance, source dates, versions, and applied margin and total weights.
 4. Open **Single-game forecast** for the prediction intervals in **Ensemble Forecast**. Set **Game Inputs → B8** to **Current Forecast** and select the matchup in **B9**. For a **Fallback**, read the Champion scores and the individual models still available. Blank scores indicate unavailable projections.
 5. After games finish, run `1` again. **Forecast Journal** shows one Champion forecast per fixture with the matching final score. Select **All saved forecasts** to open **Forecast Journal Detail** and inspect versions, issuance times, and every stored projection. **Model Comparison** updates the matched, settled sample.
 
 **Data > Refresh All** reloads local exports while the workbook is open. It picks up the daily view and the journal summary. Use the launcher for new provider data and predictions.
 
+### Read model ranges
+
+Each range shows the lowest and highest available M1–M4 forecasts for that metric, regardless of model weight. Totals and home-minus-away margins use each model’s recorded total and margin. **Range inputs** reports **Complete** when all four models have all five metrics, **Partial (N/4)** with the count of fully populated models when any metric is missing, and **Unavailable** when all base-model values are missing. A metric with no forecasts has blank endpoints.
+
+Amber highlights spreads of 10 points or more for either team’s score or the margin, 15 points or more for the total, and 15 percentage points or more for the home win probability. These thresholds flag model disagreement. The statistical prediction intervals are on **Ensemble Forecast**.
+
 The latest slate uses the updater’s selected forecasts. For a saved date, the view uses the latest issued Champion forecast per fixture and shows components recorded in the same issuance. A missing component stays blank. Check **Slate status** and **Schedule read (PL)** before using forecasts from the last successful update.
 
-![Excel-rendered Daily Ensemble Forecasts with two fictional games and the ensemble projections highlighted](user-guide-assets/daily-ensemble-forecasts.png)
+![Excel-rendered daily Demo slate with green Ensemble forecasts, adjacent Min and Max values, and an amber win probability range](user-guide-assets/daily-ensemble-forecasts.png)
 
 ![Excel-rendered Ensemble Forecast showing fictional scores, weights and prediction intervals](user-guide-assets/ensemble-forecast.png)
 

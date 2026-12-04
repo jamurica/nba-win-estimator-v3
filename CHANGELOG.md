@@ -2,6 +2,7 @@
 
 ## v4.0.0
 
+- Added M1–M4 forecast ranges to the daily view for both team scores, game total, home margin, and home win probability. The view flags large spreads and incomplete inputs.
 - Added a date-filtered Daily Ensemble Forecasts view with local Poland tipoff, component scores, and model metrics. The Forecast Journal opens with one Champion forecast per fixture and links to all saved versions.
 - Added four score models using date-grouped scoring, team effects, verified possession estimates and gradient boosting.
 - Added chronological weight selection, normal and empirical win probability comparisons, and calibrated prediction intervals based on paired score residuals.

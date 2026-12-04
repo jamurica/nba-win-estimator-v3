@@ -21,7 +21,7 @@ $output = Get-V32Path $OutputPath
 $private = [bool]$DataDirectory
 $fromDemo = $template -ieq $demoTemplate
 if (![IO.File]::Exists($template) -or [IO.Path]::GetExtension($template) -ine '.xlsx') {
-    throw 'TemplatePath must be a saved v3.2 or original v4.0 .xlsx workbook.'
+    throw 'TemplatePath must be a saved v3.2 or v4.0 .xlsx workbook.'
 }
 if ([IO.Path]::GetExtension($output) -ine '.xlsx' -or (Test-Path -LiteralPath $output)) {
     throw 'OutputPath must be a new .xlsx file. Existing workbooks are never rebuilt in place.'
@@ -71,11 +71,34 @@ try {
     Invoke-V32Native $stage {
         param($Book, $Excel)
         $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+        $hasDaily = $private -and $Book.Queries.Count -eq 19 -and $Book.Worksheets.Count -eq 25 -and
+            'Daily Ensemble Forecasts' -in $sheets -and 'Forecast Journal Detail' -in $sheets
+        if ($hasDaily -and !$Book.HasVBProject) {
+            Refresh-V32Workbook $Book $exports
+            Refresh-V40Workbook $Book $exports
+            $view = $v40DailyViews[0]
+            $query = $Book.Queries.Item($view.Name)
+            $formula = Get-V40Query $view $exports
+            $source = $Book.Worksheets.Item($view.Sheet).ListObjects.Item($view.Name)
+            if ((Get-V32FormulaHash $query.Formula) -cne (Get-V32FormulaHash $formula)) {
+                $query.Formula = $formula
+                Invoke-V32Refresh $source $view.Name
+            }
+            if ($source.ListColumns.Count -ne ($view.Columns.Count + $view.DerivedColumns)) {
+                throw ('Unexpected query schema for ' + $view.Name + '.')
+            }
+            $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
+            Update-V40DailyEnsembleView $Book $daily
+            Set-V32Window $Excel $daily 10 4
+            [pscustomobject]@{Path=$output; Mode=$Book.Worksheets.Item('Game Inputs').Range('B8').Value2;
+                Queries=$Book.Queries.Count; ResultRowsAdded=0}
+            return
+        }
         $wasV40 = $private -and $Book.Queries.Count -eq 17 -and 'Ensemble Forecast' -in $sheets -and 'V40 Sources' -in $sheets
         $wasV32 = $Book.Worksheets.Count -eq 20 -and $Book.Queries.Count -eq 15
         if ((!$wasV40 -and !$wasV32) -or $Book.HasVBProject -or 'Daily Ensemble Forecasts' -in $sheets -or
             'Forecast Journal Detail' -in $sheets) {
-            throw 'Use the macro-free v3.2 workbook or the original private v4.0 workbook.'
+            throw 'Use the macro-free v3.2 workbook or a supported private v4.0 workbook.'
         }
         $inputs = $Book.Worksheets.Item('Game Inputs')
         $Book.RemovePersonalInformation = $true

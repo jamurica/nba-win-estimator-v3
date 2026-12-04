@@ -57,7 +57,8 @@ $journalSummaryColumns = @('Date','Away','Home','Predicted Home Score','Predicte
     'Actual Home Score','Actual Away Score','Result Status','Correct Prediction','Margin Absolute Error',
     'Total Absolute Error','Model Version','Forecast Timestamp','Fixture ID','Forecast ID')
 $v40DailyViews = @(
-    @{Name='V40DailyEnsemble'; Sheet='V40 Sources'; Anchor='AT1'; File='daily_ensemble_forecasts.csv'; Columns=$dailyEnsembleColumns},
+    @{Name='V40DailyEnsemble'; Sheet='V40 Sources'; Anchor='AT1'; File='daily_ensemble_forecasts.csv';
+      Columns=$dailyEnsembleColumns; DerivedColumns=11},
     @{Name='V40JournalSummary'; Sheet='Forecast Journal'; Anchor='A5'; File='forecast_journal.csv'; Columns=$journalSummaryColumns}
 )
 
@@ -231,7 +232,36 @@ function Get-V40DemoExpression($View, [object[]]$Rows) {
     return '#table(SourceNames, {' + ($entries -join ',') + '})'
 }
 
-function Get-V40Query($View, [string]$ExportsPath) {
+function Get-V40DailyRangeProjection {
+    return @'
+    let
+        Models = {"M1", "M2", "M3", "M4"},
+        Metrics = {{"Home", "Home Points"}, {"Away", "Away Points"}, {"Total", "Total Points"},
+            {"Margin", "Home Margin"}, {"Home win", "Home Win Probability"}},
+        Labels = List.Combine(List.Transform(Metrics, each {"Min " & _{1}, "Max " & _{1}})),
+        Score = (game as record, model as text, label as text) => Record.Field(game, model & " " & label),
+        Bounds = (scores as list) as list =>
+            if List.IsEmpty(scores) then {null, null} else {List.Min(scores), List.Max(scores)},
+        Ranges = Table.AddColumn(Result, "Model ranges", (game as record) as record =>
+            let
+                MetricBounds = (label as text) as list =>
+                    Bounds(List.RemoveNulls(List.Transform(Models, each Score(game, _, label)))),
+                Values = List.Combine(List.Transform(Metrics, each MetricBounds(_{0}))),
+                CompleteCount = List.Count(List.Select(Models, (model as text) =>
+                    List.AllTrue(List.Transform(Metrics, each Score(game, model, _{0}) <> null)))),
+                Coverage = if game[Row type] <> "game" then null
+                    else if CompleteCount = 4 then "Complete"
+                    else if List.NonNullCount(Values) = 0 then "Unavailable"
+                    else "Partial (" & Number.ToText(CompleteCount, "0", "en-US") & "/4)"
+            in Record.FromList(Values & {Coverage}, Labels & {"Range inputs"})),
+        Expanded = Table.ExpandRecordColumn(Ranges, "Model ranges", Labels & {"Range inputs"}),
+        Types = List.Transform(Labels, each {_, type number}) & {{"Range inputs", type text}}
+    in
+        Table.TransformColumnTypes(Expanded, Types, "en-US")
+'@
+}
+
+function Get-V40Query($View, [string]$ExportsPath, [switch]$WithoutRanges) {
     if ($View.Name -eq 'V40JournalSummary') { return (Get-V40JournalSummaryQuery $View) }
     $path = ''
     if ($ExportsPath) {
@@ -263,6 +293,8 @@ function Get-V40Query($View, [string]$ExportsPath) {
     if ($View.Name -eq 'V40Slate') {
         $formula = $formula -replace '(\r?\n    )Result\s*$',
             '$1Table.AddColumn(Result, "Matchup variant", each if [Matchup] = null then null else [Matchup] & "|" & [Variant], type text)'
+    } elseif ($View.Name -eq 'V40DailyEnsemble' -and !$WithoutRanges) {
+        $formula = $formula -replace '(\r?\n)    Result\s*$', ('$1' + (Get-V40DailyRangeProjection))
     }
     return $formula
 }
@@ -275,7 +307,10 @@ function Refresh-V40Workbook($Book, [string]$ExportsPath) {
     }
     foreach ($view in $views) {
         $query = $Book.Queries.Item($view.Name)
-        if ((Get-V32FormulaHash $query.Formula) -cne (Get-V32FormulaHash (Get-V40Query $view $ExportsPath))) {
+        $savedHash = Get-V32FormulaHash $query.Formula
+        $expectedHash = Get-V32FormulaHash (Get-V40Query $view $ExportsPath)
+        if ($savedHash -cne $expectedHash -and ($view.Name -ne 'V40DailyEnsemble' -or
+                $savedHash -cne (Get-V32FormulaHash (Get-V40Query $view $ExportsPath -WithoutRanges)))) {
             throw ('The saved Power Query formula has changed for ' + $view.Name + '.')
         }
         Invoke-V32Refresh ($Book.Worksheets.Item($view.Sheet).ListObjects.Item($view.Name)) $view.Name

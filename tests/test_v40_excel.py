@@ -33,10 +33,20 @@ def test_v40_demo_keeps_v32_structure_and_adds_macro_free_comparison_views():
         }
         assert not sheet_names(original) - sheet_names(demo)
         assert not any(name.lower().endswith("vbaproject.bin") for name in demo.namelist())
-        assert b"[SYNTH-01]" in demo.read("xl/sharedStrings.xml")
-        assert b"Demo retrospective" in demo.read("xl/sharedStrings.xml")
-        assert b"Demo prospective" in demo.read("xl/sharedStrings.xml")
-        assert b"bdl:" not in demo.read("xl/sharedStrings.xml")
+        strings = demo.read("xl/sharedStrings.xml")
+        assert b"[SYNTH-01]" in strings
+        assert b"Demo retrospective" in strings
+        assert b"Demo prospective" in strings
+        assert b"bdl:" not in strings
+        assert b"Min-Max shows the spread of available M1-M4 forecasts." in strings
+        tables = [ET.fromstring(demo.read(name)) for name in demo.namelist() if name.startswith("xl/tables/table")]
+        slate = next(table for table in tables if table.attrib["displayName"] == "V40DailyEnsemble")
+        headers = [column.attrib["name"] for column in slate.findall(".//{*}tableColumn")]
+        assert headers[-11:] == [
+            "Min Home Points", "Max Home Points", "Min Away Points", "Max Away Points",
+            "Min Total Points", "Max Total Points", "Min Home Margin", "Max Home Margin",
+            "Min Home Win Probability", "Max Home Win Probability", "Range inputs",
+        ]
         for package, size in ((original, 15), (demo, 19)):
             connections = ET.fromstring(package.read("xl/connections.xml"))
             assert len(connections) == size
@@ -67,7 +77,12 @@ def _slate(exports: Path, *, available: bool, expired: bool = False) -> None:
         {**common, "row_type": "forecast", "variant": "Champion", "state": "Production" if available else "Fallback",
          "forecast_id": "v3-demo", "model_version": "v3", "forecast_role": "champion"},
     ]
-    for variant in ("M1", "M2", "M3", "M4", "ensemble"):
+    values = {
+        "M1": (105, 115, 0, 0), "M2": (125, 110, 0.75 if available else None, 0.25),
+        "M3": (112, 108, 0.5, 0.25), "M4": (120, 125, 0.62, 0.5),
+        "ensemble": (130, 96, 0.95, None),
+    }
+    for variant, (home, away, home_win, weight) in values.items():
         if not available and variant in ("M3", "ensemble"):
             rows.append({"row_type": "availability", "matchup": matchup, "variant": variant, "state": "Unavailable",
                          "message": "Missing verified possession inputs"})
@@ -75,13 +90,17 @@ def _slate(exports: Path, *, available: bool, expired: bool = False) -> None:
             version = "v4-demo" if variant == "ensemble" else f"v4-demo-{variant.lower()}"
             row = {**common, "row_type": "forecast", "variant": variant, "state": "Shadow", "strategy": "separate",
                    "model_version": version, "forecast_id": version,
-                   "margin_weight": 0, "total_weight": 0.25, "home_points_80_low": 97, "home_points_80_high": 125}
-            if variant == "M3":
-                row.update(projected_home_points=112, projected_away_points=108, projected_margin=4, projected_total=220)
+                   "projected_home_points": home, "projected_away_points": away, "projected_margin": home - away,
+                   "projected_total": home + away, "p_selected_home": home_win,
+                   "p_selected_away": 1 - home_win if home_win is not None else None,
+                   "margin_weight": weight, "total_weight": weight,
+                   "home_points_80_low": 97, "home_points_80_high": 125}
             rows.append(row)
     other = [{**row, "fixture_id": "test:other", "home_team_id": "MIA", "away_team_id": "CHI",
               "forecast_id": f"other-{row['forecast_id']}"}
              for row in rows if row["row_type"] == "forecast"]
+    other[0].update(projected_home_points=145, projected_away_points=85, projected_margin=60, projected_total=230,
+                    p_selected_home=0.99, p_selected_away=0.01)
     prior = {**rows[1], "game_date": (day - timedelta(days=1)).isoformat(), "fixture_id": "test:archived",
              "tipoff_utc": (tip - timedelta(days=1)).isoformat(), "generated_at_utc": (generated - timedelta(days=1)).isoformat(),
              "source_observed_at_utc": (generated - timedelta(days=1)).isoformat(),
@@ -139,21 +158,43 @@ Invoke-V32Native $request.workbook {
         throw 'Workbook did not load the synthetic test projections and comparison metrics.'
     }
     $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
-    if ($daily.Range('AN4').Value2 -ne 2 -or $daily.Range('D11').Value2 -eq $daily.Range('D12').Value2 -or
-        $daily.Range('F11').Value2 -ne 111 -or $daily.Range('H11').Value2 -ne 0 -or $daily.Range('Q11').Value2 -ne 112) {
+    if ($daily.Range('AY4').Value2 -ne 2 -or $daily.Range('D11').Value2 -eq $daily.Range('D12').Value2 -or
+        $daily.Range('F11').Value2 -ne 130 -or $daily.Range('O11').Value2 -ne 34 -or $daily.Range('AB11').Value2 -ne 112) {
         throw 'Daily Ensemble Forecasts has an incorrect slate or component score.'
+    }
+    # The min team scores sum to 213, but no model predicts that total.
+    # Champion and Ensemble predict scores outside the component ranges, and M1 has zero weight.
+    $bounds = @{G=105; H=125; J=108; K=125; M=220; N=245; P=-10; Q=15; S=0; T=0.75}
+    foreach ($row in 11,12) {
+        foreach ($column in $bounds.Keys) {
+            $cell = $column + $row
+            $value = $daily.Range($cell).Value2
+            if ($value -isnot [double] -or $value -ne $bounds[$column]) {
+                throw ('Incorrect numeric component bound at ' + $cell + '. Expected ' + $bounds[$column] + '; got ' + $value + '.')
+            }
+            if ($daily.Range($cell).DisplayFormat.Interior.Color -ne 0xD6EDFC) {
+                throw ('A large component spread should be highlighted at ' + $cell + '.')
+            }
+        }
+        if ($daily.Range('U' + $row).Value2 -cne 'Complete') { throw 'Incorrect component coverage for a complete forecast.' }
     }
     $daily.Range('H4').Value2 = 'M3 Possession'
     $Excel.Calculate()
-    if ($daily.Range('U11').Value2 -ne 4 -or $daily.Range('X11').Value2 -cne 'v4-demo-m3') {
+    if ($daily.Range('AF11').Value2 -ne 4 -or $daily.Range('AI11').Value2 -cne 'v4-demo-m3') {
         throw 'The model selector did not change the selected metrics.'
     }
     $prior = [datetime]::FromOADate([double]$daily.Range('B5').Value2).AddDays(-1).ToString('yyyy-MM-dd')
     $daily.Range('B4').Value2 = $prior
     $Excel.Calculate()
-    if ($daily.Range('AN4').Value2 -ne 1 -or $daily.Range('E11').Value2 -cne 'Issued history' -or
-        $daily.Range('F11').Value2 -ne '' -or $daily.Range('A12').Value2) {
+    if ($daily.Range('AY4').Value2 -ne 1 -or $daily.Range('E11').Value2 -cne 'Issued history' -or
+        $daily.Range('F11').Value2 -ne '' -or $daily.Range('U11').Value2 -cne 'Unavailable' -or $daily.Range('A12').Value2) {
         throw 'The selected NBA date did not filter the saved forecasts.'
+    }
+    foreach ($column in $bounds.Keys) {
+        $cell = $daily.Range($column + '11')
+        if ($cell.Value2 -cne '' -or $cell.DisplayFormat.Interior.Color -eq 0xD6EDFC) {
+            throw 'A bound with no component values should stay blank and unhighlighted.'
+        }
     }
     $daily.Range('B4').Value2 = 'Latest slate'
     $daily.Range('H4').Value2 = 'Champion'
@@ -179,8 +220,13 @@ Invoke-V32Native $request.workbook {
     if ($forecast.Range('J11').Value2 -cne 'Fallback' -or $forecast.Range('J14').Value2 -cne 'Unavailable' -or
         $forecast.Range('B16').Value2 -ne '' -or $forecast.Range('B25').Value2 -ne '' -or
         $comparison.Range('E7').Value2 -ne 0 -or $comparison.Range('I7').Value2 -or
-        $daily.Range('E11').Value2 -cne 'Fallback' -or $daily.Range('F11').Value2 -ne '' -or $daily.Range('Q11').Value2 -ne '') {
+        $daily.Range('E11').Value2 -cne 'Fallback' -or $daily.Range('F11').Value2 -ne '' -or $daily.Range('AB11').Value2 -ne '') {
         throw 'Missing ensemble inputs or prospective scores were treated as numeric results.'
+    }
+    if ($daily.Range('U11').Value2 -cne 'Partial (2/4)' -or $daily.Range('G11').Value2 -ne 105 -or
+        $daily.Range('H11').Value2 -ne 125 -or $daily.Range('J11').Value2 -ne 110 -or
+        $daily.Range('S11').Value2 -isnot [double] -or $daily.Range('S11').Value2 -ne 0 -or $daily.Range('T11').Value2 -ne 0.62) {
+        throw 'Partial inputs should use available values, retain true zeroes and report incomplete models.'
     }
 }
 """
