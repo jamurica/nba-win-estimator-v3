@@ -6,8 +6,8 @@ Use the [public v4.0 workbook](../excel/NBA_Win_Estimator_v4.0.xlsx) to explore 
 
 ### Try the Demo
 
-1. Open `excel/NBA_Win_Estimator_v4.0.xlsx`. Go to **Ensemble Forecast** to see a fictional fixture, the Champion, M1–M4, and the combined projection.
-2. Use **Choose matchup** to return to the **Game Inputs** selection. Keep the source mode on **Demo** while exploring the bundled files.
+1. Open `excel/NBA_Win_Estimator_v4.0.xlsx`. **Daily Ensemble Forecasts** opens on a fictional slate with two games. Choose another **NBA date** to inspect a different fixture, including an example with missing possession inputs.
+2. Use **Single-game forecast** for **Ensemble Forecast**, then **Choose matchup** for **Game Inputs**. Keep the source mode on **Demo** while exploring the bundled examples.
 3. Open **Model Comparison**. Filter **Cohort** and **Phase** to compare variants on identical example fixtures. All bundled forecasts and scores are fictional.
 
 ### Prepare a private workbook once
@@ -25,18 +25,23 @@ Use the [public v4.0 workbook](../excel/NBA_Win_Estimator_v4.0.xlsx) to explore 
      -OutputPath outputs\NBA_Win_Estimator_V40_DAILY.xlsx -DataDirectory data
    ```
 
-   To carry forward saved v3.2 inputs and settings from the same data directory, add `-TemplatePath outputs\NBA_Win_Estimator_DAILY.xlsx`. The builder creates a new file. Pick an unused output path if you are preserving an earlier v4 workbook.
+   To carry forward saved inputs and settings from the same data directory, use `-TemplatePath` with the v3.2 workbook or the original private v4.0 workbook. The builder writes to a new path. Keep a backup of the saved workbook when adopting the new copy.
 
 3. Double-click `update_forecasts.cmd` and choose `11` **Check API Key** to verify setup without printing the key. Run `12` **Train Ensemble Candidate** when the history is ready. Initial training uses the fixed historical protocol and saves the ensemble candidate locally. The first run downloads the seasonal files.
 
 ## Daily forecasts
 
 1. Save and close `outputs/NBA_Win_Estimator_V40_DAILY.xlsx`. Double-click `update_forecasts.cmd`. Press Enter to run `1` **Daily Update**.
-2. Check the launcher result, then reopen the workbook. Use **Control Panel** to check the latest API update, the NBA date of the team box scores, the number of NBA API requests, and the ensemble status. **Daily Forecasts** and **Dashboard** show the production projections.
-3. Set **Game Inputs → B8** to **Current Forecast**. Select the game in **B9**. The NBA date is Eastern Time. A tipoff at 8 p.m. Eastern in winter is at 2 a.m. on the following date in Poland.
-4. Open **Ensemble Forecast**. Read the projected points in **Home** and **Away**. **Margin** is home points minus away points, and **Total** adds the two scores. The weight columns show each model's share of the ensemble margin and total. **Home Win** is the probability of a home win. The interval rows show the expected spread of possible scores, margins and totals at two coverage levels.
-5. If the ensemble row shows **Unavailable**, read the reason and the latest team box-score date. The **Champion** row supplies the fallback projection. M1, M2 or M4 may still be available as individual shadows. The program preserves the trained weights.
-6. After games finish, run `1` again. **Forecast Journal** retains the original timestamps and projections beside the final scores. **Model Comparison** updates the matched, settled sample.
+2. Check the launcher result, then reopen the workbook. **Daily Ensemble Forecasts** displays one row per fixture. **Latest slate** follows the update. Pick a saved **NBA date** to review earlier issued forecasts. The tipoff column shows Polish local time and can fall on the following calendar day.
+3. Read the highlighted **Ensemble** scores, home-minus-away margin, total, and home win probability. The other columns show both scores from the Champion and M1–M4. Choose **Model metrics** and scroll right to see that model’s margin, total, win probability, and version. The next columns show the recorded issuance, source dates, versions, and applied margin and total weights.
+4. Open **Single-game forecast** for the prediction intervals in **Ensemble Forecast**. Set **Game Inputs → B8** to **Current Forecast** and select the matchup in **B9**. For a **Fallback**, read the Champion scores and the individual models still available. Blank scores indicate unavailable projections.
+5. After games finish, run `1` again. **Forecast Journal** shows one Champion forecast per fixture with the matching final score. Select **All saved forecasts** to open **Forecast Journal Detail** and inspect versions, issuance times, and every stored projection. **Model Comparison** updates the matched, settled sample.
+
+**Data > Refresh All** reloads local exports while the workbook is open. It picks up the daily view and the journal summary. Use the launcher for new provider data and predictions.
+
+The latest slate uses the updater’s selected forecasts. For a saved date, the view uses the latest issued Champion forecast per fixture and shows components recorded in the same issuance. A missing component stays blank. Check **Slate status** and **Schedule read (PL)** before using forecasts from the last successful update.
+
+![Excel-rendered Daily Ensemble Forecasts with two fictional games and the ensemble projections highlighted](user-guide-assets/daily-ensemble-forecasts.png)
 
 ![Excel-rendered Ensemble Forecast showing fictional scores, weights and prediction intervals](user-guide-assets/ensemble-forecast.png)
 
@@ -66,7 +71,7 @@ Lower score MAE or RMSE indicates smaller point errors. Smaller Log Loss and Bri
 | `outputs/NBA_Win_Estimator_DAILY.xlsx` | Original v3.2 daily workbook. The launcher can use it when the v4 file is absent. |
 | `excel/NBA_Win_Estimator_v4.0.xlsx` | Public workbook with fictional Demo data. |
 | `data/exports/current/forecast_ledger.sqlite3` | Shared local forecast journal, fixture observations, and result revisions. |
-| `data/exports/current/ensemble_*.csv` | Locally generated ensemble status, forecasts and comparison tables. |
+| `data/exports/current/*ensemble*.csv` | Locally generated slate, single-game and comparison tables. |
 | `data/models/v32/` | Shared registry, verified v4 and Ridge artifacts, and approval history. |
 | `data/v40/` and `data/exports/v40/` | Team box-score snapshots, checksums, and versioned research reports. |
 

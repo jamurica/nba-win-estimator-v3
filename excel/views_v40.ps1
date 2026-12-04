@@ -184,3 +184,123 @@ function Set-V40Navigation($Book, [bool]$Private) {
     $change.Range('A16:H16').RowHeight = 33
     $change.Range('A16').Value2 = '  Added shadow score forecasts, model weights, prediction intervals and comparison cohorts.'
 }
+
+function Set-V40DailySpill($Cell, [string[]]$Columns) {
+    $values = ($Columns | ForEach-Object {
+        'IF(V40DailyEnsemble[{0}]="","",V40DailyEnsemble[{0}])' -f $_
+    }) -join ','
+    $Cell.Formula2 = '=FILTER(HSTACK({0}),(V40DailyEnsemble[Row type]="game")*(V40DailyEnsemble[NBA Eastern date]=$AM$4),"")' -f $values
+}
+
+function Set-V40DailyEnsembleView($Book, $Sheet, [bool]$Private) {
+    Set-V32Banner $Sheet 'Daily Ensemble Forecasts' 'Select an NBA Eastern date. Tipoff times are shown in Poland time.' 'T'
+    $widths = @(13,19,7,7,15,9,9,9,9,11,9,9,9,9,9,9,9,9,9,9,10,10,11,46,19,19,14,19,46,46,15,41,41,17,43)
+    for ($i = 0; $i -lt $widths.Count; $i++) { $Sheet.Columns.Item($i+1).ColumnWidth = $widths[$i] }
+    foreach ($span in @('B4:C4','E4:G4','H4:J4','L4:N4','P4:T4','B5:C5','D5:E5','F5:H5','I5:K5',
+                        'L5:N5','O5:Q5','R5:T5','A6:T6','A7:T7')) { $Sheet.Range($span).Merge() }
+    $labels = [ordered]@{
+        A4='NBA date'; E4='Model metrics'; A5='Showing'; D5='Slate status'
+        I5='Box scores through'; O5='Schedule read (PL)'
+    }
+    foreach ($cell in $labels.Keys) {
+        $Sheet.Range($cell).Value2 = $labels[$cell]
+        $Sheet.Range($cell).Font.Bold = $true
+    }
+    $Sheet.Range('A4:T5').RowHeight = 24
+    $Sheet.Range('A6:T6').RowHeight = 27
+    $Sheet.Range('A6:T6').WrapText = $true
+    $Sheet.Range('A7').Value2 = 'Scroll right for model metrics, issuance time, versions and weights.'
+    $Sheet.Range('A7').Font.Italic = $true
+    $Sheet.Range('B4').NumberFormat = '@'
+    $Sheet.Range('B4').Value2 = 'Latest slate'
+    $Sheet.Range('H4').Value2 = 'Champion'
+    $Sheet.Range('B4:C4,H4:J4').Interior.Color = $v32Input
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('L4'), '', "'Ensemble Forecast'!A1", [Type]::Missing, 'Single-game forecast')
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('P4'), '', "'Forecast Journal'!A1", [Type]::Missing, 'Forecast Journal')
+
+    $Sheet.Range('AK4').Formula2 = '=IFERROR(MATCH("status",V40DailyEnsemble[Row type],0),0)'
+    $Sheet.Range('AL4').Formula2 = '=IF($AK$4,INDEX(V40DailyEnsemble[NBA Eastern date],$AK$4),MAX(V40DailyEnsemble[NBA Eastern date]))'
+    $Sheet.Range('AM4').Formula2 = '=IFERROR(IF($B$4="Latest slate",$AL$4,DATE(VALUE(LEFT($B$4,4)),VALUE(MID($B$4,6,2)),VALUE(RIGHT($B$4,2)))),0)'
+    $Sheet.Range('AN4').Formula2 = '=COUNTIFS(V40DailyEnsemble[NBA Eastern date],$AM$4,V40DailyEnsemble[Row type],"game")'
+    $Sheet.Range('AO4').Formula2 = '=AND($AK$4>0,$AM$4=$AL$4)'
+    $Sheet.Range('AP5').Formula2 = '=LET(dates,FILTER(V40DailyEnsemble[NBA Eastern date],ISNUMBER(V40DailyEnsemble[NBA Eastern date]),""),VSTACK("Latest slate",IF(COUNT(dates)=0,"",TEXT(SORT(UNIQUE(dates),1,-1),"yyyy-mm-dd"))))'
+    $null = $Book.Names.Add('V40DailyDates', '=''Daily Ensemble Forecasts''!$AP$5#')
+    Add-V32List ($Sheet.Range('B4')) '=V40DailyDates' 'Choose the latest slate or a saved NBA Eastern date.'
+    Add-V32List ($Sheet.Range('H4')) ($v40DailyDetails -join ',') 'Changes the metrics in columns U to X.'
+    $Sheet.Range('AK:AP').EntireColumn.Hidden = $true
+
+    $savedStatus = if ($Private) { 'Issued history' } else { 'Demo' }
+    $savedMessage = if ($Private) { 'Saved pregame forecasts.' } else { 'Fictional pregame forecasts.' }
+    $Sheet.Range('B5').Formula2 = '=IF($AM$4=0,"",$AM$4)'
+    $Sheet.Range('F5').Formula2 = '=IF($AM$4=0,"",IF($AO$4,PROPER(SUBSTITUTE(INDEX(V40DailyEnsemble[Status],$AK$4),"_"," ")),"{0}"))' -f $savedStatus
+    $Sheet.Range('L5').Formula2 = '=LET(observed,MAX(FILTER(V40DailyEnsemble[Box scores through],V40DailyEnsemble[NBA Eastern date]=$AM$4,0)),IF(observed=0,"",observed))'
+    $Sheet.Range('R5').Formula2 = '=LET(observed,MAX(FILTER(V40DailyEnsemble[Schedule read Poland],V40DailyEnsemble[NBA Eastern date]=$AM$4,0)),IF(observed=0,"",observed))'
+    $Sheet.Range('A6').Formula2 = '=IF($AM$4=0,"Run Daily Update to load a slate.",$AN$4&IF($AN$4=1," game. "," games. ")&IF($AO$4,INDEX(V40DailyEnsemble[Details],$AK$4),"{0}"))' -f $savedMessage
+    $Sheet.Range('B5,L5').NumberFormat = 'yyyy-mm-dd'
+    $Sheet.Range('R5').NumberFormat = 'dd.mm.yyyy hh:mm'
+    $Sheet.Range('F5:H5').Interior.Color = $v32Pale
+    Add-V32Rule ($Sheet.Range('F5:H5')) '=OR($F$5="Stale",$F$5="Error")' $v32Red
+    Add-V32Rule ($Sheet.Range('F5:H5')) '=$F$5="Fallback"' 0xD6EDFC
+
+    Set-V32Band ($Sheet.Range('A9:E9')) 'Schedule'
+    Set-V32Band ($Sheet.Range('F9:J9')) 'Ensemble'
+    $blocks = @('K9:L9','M9:N9','O9:P9','Q9:R9','S9:T9')
+    for ($i = 0; $i -lt $blocks.Count; $i++) {
+        Set-V32Band ($Sheet.Range($blocks[$i])) $v40DailyDetails[$i]
+    }
+    Set-V32Band ($Sheet.Range('U9:X9')) 'Selected model metrics'
+    $Sheet.Range('U9').Formula2 = '=$H$4&" metrics"'
+    Set-V32Band ($Sheet.Range('Y9:AI9')) 'Forecast source, versions and weights'
+    $core = @('NBA Eastern date','Tipoff Poland','Away','Home','Status',
+        'Ensemble Home','Ensemble Away','Ensemble Margin','Ensemble Total','Ensemble Home win')
+    foreach ($model in $v40DailyModels) { $core += @("$model Home","$model Away") }
+    $provenance = @('Issued Poland','Schedule read Poland','Box scores through','Box scores read Poland',
+        'Champion Version','Ensemble Version','Fusion method','Margin weights','Total weights','Fixture ID','Details')
+    $heads = @('NBA Eastern','Tipoff Poland','Away','Home','Status','Home','Away','Margin','Total','Home win')
+    foreach ($model in $v40DailyModels) { $heads += @('Home','Away') }
+    Set-V32Values ($Sheet.Range('A10')) ($heads + @('Margin','Total','Home win','Model version') + $provenance) -Across
+    Set-V32Header ($Sheet.Range('A10:AI10'))
+    $Sheet.Range('A10:AI10').RowHeight = 29
+    $Sheet.Range('A10:W10').HorizontalAlignment = -4108
+    $Sheet.Range('F9:J10').Interior.Color = 0x4C6511
+
+    Set-V40DailySpill ($Sheet.Range('A11')) $core
+    Set-V40DailySpill ($Sheet.Range('Y11')) $provenance
+    $selected = foreach ($metric in @('Margin','Total','Home win','Version')) {
+        $inputs = ((@($v40DailyModels) + 'Ensemble') | ForEach-Object {
+            'IF(V40DailyEnsemble[{0} {1}]="","",V40DailyEnsemble[{0} {1}])' -f $_,$metric
+        }) -join ','
+        'CHOOSE(model,{0})' -f $inputs
+    }
+    $choices = ($v40DailyDetails | ForEach-Object { '"' + $_ + '"' }) -join ','
+    $Sheet.Range('U11').Formula2 = '=LET(model,MATCH($H$4,{{{0}}},0),FILTER(HSTACK({1}),(V40DailyEnsemble[Row type]="game")*(V40DailyEnsemble[NBA Eastern date]=$AM$4),""))' -f $choices,($selected -join ',')
+
+    $Sheet.Range('A11:A42,AA11:AA42').NumberFormat = 'yyyy-mm-dd'
+    $Sheet.Range('B11:B42,Y11:Z42,AB11:AB42').NumberFormat = 'dd.mm.yyyy hh:mm'
+    $Sheet.Range('F11:I42,K11:V42').NumberFormat = '0.0'
+    $Sheet.Range('H11:H42,U11:U42').NumberFormat = '+0.0;-0.0;0.0'
+    $Sheet.Range('J11:J42,W11:W42').NumberFormat = '0.0%'
+    $Sheet.Range('C11:E42').HorizontalAlignment = -4108
+    $Sheet.Range('F11:J42').Font.Bold = $true
+    Add-V32Rule ($Sheet.Range('F11:J42')) '=$A11<>""' 0xE2F0D8
+    foreach ($area in @('A11:E42','K11:AI42')) {
+        Add-V32Rule ($Sheet.Range($area)) '=AND($A11<>"",MOD(ROW(),2)=0)' 0xF9F6F2
+    }
+    Add-V32Rule ($Sheet.Range('E11:E42')) '=$E11="Fallback"' 0xD6EDFC
+}
+
+function Set-V40JournalSummaryView($Summary, $Detail) {
+    Set-V32Banner $Summary 'Forecast Journal' 'One pregame Champion forecast per fixture. Open the detail tab for all saved forecasts.' 'P'
+    $null = $Summary.Hyperlinks.Add($Summary.Range('A3'), '', "'Forecast Journal Detail'!A1", [Type]::Missing, 'All saved forecasts')
+    $Detail.Range('A1').Value2 = '  Forecast Journal Detail'
+    $null = $Detail.Hyperlinks.Add($Detail.Range('A3'), '', "'Forecast Journal'!A1", [Type]::Missing, 'One row per fixture')
+    $widths = @(13,9,9,13,13,15,12,12,21,13,14,13,29,25,17,19)
+    for ($i = 0; $i -lt $widths.Count; $i++) { $Summary.Columns.Item($i+1).ColumnWidth = $widths[$i] }
+    Set-V32Header ($Summary.ListObjects.Item('V40JournalSummary').HeaderRowRange)
+    $Summary.Range('A5:P5').RowHeight = 37
+    $Summary.Range('A:A').NumberFormat = 'yyyy-mm-dd'
+    $Summary.Range('D:E,K:L').NumberFormat = '0.0'
+    $Summary.Range('F:F').NumberFormat = '0.0%'
+    Add-V32Rule ($Summary.Range('A6:L4000')) '=AND($G6<>"",$J6=1)' 0xE2F0D8
+    Add-V32Rule ($Summary.Range('I6:I4000')) '=$I6="conflict"' $v32Red
+}

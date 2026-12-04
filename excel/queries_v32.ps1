@@ -117,6 +117,7 @@ function Get-V32Query($View, [string]$SourcePath) {
         $sources += '"' + $name + '"'
         $type = switch ($kind) {
             'date' { 'type date' }
+            'datetime' { 'type datetime' }
             'integer' { 'Int64.Type' }
             'number' { 'type number' }
             default { 'type text' }
@@ -246,13 +247,17 @@ function Assert-V31Load($Table, [string]$Name) {
 }
 
 function Refresh-V32Workbook($Book, [string]$ExportsPath) {
+    $sheetNames = @($Book.Worksheets | ForEach-Object { $_.Name })
     foreach ($view in $v32Views) {
         $path = Get-V32SourcePath $ExportsPath $view.File
         $expected = Get-V32Query $view $path
         if ((Get-V32FormulaHash $Book.Queries.Item($view.Name).Formula) -cne (Get-V32FormulaHash $expected)) {
             throw ('The saved Power Query formula has changed for ' + $view.Name + '.')
         }
-        Invoke-V32Refresh ($Book.Worksheets.Item($view.Sheet).ListObjects.Item($view.Name)) $view.Name
+        $sheetName = if ($view.Name -eq 'V32Journal' -and 'Forecast Journal Detail' -in $sheetNames) {
+            'Forecast Journal Detail'
+        } else { $view.Sheet }
+        Invoke-V32Refresh ($Book.Worksheets.Item($sheetName).ListObjects.Item($view.Name)) $view.Name
     }
     $data = $Book.Worksheets.Item('Forecast Sources')
     $hashes = $Book.Worksheets.Item('V32 Sources')

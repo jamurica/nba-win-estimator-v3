@@ -2,6 +2,7 @@
 
 ## v4.0.0
 
+- Added a date-filtered Daily Ensemble Forecasts view with local Poland tipoff, component scores, and model metrics. The Forecast Journal opens with one Champion forecast per fixture and links to all saved versions.
 - Added four score models using date-grouped scoring, team effects, verified possession estimates and gradient boosting.
 - Added chronological weight selection, normal and empirical win probability comparisons, and calibrated prediction intervals based on paired score residuals.
 - Registered checksummed ensemble versions and individual components for immutable shadow issuance, with an explicit scores-only fallback when the ensemble is unavailable.

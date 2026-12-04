@@ -37,12 +37,41 @@ $v40Views = @(
     @{Name='V40Comparison'; Sheet='Model Comparison'; Anchor='A6'; File='ensemble_comparison.csv'; Columns=$comparisonColumns}
 )
 
+$v40DailyModels = @('Champion','M1','M2','M3','M4')
+$v40DailyDetails = @('Champion','M1 Ridge','M2 Opponent','M3 Possession','M4 Boosting','Ensemble')
+$v40DailyMetrics = [ordered]@{
+    home='Home|number'; away='Away|number'; margin='Margin|number'; total='Total|number'
+    home_win='Home win|number'; version='Version'
+}
+$dailyEnsembleColumns = @('row_type|Row type','game_date|NBA Eastern date|date',
+    'tipoff_pl|Tipoff Poland|datetime','away_team_id|Away','home_team_id|Home','state|Status')
+foreach ($model in (@('Ensemble') + $v40DailyModels)) {
+    foreach ($metric in $v40DailyMetrics.Keys) {
+        $dailyEnsembleColumns += '{0}_{1}|{2} {3}' -f $model.ToLowerInvariant(),$metric,$model,$v40DailyMetrics[$metric]
+    }
+}
+$dailyEnsembleColumns += @('box_scores_through|Box scores through|date','box_scores_read_pl|Box scores read Poland|datetime',
+    'schedule_read_pl|Schedule read Poland|datetime','issued_pl|Issued Poland|datetime','fusion|Fusion method',
+    'margin_weights|Margin weights','total_weights|Total weights','fixture_id|Fixture ID','message|Details')
+$journalSummaryColumns = @('Date','Away','Home','Predicted Home Score','Predicted Away Score','Home Win Probability',
+    'Actual Home Score','Actual Away Score','Result Status','Correct Prediction','Margin Absolute Error',
+    'Total Absolute Error','Model Version','Forecast Timestamp','Fixture ID','Forecast ID')
+$v40DailyViews = @(
+    @{Name='V40DailyEnsemble'; Sheet='V40 Sources'; Anchor='AT1'; File='daily_ensemble_forecasts.csv'; Columns=$dailyEnsembleColumns},
+    @{Name='V40JournalSummary'; Sheet='Forecast Journal'; Anchor='A5'; File='forecast_journal.csv'; Columns=$journalSummaryColumns}
+)
+
 function New-V40DemoSlate {
+    param([switch]$DailyExamples)
+
     $sources = @(
         @('2026-01-15','NYK','BOS','SYNTH-01',0,$true),
         @('2026-01-16','GSW','LAL','SYNTH-02',3,$false),
         @('2026-01-17','DAL','DEN','SYNTH-03',-2,$true)
     )
+    if ($DailyExamples) {
+        $sources += ,@('2026-01-15','MIA','CHI','SYNTH-04',2,$true)
+    }
     $models = @(
         @('Champion',113.6,109.8,0.607,$null,$null), @('M1',114,108,0.65,0.20,0.20),
         @('M2',116,110,0.65,0.30,0.25), @('M3',114,112,0.56,0.10,0.25),
@@ -98,6 +127,73 @@ function New-V40DemoSlate {
     }
 }
 
+function ConvertTo-V40DemoPoland([string]$Utc, $Zone) {
+    $moment = [DateTimeOffset]::Parse($Utc, [Globalization.CultureInfo]::InvariantCulture)
+    return [TimeZoneInfo]::ConvertTime($moment, $Zone).ToString('yyyy-MM-ddTHH:mm:ss')
+}
+
+function New-V40DemoDaily {
+    $zone = [TimeZoneInfo]::FindSystemTimeZoneById('Central European Standard Time')
+    @{row_type='status'; game_date='2026-01-15'; state='Demo'; box_scores_through='2026-01-14';
+      message='Choose a date to compare fictional forecasts.'}
+    $fields = [ordered]@{
+        home='projected_home_points'; away='projected_away_points'; margin='projected_margin'
+        total='projected_total'; home_win='p_selected_home'; version='model_version'
+    }
+    $forecasts = @(New-V40DemoSlate -DailyExamples | Where-Object { $_.row_type -eq 'forecast' })
+    foreach ($fixture in ($forecasts | Group-Object { $_.fixture_id } | Sort-Object Name)) {
+        $primary = $fixture.Group | Where-Object { $_.variant -eq 'Champion' }
+        $ensemble = $fixture.Group | Where-Object { $_.variant -eq 'ensemble' }
+        $row = @{
+            row_type='game'; game_date=$primary.game_date; fixture_id=$fixture.Name
+            home_team_id=$primary.home_team_id; away_team_id=$primary.away_team_id
+            tipoff_pl=(ConvertTo-V40DemoPoland $primary.tipoff_utc $zone)
+            schedule_read_pl=(ConvertTo-V40DemoPoland $primary.source_observed_at_utc $zone)
+            issued_pl=(ConvertTo-V40DemoPoland $primary.generated_at_utc $zone)
+            box_scores_through=$primary.advanced_through_nba_date
+            box_scores_read_pl=(ConvertTo-V40DemoPoland $primary.advanced_observed_at_utc $zone)
+            state=$primary.state; message=$primary['message']
+        }
+        foreach ($forecast in $fixture.Group) {
+            foreach ($metric in $fields.Keys) {
+                $row[('{0}_{1}' -f $forecast.variant.ToLowerInvariant(),$metric)] = $forecast[$fields[$metric]]
+            }
+        }
+        if ($ensemble) {
+            $row.fusion = $ensemble.strategy
+            $components = $fixture.Group | Where-Object { $_.variant -in $v40DailyModels[1..4] } | Sort-Object { $_.variant }
+            foreach ($kind in @('margin','total')) {
+                $row[$kind + '_weights'] = ($components | ForEach-Object {
+                    '{0} {1:0.0%}' -f $_.variant,$_[$kind + '_weight']
+                }) -join ', '
+            }
+        }
+        $row
+    }
+}
+
+function Get-V40JournalSummaryQuery($View) {
+    $fields = ($View.Columns | ForEach-Object { '"' + $_ + '"' }) -join ', '
+    $formula = @'
+let
+    Champions = Table.SelectRows(V32Journal, each [Fixture ID] <> null and
+        ([Forecast Role] = "champion" or [Forecast Role] = null)),
+    Ranked = Table.AddColumn(Champions, "View priority", each
+        if [Actual Home Score] <> null and [Actual Away Score] <> null then 0
+        else if [Result Status] = "fixture_revised" then 2 else 1, Int64.Type),
+    Ordered = Table.Sort(Ranked, {{"View priority", Order.Ascending},
+        {"Forecast Timestamp", Order.Ascending}, {"Forecast ID", Order.Ascending}}),
+    OnePerFixture = Table.Distinct(Table.Buffer(Ordered), {"Fixture ID"}),
+    Columns = {__FIELDS__},
+    Selected = Table.SelectColumns(OnePerFixture, Columns),
+    Result = if Table.IsEmpty(Selected) then #table(Columns, {List.Repeat({null}, List.Count(Columns))})
+        else Table.Sort(Selected, {{"Date", Order.Descending}, {"Fixture ID", Order.Ascending}})
+in
+    Result
+'@
+    return $formula.Replace('__FIELDS__', $fields)
+}
+
 function New-V40DemoComparison {
     foreach ($model in @(@('Champion',8.9,12.4,0.61),@('M1',8.7,12.2,0.60),@('M2',8.4,12.0,0.60),
                          @('M3',8.6,12.5,0.61),@('M4',8.3,12.0,0.59),@('ensemble',8.2,11.8,0.58))) {
@@ -136,6 +232,7 @@ function Get-V40DemoExpression($View, [object[]]$Rows) {
 }
 
 function Get-V40Query($View, [string]$ExportsPath) {
+    if ($View.Name -eq 'V40JournalSummary') { return (Get-V40JournalSummaryQuery $View) }
     $path = ''
     if ($ExportsPath) {
         $path = Get-V32Path (Join-Path $ExportsPath $View.File)
@@ -155,7 +252,11 @@ function Get-V40Query($View, [string]$ExportsPath) {
             '    Raw = if Path = "" then Empty else',
             $optionalSource.TrimEnd())
     } else {
-        $rows = if ($View.Name -eq 'V40Slate') { @(New-V40DemoSlate) } else { @(New-V40DemoComparison) }
+        $rows = switch ($View.Name) {
+            'V40Slate' { New-V40DemoSlate }
+            'V40DailyEnsemble' { New-V40DemoDaily }
+            default { New-V40DemoComparison }
+        }
         $formula = $formula.Replace('Raw = if Path = "" then Empty else',
             ('Raw = if Path = "" then ' + (Get-V40DemoExpression $View $rows) + ' else'))
     }
@@ -167,7 +268,12 @@ function Get-V40Query($View, [string]$ExportsPath) {
 }
 
 function Refresh-V40Workbook($Book, [string]$ExportsPath) {
-    foreach ($view in $v40Views) {
+    $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+    $views = $v40Views
+    if ('Daily Ensemble Forecasts' -in $sheets -or 'Forecast Journal Detail' -in $sheets) {
+        $views += $v40DailyViews
+    }
+    foreach ($view in $views) {
         $query = $Book.Queries.Item($view.Name)
         if ((Get-V32FormulaHash $query.Formula) -cne (Get-V32FormulaHash (Get-V40Query $view $ExportsPath))) {
             throw ('The saved Power Query formula has changed for ' + $view.Name + '.')

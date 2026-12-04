@@ -6,7 +6,7 @@ Excel remains the main interface in v3. It displays win probabilities for both t
 
 ## Score ensemble and daily use
 
-Open the [v4.0 Demo workbook](excel/NBA_Win_Estimator_v4.0.xlsx) in desktop Excel. **Ensemble Forecast** compares four point predictions, their weights, the combined projection, the win probability and the prediction intervals. **Model Comparison** shows retrospective results and the smaller prospective sample in the journal. Demo fixtures and metrics are fictional. [Illustrated v4.0 guide](docs/USER_GUIDE_V40.md)
+Open the [v4.0 Demo workbook](excel/NBA_Win_Estimator_v4.0.xlsx) in desktop Excel. **Daily Ensemble Forecasts** shows all issued forecasts for the selected NBA date, with one row per fixture and tipoff in Poland time. **Ensemble Forecast** shows individual projections and prediction intervals for a selected game. **Model Comparison** reports common-game results. Demo fixtures and metrics are fictional. [Illustrated v4.0 guide](docs/USER_GUIDE_V40.md)
 
 For live use on Windows, set up the private `outputs/NBA_Win_Estimator_V40_DAILY.xlsx`. Save and close it, double-click `update_forecasts.cmd`, and choose **Daily Update**. The update fetches results and the schedule, settles earlier forecasts, replays Elo, records eligible pregame projections and refreshes the workbook. The frozen v3 Champion supplies the production forecast. A registered ensemble issues shadow forecasts while its possession inputs are available. [Training, evaluation, and fallback](docs/V40_PROTOCOL.md)
 
@@ -17,7 +17,7 @@ Use **Train Ensemble Candidate** to create a versioned local candidate and **Eva
 The [v3.2 Demo workbook](excel/NBA_Win_Estimator_v3.2.xlsx) and its [illustrated guide](docs/USER_GUIDE.md) remain available for the forecast journal workflow. The v4 workbook includes those same results, rating and monitoring tools.
 
 - **Results Input** accepts saved scores for eligible fixtures. The API confirms matching scores and surfaces disagreements for review.
-- **Forecast Journal** retains issued forecasts, input provenance, results and error metrics. **Elo Tracker** shows the ratings and form of all 30 teams.
+- **Forecast Journal** shows a Champion forecast and result per fixture. **Forecast Journal Detail** retains each saved projection, version, input provenance, and error metric. **Elo Tracker** shows the ratings and form of all 30 teams.
 - **Learning Monitor** measures prospective forecasts. **Historical Replay** and **History Quality** show the separate backtest.
 - **Control Panel** contains training settings and the last operation status. The launcher runs offline rating rebuilds, data refreshes, backups, training, comparisons and approved model changes.
 

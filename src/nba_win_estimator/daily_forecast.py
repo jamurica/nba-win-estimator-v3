@@ -80,6 +80,7 @@ from .source_state import (
     snapshot_time,
     verify_catalogue,
 )
+from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import (
     issue_shadow_rows,
     open_ensemble,
@@ -545,6 +546,7 @@ def run_pipeline(
                              champion_rows=persisted, shadows=ensemble_shadows, journal=snapshot)
             status.update(ensemble_forecasts=ensemble_games, ensemble_fallback_games=fallback_games,
                           ensemble_status=view_message, **ensemble_slate.metadata())
+        write_daily_ensemble_view(output, snapshot)
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         if ensemble_slate.candidate is not None:

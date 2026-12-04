@@ -4,6 +4,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
@@ -13,7 +14,8 @@ from test_v32_excel_com import SAVE_MANUAL, _exports, _ps, _sheet_script
 
 from nba_win_estimator.daily_forecast import FORECAST_COLUMNS
 from nba_win_estimator.forecast_ledger import write_csv
-from nba_win_estimator.journal_views import RESULT_VIEW_COLUMNS
+from nba_win_estimator.journal_views import JOURNAL_COLUMNS, RESULT_VIEW_COLUMNS
+from nba_win_estimator.v40_daily_view import write_daily_ensemble_view
 from nba_win_estimator.v40_live import COMPARISON_COLUMNS, SLATE_COLUMNS
 from nba_win_estimator.workbook_input import read_workbook_inputs
 
@@ -26,14 +28,16 @@ def test_v40_demo_keeps_v32_structure_and_adds_macro_free_comparison_views():
         def sheet_names(package):
             return {sheet.attrib["name"] for sheet in ET.fromstring(package.read("xl/workbook.xml")).findall(".//{*}sheet")}
 
-        assert sheet_names(demo) - sheet_names(original) == {"Ensemble Forecast", "Model Comparison", "V40 Sources"}
+        assert sheet_names(demo) - sheet_names(original) == {
+            "Daily Ensemble Forecasts", "Ensemble Forecast", "Forecast Journal Detail", "Model Comparison", "V40 Sources",
+        }
         assert not sheet_names(original) - sheet_names(demo)
         assert not any(name.lower().endswith("vbaproject.bin") for name in demo.namelist())
         assert b"[SYNTH-01]" in demo.read("xl/sharedStrings.xml")
         assert b"Demo retrospective" in demo.read("xl/sharedStrings.xml")
         assert b"Demo prospective" in demo.read("xl/sharedStrings.xml")
         assert b"bdl:" not in demo.read("xl/sharedStrings.xml")
-        for package, size in ((original, 15), (demo, 17)):
+        for package, size in ((original, 15), (demo, 19)):
             connections = ET.fromstring(package.read("xl/connections.xml"))
             assert len(connections) == size
         assert not any(name.startswith("xl/externalLinks/") for name in demo.namelist())
@@ -60,16 +64,37 @@ def _slate(exports: Path, *, available: bool, expired: bool = False) -> None:
     rows = [
         {"row_type": "status", "game_date": day.isoformat(), "model_version": "v4-demo", "advanced_through_nba_date": day,
          "state": "ready" if available else "Fallback", "message": "Synthetic integration fixture"},
-        {**common, "row_type": "forecast", "variant": "Champion", "state": "Production" if available else "Fallback"},
+        {**common, "row_type": "forecast", "variant": "Champion", "state": "Production" if available else "Fallback",
+         "forecast_id": "v3-demo", "model_version": "v3", "forecast_role": "champion"},
     ]
     for variant in ("M1", "M2", "M3", "M4", "ensemble"):
         if not available and variant in ("M3", "ensemble"):
             rows.append({"row_type": "availability", "matchup": matchup, "variant": variant, "state": "Unavailable",
                          "message": "Missing verified possession inputs"})
         else:
-            rows.append({**common, "row_type": "forecast", "variant": variant, "state": "Shadow", "strategy": "separate",
-                         "margin_weight": 0, "total_weight": 0.25, "home_points_80_low": 97, "home_points_80_high": 125})
-    write_csv(exports / "ensemble_forecasts.csv", SLATE_COLUMNS, rows)
+            version = "v4-demo" if variant == "ensemble" else f"v4-demo-{variant.lower()}"
+            row = {**common, "row_type": "forecast", "variant": variant, "state": "Shadow", "strategy": "separate",
+                   "model_version": version, "forecast_id": version,
+                   "margin_weight": 0, "total_weight": 0.25, "home_points_80_low": 97, "home_points_80_high": 125}
+            if variant == "M3":
+                row.update(projected_home_points=112, projected_away_points=108, projected_margin=4, projected_total=220)
+            rows.append(row)
+    other = [{**row, "fixture_id": "test:other", "home_team_id": "MIA", "away_team_id": "CHI",
+              "forecast_id": f"other-{row['forecast_id']}"}
+             for row in rows if row["row_type"] == "forecast"]
+    prior = {**rows[1], "game_date": (day - timedelta(days=1)).isoformat(), "fixture_id": "test:archived",
+             "tipoff_utc": (tip - timedelta(days=1)).isoformat(), "generated_at_utc": (generated - timedelta(days=1)).isoformat(),
+             "source_observed_at_utc": (generated - timedelta(days=1)).isoformat(),
+             "forecast_id": "first-archived", "actual_home_score": 115, "actual_away_score": 102, "result_status": "api_confirmed"}
+    write_csv(exports / "ensemble_forecasts.csv", SLATE_COLUMNS, [*rows, *other])
+    write_daily_ensemble_view(exports, SimpleNamespace(forecasts=[prior]))
+    write_csv(exports / "forecast_journal.csv", JOURNAL_COLUMNS, [
+        prior,
+        {**prior, "forecast_id": "later-archived", "projected_home_points": 127,
+         "generated_at_utc": (generated - timedelta(hours=23)).isoformat()},
+        {**prior, "forecast_id": "shadow-archived", "forecast_role": "component"},
+        {**rows[1], "result_status": "scheduled"},
+    ])
     write_csv(exports / "ensemble_comparison.csv", COMPARISON_COLUMNS, [
         {"cohort": "Synthetic comparison", "variant": "ensemble", "games": 1 if available else 0,
          "mae_home_points": 8.2 if available else None},
@@ -87,9 +112,11 @@ Invoke-V32Native $request.workbook {
     $Excel.Calculate()
     $forecast = $Book.Worksheets.Item('Ensemble Forecast')
     $comparison = $Book.Worksheets.Item('Model Comparison')
+    $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
     if ($forecast.Range('B6').Value2 -cne 'Run Daily Update to load an ensemble slate.' -or
         $comparison.Range('A4').Value2 -cne 'No comparison exports loaded. Run Evaluate Ensemble Models.' -or
-        $forecast.Range('B16').Value2 -or $comparison.Range('E7').Value2) {
+        $forecast.Range('B16').Value2 -or $comparison.Range('E7').Value2 -or
+        $daily.Range('A6').Value2 -cne 'Run Daily Update to load a slate.') {
         throw 'Missing first-run exports should leave the ensemble views empty and ready for refresh.'
     }
 }
@@ -105,11 +132,37 @@ Invoke-V32Native $request.workbook {
     $Excel.Calculate()
     $forecast = $Book.Worksheets.Item('Ensemble Forecast')
     $comparison = $Book.Worksheets.Item('Model Comparison')
-    if ($Book.Queries.Count -ne 17 -or $forecast.Range('B11').Value2 -ne 111 -or
+    if ($Book.Queries.Count -ne 19 -or $forecast.Range('B11').Value2 -ne 111 -or
         $forecast.Range('D11').Value2 -ne 0 -or $forecast.Range('H12').Value2 -ne 0 -or
         $comparison.Range('E7').Value2 -ne 1 -or $comparison.Range('I7').Value2 -ne 8.2 -or
         $forecast.Range('B25').Value2 -cne '97 to 125') {
         throw 'Workbook did not load the synthetic test projections and comparison metrics.'
+    }
+    $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
+    if ($daily.Range('AN4').Value2 -ne 2 -or $daily.Range('D11').Value2 -eq $daily.Range('D12').Value2 -or
+        $daily.Range('F11').Value2 -ne 111 -or $daily.Range('H11').Value2 -ne 0 -or $daily.Range('Q11').Value2 -ne 112) {
+        throw 'Daily Ensemble Forecasts has an incorrect slate or component score.'
+    }
+    $daily.Range('H4').Value2 = 'M3 Possession'
+    $Excel.Calculate()
+    if ($daily.Range('U11').Value2 -ne 4 -or $daily.Range('X11').Value2 -cne 'v4-demo-m3') {
+        throw 'The model selector did not change the selected metrics.'
+    }
+    $prior = [datetime]::FromOADate([double]$daily.Range('B5').Value2).AddDays(-1).ToString('yyyy-MM-dd')
+    $daily.Range('B4').Value2 = $prior
+    $Excel.Calculate()
+    if ($daily.Range('AN4').Value2 -ne 1 -or $daily.Range('E11').Value2 -cne 'Issued history' -or
+        $daily.Range('F11').Value2 -ne '' -or $daily.Range('A12').Value2) {
+        throw 'The selected NBA date did not filter the saved forecasts.'
+    }
+    $daily.Range('B4').Value2 = 'Latest slate'
+    $daily.Range('H4').Value2 = 'Champion'
+    $summary = $Book.Worksheets.Item('Forecast Journal').ListObjects.Item('V40JournalSummary')
+    $detail = $Book.Worksheets.Item('Forecast Journal Detail').ListObjects.Item('V32Journal')
+    if ($summary.ListRows.Count -ne 2 -or $detail.ListRows.Count -ne 4 -or
+        $summary.ListColumns.Item('Forecast ID').DataBodyRange.Cells.Item(2,1).Value2 -cne 'first-archived' -or
+        $summary.ListColumns.Item('Actual Home Score').DataBodyRange.Cells.Item(1,1).Value2) {
+        throw 'Journal summary did not retain the first settled Champion and leave pending results blank.'
     }
 }
 """
@@ -122,9 +175,11 @@ Invoke-V32Native $request.workbook {
     $Excel.Calculate()
     $forecast = $Book.Worksheets.Item('Ensemble Forecast')
     $comparison = $Book.Worksheets.Item('Model Comparison')
+    $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
     if ($forecast.Range('J11').Value2 -cne 'Fallback' -or $forecast.Range('J14').Value2 -cne 'Unavailable' -or
         $forecast.Range('B16').Value2 -ne '' -or $forecast.Range('B25').Value2 -ne '' -or
-        $comparison.Range('E7').Value2 -ne 0 -or $comparison.Range('I7').Value2) {
+        $comparison.Range('E7').Value2 -ne 0 -or $comparison.Range('I7').Value2 -or
+        $daily.Range('E11').Value2 -cne 'Fallback' -or $daily.Range('F11').Value2 -ne '' -or $daily.Range('Q11').Value2 -ne '') {
         throw 'Missing ensemble inputs or prospective scores were treated as numeric results.'
     }
 }

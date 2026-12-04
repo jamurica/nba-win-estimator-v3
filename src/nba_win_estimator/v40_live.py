@@ -21,12 +21,11 @@ from .forecast_ledger import (
     write_csv,
 )
 from .modeling import predictor_values
+from .v40_daily_view import COMPONENTS, SLATE_FILE, VARIANTS, mark_daily_ensemble_stale
 
 if TYPE_CHECKING:
     from .v40_model import V40Ensemble, V40Forecast
 
-COMPONENTS = ("M1", "M2", "M3", "M4")
-VARIANTS = (*COMPONENTS, "ensemble")
 INTERVAL_TARGETS = ("home_points", "away_points", "margin", "total")
 INTERVAL_LEVELS = (80, 95)
 INTERVAL_COLUMNS = tuple(
@@ -48,7 +47,6 @@ COMPARISON_COLUMNS = (
     "roc_auc", "ece", *(f"bias_{target}" for target in INTERVAL_TARGETS),
     *(f"coverage_{target}_{level}" for target in INTERVAL_TARGETS for level in INTERVAL_LEVELS),
 )
-SLATE_FILE = "ensemble_forecasts.csv"
 COMPARISON_FILE = "ensemble_comparison.csv"
 
 
@@ -220,8 +218,10 @@ def write_slate_view(
 
 
 def mark_slate_stale(output: Path, day: date) -> None:
-    write_slate_view(output, day, slate=EnsembleSlate(), state="Stale", message="The NBA update failed. See Control Panel.",
+    message = "The NBA update failed. See Control Panel."
+    write_slate_view(output, day, slate=EnsembleSlate(), state="Stale", message=message,
                      champion_rows=[], shadows=[], journal=None)
+    mark_daily_ensemble_stale(output, day, message)
 
 
 def _paired_comparison(pairs: list[tuple[dict, dict]]) -> dict:

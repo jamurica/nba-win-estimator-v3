@@ -21,7 +21,7 @@ $output = Get-V32Path $OutputPath
 $private = [bool]$DataDirectory
 $fromDemo = $template -ieq $demoTemplate
 if (![IO.File]::Exists($template) -or [IO.Path]::GetExtension($template) -ine '.xlsx') {
-    throw 'TemplatePath must be a saved v3.2 .xlsx workbook.'
+    throw 'TemplatePath must be a saved v3.2 or original v4.0 .xlsx workbook.'
 }
 if ([IO.Path]::GetExtension($output) -ine '.xlsx' -or (Test-Path -LiteralPath $output)) {
     throw 'OutputPath must be a new .xlsx file. Existing workbooks are never rebuilt in place.'
@@ -38,7 +38,7 @@ if ($private) {
     if (!$fromDemo) {
         Assert-V32PrivateWorkbook $template
         if ($ReplayCsvPath -or $HistoryQualityCsvPath) {
-            throw 'The private template keeps its existing replay paths.'
+            throw 'A bound private template keeps its existing replay paths.'
         }
     } else {
         if (!$ReplayCsvPath) {
@@ -70,8 +70,12 @@ try {
     [IO.File]::Copy($template, $stage)
     Invoke-V32Native $stage {
         param($Book, $Excel)
-        if ($Book.Worksheets.Count -ne 20 -or $Book.Queries.Count -ne 15 -or $Book.HasVBProject) {
-            throw 'This build requires the macro-free v3.2 workbook.'
+        $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+        $wasV40 = $private -and $Book.Queries.Count -eq 17 -and 'Ensemble Forecast' -in $sheets -and 'V40 Sources' -in $sheets
+        $wasV32 = $Book.Worksheets.Count -eq 20 -and $Book.Queries.Count -eq 15
+        if ((!$wasV40 -and !$wasV32) -or $Book.HasVBProject -or 'Daily Ensemble Forecasts' -in $sheets -or
+            'Forecast Journal Detail' -in $sheets) {
+            throw 'Use the macro-free v3.2 workbook or the original private v4.0 workbook.'
         }
         $inputs = $Book.Worksheets.Item('Game Inputs')
         $Book.RemovePersonalInformation = $true
@@ -89,29 +93,50 @@ try {
             if ($private) { Set-V31QueryPaths $Book $exports $ReplayCsvPath $HistoryQualityCsvPath }
         }
         if ($private) { Refresh-V32Workbook $Book $exports }
-        $forecast = $Book.Worksheets.Add([Type]::Missing, $Book.Worksheets.Item('Daily Forecasts'))
-        $forecast.Name = 'Ensemble Forecast'
-        $compare = $Book.Worksheets.Add([Type]::Missing, $forecast)
-        $compare.Name = 'Model Comparison'
-        $sources = $Book.Worksheets.Add([Type]::Missing, $Book.Worksheets.Item($Book.Worksheets.Count))
-        $sources.Name = 'V40 Sources'
-        foreach ($view in $v40Views) { Add-V32Query $Book $view $exports (Get-V40Query $view $exports) }
-        Set-V40ForecastView $forecast $private
-        Set-V40ComparisonView $compare $private
-        Set-V40Navigation $Book $private
-        Set-V32Window $Excel $compare 6 2
-        Set-V32Window $Excel $forecast 0
+        if ($wasV40) {
+            Refresh-V40Workbook $Book $exports
+            $forecast = $Book.Worksheets.Item('Ensemble Forecast')
+            $sources = $Book.Worksheets.Item('V40 Sources')
+        } else {
+            $forecast = $Book.Worksheets.Add([Type]::Missing, $Book.Worksheets.Item('Daily Forecasts'))
+            $forecast.Name = 'Ensemble Forecast'
+            $compare = $Book.Worksheets.Add([Type]::Missing, $forecast)
+            $compare.Name = 'Model Comparison'
+            $sources = $Book.Worksheets.Add([Type]::Missing, $Book.Worksheets.Item($Book.Worksheets.Count))
+            $sources.Name = 'V40 Sources'
+            foreach ($view in $v40Views) { Add-V32Query $Book $view $exports (Get-V40Query $view $exports) }
+            Set-V40ForecastView $forecast $private
+            Set-V40ComparisonView $compare $private
+            Set-V40Navigation $Book $private
+            Set-V32Window $Excel $compare 6 2
+            Set-V32Window $Excel $forecast 0
+        }
+        $daily = $Book.Worksheets.Add([Type]::Missing, $Book.Worksheets.Item('Daily Forecasts'))
+        $daily.Name = 'Daily Ensemble Forecasts'
+        $detail = $Book.Worksheets.Item('Forecast Journal')
+        $detail.Name = 'Forecast Journal Detail'
+        $summary = $Book.Worksheets.Add($detail)
+        $summary.Name = 'Forecast Journal'
+        foreach ($view in $v40DailyViews) { Add-V32Query $Book $view $exports (Get-V40Query $view $exports) }
+        Set-V40DailyEnsembleView $Book $daily $private
+        Set-V40JournalSummaryView $summary $detail
+        if (!$forecast.Range('A29').Value2) {
+            $null = $forecast.Hyperlinks.Add($forecast.Range('A29'), '', "'Daily Ensemble Forecasts'!A1",
+                [Type]::Missing, 'Daily Ensemble Forecasts')
+        }
         $sources.Visible = 0
-        if ($private) {
+        if ($private -and !$wasV40) {
             $added = Update-V32Results $Book $exports
             $inputs.Range('B8').Value2 = 'Current Forecast'
             Select-V32CurrentFixture $Book $Excel
         } else {
             $added = 0
         }
+        Set-V32Window $Excel $summary 5 3
+        Set-V32Window $Excel $daily 10 4
         [pscustomobject]@{Path=$output; Mode=$inputs.Range('B8').Value2; Queries=$Book.Queries.Count; ResultRowsAdded=$added}
     }
-    if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -cne $hash) { throw 'The v3.2 template changed during the build.' }
+    if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -cne $hash) { throw 'The template changed during the build.' }
     [IO.File]::Move($stage, $output)
 } finally {
     if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
