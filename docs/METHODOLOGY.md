@@ -131,3 +131,56 @@ The fusion compares a selected single model, equal weights and constrained commo
 The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the four-model fusion unavailable and the workbook displays the production fallback.
 
 Use the retrospective and prospective comparison cohorts separately. The latter uses actual issued forecasts, joins finalized results by identity, and evaluates the earliest valid entries per version on common games. The published v3 and v3.1 experiments remain available alongside the v4 reports. A new periodic candidate uses a separate version and an earlier-date fitting, fusion and calibration sequence. The first operational release uses the frozen v3 Champion and allows v4 artifacts for shadow evaluation.
+
+## v4.1 market totals evaluation
+
+v4.1 compares the ensemble's total-points forecast with the bookmaker's main total line, which the user enters by hand. It measures that comparison prospectively. The provisional tiers are hypotheses to test, not a betting system.
+
+### Total probabilities
+
+An artifact with schema 2 stores, for each model's calibration, the sorted residuals of the total. These are the actual total minus the fused prediction on the calibration block. Their mean is stored as the total bias. Each residual added to a new prediction simulates one final total. For a line ending in .5, P(over) is `(k + 0.5) / (n + 1)`, where `k` counts simulated totals above the line and `n` is the number of residuals. P(under) is the complement. For a whole-number line, totals within half a point of the line count as a push: `p_over = (k_over + 0.5) / (n + 1)`, `p_under = (k_under + 0.5) / (n + 1)` and `p_push = k_push / (n + 1)`. The three always sum to one, and the smoothing keeps over and under strictly between 0 and 1 at extreme lines. The fair line is the prediction plus the median residual.
+
+Schema-1 artifacts load and forecast as before. They have no total residuals, so their market signals show **Retrain candidate for O/U**. A registered candidate that supports market totals switches later training to the periodic protocol. Until then, Train Ensemble Candidate reruns the fixed protocol, whose calibration block ends with the 2024–25 season.
+
+The evaluation reports a retrospective probability integral transform (PIT) of the ensemble total for each `retrospective_*` cohort, plus a pooled cohort when there are several. Each game's PIT is `(#{prediction + r_j <= actual} + 0.5) / (n + 1)`. The report gives a 10-bin histogram, the mean signed error (actual minus predicted), and the shares of PIT values in [0.10, 0.90] and [0.025, 0.975] as empirical 80% and 95% coverage. It is a report only and does not enter model selection.
+
+### Line records and pairing
+
+Each import records one time for all lines and keeps only valid entries. A valid line is a number, a multiple of 0.5 between 100 and 350, and belongs to a known fixture whose date and teams match the latest verified schedule. A new fixture receives revision 1 and a changed line the next revision. An unchanged line adds nothing. A cleared cell never deletes a stored line. Each revision freezes the default odds for both sides and the tier thresholds in force at recording. Later changes to the Control Panel affect only new revisions.
+
+A line recorded at or after the verified tipoff is stored with `late` set. It receives tier PASS and is excluded from evaluation. Recorded times are import times. In a Daily Update, the import runs after that update has issued its forecasts, so the new forecasts can pair with the lines.
+
+The signal pairs a revision with the latest ensemble forecast for the same fixture identity issued before the line was recorded. It also uses the M1–M4 forecasts from the same ensemble version and issuance, and the latest Champion forecast issued at or before that time. The probabilities come from the ensemble calibration of the paired forecast's own artifact, after its checksum is verified. Suppose the latest revision has no probabilities and an O/U-capable forecast now exists before tipoff. The next import then stores the unchanged line as a new revision with reason `repaired`.
+
+### Signals and tiers
+
+- **Edge** is the ensemble total minus the line.
+- **Expected value** uses a flat one-unit stake, where a push returns the stake: `EV = p_side * odds - (1 - p_push)`. The side with the higher EV is chosen. On a tie, the sign of the edge decides.
+- **Break-even odds** are `(1 - p_push) / p_side`. On a .5 line, these reduce to `p * odds - 1` and `1 / p`.
+- **Model range** is the largest minus the smallest total of the Champion and M1–M4. It is blank when any of the five is missing. **Agree** counts the models strictly on the chosen side of the line.
+- **Tier A** requires EV of at least the A threshold (default 5%) and a range of at most the maximum (default 15 points). **Tier B** requires EV of at least the B threshold (default 2%). It also covers A-level EV with a wider or unknown range. Every other line is **PASS**, as is any line without probabilities. Disagreement can only lower a tier.
+- The ladder prices the fair line, rounded half-up to 0.5, at offsets of 0, ±2, ±4 and ±6 points. It is shown for upcoming games and never graded.
+
+When probabilities are unavailable, the side follows the sign of the edge. The line then belongs to the PASS hypothesis.
+
+### Settlement and evaluation
+
+For each fixture, the evaluation uses the latest revision that is not late and was recorded before both the recorded and the final tipoff. Its date and teams must also match the accepted final. Earlier revisions are listed as superseded. A fixture with only late revisions, or whose identity changed, is counted but not graded. A settled line returns WIN, LOSS or PUSH for the chosen side, with profit `odds - 1`, `-1` or `0` at the recorded odds.
+
+Market Evaluation reports all settled lines and the A, B, A+B and PASS segments. Each segment has a cumulative row and rolling rows for the last 30, 100 and 300 settled lines, ordered by tipoff. The rows show:
+
+- line, pending, no-forecast, late and identity counts, which are never hidden
+- wins, losses and pushes, the hit rate with a Wilson 95% interval, profit, ROI over wins plus losses, and the mean odds
+- the total MAE, RMSE and mean error of both the ensemble and the line against the final total, on the same games
+- the Brier score and log loss of the no-push P(over), `p_over / (p_over + p_under)`, on non-push results, against baselines of 0.25 and ln 2
+
+Rows with fewer than 30 settled lines are marked as small samples. The 10-bin calibration of P(over) appears only from 100 settled lines.
+
+### Limitations
+
+- The model has no injury, rest or lineup information, while the line usually reflects it. An edge can come from news the model does not see.
+- Recorded times are import times, not bookmaker quote times. The stored line is not necessarily the closing line.
+- The default odds are assumed for both sides. Actual prices, margins and limits differ by bookmaker and over time.
+- The tiers and thresholds are untested hypotheses. Several segments and windows are compared, so some apparent differences will be due to chance. Small samples deserve particular caution.
+- Line entry is manual and limited to the main total. Typing errors are validated only for format and range.
+- The journal migration is additive. To return to v4.0 code, restore the `pre_v41` backup, because v4.0 does not open a schema-2 journal.

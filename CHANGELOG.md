@@ -1,5 +1,15 @@
 # Changelog
 
+## v4.1.0
+
+- Added a prospective evaluation of manual bookmaker total lines. **Market Lines** records the main over/under line per game. Each change is an immutable revision with its import time, default odds and tier thresholds. A line recorded at or after tipoff is kept but excluded.
+- Ensemble artifacts (schema 2) now store empirical total residuals. They give over, under and push probabilities, the fair line, expected value at the default odds, break-even odds and an alternative-line ladder. Schema-1 artifacts still load and forecast unchanged and show **Retrain candidate for O/U** for market probabilities.
+- Added provisional A, B and PASS tiers from expected value and the five-model total range. Model disagreement can only lower a tier. Tiers are hypotheses under evaluation.
+- Settled lines against accepted finals with cumulative and rolling 30/100/300 results by tier. Results include Wilson 95% intervals, ROI, pushes, ensemble and line total errors, and Brier score and log loss against 50% baselines. Calibration appears from 100 settled lines.
+- Added a retrospective PIT report for the ensemble total. The first schema-2 candidate reruns the fixed protocol so that the report stays out of sample.
+- The SQLite journal migrates additively to schema 2 with append-only market tables and a verified `pre_v41` backup. v4.0 code does not open a migrated journal.
+- Added the v4.1 workbook with **Market Lines**, **Market Journal** and **Market Evaluation**, a market block in **Daily Ensemble Forecasts**, single-game market details and launcher operation `14` **Import Market Lines**. All v3.2 and v4.0 queries, tables and columns are unchanged.
+
 ## v4.0.0
 
 - Added M1–M4 forecast ranges to the daily view for both team scores, game total, home margin, and home win probability. The view flags large spreads and incomplete inputs.

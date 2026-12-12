@@ -1,8 +1,14 @@
-# NBA Win Estimator v4.0
+# NBA Win Estimator v4.1
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
+
+## Market totals evaluation
+
+Open the [v4.1 Demo workbook](excel/NBA_Win_Estimator_v4.1.xlsx) to see the over/under evaluation with fictional lines. In **Market Lines**, type the bookmaker's main total line for a game, then run **Import Market Lines** or **Daily Update**. The ensemble's stored total residuals give the probability of over, under and push, the expected value at a default price, and a provisional tier: A, B or PASS. **Market Journal** keeps every line revision. **Market Evaluation** settles the last valid line before tipoff against the final score and reports hit rates, profit and probability scores by tier. The tiers are hypotheses that are measured prospectively. They are not betting advice. [v4.1 guide](docs/USER_GUIDE_V41.md) · [Market methodology](docs/METHODOLOGY.md#v41-market-totals-evaluation)
+
+To upgrade, build `outputs/NBA_Win_Estimator_V41_DAILY.xlsx` from the saved v4.0 workbook with `excel/build_excel_v41.ps1`. The launcher prefers it to the v4.0 file. Market lines stay in the private local journal. Probabilities need an ensemble candidate trained with v4.1 code.
 
 ## Score ensemble and daily use
 
