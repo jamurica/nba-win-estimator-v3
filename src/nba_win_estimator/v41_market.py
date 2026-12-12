@@ -591,10 +591,11 @@ def journal_rows(settled: list[Settled]) -> list[dict]:
         line = item.line
         rows.append({
             **{key: line[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id", "revision",
-                                          "reason", "late", "line", "odds_over", "odds_under", "notes", "line_id")},
+                                          "reason", "line", "odds_over", "odds_under", "notes", "line_id")},
             "tipoff_pl": _poland(line["tipoff_utc"]), "recorded_pl": _poland(line["recorded_at_utc"]),
+            "late": "Yes" if line["late"] else "No",
             **_signal_fields(item.signal), "final_total": item.final_total, "result": item.result,
-            "profit": item.profit, "used_in_evaluation": item.used, "evaluation_note": item.note,
+            "profit": item.profit, "used_in_evaluation": "Yes" if item.used else "No", "evaluation_note": item.note,
         })
     return sorted(rows, key=lambda row: (row["recorded_pl"], row["fixture_id"], row["revision"]), reverse=True)
 

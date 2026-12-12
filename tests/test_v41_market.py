@@ -366,6 +366,7 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     with (tmp_path / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)
     assert journal["evaluation_note"] == "Awaiting final" and journal["tier"] == "A"
+    assert (journal["late"], journal["used_in_evaluation"]) == ("No", "No")
     with (tmp_path / v41_market.FIXTURES_FILE).open(encoding="utf-8", newline="") as stream:
         fixture, = csv.DictReader(stream)
     assert fixture["stored_line"] == "218.5" and fixture["status"] == "Stored r1: A"

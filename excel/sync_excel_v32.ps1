@@ -9,6 +9,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'workbook_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v40.ps1')
+. (Join-Path $PSScriptRoot 'queries_v41.ps1')
 
 $target = Get-V32Path $WorkbookPath
 $exports = Get-V32Path $ExportsPath
@@ -41,9 +42,14 @@ try {
         if ('Ensemble Forecast' -in $sheets -or 'Model Comparison' -in $sheets) {
             Refresh-V40Workbook $Book $exports
         }
+        $marketAdded = 0
+        if ('Market Lines' -in $sheets) {
+            Refresh-V41Workbook $Book $exports
+            $marketAdded = Update-V41MarketLines $Book $exports
+        }
         $added = Update-V32Results $Book $exports
         Select-V32CurrentFixture $Book $Excel
-        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; Status='Refreshed'}
+        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; MarketRowsAdded=$marketAdded; Status='Refreshed'}
     }
     if ([IO.File]::Exists($lockFile) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $before) {
         throw 'The saved workbook changed during refresh. Close it and retry with the current file.'
