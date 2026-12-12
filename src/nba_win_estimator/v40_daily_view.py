@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from .current_data import utc_datetime
 from .forecast_ledger import LedgerSnapshot, read_snapshot, write_csv
+from .v41_market import MARKET_COLUMNS, daily_market_fields
 
 SLATE_FILE = "ensemble_forecasts.csv"
 DAILY_ENSEMBLE_FILE = "daily_ensemble_forecasts.csv"
@@ -31,6 +32,7 @@ DAILY_ENSEMBLE_COLUMNS = (
     *(f"{model.lower()}_{metric}" for model in BASE_MODELS for metric in METRICS),
     "box_scores_through", "box_scores_read_pl", "schedule_read_pl", "issued_pl", "fusion",
     "margin_weights", "total_weights", "fixture_id", "message",
+    *MARKET_COLUMNS,  # v4.1 market signal columns stay after every v4.0 column.
 )
 
 
@@ -135,6 +137,9 @@ def write_daily_ensemble_view(output: Path, snapshot: LedgerSnapshot) -> None:
     fixtures = _fixtures(snapshot.forecasts, current=False)
     if status.get("state", "").lower() in {"ready", "fallback"}:
         fixtures.update(_fixtures(rows, current=True))
+    for fixture_id, market in daily_market_fields(snapshot).items():
+        if fixture_id in fixtures:
+            fixtures[fixture_id].update(market)
     records = sorted(fixtures.values(), key=lambda row: (row["game_date"], row["tipoff_pl"], row["fixture_id"]))
     if status.get("game_date"):
         records.insert(0, {
