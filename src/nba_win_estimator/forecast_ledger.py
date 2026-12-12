@@ -6,9 +6,9 @@ import io
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -31,7 +31,9 @@ QUALITY_COLUMNS = (
     "accuracy", "ece_10", "margin_mae", "margin_rmse", "total_mae", "total_rmse",
     "mean_home_probability", "actual_home_rate", "as_of_utc",
 )
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+JOURNAL_SCHEMA = 1  # First version with schedule observations and conflict decisions.
+MARKET_SCHEMA = 2  # First version with manual market lines and their signals.
 MANUAL_MIN_AGE = timedelta(hours=3)
 MANUAL_MAX_SCORE = 250
 FIXTURE_KEYS = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
@@ -85,7 +87,26 @@ CREATE TABLE result_resolutions (
 );
 """
 
+_MARKET_SCHEMA = """
+CREATE TABLE market_lines (
+    line_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE (fixture_id, revision)
+);
+CREATE INDEX market_lines_fixture ON market_lines (fixture_id, recorded_at);
+CREATE TABLE market_signals (
+    signal_id TEXT PRIMARY KEY,
+    line_id TEXT NOT NULL UNIQUE REFERENCES market_lines(line_id),
+    computed_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+"""
+
 _JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
+_MARKET_TABLES = frozenset({"market_lines", "market_signals"})
 _V31_COLUMNS = {
     "updates": ("generated_at", "provenance"),
     "forecasts": ("forecast_id", "fixture_id", "model_version", "generated_at", "tipoff", "payload"),
@@ -101,6 +122,8 @@ class LedgerSnapshot:
     results: list[dict]
     fixtures: list[dict]
     conflicts: list[dict]
+    market_lines: list[dict] = field(default_factory=list)
+    market_signals: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,37 +194,46 @@ def _read_only(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", timeout=30, uri=True)
 
 
-def _sqlite_backup(source: Path, destination: Path) -> Path:
+def _sqlite_backup(source: Path, destination: Path, *, label: str = "pre_v32",
+                   tables: Iterable[str] = tuple(_V31_COLUMNS)) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
-    backup_path = destination / f"{source.stem}_pre_v32_{stamp}.sqlite3"
+    backup_path = destination / f"{source.stem}_{label}_{stamp}.sqlite3"
     backup_path.touch(exist_ok=False)
     with closing(_read_only(source)) as original, closing(sqlite3.connect(backup_path)) as backup:
         original.backup(backup)
         if backup.execute("PRAGMA integrity_check").fetchone() != ("ok",):
             raise ValueError("The forecast journal backup failed its integrity check")
-        for table in _V31_COLUMNS:
+        for table in sorted(tables):
             query = f"SELECT COUNT(*) FROM {table}"
             if original.execute(query).fetchone() != backup.execute(query).fetchone():
                 raise ValueError("The forecast journal backup has different row counts")
     return backup_path
 
 
-def _create_tables(connection: sqlite3.Connection) -> None:
-    for sql in (_SCHEMA + _JOURNAL_SCHEMA).split(";"):
+def _create(connection: sqlite3.Connection, schema: str, tables: Iterable[str]) -> None:
+    for sql in schema.split(";"):
         if sql.strip():
             connection.execute(sql)
-    for table in sorted(_JOURNAL_TABLES):
+    for table in sorted(tables):
         for action in ("UPDATE", "DELETE"):
             connection.execute(
                 f"CREATE TRIGGER {table}_no_{action.lower()} BEFORE {action} ON {table} "
                 f"BEGIN SELECT RAISE(ABORT, '{table} is append-only'); END"
             )
+
+
+def _create_tables(connection: sqlite3.Connection) -> None:
+    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA, _JOURNAL_TABLES | _MARKET_TABLES)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | None:
-    """Upgrade in one SQLite transaction, with a coherent backup of any v3.1 database."""
+    """Upgrade in one SQLite transaction, with a coherent backup of any earlier database.
+
+    Version 1 to 2 only adds the market tables. Code from v4.0 refuses a version-2 journal, so a downgrade
+    restores the ``pre_v41`` backup written here.
+    """
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -210,9 +242,17 @@ def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | No
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
         if version == SCHEMA_VERSION:
-            if not _JOURNAL_TABLES <= names:
+            if not _JOURNAL_TABLES | _MARKET_TABLES <= names:
                 raise ValueError("The forecast journal schema is incomplete")
             return None
+        if version == JOURNAL_SCHEMA:
+            if not _JOURNAL_TABLES <= names or names & _MARKET_TABLES:
+                raise ValueError("The forecast journal schema is incomplete")
+            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_v41",
+                                    tables=_JOURNAL_TABLES)
+            _create(connection, _MARKET_SCHEMA, _MARKET_TABLES)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return backup
         if version != 0 or (names and set(_V31_COLUMNS) != names):
             raise ValueError("The existing database does not have a supported forecast journal schema")
         backup = None
@@ -334,7 +374,7 @@ def _latest_fixtures(
             if older is None or candidate["source_observed_at_utc"] >= older["source_observed_at_utc"]:
                 fixtures[result["fixture_id"]] = candidate
     version, = connection.execute("PRAGMA user_version").fetchone()
-    if version >= SCHEMA_VERSION:
+    if version >= JOURNAL_SCHEMA:
         for fixture_id, payload in connection.execute(
             """SELECT fixture_id, payload FROM fixture_observations WHERE observed_at <= ?
             ORDER BY observed_at, observation_id""",
@@ -544,7 +584,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
     version, = connection.execute("PRAGMA user_version").fetchone()
     decisions = dict(connection.execute(
         "SELECT conflict_id, result_id FROM result_resolutions WHERE decided_at <= ?", (now,),
-    )) if version >= SCHEMA_VERSION else {}
+    )) if version >= JOURNAL_SCHEMA else {}
     for row in fixtures.values():
         if _known_unfinished(row):
             continue
@@ -580,11 +620,22 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             "result_status": status,
             "resolved_conflict_id": resolution,
         })
+    lines, signals = [], []
+    if version >= MARKET_SCHEMA:
+        lines = [json.loads(payload) for (payload,) in connection.execute(
+            "SELECT payload FROM market_lines WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, revision",
+            (now,),
+        )]
+        signals = [json.loads(payload) for (payload,) in connection.execute(
+            "SELECT payload FROM market_signals WHERE computed_at <= ? ORDER BY computed_at, signal_id", (now,),
+        )]
     return LedgerSnapshot(
         forecasts,
         sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
         sorted(fixtures.values(), key=lambda row: (row["game_date"], row["fixture_id"])),
         sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"])),
+        lines,
+        signals,
     )
 
 
@@ -665,6 +716,43 @@ def resolve_result_conflict(
             (conflict_id, result_id, stamp, reason.strip()),
         )
     return {"conflict_id": conflict_id, "fixture_id": conflict["fixture_id"], "result_id": result_id}
+
+
+def _content_id(row: Mapping, key: str) -> str:
+    identifier = fingerprint({name: value for name, value in row.items() if name != key})
+    if row.get(key) != identifier:
+        raise ValueError(f"The market record {key} does not match its content")
+    return identifier
+
+
+def append_market_records[T](
+    ledger: Path, plan: Callable[[LedgerSnapshot], tuple[list[dict], list[dict], T]], *,
+    now: datetime, backup_dir: Path | None = None,
+) -> tuple[LedgerSnapshot, T]:
+    """Plan and append market line revisions and their signals against one consistent journal view."""
+    migrate_ledger(ledger, backup_dir=backup_dir)
+    stamp = utc_text(now)
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        lines, signals, outcome = plan(_snapshot(connection, stamp))
+        for row in lines:
+            line_id = _content_id(row, "line_id")
+            revision = row["revision"]
+            previous, = connection.execute(
+                "SELECT COALESCE(MAX(revision), 0) FROM market_lines WHERE fixture_id = ?", (row["fixture_id"],),
+            ).fetchone()
+            if row["recorded_at_utc"] != stamp or type(revision) is not int or revision != previous + 1:
+                raise ValueError("A market line revision does not follow the stored history")
+            connection.execute("INSERT INTO market_lines VALUES (?, ?, ?, ?, ?)",
+                               (line_id, row["fixture_id"], revision, stamp, canonical_json(row)))
+        for row in signals:
+            if row["computed_at_utc"] != stamp:
+                raise ValueError("A market signal must be computed when its line is recorded")
+            connection.execute("INSERT INTO market_signals VALUES (?, ?, ?, ?)",
+                               (_content_id(row, "signal_id"), row["line_id"], stamp, canonical_json(row)))
+        snapshot = _snapshot(connection, stamp)
+    return snapshot, outcome
 
 
 def earliest_forecasts(forecasts: Iterable[dict], results: Iterable[dict]) -> list[tuple[dict, dict]]:

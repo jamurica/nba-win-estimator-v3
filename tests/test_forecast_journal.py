@@ -9,9 +9,16 @@ import pytest
 from nba_win_estimator.current_data import GameObservation
 from nba_win_estimator.features import Fixture
 from nba_win_estimator.forecast_ledger import (
+    _JOURNAL_SCHEMA,
+    _JOURNAL_TABLES,
     _SCHEMA,
     SCHEMA_VERSION,
+    _create,
+    _fixture_record,
+    append_market_records,
+    canonical_json,
     earliest_forecasts,
+    fingerprint,
     fixture_key,
     migrate_ledger,
     read_snapshot,
@@ -245,3 +252,92 @@ def test_shadow_issuance_and_earliest_selection_require_pre_tipoff_matching_orie
     ]
     pairs = earliest_forecasts([*settled.snapshot.forecasts, *blocked], settled.snapshot.results)
     assert [row["forecast_id"] for row, _ in pairs] == ["candidate-f1", "v3-f1"]
+
+
+def _v40_journal(ledger):
+    """Create the version-1 schema exactly as v4.0 wrote it, with one observation and one forecast."""
+    row = _fixture_record(observation())
+    with closing(sqlite3.connect(ledger)) as conn, conn:
+        _create(conn, _SCHEMA + _JOURNAL_SCHEMA, _JOURNAL_TABLES)
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute("INSERT INTO updates VALUES (?, ?)", (utc_text(ISSUE), "{}"))
+        conn.execute("INSERT INTO forecasts VALUES (?, ?, ?, ?, ?, ?)",
+                     ("v3-f1", FIXTURE.game_id, "v3", utc_text(ISSUE), utc_text(TIP), canonical_json(forecast())))
+        conn.execute("INSERT INTO fixture_observations VALUES (?, ?, ?, ?)",
+                     (fingerprint(row), FIXTURE.game_id, row["source_observed_at_utc"], canonical_json(row)))
+
+
+def _line(revision=1, line=210.5, moment=ISSUE + timedelta(minutes=1)):
+    row = {"fixture_id": FIXTURE.game_id, "revision": revision, "line": line, "recorded_at_utc": utc_text(moment)}
+    return {**row, "line_id": fingerprint(row)}
+
+
+def _signal(line, moment=ISSUE + timedelta(minutes=1)):
+    row = {"line_id": line["line_id"], "status": "Priced", "computed_at_utc": utc_text(moment)}
+    return {**row, "signal_id": fingerprint(row)}
+
+
+def test_v40_journal_reads_unchanged_and_migrates_additively_with_a_backup(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    _v40_journal(ledger)
+    before = read_snapshot(ledger, now=ISSUE)
+    assert before.fixtures and before.forecasts == [forecast()]
+    assert before.market_lines == before.market_signals == []
+    backup_path = migrate_ledger(ledger, backup_dir=tmp_path / "protected")
+    assert backup_path is not None and "_pre_v41_" in backup_path.name
+    with closing(sqlite3.connect(backup_path)) as backup, closing(sqlite3.connect(ledger)) as conn:
+        assert backup.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (2,)
+        for table in sorted(_JOURNAL_TABLES):
+            query = f"SELECT COUNT(*) FROM {table}"
+            assert backup.execute(query).fetchone() == conn.execute(query).fetchone()
+        tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert {"market_lines", "market_signals"} <= tables
+        assert not {"market_lines", "market_signals"} & {
+            name for (name,) in backup.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    after = read_snapshot(ledger, now=ISSUE)
+    assert (after.forecasts, after.fixtures) == (before.forecasts, before.fixtures)
+    assert migrate_ledger(ledger, backup_dir=tmp_path / "protected") is None
+    assert len(list((tmp_path / "protected").iterdir())) == 1
+
+
+def test_market_records_append_in_revision_order_and_stay_immutable(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    moment = ISSUE + timedelta(minutes=1)
+    first = _line(moment=moment)
+    snapshot, outcome = append_market_records(
+        ledger, lambda view: ([first], [_signal(first, moment)], len(view.fixtures)), now=moment)
+    assert outcome == 1
+    assert snapshot.market_lines == [first] and snapshot.market_signals == [_signal(first, moment)]
+    later = moment + timedelta(minutes=1)
+    for rows, message in (
+        ([_line(revision=3, moment=later)], "revision"),
+        ([_line(revision=1, moment=later)], "revision"),
+        ([{**_line(revision=2, moment=later), "line": 212.5}], "does not match its content"),
+        ([_line(revision=2, moment=moment)], "revision"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            append_market_records(ledger, lambda view, rows=rows: (rows, [], None), now=later)
+    orphan = _signal(_line(revision=9, moment=later), later)
+    with pytest.raises(sqlite3.IntegrityError):
+        append_market_records(ledger, lambda view: ([], [orphan], None), now=later)
+    second = _line(revision=2, line=212.0, moment=later)
+    snapshot, _ = append_market_records(ledger, lambda view: ([second], [], None), now=later)
+    assert [row["revision"] for row in snapshot.market_lines] == [1, 2]
+    assert read_snapshot(ledger, now=moment).market_lines == [first]
+    with closing(sqlite3.connect(ledger)) as conn:
+        for table in ("market_lines", "market_signals"):
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                conn.execute(f"DELETE FROM {table}")
+            conn.rollback()
+
+
+def test_incomplete_market_schema_is_refused(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    with closing(sqlite3.connect(ledger)) as conn, conn:
+        conn.execute("DROP TRIGGER market_signals_no_delete")
+        conn.execute("DROP TABLE market_signals")
+    with pytest.raises(ValueError, match="incomplete"):
+        migrate_ledger(ledger)
