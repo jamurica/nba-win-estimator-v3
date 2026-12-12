@@ -253,6 +253,20 @@ def load_ensemble_candidate(data_dir: Path, slate_date: date, *, as_of: datetime
     return next(iter(_eligible_ensembles(folder, _read_manifest(folder), slate_date, as_of)), None)
 
 
+def ensemble_versions(data_dir: Path) -> tuple[str, ...]:
+    """List every registered ensemble version, including rolled-back ones, without loading artifacts."""
+    return tuple(sorted(_ensemble_entries(_read_manifest(data_dir / REGISTRY_DIR))))
+
+
+def load_ensemble_version(data_dir: Path, version: str) -> "V40Ensemble":
+    """Load one registered ensemble artifact with checksum verification, whatever its shadow status."""
+    folder = data_dir / REGISTRY_DIR
+    entries = _ensemble_entries(_read_manifest(folder))
+    if version not in entries:
+        raise ValueError(f"Unknown registered ensemble {version}")
+    return _read_ensemble(folder, version, entries[version])
+
+
 def rollback_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reason: str,
                       as_of: datetime | None = None) -> str | None:
     """Retire the current shadow version and return its verified predecessor if available."""

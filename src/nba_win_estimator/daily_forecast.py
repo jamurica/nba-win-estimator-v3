@@ -87,6 +87,7 @@ from .v40_live import (
     predict_slate,
     write_comparison_view,
     write_slate_view,
+    write_total_calibration_view,
 )
 
 CURRENT_OUTPUT = "exports/current"
@@ -549,6 +550,7 @@ def run_pipeline(
         write_daily_ensemble_view(output, snapshot)
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
+        write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")
         if ensemble_slate.candidate is not None:
             cutoff = ensemble_slate.candidate.training_cutoff
             new_games = sum(cutoff < game.game_date < day and game.stage == "regular"

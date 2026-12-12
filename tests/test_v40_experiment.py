@@ -3,6 +3,8 @@ import json
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
+
 from nba_win_estimator import v40_experiment
 from nba_win_estimator.current_model import FrozenV3Forecast
 from nba_win_estimator.data import Game
@@ -77,3 +79,74 @@ def test_fusion_calibration_and_replay_stay_label_isolated(tmp_path, monkeypatch
     assert before[key]["games"] == after[key]["games"] == "20"
     assert before[key]["mae_home_points"] != after[key]["mae_home_points"]
     assert before["retrospective_2025_26", "elo", "all"]["mae_home_points"] == ""
+
+    pit = summary["evaluation"]["total_calibration"]
+    assert set(pit) == {"retrospective_2025_26"}
+    cohort = pit["retrospective_2025_26"]
+    assert cohort["games"] == 20 and len(cohort["bins"]) == v40_experiment.PIT_BINS
+    assert sum(item["count"] for item in cohort["bins"]) == 20
+    assert 0 <= cohort["coverage_95"] <= 1 and cohort["coverage_80"] <= cohort["coverage_95"]
+    revised = json.loads((tmp_path / "changed" / "summary.json").read_bytes())["evaluation"]["total_calibration"]
+    shifted = revised["retrospective_2025_26"]["mean_signed_error"] - cohort["mean_signed_error"]
+    assert abs(shifted - 40) < 1e-9
+    with (tmp_path / "original" / v40_experiment.TOTAL_CALIBRATION_FILE).open(newline="", encoding="utf-8") as file:
+        exported = list(csv.DictReader(file))
+    assert [int(row["bin"]) for row in exported] == list(range(1, 11))
+    assert {row["model_version"] for row in exported} == {original.model_version}
+
+
+def test_total_pit_pools_retrospective_cohorts_only():
+    shifts = np.arange(-10.0, 11.0)  # Calibration total residuals from -10 to +10 points.
+    predicted = np.full((len(shifts), 2), 100.0)
+    calibration = v40_experiment.ScoreCalibration.fit(
+        predicted, predicted + np.column_stack((shifts, np.zeros_like(shifts))), "normal")
+    points = np.array([[100.0, 100.0]] * 6)
+    actual = np.array([[100.0, 100.0], [105.0, 100.0], [95.0, 100.0], [100.0, 100.0], [120.0, 120.0], [0.0, 0.0]])
+    cohorts = ["retrospective_2025_26"] * 2 + ["retrospective_2026_27_seen"] * 2 + ["replay_after_freeze_2026_27"] * 2
+    common = np.array([True, True, True, False, True, True])
+    summary = v40_experiment._total_calibration(calibration, points, actual, cohorts, common)
+    assert set(summary) == {"retrospective_2025_26", "retrospective_2026_27_seen", "retrospective_all"}
+    assert summary["retrospective_all"]["games"] == 3
+    assert summary["retrospective_2026_27_seen"]["mean_signed_error"] == -5
+    assert summary["retrospective_2025_26"]["coverage_95"] == 1.0
+    np.testing.assert_allclose(calibration.total_pit(points[:3].sum(axis=1), actual[:3].sum(axis=1)),
+                               [11.5 / 22, 16.5 / 22, 6.5 / 22])
+    legacy = replace(calibration, residual_total=None, total_bias=None)
+    assert v40_experiment._total_calibration(legacy, points, actual, cohorts, common) == {}
+
+
+def test_first_market_capable_candidate_reruns_the_fixed_protocol(monkeypatch, tmp_path):
+    from nba_win_estimator import v40_workflow
+
+    class Stored:
+        def __init__(self, capable):
+            self.supports_market_totals = capable
+
+    registered = {}
+    monkeypatch.setattr(v40_workflow, "ensemble_versions", lambda data: tuple(registered))
+    monkeypatch.setattr(v40_workflow, "load_ensemble_version", lambda data, version: registered[version])
+    assert v40_workflow.ensemble_protocol(tmp_path) == "v40-fixed"
+    registered["v40-ensemble-20250413-aaaaaaaaaaaaaaaa"] = Stored(False)
+    assert v40_workflow.ensemble_protocol(tmp_path) == "v40-fixed"
+    registered["v40-ensemble-20250413-bbbbbbbbbbbbbbbb"] = Stored(True)
+    assert v40_workflow.ensemble_protocol(tmp_path) == "v40-periodic"
+
+
+def test_total_calibration_view_collects_registered_versions(tmp_path):
+    from nba_win_estimator.forecast_ledger import write_csv
+    from nba_win_estimator.v40_live import (
+        TOTAL_CALIBRATION_COLUMNS,
+        TOTAL_CALIBRATION_VIEW,
+        write_total_calibration_view,
+    )
+
+    research = tmp_path / "research"
+    write_total_calibration_view(tmp_path, research)
+    with (tmp_path / TOTAL_CALIBRATION_VIEW).open(newline="", encoding="utf-8") as file:
+        assert next(csv.reader(file)) == list(TOTAL_CALIBRATION_COLUMNS)
+    for version in ("b", "a"):
+        write_csv(research / f"{version}.csv", TOTAL_CALIBRATION_COLUMNS,
+                  [{"cohort": "retrospective_2025_26", "model_version": version, "bin": 1}])
+    write_total_calibration_view(tmp_path, research)
+    with (tmp_path / TOTAL_CALIBRATION_VIEW).open(newline="", encoding="utf-8") as file:
+        assert [row["model_version"] for row in csv.DictReader(file)] == ["a", "b"]

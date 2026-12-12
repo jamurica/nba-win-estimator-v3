@@ -9,14 +9,23 @@ from .daily_forecast import CURRENT_OUTPUT, history_for_learning, load_frozen_mo
 from .forecast_ledger import read_snapshot, write_csv
 from .model_registry import (
     BENCHMARK,
-    ENSEMBLE_VERSION,
+    ensemble_versions,
+    load_ensemble_version,
     register_ensemble,
-    registry_rows,
 )
-from .v40_live import COMPARISON_COLUMNS, COMPONENTS, write_comparison_view
+from .v40_live import (
+    COMPARISON_COLUMNS,
+    COMPONENTS,
+    TOTAL_CALIBRATION_COLUMNS,
+    write_comparison_view,
+    write_total_calibration_view,
+)
 
 if TYPE_CHECKING:
     from .v40_model import V40Ensemble
+
+RESEARCH = Path("exports/v40")
+TOTAL_CALIBRATION_RESEARCH = RESEARCH / "total_calibration"
 
 
 def register_run(data_dir: Path, run: Path, *, reason: str) -> "V40Ensemble":
@@ -28,8 +37,28 @@ def register_run(data_dir: Path, run: Path, *, reason: str) -> "V40Ensemble":
     }}
     for row in comparison:
         row["model_version"] = versions.get(row["variant"], candidate.model_version)
-    write_csv(data_dir / "exports/v40/comparisons" / f"{candidate.model_version}.csv", COMPARISON_COLUMNS, comparison)
+    write_csv(data_dir / RESEARCH / "comparisons" / f"{candidate.model_version}.csv", COMPARISON_COLUMNS, comparison)
+    pit = run / "total_calibration.csv"
+    if pit.is_file():
+        with pit.open(encoding="utf-8", newline="") as stream:
+            write_csv(data_dir / TOTAL_CALIBRATION_RESEARCH / f"{candidate.model_version}.csv",
+                      TOTAL_CALIBRATION_COLUMNS, list(csv.DictReader(stream)))
     return candidate
+
+
+def ensemble_protocol(data_dir: Path) -> str:
+    """Rerun the fixed protocol until a registered artifact stores total residuals, then fit periodically.
+
+    The first O/U-capable candidate then keeps 2025-26 and the observed 2026-27 games out of sample, so the
+    retrospective PIT of its total distribution is an honest diagnostic.
+    """
+    for version in ensemble_versions(data_dir):
+        try:
+            if load_ensemble_version(data_dir, version).supports_market_totals:
+                return "v40-periodic"
+        except (OSError, ValueError):
+            continue
+    return "v40-fixed"
 
 
 def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = None) -> str:
@@ -45,24 +74,25 @@ def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = No
         raise ValueError("Training requires verified team box scores and game durations")
     baseline = load_frozen_model(data_dir)
     now = datetime.now(UTC)
-    has_ensemble = any(ENSEMBLE_VERSION.fullmatch(row["model_version"]) for row in registry_rows(data_dir))
-    protocol = "v40-periodic" if has_ensemble else "v40-fixed"
-    scope = data_dir / "exports/v40"
-    output = scope / "runs" / now.strftime("%Y%m%dT%H%M%S%fZ")
+    protocol = ensemble_protocol(data_dir)
+    periodic = protocol == "v40-periodic"
+    output = data_dir / RESEARCH / "runs" / now.strftime("%Y%m%dT%H%M%S%fZ")
     rows = build_matrix(history, data.games, baseline.elo_config)
     fit_run(rows, data.games, baseline, output, protocol=protocol,
             progress=lambda message: print(message, flush=True),
-            train_window_seasons=window_seasons if has_ensemble else None, provenance={
+            train_window_seasons=window_seasons if periodic else None, provenance={
                 **provenance, "team_boxscores": data.summary["snapshots"], "coverage": data.summary["seasons"],
             })
     candidate = register_run(data_dir, output, reason=f"{protocol} shadow candidate")
+    write_total_calibration_view(data_dir / CURRENT_OUTPUT, data_dir / TOTAL_CALIBRATION_RESEARCH)
     return f"Registered {candidate.model_version} for shadow forecasts. Report in {output.relative_to(data_dir)}"
 
 
 def evaluate_ensemble(data_dir: Path, *, champion: str = BENCHMARK) -> str:
     output = data_dir / CURRENT_OUTPUT
-    research = data_dir / "exports/v40/comparisons"
+    research = data_dir / RESEARCH / "comparisons"
     write_comparison_view(output, read_snapshot(output / "forecast_ledger.sqlite3"), champion=champion, research=research)
+    write_total_calibration_view(output, data_dir / TOTAL_CALIBRATION_RESEARCH)
     if any(research.glob("*.csv")):
         return "Updated retrospective and prospective model comparison"
     return "Updated prospective comparison. Train an ensemble candidate for the retrospective report."

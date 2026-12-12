@@ -48,6 +48,11 @@ COMPARISON_COLUMNS = (
     *(f"coverage_{target}_{level}" for target in INTERVAL_TARGETS for level in INTERVAL_LEVELS),
 )
 COMPARISON_FILE = "ensemble_comparison.csv"
+TOTAL_CALIBRATION_COLUMNS = (
+    "cohort", "model_version", "games", "bin", "bin_low", "bin_high", "count", "share", "expected_share",
+    "mean_signed_error", "coverage_80", "coverage_95",
+)
+TOTAL_CALIBRATION_VIEW = "ensemble_total_calibration.csv"
 
 
 @dataclass(slots=True)
@@ -291,3 +296,12 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
                          "brier_score": score["brier"], "log_loss": score["log_loss"], "roc_auc": score["roc_auc"],
                          "ece": score["ece_10"] if len(elo_pairs) >= 100 else None})
     write_csv(output / COMPARISON_FILE, COMPARISON_COLUMNS, rows)
+
+
+def write_total_calibration_view(output: Path, research: Path) -> None:
+    """Collect the report-only retrospective PIT summaries of every registered ensemble version."""
+    rows = []
+    for artifact in sorted(research.glob("*.csv")) if research.is_dir() else ():
+        with artifact.open(encoding="utf-8", newline="") as stream:
+            rows.extend(csv.DictReader(stream))
+    write_csv(output / TOTAL_CALIBRATION_VIEW, TOTAL_CALIBRATION_COLUMNS, rows)

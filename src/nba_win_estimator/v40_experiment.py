@@ -15,6 +15,7 @@ from .features import FeatureRow
 from .forecast_ledger import write_csv
 from .modeling import Vector, reliability_bins
 from .v31_experiment import _new_directory, _write_json
+from .v40_live import TOTAL_CALIBRATION_COLUMNS
 from .v40_model import (
     INTERVAL_LEVELS,
     MODEL_NAMES,
@@ -53,6 +54,8 @@ COMPARISON_COLUMNS = (
     "brier_score", "log_loss", "accuracy", "roc_auc", "ece",
     *(f"coverage_{target}_{level}" for target in PAIR_METRICS for level in INTERVAL_LEVELS),
 )
+PIT_BINS = 10
+TOTAL_CALIBRATION_FILE = "total_calibration.csv"
 
 
 @dataclass(frozen=True, slots=True)
@@ -392,6 +395,48 @@ def _phase(row: FeatureRow) -> str:
     return "early" if played < 27 else "middle" if played < 54 else "late"
 
 
+def _pit_summary(pit: Vector, errors: Vector) -> dict:
+    counts = np.histogram(pit, bins=PIT_BINS, range=(0, 1))[0]
+    return {
+        "games": len(pit),
+        "bins": [{"bin": index + 1, "bin_low": index / PIT_BINS, "bin_high": (index + 1) / PIT_BINS,
+                  "count": int(count), "share": float(count / len(pit))} for index, count in enumerate(counts)],
+        "expected_share": 1 / PIT_BINS,
+        "mean_signed_error": float(errors.mean()),
+        "coverage_80": float(np.mean((pit >= 0.1) & (pit <= 0.9))),
+        "coverage_95": float(np.mean((pit >= 0.025) & (pit <= 0.975))),
+        "scope": "Report only. Ensemble total, actual minus predicted. Not used for any selection.",
+    }
+
+
+def _total_calibration(
+    calibration: ScoreCalibration, points: Vector, actual: Vector, cohorts: Sequence[str], common: np.ndarray,
+) -> dict:
+    """Summarize retrospective PIT values for the ensemble total without changing any parameter."""
+    if not calibration.supports_market_totals:
+        return {}
+    predicted, observed = points.sum(axis=1), actual.sum(axis=1)
+    labels = np.asarray(cohorts, dtype=object)
+    retrospective = np.asarray([label.startswith("retrospective_") for label in cohorts], dtype=bool)
+    groups = {label: labels == label for label in sorted(set(cohorts)) if label.startswith("retrospective_")}
+    if len(groups) > 1:
+        groups["retrospective_all"] = retrospective
+    summary = {}
+    for label, mask in groups.items():
+        selected = np.flatnonzero(mask & common)
+        if len(selected):
+            pit = calibration.total_pit(predicted[selected], observed[selected])
+            summary[label] = _pit_summary(pit, observed[selected] - predicted[selected])
+    return summary
+
+
+def total_calibration_rows(summary: Mapping[str, dict], model_version: str) -> list[dict]:
+    return [{"cohort": cohort, "model_version": model_version, "games": values["games"],
+             "expected_share": values["expected_share"], "mean_signed_error": values["mean_signed_error"],
+             "coverage_80": values["coverage_80"], "coverage_95": values["coverage_95"], **item}
+            for cohort, values in summary.items() for item in values["bins"]]
+
+
 def evaluate_existing(
     model: V40Ensemble, rows: Sequence[FeatureRow], frozen: FrozenV3Model, *,
     alternatives: Mapping[str, Fusion] | None = None,
@@ -406,7 +451,8 @@ def evaluate_existing(
     tested = sorted((row for row in rows if eligible(row) and model.training_cutoff < row.game.game_date < as_of_day),
                     key=lambda row: (row.game.game_date, row.game.game_id))
     if not tested:
-        return [], {"games": 0, "paired_games": 0, "coverage": None, "confidence_intervals": {}, "calibration_curves": {}}
+        return [], {"games": 0, "paired_games": 0, "coverage": None, "confidence_intervals": {}, "calibration_curves": {},
+                    "total_calibration": {}}
     points = {name: regressor.predict(tested) for name, regressor in model.models.items()}
     stack = np.stack(list(points.values()), axis=1)
     points["ensemble"] = model.fusion.combine(stack)
@@ -451,6 +497,8 @@ def evaluate_existing(
                     uncertainty[f"{cohort}|ensemble_minus_{variant}"] = _block_interval(tested, deltas, indices)
     return comparisons, {"games": len(tested), "paired_games": int(common.sum()), "coverage": float(common.mean()),
                          "confidence_intervals": uncertainty, "calibration_curves": reliability,
+                         "total_calibration": _total_calibration(model.calibrations["ensemble"], points["ensemble"],
+                                                                 actual, cohorts, common),
                          "scope": "Retrospective final scores. Prospective results are monitored in the forecast ledger."}
 
 
@@ -516,6 +564,8 @@ def fit_run(
         comparison, evaluation = evaluate_existing(fitted, ordered, frozen_model, alternatives=fusions,
                                                    calibrations=alternatives, as_of=timestamp)
         write_csv(pending / "model_comparison.csv", COMPARISON_COLUMNS, comparison)
+        write_csv(pending / TOTAL_CALIBRATION_FILE, TOTAL_CALIBRATION_COLUMNS,
+                  total_calibration_rows(evaluation["total_calibration"], fitted.model_version))
         _write_json(pending / "summary.json", {
             "model_version": fitted.model_version, "artifact_sha256": digest, "metadata": metadata,
             "development": development, "fusion": {**fusion_summary, "folds": fusion_folds},
