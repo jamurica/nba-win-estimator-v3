@@ -327,6 +327,28 @@ def test_identity_change_and_late_revisions_are_excluded_from_evaluation():
     assert _row(rows, "all", "All lines")["identity_excluded"] == 1
 
 
+def test_market_step_reports_settings_errors_and_unregistered_artifacts(tmp_path):
+    output = tmp_path / "exports" / "current"
+    output.mkdir(parents=True)
+    ledger = output / "forecast_ledger.sqlite3"
+    settle_results(ledger, observations=[_observation()], now=SEEN)
+    _issue(ledger, ISSUE)
+    moment = ISSUE + timedelta(minutes=5)
+    failed = v41_market.market_step(tmp_path, output, {"error": "Market settings: bad odds"}, now=moment)
+    assert failed == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_line_issues": 1,
+                      "market_lines_stored": 0, "settled_market_lines": 0}
+    with (output / v41_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
+        assert [row["message"] for row in csv.DictReader(stream)] == ["Market settings: bad odds"]
+    payload = {"settings": MarketSettings(), "entries": [_entry(218.5), _entry(219.5, fixture_id="bdl:404")]}
+    result = v41_market.market_step(tmp_path, output, payload, now=moment)
+    assert (result["market_lines_recorded"], result["market_line_issues"], result["market_lines_stored"]) == (1, 1, 1)
+    signal, = read_snapshot(ledger, now=moment).market_signals
+    assert signal["status"] == v41_market.ARTIFACT_UNAVAILABLE and signal["tier"] == "PASS"
+    for name in (v41_market.EVALUATION_FILE, v41_market.CALIBRATION_FILE, v41_market.JOURNAL_FILE,
+                 v41_market.FIXTURES_FILE, v41_market.LADDER_FILE, v41_market.ISSUES_FILE):
+        assert (output / name).is_file()
+
+
 def test_ladder_daily_columns_and_exports(tmp_path):
     ledger = _journal(tmp_path)
     load = loader(**{VERSION: Artifact()})
@@ -340,7 +362,7 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     assert not ladder_rows(snapshot, now=TIP, load=load)
 
     counts = write_market_views(tmp_path, snapshot, now=ISSUE + timedelta(minutes=15), load=load)
-    assert counts == {"market_lines_recorded": 1, "settled_market_lines": 0}
+    assert counts == {"market_lines_stored": 1, "settled_market_lines": 0}
     with (tmp_path / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)
     assert journal["evaluation_note"] == "Awaiting final" and journal["tier"] == "A"

@@ -35,6 +35,22 @@ RESULT_HEADERS = {
     "Away Score": "away_score",
     "Fixture Key": "fixture_key",
 }
+MARKET_SHEET = "Market Lines"
+MARKET_TABLE = "V41MarketLines"
+MARKET_HEADERS = {
+    "Fixture ID": "fixture_id",
+    "NBA Date": "game_date",
+    "Away": "away_team_id",
+    "Home": "home_team_id",
+    "Market Total Line": "line",
+    "Notes": "notes",
+}
+MARKET_CONTROLS = {
+    "odds": "V41DefaultOdds",
+    "a_ev": "V41TierAEv",
+    "b_ev": "V41TierBEv",
+    "max_range": "V41TierMaxRange",
+}
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
 _CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
@@ -104,26 +120,32 @@ def excel_date(value: object) -> str:
     raise ValueError("Enter a complete date")
 
 
+def _parts(package: ZipFile) -> tuple[dict[str, str], list[str], dict[str, str]]:
+    """Return sheet part paths by name, shared strings and workbook-level defined names."""
+    manifest = ET.fromstring(package.read("xl/workbook.xml"))
+    props = manifest.find("{*}workbookPr")
+    if props is not None and props.get("date1904") in {"1", "true"}:
+        raise ValueError("Daily workbook uses an unexpected Excel date system")
+    relationships = _rels(package, "xl/workbook.xml")
+    sheets = {row.get("name"): relationships[row.get(_REL_ID)]
+              for row in manifest.iterfind(".//{*}sheets/{*}sheet")}
+    strings = []
+    if "xl/sharedStrings.xml" in package.namelist():
+        strings = [_flat_text(row) for row in ET.fromstring(package.read("xl/sharedStrings.xml"))]
+    named = {row.get("name"): row.text for row in manifest.iterfind(".//{*}definedName")
+             if row.get("localSheetId") is None}
+    return sheets, strings, named
+
+
 def read_workbook_inputs(workbook: Path) -> tuple[dict, list[dict]]:
     """Return user-saved controls and only score rows with at least one entry."""
     with ZipFile(workbook) as package:
-        manifest = ET.fromstring(package.read("xl/workbook.xml"))
-        props = manifest.find("{*}workbookPr")
-        if props is not None and props.get("date1904") in {"1", "true"}:
-            raise ValueError("Daily workbook uses an unexpected Excel date system")
-        relationships = _rels(package, "xl/workbook.xml")
-        sheets = {row.get("name"): relationships[row.get(_REL_ID)]
-                  for row in manifest.iterfind(".//{*}sheets/{*}sheet")}
-        strings = []
-        if "xl/sharedStrings.xml" in package.namelist():
-            strings = [_flat_text(row) for row in ET.fromstring(package.read("xl/sharedStrings.xml"))]
+        sheets, strings, named = _parts(package)
         try:
             control = ET.fromstring(package.read(sheets["Control Panel"]))
             results_path = sheets["Results Input"]
         except KeyError:
             raise ValueError("Select the v3.2 daily workbook with Control Panel and Results Input") from None
-        named = {row.get("name"): row.text for row in manifest.iterfind(".//{*}definedName")
-                 if row.get("localSheetId") is None}
         control_cells = _read_cells(control, strings)
         settings = {}
         for name, named_cell in CONTROL_NAMES.items():
@@ -135,30 +157,69 @@ def read_workbook_inputs(workbook: Path) -> tuple[dict, list[dict]]:
     return settings, entries
 
 
-def _results_rows(package: ZipFile, path: str, strings: list[str]) -> list[dict]:
+def read_market_inputs(workbook: Path) -> dict | None:
+    """Return saved market controls and typed lines, or None for a workbook without Market Lines."""
+    with ZipFile(workbook) as package:
+        sheets, strings, named = _parts(package)
+        if MARKET_SHEET not in sheets:
+            return None
+        controls = {}
+        if "Control Panel" in sheets:
+            control_cells = _read_cells(ET.fromstring(package.read(sheets["Control Panel"])), strings)
+            for name, named_cell in MARKET_CONTROLS.items():
+                match = _CONTROL_REF.fullmatch(named.get(named_cell) or "")
+                controls[name] = control_cells.get("".join(match.groups())) if match else None
+        cells, headings, rows = _table(package, sheets[MARKET_SHEET], strings, MARKET_TABLE, MARKET_SHEET,
+                                       MARKET_HEADERS, f"{MARKET_SHEET} is missing the editable table {MARKET_TABLE}")
+    entries = []
+    for row in rows:
+        entry = {target: cells.get(f"{headings[label]}{row}") for label, target in MARKET_HEADERS.items()}
+        if entry["line"] in (None, ""):
+            continue
+        entry["row"] = row
+        if entry["line"] == _INVALID:
+            entry["entry_error"] = "The market total line is a formula or error value"
+        if entry["notes"] == _INVALID:
+            entry["notes"] = ""
+        try:
+            entry["game_date"] = excel_date(entry["game_date"])
+        except (ValueError, OverflowError):
+            entry["game_date"] = _INVALID
+        entries.append(entry)
+    return {"controls": controls, "entries": entries}
+
+
+def _table(package: ZipFile, path: str, strings: list[str], name: str, sheet_name: str,
+           headers: dict[str, str], missing: str) -> tuple[dict[str, object], dict[str, str], range]:
+    """Return a sheet's cached cells, the column letter of each table header and the data rows."""
     sheet = ET.fromstring(package.read(path))
     relationships = _rels(package, path)
     for link in sheet.iterfind(".//{*}tablePart"):
         table = ET.fromstring(package.read(relationships[link.get(_REL_ID)]))
-        if table.get("name") == RESULT_TABLE:
+        if table.get("name") == name:
             break
     else:
-        raise ValueError("Results Input is missing the editable results table")
-    start, end = table.get("ref", "").split(":")
+        raise ValueError(missing)
+    start, end = (table.get("ref", "").split(":") + [""])[:2]
     first = _CELL.fullmatch(start)
     last = _CELL.fullmatch(end)
     if not first or not last:
-        raise ValueError("Results Input has an invalid table range")
-    cells = _read_cells(sheet, strings)
+        raise ValueError(f"{sheet_name} has an invalid table range")
     left = _column_number(first[1])
     headings = {
         column.get("name"): _column(left + index)
         for index, column in enumerate(table.iterfind(".//{*}tableColumn"))
     }
-    if not set(RESULT_HEADERS) <= headings.keys():
-        raise ValueError("Results Input table headers are incomplete")
+    if not set(headers) <= headings.keys():
+        raise ValueError(f"{sheet_name} table headers are incomplete")
+    return _read_cells(sheet, strings), headings, range(int(first[2]) + 1, int(last[2]) + 1)
+
+
+def _results_rows(package: ZipFile, path: str, strings: list[str]) -> list[dict]:
+    cells, headings, rows = _table(package, path, strings, RESULT_TABLE, "Results Input", RESULT_HEADERS,
+                                   "Results Input is missing the editable results table")
     entries = []
-    for row in range(int(first[2]) + 1, int(last[2]) + 1):
+    for row in rows:
         entry = {
             target: cells.get(f"{headings[label]}{row}")
             for label, target in RESULT_HEADERS.items()

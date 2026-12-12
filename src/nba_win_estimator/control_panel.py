@@ -41,8 +41,10 @@ from .model_registry import (
     train_challenger,
 )
 from .source_state import estimate_full_requests, read_catalogue
+from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
-from .workbook_input import excel_date, read_workbook_inputs
+from .v41_market import market_settings, market_step
+from .workbook_input import excel_date, read_market_inputs, read_workbook_inputs
 
 OPERATIONS = {
     "daily": "Daily Update",
@@ -58,8 +60,10 @@ OPERATIONS = {
     "key": "Check API Key",
     "train-ensemble": "Train Ensemble Candidate",
     "evaluate-ensemble": "Evaluate Ensemble Models",
+    "market": "Import Market Lines",
 }
 ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
+MARKET_OPERATIONS = {"market"}
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
 
 
@@ -95,6 +99,16 @@ def training_settings(values: dict) -> dict:
         elo_variant="E0", auto_train=auto == "On",
     )
     return settings
+
+
+def market_payload(market: dict | None) -> dict | None:
+    """Validate saved market controls; an invalid value is reported without blocking Daily Update."""
+    if market is None:
+        return None
+    try:
+        return {"settings": market_settings(market.get("controls")), "entries": market.get("entries", [])}
+    except ValueError as error:
+        return {"error": f"Market settings: {error}", "entries": []}
 
 
 def backup_bundle(data_dir: Path) -> Path:
@@ -187,6 +201,12 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "New Eligible Ensemble Training Games": values.get("ensemble_new_eligible_games"),
             "Ensemble Training Readiness": values.get("ensemble_training_readiness"),
         })
+    if "market_lines_stored" in values or "market_line_issues" in values:
+        summary.update({
+            "Market Lines Recorded": values.get("market_lines_recorded"),
+            "Market Line Issues": values.get("market_line_issues"),
+            "Settled Market Lines": values.get("settled_market_lines"),
+        })
     write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
         {"item": label, "value": value} for label, value in summary.items()
     ])
@@ -197,8 +217,21 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
               *, confirmed: bool) -> tuple[str, dict]:
     settings = training_settings(controls)
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
+    market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
+    if market is not None and operation == "daily":
+        settings["market"] = market
     output = data_dir / CURRENT_OUTPUT
     ledger = output / "forecast_ledger.sqlite3"
+    if operation in MARKET_OPERATIONS:
+        if market is None:
+            raise ValueError("Import Market Lines needs the v4.1 workbook with the Market Lines sheet")
+        if market.get("error"):
+            raise ValueError(market["error"])
+        result = market_step(data_dir, output, market, backup_dir=data_dir / "backups")
+        write_daily_ensemble_view(output, read_snapshot(ledger))
+        message = (f'{result["market_lines_recorded"]} market line revisions recorded, '
+                   f'{result["market_line_issues"]} line issues, {result["settled_market_lines"]} settled lines')
+        return message, result
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
         if operation == "resolve":
             resolve_result_conflict(
@@ -225,6 +258,11 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". " + result["learning_notice"]
         if result.get("ensemble_status"):
             message += ". " + result["ensemble_status"]
+        if result.get("market_error"):
+            message += ". " + result["market_error"]
+        elif result.get("market_lines_recorded") or result.get("market_line_issues"):
+            message += (f'. {result.get("market_lines_recorded", 0)} market line revisions recorded, '
+                        f'{result.get("market_line_issues", 0)} line issues')
         if operation in {"force", "full"}:
             message += ". Run Daily Update to issue new forecasts."
         return message, result
@@ -292,8 +330,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
 
 
 def _select_menu(*, ensemble: bool = False) -> str | None:
-    print("NBA Win Estimator v4.0" if ensemble else "NBA Win Estimator v3.2")
-    choices = [operation for operation in OPERATIONS if ensemble or operation not in ENSEMBLE_OPERATIONS]
+    print("NBA Win Estimator v4.1" if ensemble else "NBA Win Estimator v3.2")
+    choices = [operation for operation in OPERATIONS
+               if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS]
     for index, code in enumerate(choices, start=1):
         print(f"  {index:2}  {OPERATIONS[code]}")
     print("   0  Exit")
@@ -323,7 +362,8 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             ) else None
             _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
             return 1
-        review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games")
+        review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
+                  "market_line_issues")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0
@@ -349,6 +389,7 @@ def main(argv: list[str] | None = None) -> None:
             return
         controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
         controls["_ensemble"] = args.ensemble
+        controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

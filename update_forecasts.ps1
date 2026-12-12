@@ -7,7 +7,7 @@ param(
     [switch]$Menu,
     [switch]$Ensemble,
     [ValidateSet('daily','manual','force','full','rebuild','train','evaluate','model','backup','resolve','key',
-        'train-ensemble','evaluate-ensemble')]
+        'train-ensemble','evaluate-ensemble','market')]
     [string]$Operation = 'daily',
     [switch]$SkipWorkbookSync
 )
@@ -19,23 +19,25 @@ if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
     throw 'Create the project Python environment in .venv or supply -PythonPath.'
 }
 $DataDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
-$ensembleBook = 'NBA_Win_Estimator_V40_DAILY.xlsx'
-$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble')
+# The newest ensemble workbook wins: v4.1 adds market lines to the v4.0 layout.
+$ensembleBooks = @('NBA_Win_Estimator_V41_DAILY.xlsx', 'NBA_Win_Estimator_V40_DAILY.xlsx')
+$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble', 'market')
 if ($WorkbookPath) {
     $WorkbookPath = (Resolve-Path -LiteralPath $WorkbookPath).Path
 } else {
     $defaultData = Join-Path $PSScriptRoot 'data'
     $defaultBook = Join-Path $PSScriptRoot 'outputs\NBA_Win_Estimator_DAILY.xlsx'
-    $defaultEnsembleBook = Join-Path $PSScriptRoot ('outputs\' + $ensembleBook)
     if ($DataDirectory -eq $defaultData) {
-        if (Test-Path -LiteralPath $defaultEnsembleBook -PathType Leaf) {
-            $WorkbookPath = $defaultEnsembleBook
-        } elseif (!$Ensemble -and !$ensembleOperation -and (Test-Path -LiteralPath $defaultBook -PathType Leaf)) {
+        $WorkbookPath = $ensembleBooks |
+            ForEach-Object { Join-Path $PSScriptRoot ('outputs\' + $_) } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+        if (!$WorkbookPath -and !$Ensemble -and !$ensembleOperation -and (Test-Path -LiteralPath $defaultBook -PathType Leaf)) {
             $WorkbookPath = $defaultBook
         }
     }
 }
-$runEnsemble = $Ensemble -or $ensembleOperation -or ([IO.Path]::GetFileName($WorkbookPath) -ieq $ensembleBook)
+$runEnsemble = $Ensemble -or $ensembleOperation -or ($WorkbookPath -and ([IO.Path]::GetFileName($WorkbookPath) -in $ensembleBooks))
 $exports = Join-Path $DataDirectory 'exports\current'
 [void][System.IO.Directory]::CreateDirectory($exports)
 $syncFlag = Join-Path $exports ([guid]::NewGuid().ToString() + '.tmp')

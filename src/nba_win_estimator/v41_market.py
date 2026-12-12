@@ -72,6 +72,8 @@ FIXTURE_COLUMNS = (
     "fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_utc", "tipoff_pl", "fixture_state",
     "stored_line", "revision", "tier", "status",
 )
+ISSUES_FILE = "market_issues.csv"
+ISSUE_COLUMNS = ("fixture_id", "row", "message", "as_of_utc")
 LADDER_FILE = "market_ladder.csv"
 LADDER_COLUMNS = (
     "fixture_id", "game_date", "away_team_id", "home_team_id", "offset", "line", "p_over", "p_under", "p_push",
@@ -713,9 +715,34 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load))
     return {
-        "market_lines_recorded": len(snapshot.market_lines),
+        "market_lines_stored": len(snapshot.market_lines),
         "settled_market_lines": sum(item.used for item in settled),
     }
+
+
+def market_step(data_dir: Path, output: Path, market: Mapping, *, now: datetime | None = None,
+                backup_dir: Path | None = None) -> dict:
+    """Import typed lines when the saved settings are valid, then refresh every market export.
+
+    ``market`` holds either ``settings`` and ``entries`` or an ``error`` from validating the Control Panel.
+    """
+    from .forecast_ledger import read_snapshot
+
+    moment = now or datetime.now(UTC)
+    ledger = output / "forecast_ledger.sqlite3"
+    load = registry_loader(data_dir)
+    report = MarketImport()
+    if market.get("error"):
+        report.issues.append({"fixture_id": "", "row": "", "message": market["error"]})
+        snapshot = read_snapshot(ledger, now=moment)
+    else:
+        snapshot, report = import_market_lines(ledger, market.get("entries", ()), market["settings"], load=load,
+                                               now=moment, backup_dir=backup_dir)
+    write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
+              [{**row, "as_of_utc": utc_text(moment)} for row in report.issues])
+    counts = write_market_views(output, snapshot, now=moment, load=load)
+    return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
+            "market_line_issues": len(report.issues), **counts}
 
 
 def registry_loader(data_dir: Path) -> ModelLoader:

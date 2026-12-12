@@ -89,6 +89,7 @@ from .v40_live import (
     write_slate_view,
     write_total_calibration_view,
 )
+from .v41_market import market_step
 
 CURRENT_OUTPUT = "exports/current"
 MODEL_PARAMETERS = "exports/modeling/holdout/model_parameters.json"
@@ -527,8 +528,16 @@ def run_pipeline(
         message = reason or (f"{len(persisted)} upcoming NBA games" if persisted else "No upcoming NBA games")
         _write_daily(output, day, state, message, observed_at, persisted)
 
+    market_status = {}
+    if ensemble_slate is not None and settings.get("market") is not None:
+        # Lines are recorded after this update's forecasts, so they can pair with them.
+        try:
+            market_status = market_step(data_dir, output, settings["market"], backup_dir=data_dir / "backups")
+        except (OSError, ValueError, sqlite3.Error) as error:
+            market_status = {"market_line_issues": 1, "market_error": f"Market lines were not imported. {error}"}
     snapshot = read_snapshot(journal)
     status = write_journal_views(output, snapshot, datetime.now(UTC), settlement.manual_issues)
+    status.update(market_status)
     learning = write_learning_exports(
         output, forecasts=snapshot.forecasts, results=snapshot.results, as_of=datetime.now(UTC),
         champion_version=model.model_version, training_cutoff=selection.last_training_cutoff,
