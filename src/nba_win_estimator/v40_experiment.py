@@ -2,7 +2,7 @@
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -299,8 +299,7 @@ def _calibrate(rows: Sequence[FeatureRow], forecasts: Vector, dates: Sequence[da
     full = ScoreCalibration.fit(forecasts, actual, "normal")
     if method == "sigmoid" and full.sigmoid is None:
         method = "normal"
-    fitted = ScoreCalibration(method, full.residual_margin, full.margin_bias, full.margin_sigma,
-                              full.sigmoid, full.offsets, full.home_away_residual_correlation)
+    fitted = replace(full, method=method)
     return fitted, {"method": method, "games": len(rows), "probability_selection_games": int((~train).sum()),
                     "selection_start": split.isoformat(), "selection_metrics": losses,
                     "margin_residual_std": fitted.margin_sigma,

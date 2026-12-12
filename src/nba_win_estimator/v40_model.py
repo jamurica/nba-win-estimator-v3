@@ -31,8 +31,10 @@ STRATEGIES = ("equal", "shared", "separate")
 PAIR_METRICS = ("home_points", "away_points", "margin", "total")
 INTERVAL_LEVELS = (80, 95)
 PROBABILITY_METHODS = ("normal", "empirical", "sigmoid")
-ARTIFACT_SCHEMA = 1
+ARTIFACT_SCHEMA = 2
+SUPPORTED_ARTIFACT_SCHEMAS = (1, 2)
 PROBABILITY_FLOOR = 1e-6
+MARKET_TOTALS_UNAVAILABLE = "Retrain candidate for O/U"
 
 type Pregame = FeatureRow | FeatureRow[Fixture]
 type Predictors = dict[str, int | float | None]
@@ -421,6 +423,17 @@ def validate_aligned_pairs(forecasts: Vector, actual: Vector) -> None:
         raise ValueError("Weight fitting requires finite, matchup-aligned home and away scores for all models")
 
 
+class MarketTotalsUnavailable(ValueError):
+    """The artifact predates stored total residuals and cannot price a market line."""
+
+
+def validate_market_line(line: float) -> float:
+    value = float(line)
+    if not np.isfinite(value) or value <= 0 or not (2 * value).is_integer():
+        raise ValueError("A market total line must be a positive multiple of 0.5")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ScoreCalibration:
     method: str
@@ -430,6 +443,8 @@ class ScoreCalibration:
     sigmoid: SigmoidCalibration | None
     offsets: tuple[tuple[tuple[float, float], ...], ...]
     home_away_residual_correlation: float | None
+    residual_total: Vector | None = None
+    total_bias: float | None = None
 
     @classmethod
     def fit(cls, predictions: Vector, actual: Vector, method: str) -> "ScoreCalibration":
@@ -456,7 +471,47 @@ class ScoreCalibration:
         offsets = tuple(tuple(tuple(bounds) for bounds in np.quantile(
             coordinates, ((100 - level) / 200, (100 + level) / 200), axis=0, method="inverted_cdf",
         ).T.tolist()) for level in INTERVAL_LEVELS)
-        return cls(method, np.sort(residual_margin), bias, sigma, sigmoid, offsets, correlation)
+        residual_total = coordinates[:, 3]
+        return cls(method, np.sort(residual_margin), bias, sigma, sigmoid, offsets, correlation,
+                   np.sort(residual_total), float(residual_total.mean()))
+
+    @property
+    def supports_market_totals(self) -> bool:
+        return self.residual_total is not None
+
+    def _totals(self) -> Vector:
+        if self.residual_total is None:
+            raise MarketTotalsUnavailable(MARKET_TOTALS_UNAVAILABLE)
+        return self.residual_total
+
+    def total_probabilities(self, predicted_total: float, line: float) -> tuple[float, float, float]:
+        """Return smoothed empirical P(over), P(under) and P(push) for one market total line."""
+        residuals = self._totals()
+        line = validate_market_line(line)
+        if not np.isfinite(predicted_total):
+            raise ValueError("A finite predicted total is required")
+        n = len(residuals)
+        simulated = predicted_total + residuals
+        if (2 * line) % 2:
+            over = int(np.count_nonzero(simulated > line))
+            under = n - over
+            push = 0
+        else:
+            over = int(np.count_nonzero(simulated > line + 0.5))
+            under = int(np.count_nonzero(simulated < line - 0.5))
+            push = n - over - under
+        # Over and under share the margin method's half-count; the push band gets none, so all three sum to one.
+        return (over + 0.5) / (n + 1), (under + 0.5) / (n + 1), push / (n + 1)
+
+    def fair_total(self, predicted_total: float) -> float:
+        """Return the line at which the empirical over and under probabilities are equal."""
+        return float(predicted_total + np.median(self._totals()))
+
+    def total_pit(self, predicted_totals: Vector, actual_totals: Vector) -> Vector:
+        """Probability integral transform of observed totals under the smoothed empirical distribution."""
+        residuals = self._totals()
+        below = np.searchsorted(residuals, np.asarray(actual_totals) - np.asarray(predicted_totals), side="right")
+        return (below + 0.5) / (len(residuals) + 1)
 
     def probabilities(self, margins: Vector, *, method: str | None = None) -> Vector:
         method = method or self.method
@@ -478,10 +533,14 @@ class ScoreCalibration:
         return intervals
 
     def parameters(self) -> dict:
-        return {"method": self.method, "residual_margin": self.residual_margin.tolist(), "margin_bias": self.margin_bias,
+        body = {"method": self.method, "residual_margin": self.residual_margin.tolist(), "margin_bias": self.margin_bias,
                 "margin_sigma": self.margin_sigma, "sigmoid": None if self.sigmoid is None else {
                     "intercept": self.sigmoid.intercept, "slope": self.sigmoid.slope},
                 "offsets": self.offsets, "home_away_residual_correlation": self.home_away_residual_correlation}
+        # Schema-1 calibrations serialize exactly as before because they omit the total residual keys.
+        if self.residual_total is not None:
+            body.update(residual_total=self.residual_total.tolist(), total_bias=self.total_bias)
+        return body
 
     @classmethod
     def restore(cls, body: dict) -> "ScoreCalibration":
@@ -504,8 +563,16 @@ class ScoreCalibration:
         correlation = None if stored_correlation is None else _number(stored_correlation, "residual correlation")
         if correlation is not None and not -1.000000001 <= correlation <= 1.000000001:
             raise ValueError("Invalid residual correlation")
+        totals, total_bias = None, None
+        if "residual_total" in body or "total_bias" in body:
+            totals = np.asarray([_number(x, "total residual") for x in body["residual_total"]])
+            total_bias = _number(body["total_bias"], "total residual mean")
+            if (len(totals) != len(residuals) or np.any(np.diff(totals) < 0)
+                or abs(float(totals.mean()) - total_bias) > 1e-6 * max(1.0, abs(total_bias))):
+                raise ValueError("Invalid total residual summary")
         return cls(method, residuals, _number(body["margin_bias"], "residual bias"), sigma, sigmoid,
-                   tuple(tuple(tuple(pair) for pair in level) for level in offsets.tolist()), correlation)
+                   tuple(tuple(tuple(pair) for pair in level) for level in offsets.tolist()), correlation,
+                   totals, total_bias)
 
 
 @dataclass(frozen=True, slots=True)
@@ -543,6 +610,8 @@ def _artifact_bytes(body: dict) -> bytes:
 
 
 def make_artifact(metadata: dict, models: dict[str, BaseModel], fusion: Fusion, calibrations: dict[str, ScoreCalibration]) -> bytes:
+    if not all(value.supports_market_totals for value in calibrations.values()):
+        raise ValueError("A current ensemble artifact requires total residuals in every calibration")
     body = {"schema": ARTIFACT_SCHEMA, "metadata": metadata,
             "models": {name: model.parameters() for name, model in models.items()},
             "fusion": {"strategy": fusion.strategy, **fusion.parameters()},
@@ -563,6 +632,12 @@ class V40Ensemble:
     models: dict[str, BaseModel]
     fusion: Fusion
     calibrations: dict[str, ScoreCalibration]
+    schema: int = ARTIFACT_SCHEMA
+
+    @property
+    def supports_market_totals(self) -> bool:
+        """Schema-1 artifacts forecast as before but cannot price over/under lines."""
+        return self.schema >= 2
 
     @classmethod
     def load(cls, path: str | Path, *, expected_sha256: str) -> "V40Ensemble":
@@ -580,15 +655,19 @@ class V40Ensemble:
             cutoff = date.fromisoformat(metadata["training"]["cutoff"])
             trained = datetime.fromisoformat(metadata["trained_at_utc"])
             fingerprint = hashlib.sha256(_artifact_bytes(body)).hexdigest()[:16]
-            if (body["schema"] != ARTIFACT_SCHEMA or version != f"v40-ensemble-{cutoff:%Y%m%d}-{fingerprint}"
+            schema = body["schema"]
+            if (type(schema) is not int or schema not in SUPPORTED_ARTIFACT_SCHEMAS
+                or version != f"v40-ensemble-{cutoff:%Y%m%d}-{fingerprint}"
                 or trained.utcoffset() is None or cutoff >= trained.date()
                 or set(body["models"]) != set(MODEL_NAMES)
                 or set(body["calibrations"]) != {*MODEL_NAMES, "ensemble"}):
                 raise ValueError("Unsupported v4 ensemble artifact metadata")
+            calibrations = {name: ScoreCalibration.restore(value) for name, value in body["calibrations"].items()}
+            if any(value.supports_market_totals != (schema >= 2) for value in calibrations.values()):
+                raise ValueError("Ensemble calibration residuals do not match the artifact schema")
             return cls(version, digest, cutoff, trained, EloConfig(**metadata["elo"]), metadata,
                        {name: BaseModel.restore(name, body["models"][name]) for name in MODEL_NAMES},
-                       Fusion.restore(body["fusion"]["strategy"], body["fusion"]),
-                       {name: ScoreCalibration.restore(value) for name, value in body["calibrations"].items()})
+                       Fusion.restore(body["fusion"]["strategy"], body["fusion"]), calibrations, schema)
         except (AttributeError, IndexError, KeyError, TypeError, OverflowError) as error:
             raise ValueError("Malformed v4 ensemble artifact") from error
 
