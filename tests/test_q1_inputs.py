@@ -22,6 +22,7 @@ from test_v41_inputs import PACKAGE, RELS, _sheet
 from nba_win_estimator import control_panel
 from nba_win_estimator.forecast_ledger import q1_outcomes, read_snapshot, settle_results
 from nba_win_estimator.model_registry import register_q1_model
+from nba_win_estimator.q1_comparison import GateSettings
 from nba_win_estimator.q1_live import (
     Q1Context,
     api_reports,
@@ -30,15 +31,18 @@ from nba_win_estimator.q1_live import (
     record_q1,
 )
 from nba_win_estimator.q1_market import Q1Settings
-from nba_win_estimator.workbook_input import Q1_HEADERS, read_q1_inputs
+from nba_win_estimator.workbook_input import Q1_HEADERS, read_q1_workbook
 
 REPOSITORY = Path(__file__).resolve().parents[1]
-CONTROLS = {"V42Q1DefaultOdds": "$N$30", "V42Q1TierAEv": "$N$31", "V42Q1TierBEv": "$N$32",
-            "V42Q1RequireConfirmed": "$N$33", "V42Q1ConflictId": "$N$34", "V42Q1ConflictPreference": "$N$35"}
+CONTROLS = {"Q1PDefaultOdds": "$N$30", "Q1PTierAEv": "$N$31", "Q1PTierBEv": "$N$32",
+            "Q1PRequireConfirmed": "$N$33", "Q1PConflictId": "$N$34", "Q1PConflictPreference": "$N$35",
+            "Q1PPromotionMinGames": "$N$36", "Q1PNonInferiorityMargin": "$N$37", "Q1PSelectedModel": "$N$38",
+            "Q1POperationReason": "$N$39"}
 
 
-def _q1_workbook(path, rows, *, control_values=None):
-    """A minimal package with a Control Panel and the editable Q1 Inputs table. Fictional fixtures only."""
+def _q1_workbook(path, rows, *, control_values=None, names=CONTROLS):
+    """A minimal Q1 Points Estimator package: the Q1 Control Panel and the editable Q1 Inputs table.
+    Fictional fixtures only."""
     headers = [*Q1_HEADERS, "Tipoff (PL)", "Stored", "Status", "Home Core Players", "Away Core Players"]
     columns = "ABCDEFGHIJKLMNO"
     sheet_rows = {5: dict(zip(columns, headers, strict=True))}
@@ -47,16 +51,17 @@ def _q1_workbook(path, rows, *, control_values=None):
     last = 5 + max(len(rows), 1)
     table_columns = "".join(f'<tableColumn id="{index}" name="{name}"/>'
                             for index, name in enumerate(headers, start=1))
-    table = (f'<table xmlns="{SPREADSHEET}" id="1" name="V42Q1Inputs" displayName="V42Q1Inputs" ref="A5:O{last}">'
+    table = (f'<table xmlns="{SPREADSHEET}" id="1" name="Q1PInputs" displayName="Q1PInputs" ref="A5:O{last}">'
              f'<tableColumns count="{len(headers)}">{table_columns}</tableColumns></table>')
-    names = "<definedNames>" + "".join(
-        f"<definedName name=\"{name}\">'Control Panel'!{cell}</definedName>" for name, cell in CONTROLS.items()
+    defined = "<definedNames>" + "".join(
+        f"<definedName name=\"{name}\">'Q1 Control Panel'!{cell}</definedName>" for name, cell in names.items()
     ) + "</definedNames>"
     values = control_values or {30: {"N": 1.9}, 31: {"N": 0.06}, 32: {}, 33: {"N": "Off"},
-                                34: {"N": "abc"}, 35: {"N": "ESPN"}}
+                                34: {"N": "abc"}, 35: {"N": "ESPN"}, 36: {"N": 400}, 37: {}, 38: {"N": "ROLLBACK"},
+                                39: {"N": "Checked"}}
     workbook = (f'<workbook xmlns="{SPREADSHEET}" xmlns:r="{RELS}"><sheets>'
-                '<sheet name="Control Panel" sheetId="1" r:id="rId1"/>'
-                '<sheet name="Q1 Inputs" sheetId="2" r:id="rId2"/></sheets>' + names + "</workbook>")
+                '<sheet name="Q1 Control Panel" sheetId="1" r:id="rId1"/>'
+                '<sheet name="Q1 Inputs" sheetId="2" r:id="rId2"/></sheets>' + defined + "</workbook>")
     with ZipFile(path, "w") as package:
         package.writestr("xl/workbook.xml", workbook)
         package.writestr("xl/_rels/workbook.xml.rels",
@@ -79,30 +84,42 @@ def test_q1_inputs_read_flags_lines_controls_and_invalid_cells(tmp_path):
         ("SYNTH-03", "2026-12-01", "EEE", "FFF", "=1", None, 55, None, None, "=NOTE()"),
         ("SYNTH-04", "not a date", "GGG", "HHH", None, 1, None, None, "27,5", None),
     ])
-    q1 = read_q1_inputs(workbook)
+    q1 = read_q1_workbook(workbook)
     assert q1["controls"] == {"odds": 1.9, "a_ev": 0.06, "b_ev": None, "require_confirmed": "Off",
-                              "conflict_id": "abc", "conflict_preference": "ESPN"}
+                              "conflict_id": "abc", "conflict_preference": "ESPN", "min_games": 400, "margin": None,
+                              "model_id": "ROLLBACK", "reason": "Checked"}
     first, formula, text = q1["entries"]
     assert first == {"fixture_id": "SYNTH-01", "game_date": "2026-12-01", "away_team_id": "AAA",
                      "home_team_id": "BBB", "home_missing": 0, "away_missing": "2+", "total_line": 54.5,
                      "home_line": 28, "away_line": None, "notes": "starter out", "row": 6}
     assert formula["entry_error"] and formula["notes"] == "" and formula["row"] == 8
     assert text["away_line"] == "27,5" and text["game_date"] == "A formula or error value"
-    assert control_panel.q1_payload(q1)["settings"] == Q1Settings(1.9, 0.06, 0.02, False)
+    payload = control_panel.q1_payload(q1)
+    assert payload["settings"] == Q1Settings(1.9, 0.06, 0.02, False)
+    assert payload["gate"] == GateSettings(400, 0.05) and "gate_error" not in payload
 
 
-def test_workbooks_without_q1_inputs_and_invalid_q1_controls():
-    assert read_q1_inputs(REPOSITORY / "excel" / "NBA_Win_Estimator_v4.0.xlsx") is None
+def test_other_workbooks_and_invalid_q1_controls(tmp_path):
+    with pytest.raises(ValueError, match="Q1 Points Estimator workbook"):
+        read_q1_workbook(REPOSITORY / "excel" / "NBA_Win_Estimator_v4.0.xlsx")
+    missing = {name: cell for name, cell in CONTROLS.items() if name != "Q1PNonInferiorityMargin"}
+    with pytest.raises(ValueError, match="missing its control Q1PNonInferiorityMargin"):
+        read_q1_workbook(_q1_workbook(tmp_path / "missing.xlsx", [], names=missing))
     assert control_panel.q1_payload(None) is None
     invalid = control_panel.q1_payload({"controls": {"require_confirmed": "Maybe"}, "entries": [{"total_line": 54}]})
-    assert invalid == {"error": "Q1 settings: Q1 require confirmed flags must be On or Off", "entries": []}
+    assert invalid == {"error": "Q1 settings: Q1 require confirmed flags must be On or Off", "entries": [],
+                       "gate": GateSettings()}
+    gate = control_panel.q1_payload({"controls": {"margin": 0.9}, "entries": []})
+    assert gate["settings"] == Q1Settings()
+    assert gate["gate_error"] == "Q1 gate settings: Q1 non-inferiority margin must be between 0.01 and 0.50 points"
 
 
 def test_menu_lists_q1_operations_only_for_the_ensemble_workflow(monkeypatch, capsys):
-    for number, operation in (("15", "q1"), ("16", "fit-q1")):
+    for number, operation in (("15", "q1"), ("16", "fit-q1"), ("17", "train-q1"), ("18", "evaluate-q1"),
+                              ("19", "model-q1")):
         monkeypatch.setattr("builtins.input", lambda *_, number=number: number)
         assert control_panel._select_menu(ensemble=True) == operation
-    assert "NBA Win Estimator v4.2" in capsys.readouterr().out
+    assert "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0" in capsys.readouterr().out
     monkeypatch.setattr("builtins.input", lambda *_: "15")
     with pytest.raises(ValueError, match="operation number"):
         control_panel._select_menu(ensemble=False)
@@ -120,7 +137,7 @@ def test_daily_update_receives_validated_q1_inputs(tmp_path, monkeypatch):
     q1 = {"controls": {}, "entries": [{"fixture_id": "SYNTH-01", "total_line": 54.5}]}
     message, _ = control_panel._dispatch(tmp_path, "daily", MAIN.game_date, {"_ensemble": True, "_q1": q1}, [],
                                          confirmed=False)
-    assert received["q1"] == {"settings": Q1Settings(), "entries": q1["entries"]}
+    assert received["q1"] == {"settings": Q1Settings(), "entries": q1["entries"], "gate": GateSettings()}
     assert "2 Q1 input revisions recorded, 1 Q1 input issues" in message
     received.clear()
     control_panel._dispatch(tmp_path, "manual", MAIN.game_date, {"_ensemble": True, "_q1": q1}, [], confirmed=False)
@@ -149,7 +166,7 @@ def test_import_q1_inputs_operation_records_revisions_and_reports_status(tmp_pat
             return moment
 
     monkeypatch.setattr(control_panel, "datetime", Clock)
-    with pytest.raises(ValueError, match="v4.2 workbook"):
+    with pytest.raises(ValueError, match="Q1 Points Estimator workbook"):
         control_panel._dispatch(data_dir, "q1", MAIN.game_date, {"_ensemble": True, "_q1": None}, [],
                                 confirmed=False)
     entries = [{"row": 6, "fixture_id": MAIN.game_id, "game_date": "2026-12-01", "away_team_id": "PHI",
@@ -162,9 +179,13 @@ def test_import_q1_inputs_operation_records_revisions_and_reports_status(tmp_pat
     assert [row["fixture_id"] for row in snapshot.q1_inputs] == [MAIN.game_id]
     with (output / "control_status.csv").open(newline="") as handle:
         status = {row["item"]: row["value"] for row in csv.DictReader(handle)}
-    assert status["Operation Status"] == "Review"
+    assert status["Operation Status"] == "Review" and not any(item.startswith("Q1") for item in status)
+    with (output / "q1_control_status.csv").open(newline="") as handle:
+        status = {row["item"]: row["value"] for row in csv.DictReader(handle)}
+    assert (status["Last Q1 Operation"], status["Operation Status"]) == ("Import Q1 Inputs", "Review")
     assert (status["Q1 Inputs Recorded"], status["Q1 Input Issues"]) == ("1", "1")
-    assert status["Q1 Model"].startswith("q1-b0-") and status["Q1 Status"] == "Ready"
+    assert status["B0 Model"].startswith("q1-b0-") and status["Q1 Status"] == "Ready"
+    assert (status["Active Q1 Model"], status["Q1 Gate Status"]) == ("B0", "No Q1 Challenger is registered")
     assert status["Message"] == "1 Q1 input revisions recorded, 1 input issues, 0 settled Q1 lines"
     with (output / "q1_issues.csv").open(newline="") as handle:
         assert [row["message"] for row in csv.DictReader(handle)] == [

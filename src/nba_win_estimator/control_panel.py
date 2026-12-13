@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -41,6 +42,7 @@ from .model_registry import (
     rollback_model,
     train_challenger,
 )
+from .q1_comparison import gate_settings
 from .q1_market import q1_settings
 from .source_state import estimate_full_requests, read_catalogue
 from .v40_daily_view import write_daily_ensemble_view
@@ -49,7 +51,7 @@ from .v41_market import market_settings, market_step
 from .workbook_input import (
     excel_date,
     read_market_inputs,
-    read_q1_inputs,
+    read_q1_workbook,
     read_workbook_inputs,
 )
 
@@ -70,11 +72,18 @@ OPERATIONS = {
     "market": "Import Market Lines",
     "q1": "Import Q1 Inputs",
     "fit-q1": "Fit Q1 Model",
+    "train-q1": "Train Q1 Challenger",
+    "evaluate-q1": "Evaluate Q1 Models",
+    "model-q1": "Change Active Q1 Model",
 }
 ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
 MARKET_OPERATIONS = {"market"}
-Q1_OPERATIONS = {"q1", "fit-q1"}
+Q1_OPERATIONS = {"q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1"}
+Q1_GATE_OPERATIONS = {"evaluate-q1", "model-q1"}
+MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
+NO_Q1_WORKBOOK = "Import Q1 Inputs needs the Q1 Points Estimator workbook. Pass -Q1WorkbookPath."
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
+Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 
 
 def _integer(values: dict, key: str, default: int | None, *, lower: int, upper: int) -> int | None:
@@ -122,47 +131,154 @@ def market_payload(market: dict | None) -> dict | None:
 
 
 def q1_payload(q1: dict | None) -> dict | None:
-    """Validate saved Q1 controls; an invalid value is reported without blocking Daily Update."""
+    """Validate saved Q1 controls; an invalid value is reported without blocking Daily Update.
+
+    Pricing settings and gate settings are validated separately: invalid gate settings stop only Evaluate Q1
+    Models and Change Active Q1 Model.
+    """
     if q1 is None:
         return None
+    controls = q1.get("controls") or {}
     try:
-        return {"settings": q1_settings(q1.get("controls")), "entries": q1.get("entries", [])}
+        payload = {"settings": q1_settings(controls), "entries": q1.get("entries", [])}
     except ValueError as error:
-        return {"error": f"Q1 settings: {error}", "entries": []}
+        payload = {"error": f"Q1 settings: {error}", "entries": []}
+    try:
+        payload["gate"] = gate_settings(controls)
+    except ValueError as error:
+        payload["gate_error"] = f"Q1 gate settings: {error}"
+    return payload
 
 
-def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, controls: dict) -> tuple[str, dict]:
-    """Import typed Q1 inputs offline, or fit and register a new operational Q1 model."""
-    from .model_registry import load_q1_model
-    from .q1_live import Q1Context, q1_step
-    from .q1_operational import fit_from_data
+def _q1_context(data_dir: Path, day: date, moment: datetime):
+    """The registered Q1 models without labels or player boxes, for imports and evaluations."""
+    from .model_registry import active_q1, load_q1_challenger, load_q1_model
+    from .q1_live import Q1Context
+
+    context = Q1Context()
+    try:
+        context.model = load_q1_model(data_dir, day, as_of=moment)
+    except (OSError, ValueError):
+        context.messages.append("The registered Q1 model could not be verified.")
+    try:
+        context.challenger = load_q1_challenger(data_dir, day, as_of=moment)
+    except (OSError, ValueError):
+        context.messages.append("The registered Q1 Challenger could not be verified.")
+    try:
+        context.active = active_q1(data_dir)
+    except (OSError, ValueError) as error:
+        context.messages.append(f"The active Q1 model could not be read; B0 prices the lines. {error}")
+    return context
+
+
+def evaluate_q1(data_dir: Path, day: date, q1: dict | None, *, now: datetime | None = None) -> dict:
+    """Rewrite every Q1 export from a read-only journal view: no Q1 score, input or forecast is recorded."""
+    from .q1_comparison import GateSettings, write_comparison
+    from .q1_live import stored_core
+    from .q1_market import registry_loader, write_q1_views
+
+    moment = now or datetime.now(UTC)
+    output = data_dir / CURRENT_OUTPUT
+    snapshot = read_snapshot(output / "forecast_ledger.sqlite3", now=moment)
+    context = _q1_context(data_dir, day, moment)
+    counts = write_q1_views(output, snapshot, now=moment, load=registry_loader(data_dir), core=stored_core(output),
+                            message=context.message, active=context.active)
+    gate = (q1 or {}).get("gate") or GateSettings()
+    counts.update(write_comparison(output, snapshot, data_dir, now=moment, gate=gate))
+    return {**counts, "q1_model": context.model.model_version if context.model else "",
+            "q1_challenger": context.challenger.model_version if context.challenger else "",
+            "q1_message": context.message, "q1_min_games": gate.min_games, "q1_margin": gate.margin}
+
+
+def _q1_reason(q1_controls: dict, controls: dict, default: str) -> str:
+    return _scrub(str(q1_controls.get("reason") or controls.get("reason") or "")).strip() or default
+
+
+def _write_q1_registry(data_dir: Path) -> None:
+    from .model_registry import Q1_REGISTRY_COLUMNS, q1_registry_rows
+    from .q1_comparison import REGISTRY_FILE
+
+    write_csv(data_dir / CURRENT_OUTPUT / REGISTRY_FILE, Q1_REGISTRY_COLUMNS, q1_registry_rows(data_dir))
+
+
+def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, controls: dict,
+                  *, confirmed: bool) -> tuple[str, dict]:
+    """Import typed Q1 inputs offline; fit B0 or train the Challenger; evaluate; or change the active Q1 model."""
+    from .q1_live import q1_step
 
     output = data_dir / CURRENT_OUTPUT
+    q1_controls = (controls.get("_q1") or {}).get("controls") or {}
+    if operation in Q1_GATE_OPERATIONS and (q1 or {}).get("gate_error"):
+        raise ValueError(q1["gate_error"])
     if operation == "fit-q1":
-        reason = _scrub(str(controls.get("reason") or "")) or "Operational Q1 fit"
-        fitted = fit_from_data(data_dir, reason=reason)
-        frozen = load_frozen_model(data_dir)
-        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
+        from .q1_operational import fit_from_data
+
+        fitted = fit_from_data(data_dir, reason=_q1_reason(q1_controls, controls, "Operational Q1 fit"),
+                               download=not controls.get("_offline"))
+        _write_q1_registry(data_dir)
         sources = ", ".join(f"{name} {games}" for name, games in fitted["residual_sources"].items())
         message = (f'{fitted["model_version"]} registered with {fitted["games"]} games through '
                    f'{fitted["training_cutoff"]}. Residual games: {sources}')
         if fitted["skipped_sources"]:
             message += ". Not priced: " + ", ".join(fitted["skipped_sources"])
         return message + ". Run Daily Update to issue Q1 forecasts with it.", {"q1_model": fitted["model_version"]}
+    if operation == "train-q1":
+        from .q1_challenger import fit_from_data as train_challenger_q1
+
+        trained = train_challenger_q1(data_dir, reason=_q1_reason(q1_controls, controls, "Q1 Challenger training"),
+                                      download=not controls.get("_offline"))
+        _write_q1_registry(data_dir)
+        message = (f'{trained["model_version"]} registered as a shadow Challenger with {trained["games"]} games '
+                   f'through {trained["training_cutoff"]}, alpha {trained["alpha"]:g}, '
+                   f'{trained["residual_games"]} season-ahead residual games. Active Q1 model: '
+                   f'{trained["active_q1"]}. Run Daily Update to issue Challenger forecasts.')
+        return message, {"q1_challenger": trained["model_version"], "q1_active_model": trained["active_q1"]}
+    if operation == "evaluate-q1":
+        result = evaluate_q1(data_dir, day, q1)
+        message = (f'{result["q1_comparison_games"]} common Q1 games scored. Gate: {result["q1_gate_status"]} '
+                   f'(N {result["q1_min_games"]}, M {result["q1_margin"]:g})')
+        return message, result
+    if operation == "model-q1":
+        return _change_q1_model(data_dir, day, q1, q1_controls, controls, confirmed=confirmed)
     if q1 is None:
-        raise ValueError("Import Q1 Inputs needs the v4.2 workbook with the Q1 Inputs sheet")
+        raise ValueError(NO_Q1_WORKBOOK)
     if q1.get("error"):
         raise ValueError(q1["error"])
     moment = datetime.now(UTC)
-    try:
-        context = Q1Context(model=load_q1_model(data_dir, day, as_of=moment))
-    except (OSError, ValueError):
-        context = Q1Context(messages=["The registered Q1 model could not be verified."])
+    context = _q1_context(data_dir, day, moment)
     result = q1_step(data_dir, output, context, q1=q1, observations=(), games=(), issued=None, now=moment,
                      backup_dir=data_dir / "backups")
     message = (f'{result["q1_inputs_recorded"]} Q1 input revisions recorded, {result["q1_input_issues"]} input '
                f'issues, {result["q1_settled_lines"]} settled Q1 lines')
     return message, result
+
+
+def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: dict, controls: dict,
+                     *, confirmed: bool) -> tuple[str, dict]:
+    """Activate a Challenger that passes the non-inferiority gate now, or roll back to the previous Q1 Champion."""
+    from .model_registry import activate_q1_model, rollback_q1_model
+    from .q1_comparison import (
+        GateSettings,
+        promotion_evidence,
+        promotion_rows,
+        registered_challengers,
+    )
+
+    model_id = str(q1_controls.get("model_id") or "").strip()
+    reason = _q1_reason(q1_controls, controls, "")
+    if not reason:
+        raise ValueError("Enter a Q1 operation reason before changing the active Q1 model")
+    if model_id.upper() == "ROLLBACK":
+        row = rollback_q1_model(data_dir, approved=confirmed, reason=reason)
+    else:
+        moment = datetime.now(UTC)
+        gate = (q1 or {}).get("gate") or GateSettings()
+        challengers, active, _ = registered_challengers(data_dir)
+        snapshot = read_snapshot(data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3", now=moment)
+        evidence = promotion_evidence(promotion_rows(snapshot, challengers, active, gate, as_of=moment), model_id)
+        row = activate_q1_model(data_dir, model_id, evidence=evidence, approved=confirmed, reason=reason)
+    result = evaluate_q1(data_dir, day, q1)
+    return f'Active Q1 model is now {row["model_version"]}. Run Daily Update to price lines with it.', result
 
 
 def backup_bundle(data_dir: Path) -> Path:
@@ -261,21 +377,32 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Market Line Issues": values.get("market_line_issues"),
             "Settled Market Lines": values.get("settled_market_lines"),
         })
-    if "q1_model" in values or "q1_input_issues" in values:
-        summary.update({
-            "Q1 Model": values.get("q1_model") or "None registered",
+    write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
+        {"item": label, "value": value} for label, value in summary.items()
+    ])
+    if label in Q1_LABELS or (details and any(key.startswith("q1_") for key in details)):
+        q1_summary = {
+            "Last Q1 Operation": label,
+            "Operation Status": status,
+            "Message": entry["message"],
+            "Active Q1 Model": values.get("q1_active_model") or "B0",
+            "B0 Model": values.get("q1_model") or "None registered",
+            "Q1 Challenger": values.get("q1_challenger") or "None registered",
             "Q1 Status": values.get("q1_error") or values.get("q1_message") or "Ready",
             "Q1 Forecasts On Slate": values.get("q1_forecasts_issued"),
             "Q1 Fallback Forecasts": values.get("q1_fallback_forecasts"),
+            "Challenger Forecasts On Slate": values.get("q1_challenger_issued"),
             "Q1 Inputs Recorded": values.get("q1_inputs_recorded"),
             "Q1 Input Issues": values.get("q1_input_issues"),
             "Settled Q1 Lines": values.get("q1_settled_lines"),
             "Q1 Result Conflicts": values.get("q1_conflicts"),
             "Core Lists Through NBA Date": values.get("q1_core_through"),
-        })
-    write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
-        {"item": label, "value": value} for label, value in summary.items()
-    ])
+            "Common Q1 Games Scored": values.get("q1_comparison_games"),
+            "Q1 Gate Status": values.get("q1_gate_status"),
+        }
+        write_csv(output / "q1_control_status.csv", CONTROL_COLUMNS, [
+            {"item": key, "value": value} for key, value in q1_summary.items()
+        ])
     print(f'{status} | {entry["message"]} | API requests {usage.attempts}')
 
 
@@ -284,15 +411,15 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     settings = training_settings(controls)
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
     market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
-    q1 = q1_payload(controls.get("_q1")) if settings["ensemble_enabled"] else None
+    q1 = q1_payload(controls.get("_q1"))
     if market is not None and operation == "daily":
         settings["market"] = market
-    if q1 is not None and operation == "daily":
+    if q1 is not None and operation == "daily" and settings["ensemble_enabled"]:
         settings["q1"] = q1
     output = data_dir / CURRENT_OUTPUT
     ledger = output / "forecast_ledger.sqlite3"
     if operation in Q1_OPERATIONS:
-        return _q1_operation(data_dir, operation, day, q1, controls)
+        return _q1_operation(data_dir, operation, day, q1, controls, confirmed=confirmed)
     if operation in MARKET_OPERATIONS:
         if market is None:
             raise ValueError("Import Market Lines needs the v4.1 workbook with the Market Lines sheet")
@@ -309,7 +436,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             # A filled Q1 conflict ID selects a Q1 source decision; the full-game conflict cells are not used.
             q1_controls = controls["_q1"]["controls"]
             resolve_q1_conflict(ledger, q1_conflict, prefer=str(q1_controls.get("conflict_preference") or ""),
-                                reason=_scrub(str(controls.get("reason") or "")))
+                                reason=_q1_reason(q1_controls, controls, ""))
         elif operation == "resolve":
             resolve_result_conflict(
                 ledger, str(controls.get("conflict_id") or ""),
@@ -411,8 +538,17 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     }
 
 
+def _menu_title(ensemble: bool) -> str:
+    title = MENU_TITLE if ensemble else "NBA Win Estimator v3.2"
+    try:
+        title.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+    except (UnicodeEncodeError, LookupError):
+        title = title.replace("\u00b7", "-")
+    return title
+
+
 def _select_menu(*, ensemble: bool = False) -> str | None:
-    print("NBA Win Estimator v4.2" if ensemble else "NBA Win Estimator v3.2")
+    print(_menu_title(ensemble))
     choices = [operation for operation in OPERATIONS
                if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS | Q1_OPERATIONS]
     for index, code in enumerate(choices, start=1):
@@ -456,6 +592,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("operation", choices=("menu", *OPERATIONS), nargs="?", default="daily")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--workbook", type=Path)
+    parser.add_argument("--q1-workbook", type=Path, help="The Q1 Points Estimator workbook with Q1 inputs")
+    parser.add_argument("--offline", action="store_true",
+                        help="Fit Q1 models from the player-box snapshots already saved, without downloading")
     parser.add_argument("--sync-flag", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
     parser.add_argument("--ensemble", action="store_true", help="Use the local v4 shadow-forecast workflow")
@@ -472,7 +611,8 @@ def main(argv: list[str] | None = None) -> None:
         controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
         controls["_ensemble"] = args.ensemble
         controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
-        controls["_q1"] = read_q1_inputs(args.workbook) if args.workbook and args.ensemble else None
+        controls["_q1"] = read_q1_workbook(args.q1_workbook) if args.q1_workbook else None
+        controls["_offline"] = args.offline
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):
@@ -487,7 +627,11 @@ def main(argv: list[str] | None = None) -> None:
         if operation == "model" and not confirmed:
             print(f'Confirm model selection {_scrub(str(controls.get("model_id") or "").strip()) or "(missing)"}')
             confirmed = input("Type CONFIRM to apply the model selection ").strip() == "CONFIRM"
-        if operation in {"full", "model"} and not confirmed:
+        if operation == "model-q1" and not confirmed:
+            selected = str(((controls.get("_q1") or {}).get("controls") or {}).get("model_id") or "").strip()
+            print(f'Confirm Q1 model selection {_scrub(selected) or "(missing)"}')
+            confirmed = input("Type CONFIRM to apply the Q1 model selection ").strip() == "CONFIRM"
+        if operation in {"full", "model", "model-q1"} and not confirmed:
             print("Operation cancelled.")
             return
         result = run_operation(args.data_dir, operation, day=day, controls=controls,

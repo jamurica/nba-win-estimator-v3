@@ -102,7 +102,7 @@ def test_missing_market_controls_use_defaults(tmp_path):
 def test_menu_lists_import_market_lines_only_for_the_ensemble_workflow(monkeypatch, capsys):
     monkeypatch.setattr("builtins.input", lambda *_: "14")
     assert control_panel._select_menu(ensemble=True) == "market"
-    assert "NBA Win Estimator v4.2" in capsys.readouterr().out
+    assert control_panel.MENU_TITLE in capsys.readouterr().out
     with pytest.raises(ValueError, match="operation number"):
         control_panel._select_menu(ensemble=False)
 

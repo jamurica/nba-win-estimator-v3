@@ -66,6 +66,21 @@ Q1_HEADERS = {
     "Notes": "notes",
 }
 Q1_FIELDS = ("home_missing", "away_missing", "total_line", "home_line", "away_line")
+# The Q1 Points Estimator workbook: its own Control Panel sheet, Q1P names and the Q1PInputs table.
+Q1_WORKBOOK_SHEET = "Q1 Control Panel"
+Q1_WORKBOOK_TABLE = "Q1PInputs"
+Q1_WORKBOOK_CONTROLS = {
+    "odds": "Q1PDefaultOdds",
+    "a_ev": "Q1PTierAEv",
+    "b_ev": "Q1PTierBEv",
+    "require_confirmed": "Q1PRequireConfirmed",
+    "min_games": "Q1PPromotionMinGames",
+    "margin": "Q1PNonInferiorityMargin",
+    "model_id": "Q1PSelectedModel",
+    "reason": "Q1POperationReason",
+    "conflict_id": "Q1PConflictId",
+    "conflict_preference": "Q1PConflictPreference",
+}
 Q1_CONTROLS = {
     "odds": "V42Q1DefaultOdds",
     "a_ev": "V42Q1TierAEv",
@@ -77,6 +92,7 @@ Q1_CONTROLS = {
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
 _CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
+_Q1_CONTROL_REF = re.compile(r"=?'?Q1 Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
 _INVALID = "A formula or error value"
 
 
@@ -226,6 +242,29 @@ def read_q1_inputs(workbook: Path) -> dict | None:
                 controls[name] = control_cells.get("".join(match.groups())) if match else None
         cells, headings, rows = _table(package, sheets[Q1_SHEET], strings, Q1_TABLE, Q1_SHEET, Q1_HEADERS,
                                        f"{Q1_SHEET} is missing the editable table {Q1_TABLE}")
+    return {"controls": controls, "entries": _q1_entries(cells, headings, rows)}
+
+
+def read_q1_workbook(workbook: Path) -> dict:
+    """Return the Q1 Points Estimator's saved controls and the typed flags and lines of its Q1 Inputs table."""
+    with ZipFile(workbook) as package:
+        sheets, strings, named = _parts(package)
+        if Q1_WORKBOOK_SHEET not in sheets or Q1_SHEET not in sheets:
+            raise ValueError("Select the Q1 Points Estimator workbook with the Q1 Control Panel and Q1 Inputs sheets")
+        control_cells = _read_cells(ET.fromstring(package.read(sheets[Q1_WORKBOOK_SHEET])), strings)
+        controls = {}
+        for name, named_cell in Q1_WORKBOOK_CONTROLS.items():
+            match = _Q1_CONTROL_REF.fullmatch(named.get(named_cell) or "")
+            if not match:
+                raise ValueError(f"Q1 workbook is missing its control {named_cell}")
+            controls[name] = control_cells.get("".join(match.groups()))
+        cells, headings, rows = _table(package, sheets[Q1_SHEET], strings, Q1_WORKBOOK_TABLE, Q1_SHEET, Q1_HEADERS,
+                                       f"{Q1_SHEET} is missing the editable table {Q1_WORKBOOK_TABLE}")
+    return {"controls": controls, "entries": _q1_entries(cells, headings, rows)}
+
+
+def _q1_entries(cells: dict[str, object], headings: dict[str, str], rows: range) -> list[dict]:
+    """Q1 input rows with at least one typed flag or line; formula and error cells are reported, not read."""
     entries = []
     for row in rows:
         entry = {target: cells.get(f"{headings[label]}{row}") for label, target in Q1_HEADERS.items()}
@@ -241,7 +280,7 @@ def read_q1_inputs(workbook: Path) -> dict | None:
         except (ValueError, OverflowError):
             entry["game_date"] = _INVALID
         entries.append(entry)
-    return {"controls": controls, "entries": entries}
+    return entries
 
 
 def _table(package: ZipFile, path: str, strings: list[str], name: str, sheet_name: str,
