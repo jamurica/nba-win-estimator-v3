@@ -31,10 +31,12 @@ QUALITY_COLUMNS = (
     "accuracy", "ece_10", "margin_mae", "margin_rmse", "total_mae", "total_rmse",
     "mean_home_probability", "actual_home_rate", "as_of_utc",
 )
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 JOURNAL_SCHEMA = 1  # First version with schedule observations and conflict decisions.
 MARKET_SCHEMA = 2  # First version with manual market lines and their signals.
 Q1_SCHEMA = 3  # First version with first-quarter forecasts, inputs, signals and results.
+Q1_MODEL_SCHEMA = 4  # First version with forecasts of standalone Q1 models (the Q1 Challenger).
+Q1_MODEL_VARIANTS = ("ridge",)
 MANUAL_MIN_AGE = timedelta(hours=3)
 MANUAL_MAX_SCORE = 250
 FIXTURE_KEYS = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
@@ -150,9 +152,26 @@ CREATE TABLE q1_result_resolutions (
 );
 """
 
+# Forecasts of standalone Q1 models, such as the Ridge Challenger, which do not scale a full-game forecast.
+_Q1_MODEL_SCHEMA = """
+CREATE TABLE q1_model_forecasts (
+    forecast_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    variant TEXT NOT NULL CHECK (variant IN ('ridge')),
+    model_version TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    tipoff TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    CHECK (generated_at < tipoff)
+);
+CREATE INDEX q1_model_forecasts_fixture ON q1_model_forecasts (fixture_id, generated_at);
+"""
+
 _JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
 _MARKET_TABLES = frozenset({"market_lines", "market_signals"})
 _Q1_TABLES = frozenset({"q1_forecasts", "q1_inputs", "q1_signals", "q1_results", "q1_result_resolutions"})
+_Q1_MODEL_TABLES = frozenset({"q1_model_forecasts"})
+_ALL_TABLES = _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES
 Q1_SOURCES = ("balldontlie", "espn")
 _V31_COLUMNS = {
     "updates": ("generated_at", "provenance"),
@@ -176,6 +195,7 @@ class LedgerSnapshot:
     q1_signals: list[dict] = field(default_factory=list)
     q1_results: list[dict] = field(default_factory=list)
     q1_resolutions: list[dict] = field(default_factory=list)
+    q1_model_forecasts: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,17 +296,16 @@ def _create(connection: sqlite3.Connection, schema: str, tables: Iterable[str]) 
 
 
 def _create_tables(connection: sqlite3.Connection) -> None:
-    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA + _Q1_SCHEMA,
-            _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES)
+    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA, _ALL_TABLES)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | None:
     """Upgrade in one SQLite transaction, with a coherent backup of any earlier database.
 
-    Each step only adds tables. Version 1 gains the market tables, version 2 the first-quarter tables.
-    Older code refuses a newer journal, so a downgrade restores the ``pre_v41`` or ``pre_v42`` backup
-    written here.
+    Each step only adds tables. Version 1 gains the market tables, version 2 the first-quarter tables and
+    version 3 the standalone Q1 model forecasts. Older code refuses a newer journal, so a downgrade restores
+    the ``pre_v41``, ``pre_v42`` or ``pre_q1v1`` backup written here. Reading a journal never migrates it.
     """
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
@@ -295,24 +314,24 @@ def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | No
         names = {name for (name,) in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
+        steps = {
+            Q1_SCHEMA: ("pre_q1v1", _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES, _Q1_MODEL_SCHEMA,
+                        _Q1_MODEL_TABLES),
+            MARKET_SCHEMA: ("pre_v42", _JOURNAL_TABLES | _MARKET_TABLES, _Q1_SCHEMA + _Q1_MODEL_SCHEMA,
+                            _Q1_TABLES | _Q1_MODEL_TABLES),
+            JOURNAL_SCHEMA: ("pre_v41", _JOURNAL_TABLES, _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA,
+                             _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES),
+        }
         if version == SCHEMA_VERSION:
-            if not _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES <= names:
+            if not _ALL_TABLES <= names:
                 raise ValueError("The forecast journal schema is incomplete")
             return None
-        if version == MARKET_SCHEMA:
-            if not _JOURNAL_TABLES | _MARKET_TABLES <= names or names & _Q1_TABLES:
+        if version in steps:
+            label, present, schema, added = steps[version]
+            if not present <= names or names & added:
                 raise ValueError("The forecast journal schema is incomplete")
-            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_v42",
-                                    tables=_JOURNAL_TABLES | _MARKET_TABLES)
-            _create(connection, _Q1_SCHEMA, _Q1_TABLES)
-            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-            return backup
-        if version == JOURNAL_SCHEMA:
-            if not _JOURNAL_TABLES <= names or names & (_MARKET_TABLES | _Q1_TABLES):
-                raise ValueError("The forecast journal schema is incomplete")
-            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_v41",
-                                    tables=_JOURNAL_TABLES)
-            _create(connection, _MARKET_SCHEMA + _Q1_SCHEMA, _MARKET_TABLES | _Q1_TABLES)
+            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label=label, tables=present)
+            _create(connection, schema, added)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return backup
         if version != 0 or (names and set(_V31_COLUMNS) != names):
@@ -707,6 +726,12 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
                 "WHERE decided_at <= ? ORDER BY decided_at, conflict_id", (now,),
             )
         ]
+    model_forecasts = []
+    if version >= Q1_MODEL_SCHEMA:
+        model_forecasts = [json.loads(payload) for (payload,) in connection.execute(
+            "SELECT payload FROM q1_model_forecasts WHERE generated_at <= ? ORDER BY generated_at, forecast_id",
+            (now,),
+        )]
     return LedgerSnapshot(
         forecasts,
         sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
@@ -719,6 +744,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         q1["signals"],
         q1["results"],
         q1["resolutions"],
+        model_forecasts,
     )
 
 
@@ -846,6 +872,7 @@ class Q1Records:
     inputs: list[dict] = field(default_factory=list)
     signals: list[dict] = field(default_factory=list)
     results: list[dict] = field(default_factory=list)
+    model_forecasts: list[dict] = field(default_factory=list)
 
 
 def append_q1_records[T](
@@ -869,6 +896,15 @@ def append_q1_records[T](
                 raise ValueError("A Q1 forecast must be issued before tipoff in this transaction")
             connection.execute(
                 "INSERT INTO q1_forecasts VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (row["forecast_id"], row["fixture_id"], row["variant"], row["model_version"], stamp, tipoff,
+                 canonical_json(row)),
+            )
+        for row in records.model_forecasts:
+            tipoff = utc_text(utc_datetime(row["tipoff_utc"]))
+            if row["generated_at_utc"] != stamp or tipoff <= stamp or row.get("variant") not in Q1_MODEL_VARIANTS:
+                raise ValueError("A Q1 model forecast must be issued before tipoff in this transaction")
+            connection.execute(
+                "INSERT INTO q1_model_forecasts VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 (row["forecast_id"], row["fixture_id"], row["variant"], row["model_version"], stamp, tipoff,
                  canonical_json(row)),
             )
