@@ -112,3 +112,46 @@ def base_row(fixture: Fixture, *, ensemble: bool = False, home: float = 115.0, a
 def entry(fixture: Fixture = MAIN, row: int = 1, **values) -> dict:
     return {"row": row, "fixture_id": fixture.game_id, "game_date": fixture.game_date.isoformat(),
             "away_team_id": fixture.away_team_id, "home_team_id": fixture.home_team_id, **values}
+
+
+# --- Multi-season rows for the Ridge Challenger -------------------------------------------------------------
+
+CHALLENGER_EFFECTS = {"own_missing_1": -0.6, "own_missing_2plus": -1.5, "opp_missing_1": 0.4, "opp_missing_2plus": 0.9}
+TEAMS = ("BOS", "PHI", "NYK", "MIA", "LAL", "GSW", "DEN", "PHX")
+
+
+def challenger_rows(*, seasons=range(2021, 2028), per_season: int = 240, seed: int = 11,
+                    last_day: date | None = None) -> tuple[list[FeatureRow], dict[str, Q1Label]]:
+    """Labelled rows over several seasons with a team Q1 strength, one full-game term and known bucket effects."""
+    generator = np.random.default_rng(seed)
+    strength = {team: generator.normal(0, 1.5) for team in TEAMS}
+    rows, labels = [], {}
+    for season in seasons:
+        start = date(season - 1, 10, 20)
+        for index in range(per_season):
+            day = start + timedelta(days=index // 4)
+            if last_day is not None and day > last_day:
+                break
+            home, away = (str(team) for team in generator.choice(TEAMS, size=2, replace=False))
+            home_bucket, away_bucket = (int(value) for value in generator.choice(3, size=2, p=(0.55, 0.3, 0.15)))
+
+            def effect(own: int, other: int) -> float:
+                return (CHALLENGER_EFFECTS["own_missing_1"] * (own == 1) + CHALLENGER_EFFECTS["own_missing_2plus"] * (own == 2)
+                        + CHALLENGER_EFFECTS["opp_missing_1"] * (other == 1)
+                        + CHALLENGER_EFFECTS["opp_missing_2plus"] * (other == 2))
+
+            home_q1 = max(10, round(28 + strength[home] - 0.5 * strength[away] + effect(home_bucket, away_bucket)
+                                    + generator.normal(0, 4)))
+            away_q1 = max(10, round(27 + strength[away] - 0.5 * strength[home] + effect(away_bucket, home_bucket)
+                                    + generator.normal(0, 4)))
+            game_id = f"ch:{season}:{index}"
+            game = Game(game_id, season, day, home, away, 4 * home_q1 + 3, 4 * away_q1 + 1)
+            features = {"league_q1_share": 0.245, "home_missing_bucket": home_bucket, "away_missing_bucket": away_bucket,
+                        "home_q1_for_season": 28 + strength[home], "away_q1_for_season": 27 + strength[away],
+                        "home_q1_against_season": 28 + 0.5 * strength[away], "away_q1_against_season": 27 + 0.5 * strength[home],
+                        "home_elo": 1500 + 40 * strength[home], "away_elo": 1500 + 40 * strength[away]}
+            rows.append(FeatureRow(game, features, 0.5))
+            labels[game_id] = Q1Label(game_id, home_q1, away_q1, (home_q1, 25, 25, 25), (away_q1, 25, 25, 25),
+                                      f"espn{game_id}", "schedule_identity", "0" * 64)
+    rows.sort(key=lambda row: (row.game.game_date, row.game.game_id))
+    return rows, labels

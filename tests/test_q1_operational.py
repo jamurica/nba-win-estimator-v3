@@ -22,6 +22,7 @@ from nba_win_estimator.model_registry import (
     REGISTRY_DIR,
     load_q1_model,
     load_q1_version,
+    q1_registry_rows,
     register_q1_model,
     registry_rows,
 )
@@ -154,15 +155,17 @@ def test_registry_family_is_separate_versioned_and_checksummed(tmp_path):
     assert load_q1_model(tmp_path, first.training_cutoff, as_of=TRAINED + timedelta(days=4)) is None
     assert load_q1_version(tmp_path, first.model_version).parameters_sha256 == first.parameters_sha256
 
-    rows = [row for row in registry_rows(tmp_path) if row["model_version"].startswith("q1-")]
-    assert {row["status"] for row in rows} == {"Q1 current", "Q1 model"} and not any(row["is_active"] for row in rows)
-    assert next(row for row in rows if row["status"] == "Q1 current")["model_version"] == second.model_version
+    assert not any(row["model_version"].startswith("q1-") for row in registry_rows(tmp_path))
+    rows = q1_registry_rows(tmp_path)
+    assert {row["status"] for row in rows} == {"Q1 Champion", "Superseded"} and {row["kind"] for row in rows} == {"B0"}
+    champion, = (row for row in rows if row["is_active"])
+    assert champion["model_version"] == second.model_version and champion["status"] == "Q1 Champion"
 
     artifact = folder / "artifacts" / f"{first.model_version}.json"
     artifact.write_bytes(artifact.read_bytes().replace(b'"format":1', b'"format":1 '))
     with pytest.raises(ValueError, match="checksum"):
         load_q1_version(tmp_path, first.model_version)
-    assert any(row["status"] == "Unavailable" for row in registry_rows(tmp_path))
+    assert any(row["status"] == "Unavailable" for row in q1_registry_rows(tmp_path))
     with pytest.raises(ValueError, match="Unknown registered Q1"):
         load_q1_version(tmp_path, "q1-b0-20260101-0000000000000000")
 

@@ -302,17 +302,39 @@ def select_operational(scores: Mapping[str, float]) -> str:
     return top2 if scores[top2] < scores[bucket] - TIE_POINTS else bucket
 
 
+def development_folds(rows: Sequence[FeatureRow]) -> list[tuple[int, list[FeatureRow], list[FeatureRow]]]:
+    """The expanding 2022-23 and 2023-24 folds: each test season is fitted on every earlier NBA date."""
+    folds = []
+    for year in DEVELOPMENT_YEARS:
+        test = [row for row in rows if row.game.season_end_year == year]
+        if not test:
+            raise ValueError(f"The development fold {year} has no labelled games")
+        train = [row for row in rows if row.game.game_date < test[0].game.game_date]
+        folds.append((year, train, test))
+    return folds
+
+
+def ridge_alpha_scores(folds: Sequence[tuple[int, Sequence[FeatureRow], Sequence[FeatureRow]]],
+                       labels: Mapping[str, Q1Label], variant: str) -> dict[float, float]:
+    """Pooled mean home and away Q1 MAE of each Ridge alpha over the development folds."""
+    actual = [q1_targets(test, labels) for _, _, test in folds]
+    return {alpha: _pooled_mae([Q1Ridge.fit(train, labels, variant, alpha).predict(test) for _, train, test in folds],
+                               actual)
+            for alpha in RIDGE_ALPHAS}
+
+
+def select_alpha(scores: Mapping[float, float]) -> float:
+    """The Phase A alpha rule: the lowest pooled MAE, the first grid value among equals."""
+    return min(RIDGE_ALPHAS, key=lambda alpha: scores[alpha])
+
+
 def develop(inputs: Inputs) -> tuple[dict, list[dict]]:
     """Select every Phase A setting on the 2022-23 and 2023-24 folds and return the frozen selection."""
     rows = _evaluation_rows(inputs)
     if any(row.game.game_date >= inputs.calibration_start for row in rows):
         raise ValueError("Development must not read games from the calibration season or later")
     labels = inputs.labels
-    folds = []
-    for year in DEVELOPMENT_YEARS:
-        test = [row for row in rows if row.game.season_end_year == year]
-        train = [row for row in rows if row.game.game_date < test[0].game.game_date]
-        folds.append((year, train, test))
+    folds = development_folds(rows)
     candidates: dict[str, list[Vector]] = {}
     actual, pooled_rows, v3 = [], [], []
 
