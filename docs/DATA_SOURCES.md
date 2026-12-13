@@ -59,6 +59,44 @@ The archive and BALLDONTLIE results define NBA dates, fixture IDs, participants,
 
 Content-addressed files and the season manifests under `data/v40/` preserve the artifact URL, extracted time, publisher version and SHA-256. A daily update verifies only the active season's release metadata and retrieves changed assets. It still uses BALLDONTLIE Free Games for schedule and results. The workbook shows the last accepted box-score date and the observation time of the cached file. When the source is missing or the model's coverage rule fails, the Champion provides the fallback.
 
+## Q1 labels and player box scores
+
+The Q1 research reads first-quarter scores from the linescores in the existing `data/v40` schedule snapshots, read-only and with their SHA-256 checked. A label is accepted only for a completed game whose ESPN schedule row matches the canonical NBA date, both team IDs, orientation and both final scores. The game must have four regulation periods, a final period from 4 to 12, one linescore entry per period, and periods that add up to each final score. The ESPN ID must agree with the one already validated by the team-box join. The 2018–19 schedule release has no linescore columns, so its 1,312 games have no Q1 label. From 2019–20 through 2026-12-11, 9,270 of 9,275 fixtures have a label, including 8,530 of 8,535 regular-season games at non-neutral sites. The exceptions are four 2019–20 games without a schedule row and one whose linescore does not confirm the period count. There are no ESPN ID conflicts. The BALLDONTLIE cache keeps only allow-listed game fields, and none of its 14 snapshots contain quarter scores. A second-source cross-check was therefore not possible. [Player boxes](https://github.com/sportsdataverse/sportsdataverse-data/releases/expanded_assets/espn_nba_player_boxscores)
+
+Player minutes come from `player_box_<season>.parquet` in the SportsDataverse `espn_nba_player_boxscores` release, maintained by the hoopR NBA data authors under the licence and terms listed for the team boxes above. The project uses the Parquet assets because the CSV assets of 15–18.7 MB exceed the 16 MiB download bound of `v40_data`. The columns used are:
+
+- `game_id`, `season`, `season_type`, `game_date`, `home_away` and `team_id` for the join
+- `athlete_id` and `athlete_display_name` for the player
+- `minutes`, `points`, `starter`, `did_not_play` and `team_score` for the game line
+
+`did_not_play` is true exactly when `minutes` is blank. `active` repeats `starter`, and `reason` defaults to "COACH'S DECISION" even for players who played, so neither field is used. Injured inactive players are usually absent from the box, which is why a core player without positive minutes counts as missing. The source has no contract or two-way status.
+
+Rows join on the ESPN ID already validated for each canonical fixture. A team-game is excluded, with its reason counted, in any of these cases:
+
+- the season or stage does not match
+- the team or `home_away` role does not match
+- an athlete is missing or duplicated
+- minutes appear on a DNP row
+- the team does not have exactly five starters
+- the played players' points differ from the canonical score
+
+Two source patterns are normalized and counted. Placeholder rows without an athlete, minutes or points are dropped. Bench rows with no minutes and zero or blank points, but `did_not_play` false, are treated as DNP. Excluded team-games by season:
+
+- 2018–19: 28 (18 starter-count, 8 points, 2 missing team rows)
+- 2019–20: 2 (points)
+- 2020–21: 13 (12 missing minutes or points, 1 points)
+- 2025–26: 7 (points)
+- every other season: none
+
+Each season asset is stored as a content-addressed file under `data/q1/snapshots/`, with a receipt and a manifest under `data/q1/manifests/`. Together they record:
+
+- the download URL and the publisher version (`tag/asset_id`)
+- the asset update time and the extraction time
+- the size and SHA-256, checked against GitHub's digest
+- the attribution and licence links
+
+Downloaded seasons are immutable. Only `--refresh-season` rechecks one season. The research exports, core-player lists and reports stay local under `data/q1/exports/`.
+
 ## v4.1 manual market lines
 
 Market total lines are private user input. The project does not download odds or connect to a bookmaker. Each imported line is stored in the local SQLite journal with source `manual`, its revision number, its import time in UTC, the default odds and tier thresholds then in force, and any note typed with it. The import time is the recording time, not the time the bookmaker quoted the line. Market lines, signals and the private workbook stay local with the rest of `data/` and `outputs/`. The public v4.1 workbook contains only fictional lines for the synthetic Demo fixtures. Check the terms of the bookmaker or odds service before copying their prices.

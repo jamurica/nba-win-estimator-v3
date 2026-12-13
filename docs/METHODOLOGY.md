@@ -184,3 +184,73 @@ Rows with fewer than 30 settled lines are marked as small samples. The 10-bin ca
 - The tiers and thresholds are untested hypotheses. Several segments and windows are compared, so some apparent differences will be due to chance. Small samples deserve particular caution.
 - Line entry is manual and limited to the main total. Typing errors are validated only for format and range.
 - The journal migration is additive. To return to v4.0 code, restore the `pre_v41` backup, because v4.0 does not open a schema-2 journal.
+
+## Q1 points research (Phase A)
+
+Phase A estimates home and away first-quarter points offline. It asks whether a dedicated Q1 model beats B0, the league Q1 share times the v4 ensemble's points. It also measures what absences of core players change. The commands are `python -m nba_win_estimator.q1_experiment develop` and then `holdout`. They write only under `data/q1/exports/`. No forecast, journal entry, registry entry or workbook changes. [Q1 protocol](Q1_PROTOCOL.md) · [Q1 sources](DATA_SOURCES.md#q1-labels-and-player-box-scores)
+
+### Method
+
+Q1 labels come from verified ESPN linescores from 2019–20 onward. Q1 state is replayed by NBA date. It includes:
+
+- Q1 points for and against by season, venue and the last 10 games
+- each team's Q1 share of its game points
+- league values
+
+Team values shrink toward the league with fixed pseudo-game weights. The core players of a team are its top five by minutes over its last 10 earlier games, filled from the previous season early in a season. The bucket counts core players without positive minutes in the target game: 0, 1 or 2+. This deliberately uses one fact from the target game, standing in for the manual flag of a later phase. No other target-game box field is used.
+
+All settings were chosen on the 2022–23 and 2023–24 folds with expanding fits on earlier dates, then frozen:
+
+- **Selected Ridge:** Q1 inputs only, alpha 100
+- **Operational absence variant:** full-game and Q1 inputs plus buckets, alpha 1000
+- **B1 share prior:** 40 pseudo-games
+- **Boosting:** the gate opened (Ridge minus B2 −0.174 points, 95% CI −0.211 to −0.138), and depth 3 was selected
+- **B0+A offsets:** fitted on B0-v3 fold residuals
+
+The final fit uses 5,727 games through 2024-04-14. Residual distributions come from 2024–25. For B0, B1 and B0+A they come from the 421 games from 2025-02-13, where the replayed v4 artifact becomes out of sample. The replay reproduces the artifact's stored calibration residuals exactly. It matches the 7 journal forecasts of the same artifact exactly.
+
+### Results
+
+The report cohort covers 1,578 common games: 1,225 from 2025–26 and 353 observed from 2026–27. MAE and RMSE are in Q1 points. "Total bias" is the mean signed error of the total, actual minus predicted. The difference column shows the change in the mean of home and away MAE against B0, with its paired 14-day block-bootstrap 95% interval.
+
+| Model | Home MAE | Away MAE | Total MAE | Total RMSE | Total bias | Difference vs B0 [95% CI] |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| B0, league share × v4 | 4.756 | 4.621 | 6.552 | 8.268 | −0.20 | — |
+| B1, team shares × v4 | 4.774 | 4.613 | 6.564 | 8.282 | −0.23 | +0.005 [−0.014, +0.024] |
+| B0+A, B0 with bucket offsets | 4.747 | 4.617 | 6.541 | 8.266 | +0.02 | −0.007 [−0.018, +0.005] |
+| B0-v3, league share × v3 | 4.780 | 4.649 | 6.579 | 8.313 | +0.46 | +0.026 [+0.005, +0.049] |
+| B2, Q1 averages | 4.983 | 4.765 | 6.805 | 8.555 | +0.10 | +0.185 [+0.132, +0.237] |
+| Ridge, full-game inputs | 4.767 | 4.630 | 6.583 | 8.297 | +0.32 | +0.010 [−0.015, +0.034] |
+| Ridge, Q1 inputs (selected) | 4.764 | 4.623 | 6.566 | 8.282 | −0.13 | +0.005 [−0.018, +0.026] |
+| Ridge, both | 4.751 | 4.609 | 6.555 | 8.257 | +0.02 | −0.008 [−0.028, +0.012] |
+| Ridge, both + buckets (operational) | 4.743 | 4.604 | 6.552 | 8.256 | +0.06 | −0.015 [−0.036, +0.006] |
+| Ridge, both + missing share | 4.741 | 4.604 | 6.552 | 8.257 | +0.05 | −0.016 [−0.038, +0.006] |
+| Boosting, both + buckets | 4.795 | 4.616 | 6.563 | 8.288 | −0.23 | +0.017 [−0.006, +0.038] |
+
+**No dedicated model beats B0 on the pre-specified report cohort.** All Ridge intervals include zero. The difference in total MAE is within ±0.04 points with intervals spanning zero. B2 is clearly worse. Scaling v4 beats scaling v3. In 2025–26 alone, the absence-aware Ridge variants improve the mean score MAE by 0.025 to 0.028 points, with intervals ending just below zero. In 2026–27 they are 0.02 points worse, from 353 games and too few calendar blocks for an interval. Many candidates were compared, so a single interval that excludes zero is weak evidence.
+
+On the development folds, the Q1-only Ridge scored 4.674. The other sets scored between 4.692 and 4.711, against 4.682 for B0-v3. Absence representations differ by at most 0.002: buckets 4.694, missing share 4.692, buckets + share 4.693, buckets + top-two flag 4.693. The top-two flag was not adopted.
+
+The Ridge fit on 2019–20 to 2023–24 gives these absence effects, in points per team-quarter:
+
+- own team with 1 missing core player: −0.23 [−0.43, −0.03]
+- own team with 2+ missing: −0.54 [−0.85, −0.22]
+- opponent with 1 missing: +0.05 [−0.17, +0.26]
+- opponent with 2+ missing: +0.21 [−0.09, +0.57]
+
+For the Q1 total, one team with 2+ missing changes the forecast by −0.32 [−0.84, +0.14]. In the report seasons, B0 overestimates teams with 2+ missing core players by 0.70 points [0.20, 1.27] (367 team-games). B0 has a mean score MAE of 4.51 on the 563 games without absences and 4.78 on the 1,008 games with any absence. The operational Ridge improves the latter only to 4.76.
+
+Q1 total intervals from 2024–25 residuals cover:
+
+- B0: 78.1% at the 80% level and 95.2% at the 95% level
+- operational Ridge: 78.6% and 93.6%
+
+The residual SD of the total is about 8.1–8.3 points. At the fair whole-number line, B0 predicts a 3.9% push rate. The observed rate is 5.1%.
+
+### Limitations
+
+- The bucket is measured from the target game's minutes. It is an idealized version of the manual flag. Late scratches, minutes restrictions and early exits are not separated.
+- Injured inactive players are not listed explicitly, and the source has no two-way status. A core player with few window games is the only proxy.
+- B0 with v4 exists only from 2025-02-13, so its residual distribution rests on 421 games. The v3 auxiliaries cover the longer period.
+- The chosen alphas of 1000 and the B1 prior of 40 sit at the edges of their grids.
+- 2026–27 has too few blocks for an interval. The BALLDONTLIE cache holds no quarter scores for a second-source check.
