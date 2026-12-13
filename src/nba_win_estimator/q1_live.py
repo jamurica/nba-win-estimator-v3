@@ -6,6 +6,7 @@ this update exists and the active Champion's points otherwise (``fallback_v3``).
 BALLDONTLIE period fields and from the ESPN schedule linescores, and both are stored for reconciliation.
 """
 
+import csv
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -235,6 +236,17 @@ def core_lists(context: Q1Context, snapshot: LedgerSnapshot, *, now: datetime) -
     return rows, names
 
 
+def stored_core(output: Path) -> dict[tuple[str, str], str]:
+    """Core-player names per fixture and side from the last written core lists."""
+    path = output / CORE_FILE
+    names: dict[tuple[str, str], list[str]] = {}
+    if path.is_file():
+        with path.open(encoding="utf-8", newline="") as stream:
+            for row in csv.DictReader(stream):
+                names.setdefault((row["fixture_id"], row["side"]), []).append(row["athlete_name"])
+    return {key: ", ".join(value) for key, value in names.items()}
+
+
 # --- Daily Update steps ----------------------------------------------------------------------------------------
 
 
@@ -284,14 +296,24 @@ def q1_step(
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS, [
         {**row, "as_of_utc": utc_text(now)} for row in [*report.issues, *skipped]])
     snapshot = read_snapshot(ledger, now=now)
-    rows, names = core_lists(context, snapshot, now=now)
-    write_csv(output / CORE_FILE, CORE_COLUMNS, rows)
+    if context.index is not None:
+        rows, names = core_lists(context, snapshot, now=now)
+        write_csv(output / CORE_FILE, CORE_COLUMNS, rows)
+    else:
+        # Without player boxes the last lists stay, with the boxes-through date they were built from.
+        names = stored_core(output)
+        if not (output / CORE_FILE).is_file():
+            write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message)
-    return {
+    status = {
         "q1_model": context.model.model_version if context.model else "", "q1_message": context.message,
-        "q1_forecasts_issued": (issued or {}).get("q1_forecasts_issued", 0),
-        "q1_fallback_forecasts": (issued or {}).get("q1_fallback_forecasts", 0),
         "q1_results_recorded": recorded["q1_results_recorded"], "q1_inputs_recorded": report.recorded,
-        "q1_inputs_repaired": report.repaired, "q1_input_issues": len(report.issues) + len(skipped),
-        "q1_core_through": context.boxes_through, **counts,
+        "q1_inputs_repaired": report.repaired, "q1_input_issues": len(report.issues) + len(skipped), **counts,
     }
+    if context.index is not None:
+        status["q1_core_through"] = context.boxes_through
+    if issued is not None:
+        # A Q1 import without a Daily Update keeps the slate counts of the last update.
+        status.update(q1_forecasts_issued=issued.get("q1_forecasts_issued", 0),
+                      q1_fallback_forecasts=issued.get("q1_fallback_forecasts", 0))
+    return status

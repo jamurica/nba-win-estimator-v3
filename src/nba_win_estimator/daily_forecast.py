@@ -66,6 +66,7 @@ from .model_registry import (
     registry_rows,
     train_challenger,
 )
+from .q1_live import Q1Context, base_rows, issue_q1, open_q1, q1_step
 from .source_state import (
     SOURCE_CACHE,
     VerifiedSources,
@@ -468,6 +469,8 @@ def run_pipeline(
 
     persisted = []
     ensemble_shadows = []
+    q1_context = None
+    q1_issued = None
     reason = ""
     provenance = _provenance(sources.snapshots, model, day, now)
     if fresh is not None:
@@ -492,6 +495,7 @@ def run_pipeline(
             predictions = [(other, role, other.predict_many(rows)) for other, role in models]
             if ensemble_slate is not None:
                 predict_slate(ensemble_slate, data_dir, history, upcoming, day)
+                q1_context = _open_q1(data_dir, day, history, ensemble_slate, online=operation == "daily")
             issued_at = datetime.now(UTC)
             provenance = _provenance(sources.snapshots, model, day, issued_at)
             provenance["resolved_result_ids"] = [row["result_id"] for row in settlement.snapshot.results]
@@ -518,6 +522,14 @@ def run_pipeline(
                 generated_at=issued_at, model=model.model_version, season=SUPPORTED_SEASON,
                 shadow_forecasts=[*(row for batch in shadows for row in batch), *ensemble_shadows],
             )
+            if q1_context is not None:
+                # Q1 forecasts share the full-game issuance time and scale this update's points.
+                try:
+                    q1_issued = issue_q1(journal, q1_context, upcoming=upcoming,
+                                         bases=base_rows(persisted, ensemble_shadows), history=history,
+                                         issued_at=issued_at, backup_dir=data_dir / "backups")
+                except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+                    q1_context.messages.append(f"Q1 forecasts were not issued. {error}")
             _write_json(output / "live_quality.json", {
                 "summary": quality, "paired_results": paired, "latest_update": provenance,
                 "history_games": len(history), "current_season_final_ids": sorted(api_finals),
@@ -535,6 +547,17 @@ def run_pipeline(
             market_status = market_step(data_dir, output, settings["market"], backup_dir=data_dir / "backups")
         except (OSError, ValueError, sqlite3.Error) as error:
             market_status = {"market_line_issues": 1, "market_error": f"Market lines were not imported. {error}"}
+    if ensemble_slate is not None:
+        # Q1 scores, typed Q1 inputs and Q1 exports never block the full-game update.
+        try:
+            q1_context = q1_context or _open_q1(data_dir, day, history, ensemble_slate, online=operation == "daily")
+            market_status.update(q1_step(
+                data_dir, output, q1_context, q1=settings.get("q1"), observations=sources.current,
+                games=[game for game in history if game.season_end_year == SUPPORTED_SEASON], issued=q1_issued,
+                now=datetime.now(UTC), backup_dir=data_dir / "backups",
+            ))
+        except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+            market_status.update(q1_input_issues=1, q1_error=f"The Q1 step failed. {error}")
     snapshot = read_snapshot(journal)
     status = write_journal_views(output, snapshot, datetime.now(UTC), settlement.manual_issues)
     status.update(market_status)
@@ -582,6 +605,13 @@ def run_pipeline(
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
     }
+
+
+def _open_q1(data_dir: Path, day: date, history: list[Game], slate, *, online: bool) -> Q1Context:
+    try:
+        return open_q1(data_dir, day, history, slate.prepared, as_of=datetime.now(UTC), online=online)
+    except (OSError, ValueError, KeyError) as error:
+        return Q1Context(messages=[f"Q1 inputs could not be read. {error}"])
 
 
 def _auto_train(data_dir, history, day, selection, settings, sources, snapshot):

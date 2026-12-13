@@ -24,6 +24,7 @@ from .modeling import predictor_values
 from .v40_daily_view import COMPONENTS, SLATE_FILE, VARIANTS, mark_daily_ensemble_stale
 
 if TYPE_CHECKING:
+    from .v40_data import AdvancedData
     from .v40_model import V40Ensemble, V40Forecast
 
 INTERVAL_TARGETS = ("home_points", "away_points", "margin", "total")
@@ -63,6 +64,7 @@ class EnsembleSlate:
     source_observed: str = ""
     source_references: list[dict] = field(default_factory=list)
     forecasts: dict[str, tuple[FeatureRow[Fixture], "V40Forecast"]] = field(default_factory=dict)
+    prepared: "AdvancedData | None" = None  # Verified team box scores, reused for the Q1 labels of this update.
 
     def metadata(self) -> dict:
         return {
@@ -123,8 +125,10 @@ def predict_slate(
         ), default="")
         if not slate.message:
             advanced = prepared.games
+        slate.prepared = prepared
     except (OSError, ValueError):
         slate.message = "Verified team box scores are unavailable. Showing the scores-only fallback."
+        slate.prepared = None
         slate.advanced_date = None
         slate.source_observed = ""
         slate.source_references = []
