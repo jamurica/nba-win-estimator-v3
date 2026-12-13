@@ -25,6 +25,7 @@ from .daily_forecast import (
 from .forecast_ledger import (
     _sqlite_backup,
     read_snapshot,
+    resolve_q1_conflict,
     resolve_result_conflict,
     utc_text,
     write_csv,
@@ -40,11 +41,17 @@ from .model_registry import (
     rollback_model,
     train_challenger,
 )
+from .q1_market import q1_settings
 from .source_state import estimate_full_requests, read_catalogue
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
 from .v41_market import market_settings, market_step
-from .workbook_input import excel_date, read_market_inputs, read_workbook_inputs
+from .workbook_input import (
+    excel_date,
+    read_market_inputs,
+    read_q1_inputs,
+    read_workbook_inputs,
+)
 
 OPERATIONS = {
     "daily": "Daily Update",
@@ -61,9 +68,12 @@ OPERATIONS = {
     "train-ensemble": "Train Ensemble Candidate",
     "evaluate-ensemble": "Evaluate Ensemble Models",
     "market": "Import Market Lines",
+    "q1": "Import Q1 Inputs",
+    "fit-q1": "Fit Q1 Model",
 }
 ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
 MARKET_OPERATIONS = {"market"}
+Q1_OPERATIONS = {"q1", "fit-q1"}
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
 
 
@@ -109,6 +119,50 @@ def market_payload(market: dict | None) -> dict | None:
         return {"settings": market_settings(market.get("controls")), "entries": market.get("entries", [])}
     except ValueError as error:
         return {"error": f"Market settings: {error}", "entries": []}
+
+
+def q1_payload(q1: dict | None) -> dict | None:
+    """Validate saved Q1 controls; an invalid value is reported without blocking Daily Update."""
+    if q1 is None:
+        return None
+    try:
+        return {"settings": q1_settings(q1.get("controls")), "entries": q1.get("entries", [])}
+    except ValueError as error:
+        return {"error": f"Q1 settings: {error}", "entries": []}
+
+
+def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, controls: dict) -> tuple[str, dict]:
+    """Import typed Q1 inputs offline, or fit and register a new operational Q1 model."""
+    from .model_registry import load_q1_model
+    from .q1_live import Q1Context, q1_step
+    from .q1_operational import fit_from_data
+
+    output = data_dir / CURRENT_OUTPUT
+    if operation == "fit-q1":
+        reason = _scrub(str(controls.get("reason") or "")) or "Operational Q1 fit"
+        fitted = fit_from_data(data_dir, reason=reason)
+        frozen = load_frozen_model(data_dir)
+        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
+        sources = ", ".join(f"{name} {games}" for name, games in fitted["residual_sources"].items())
+        message = (f'{fitted["model_version"]} registered with {fitted["games"]} games through '
+                   f'{fitted["training_cutoff"]}. Residual games: {sources}')
+        if fitted["skipped_sources"]:
+            message += ". Not priced: " + ", ".join(fitted["skipped_sources"])
+        return message + ". Run Daily Update to issue Q1 forecasts with it.", {"q1_model": fitted["model_version"]}
+    if q1 is None:
+        raise ValueError("Import Q1 Inputs needs the v4.2 workbook with the Q1 Inputs sheet")
+    if q1.get("error"):
+        raise ValueError(q1["error"])
+    moment = datetime.now(UTC)
+    try:
+        context = Q1Context(model=load_q1_model(data_dir, day, as_of=moment))
+    except (OSError, ValueError):
+        context = Q1Context(messages=["The registered Q1 model could not be verified."])
+    result = q1_step(data_dir, output, context, q1=q1, observations=(), games=(), issued=None, now=moment,
+                     backup_dir=data_dir / "backups")
+    message = (f'{result["q1_inputs_recorded"]} Q1 input revisions recorded, {result["q1_input_issues"]} input '
+               f'issues, {result["q1_settled_lines"]} settled Q1 lines')
+    return message, result
 
 
 def backup_bundle(data_dir: Path) -> Path:
@@ -207,6 +261,18 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Market Line Issues": values.get("market_line_issues"),
             "Settled Market Lines": values.get("settled_market_lines"),
         })
+    if "q1_model" in values or "q1_input_issues" in values:
+        summary.update({
+            "Q1 Model": values.get("q1_model") or "None registered",
+            "Q1 Status": values.get("q1_error") or values.get("q1_message") or "Ready",
+            "Q1 Forecasts On Slate": values.get("q1_forecasts_issued"),
+            "Q1 Fallback Forecasts": values.get("q1_fallback_forecasts"),
+            "Q1 Inputs Recorded": values.get("q1_inputs_recorded"),
+            "Q1 Input Issues": values.get("q1_input_issues"),
+            "Settled Q1 Lines": values.get("q1_settled_lines"),
+            "Q1 Result Conflicts": values.get("q1_conflicts"),
+            "Core Lists Through NBA Date": values.get("q1_core_through"),
+        })
     write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
         {"item": label, "value": value} for label, value in summary.items()
     ])
@@ -218,10 +284,15 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     settings = training_settings(controls)
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
     market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
+    q1 = q1_payload(controls.get("_q1")) if settings["ensemble_enabled"] else None
     if market is not None and operation == "daily":
         settings["market"] = market
+    if q1 is not None and operation == "daily":
+        settings["q1"] = q1
     output = data_dir / CURRENT_OUTPUT
     ledger = output / "forecast_ledger.sqlite3"
+    if operation in Q1_OPERATIONS:
+        return _q1_operation(data_dir, operation, day, q1, controls)
     if operation in MARKET_OPERATIONS:
         if market is None:
             raise ValueError("Import Market Lines needs the v4.1 workbook with the Market Lines sheet")
@@ -233,7 +304,13 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
                    f'{result["market_line_issues"]} line issues, {result["settled_market_lines"]} settled lines')
         return message, result
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
-        if operation == "resolve":
+        q1_conflict = str(((controls.get("_q1") or {}).get("controls") or {}).get("conflict_id") or "").strip()
+        if operation == "resolve" and q1_conflict:
+            # A filled Q1 conflict ID selects a Q1 source decision; the full-game conflict cells are not used.
+            q1_controls = controls["_q1"]["controls"]
+            resolve_q1_conflict(ledger, q1_conflict, prefer=str(q1_controls.get("conflict_preference") or ""),
+                                reason=_scrub(str(controls.get("reason") or "")))
+        elif operation == "resolve":
             resolve_result_conflict(
                 ledger, str(controls.get("conflict_id") or ""),
                 prefer=str(controls.get("conflict_preference") or "").lower(),
@@ -263,6 +340,11 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
             message += (f'. {result.get("market_lines_recorded", 0)} market line revisions recorded, '
                         f'{result.get("market_line_issues", 0)} line issues')
+        if result.get("q1_error"):
+            message += ". " + result["q1_error"]
+        elif result.get("q1_inputs_recorded") or result.get("q1_input_issues"):
+            message += (f'. {result.get("q1_inputs_recorded", 0)} Q1 input revisions recorded, '
+                        f'{result.get("q1_input_issues", 0)} Q1 input issues')
         if operation in {"force", "full"}:
             message += ". Run Daily Update to issue new forecasts."
         return message, result
@@ -330,9 +412,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
 
 
 def _select_menu(*, ensemble: bool = False) -> str | None:
-    print("NBA Win Estimator v4.1" if ensemble else "NBA Win Estimator v3.2")
+    print("NBA Win Estimator v4.2" if ensemble else "NBA Win Estimator v3.2")
     choices = [operation for operation in OPERATIONS
-               if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS]
+               if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS | Q1_OPERATIONS]
     for index, code in enumerate(choices, start=1):
         print(f"  {index:2}  {OPERATIONS[code]}")
     print("   0  Exit")
@@ -363,7 +445,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
-                  "market_line_issues")
+                  "market_line_issues", "q1_input_issues", "q1_conflicts", "q1_error")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0
@@ -390,6 +472,7 @@ def main(argv: list[str] | None = None) -> None:
         controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
         controls["_ensemble"] = args.ensemble
         controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
+        controls["_q1"] = read_q1_inputs(args.workbook) if args.workbook and args.ensemble else None
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

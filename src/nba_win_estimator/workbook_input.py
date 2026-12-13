@@ -51,6 +51,29 @@ MARKET_CONTROLS = {
     "b_ev": "V41TierBEv",
     "max_range": "V41TierMaxRange",
 }
+Q1_SHEET = "Q1 Inputs"
+Q1_TABLE = "V42Q1Inputs"
+Q1_HEADERS = {
+    "Fixture ID": "fixture_id",
+    "NBA Date": "game_date",
+    "Away": "away_team_id",
+    "Home": "home_team_id",
+    "Home Missing Core": "home_missing",
+    "Away Missing Core": "away_missing",
+    "Q1 Total Line": "total_line",
+    "Home Q1 Line": "home_line",
+    "Away Q1 Line": "away_line",
+    "Notes": "notes",
+}
+Q1_FIELDS = ("home_missing", "away_missing", "total_line", "home_line", "away_line")
+Q1_CONTROLS = {
+    "odds": "V42Q1DefaultOdds",
+    "a_ev": "V42Q1TierAEv",
+    "b_ev": "V42Q1TierBEv",
+    "require_confirmed": "V42Q1RequireConfirmed",
+    "conflict_id": "V42Q1ConflictId",
+    "conflict_preference": "V42Q1ConflictPreference",
+}
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
 _CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
@@ -179,6 +202,38 @@ def read_market_inputs(workbook: Path) -> dict | None:
         entry["row"] = row
         if entry["line"] == _INVALID:
             entry["entry_error"] = "The market total line is a formula or error value"
+        if entry["notes"] == _INVALID:
+            entry["notes"] = ""
+        try:
+            entry["game_date"] = excel_date(entry["game_date"])
+        except (ValueError, OverflowError):
+            entry["game_date"] = _INVALID
+        entries.append(entry)
+    return {"controls": controls, "entries": entries}
+
+
+def read_q1_inputs(workbook: Path) -> dict | None:
+    """Return saved Q1 controls and typed flags and lines, or None for a workbook without Q1 Inputs."""
+    with ZipFile(workbook) as package:
+        sheets, strings, named = _parts(package)
+        if Q1_SHEET not in sheets:
+            return None
+        controls = {}
+        if "Control Panel" in sheets:
+            control_cells = _read_cells(ET.fromstring(package.read(sheets["Control Panel"])), strings)
+            for name, named_cell in Q1_CONTROLS.items():
+                match = _CONTROL_REF.fullmatch(named.get(named_cell) or "")
+                controls[name] = control_cells.get("".join(match.groups())) if match else None
+        cells, headings, rows = _table(package, sheets[Q1_SHEET], strings, Q1_TABLE, Q1_SHEET, Q1_HEADERS,
+                                       f"{Q1_SHEET} is missing the editable table {Q1_TABLE}")
+    entries = []
+    for row in rows:
+        entry = {target: cells.get(f"{headings[label]}{row}") for label, target in Q1_HEADERS.items()}
+        if all(entry[name] in (None, "") for name in Q1_FIELDS):
+            continue
+        entry["row"] = row
+        if any(entry[name] == _INVALID for name in Q1_FIELDS):
+            entry["entry_error"] = "A Q1 flag or line is a formula or error value"
         if entry["notes"] == _INVALID:
             entry["notes"] = ""
         try:

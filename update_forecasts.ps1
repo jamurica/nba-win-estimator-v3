@@ -7,7 +7,7 @@ param(
     [switch]$Menu,
     [switch]$Ensemble,
     [ValidateSet('daily','manual','force','full','rebuild','train','evaluate','model','backup','resolve','key',
-        'train-ensemble','evaluate-ensemble','market')]
+        'train-ensemble','evaluate-ensemble','market','q1','fit-q1')]
     [string]$Operation = 'daily',
     [switch]$SkipWorkbookSync
 )
@@ -19,9 +19,10 @@ if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
     throw 'Create the project Python environment in .venv or supply -PythonPath.'
 }
 $DataDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
-# The newest ensemble workbook wins: v4.1 adds market lines to the v4.0 layout.
+# The newest ensemble workbook wins: v4.1 adds market lines to the v4.0 layout, and v4.2 adds the Q1 sheets
+# to the same V41 workbook.
 $ensembleBooks = @('NBA_Win_Estimator_V41_DAILY.xlsx', 'NBA_Win_Estimator_V40_DAILY.xlsx')
-$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble', 'market')
+$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble', 'market', 'q1', 'fit-q1')
 if ($WorkbookPath) {
     $WorkbookPath = (Resolve-Path -LiteralPath $WorkbookPath).Path
 } else {
