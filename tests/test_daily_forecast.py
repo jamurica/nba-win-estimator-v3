@@ -155,3 +155,18 @@ def test_store_forecast_once_and_track_reverted_final_without_editing_it(tmp_pat
         assert [json.loads(row[0]) for row in connection.execute(
             "SELECT payload FROM forecasts"
         )] == [forecast]
+
+
+def test_market_exports_refresh_without_a_market_lines_payload(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(daily_forecast, "market_step",
+                        lambda data, output, market, **_: calls.append(market) or {"market_lines_stored": 2})
+    assert daily_forecast._market_status(tmp_path, tmp_path, None) == {"market_lines_stored": 2}
+    assert calls == [None]
+
+    def broken(*_args, **_kwargs):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(daily_forecast, "market_step", broken)
+    failed = daily_forecast._market_status(tmp_path, tmp_path, {"entries": []})
+    assert failed["market_line_issues"] == 1 and "locked" in failed["market_error"]

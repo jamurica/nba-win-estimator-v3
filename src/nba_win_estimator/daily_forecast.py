@@ -540,13 +540,7 @@ def run_pipeline(
         message = reason or (f"{len(persisted)} upcoming NBA games" if persisted else "No upcoming NBA games")
         _write_daily(output, day, state, message, observed_at, persisted)
 
-    market_status = {}
-    if ensemble_slate is not None and settings.get("market") is not None:
-        # Lines are recorded after this update's forecasts, so they can pair with them.
-        try:
-            market_status = market_step(data_dir, output, settings["market"], backup_dir=data_dir / "backups")
-        except (OSError, ValueError, sqlite3.Error) as error:
-            market_status = {"market_line_issues": 1, "market_error": f"Market lines were not imported. {error}"}
+    market_status = _market_status(data_dir, output, settings.get("market")) if ensemble_slate is not None else {}
     if ensemble_slate is not None:
         # Q1 scores, typed Q1 inputs and Q1 exports never block the full-game update.
         try:
@@ -605,6 +599,18 @@ def run_pipeline(
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
     }
+
+
+def _market_status(data_dir: Path, output: Path, market: dict | None) -> dict:
+    """Record typed lines after this update's forecasts, so they pair with them, and refresh the market exports.
+
+    The exports are rewritten on every ensemble update, also when the workbook has no Market Lines sheet, because
+    settlement and evaluation follow the journal rather than the workbook.
+    """
+    try:
+        return market_step(data_dir, output, market, backup_dir=data_dir / "backups")
+    except (OSError, ValueError, sqlite3.Error) as error:
+        return {"market_line_issues": 1, "market_error": f"Market lines were not imported. {error}"}
 
 
 def _open_q1(data_dir: Path, day: date, history: list[Game], slate, *, online: bool) -> Q1Context:

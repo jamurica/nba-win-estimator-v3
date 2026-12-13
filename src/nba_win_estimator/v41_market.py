@@ -721,11 +721,13 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     }
 
 
-def market_step(data_dir: Path, output: Path, market: Mapping, *, now: datetime | None = None,
+def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: datetime | None = None,
                 backup_dir: Path | None = None) -> dict:
     """Import typed lines when the saved settings are valid, then refresh every market export.
 
     ``market`` holds either ``settings`` and ``entries`` or an ``error`` from validating the Control Panel.
+    ``None`` means the workbook has no Market Lines sheet: nothing is imported and the issue list of the latest
+    import is kept, but the exports derived from the journal are still rewritten, so they never go stale.
     """
     from .forecast_ledger import read_snapshot
 
@@ -733,6 +735,9 @@ def market_step(data_dir: Path, output: Path, market: Mapping, *, now: datetime 
     ledger = output / "forecast_ledger.sqlite3"
     load = registry_loader(data_dir)
     report = MarketImport()
+    if market is None:
+        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load)
+        return {"market_lines_recorded": 0, "market_lines_repaired": 0, **counts}
     if market.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": market["error"]})
         snapshot = read_snapshot(ledger, now=moment)

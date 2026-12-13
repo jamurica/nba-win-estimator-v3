@@ -384,3 +384,28 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     final = read_snapshot(ledger, now=TIP + timedelta(hours=3))
     item, = settle(final)
     assert (item.kind, item.final_total, item.result, item.profit) == ("graded", 222, "WIN", pytest.approx(0.85))
+
+
+def test_market_step_without_a_market_sheet_refreshes_exports_and_keeps_issues(tmp_path):
+    output = tmp_path / "exports" / "current"
+    output.mkdir(parents=True)
+    ledger = output / "forecast_ledger.sqlite3"
+    settle_results(ledger, observations=[_observation()], now=SEEN)
+    _issue(ledger, ISSUE)
+    moment = ISSUE + timedelta(minutes=5)
+    payload = {"settings": MarketSettings(), "entries": [_entry(218.5), _entry(219.5, fixture_id="bdl:404")]}
+    v41_market.market_step(tmp_path, output, payload, now=moment)
+    issues = (output / v41_market.ISSUES_FILE).read_bytes()
+    for name in (v41_market.JOURNAL_FILE, v41_market.FIXTURES_FILE, v41_market.EVALUATION_FILE):
+        (output / name).write_text("stale\n", encoding="utf-8")
+
+    result = v41_market.market_step(tmp_path, output, None, now=moment + timedelta(minutes=5))
+    assert result == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_stored": 1,
+                      "settled_market_lines": 0}
+    assert (output / v41_market.ISSUES_FILE).read_bytes() == issues
+    with (output / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
+        journal, = csv.DictReader(stream)
+    assert journal["line"] == "218.5"
+    for name in (v41_market.FIXTURES_FILE, v41_market.EVALUATION_FILE):
+        assert (output / name).read_text(encoding="utf-8") != "stale\n"
+    assert len(read_snapshot(ledger, now=moment).market_lines) == 1
