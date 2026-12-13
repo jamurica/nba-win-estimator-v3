@@ -434,6 +434,38 @@ def validate_market_line(line: float) -> float:
     return value
 
 
+def empirical_line_probabilities(
+    residuals: Vector, predicted: float, line: float
+) -> tuple[float, float, float]:
+    """Return smoothed empirical P(over), P(under) and P(push) for one points line.
+
+    The simulated outcome is the prediction plus each sorted residual. A whole-number line
+    has a push band of plus or minus half a point. Over and under each get a half count,
+    the push band none, so the three probabilities sum to one.
+    """
+    line = validate_market_line(line)
+    if not np.isfinite(predicted):
+        raise ValueError("A finite prediction is required")
+    n = len(residuals)
+    if n == 0:
+        raise ValueError("Empirical pricing requires residuals")
+    simulated = predicted + np.asarray(residuals)
+    if (2 * line) % 2:
+        over = int(np.count_nonzero(simulated > line))
+        under = n - over
+        push = 0
+    else:
+        over = int(np.count_nonzero(simulated > line + 0.5))
+        under = int(np.count_nonzero(simulated < line - 0.5))
+        push = n - over - under
+    return (over + 0.5) / (n + 1), (under + 0.5) / (n + 1), push / (n + 1)
+
+
+def empirical_fair_line(residuals: Vector, predicted: float) -> float:
+    """Return the line at which the empirical over and under probabilities are equal."""
+    return float(predicted + np.median(residuals))
+
+
 @dataclass(frozen=True, slots=True)
 class ScoreCalibration:
     method: str
@@ -487,25 +519,14 @@ class ScoreCalibration:
     def total_probabilities(self, predicted_total: float, line: float) -> tuple[float, float, float]:
         """Return smoothed empirical P(over), P(under) and P(push) for one market total line."""
         residuals = self._totals()
-        line = validate_market_line(line)
+        validate_market_line(line)
         if not np.isfinite(predicted_total):
             raise ValueError("A finite predicted total is required")
-        n = len(residuals)
-        simulated = predicted_total + residuals
-        if (2 * line) % 2:
-            over = int(np.count_nonzero(simulated > line))
-            under = n - over
-            push = 0
-        else:
-            over = int(np.count_nonzero(simulated > line + 0.5))
-            under = int(np.count_nonzero(simulated < line - 0.5))
-            push = n - over - under
-        # Over and under share the margin method's half-count; the push band gets none, so all three sum to one.
-        return (over + 0.5) / (n + 1), (under + 0.5) / (n + 1), push / (n + 1)
+        return empirical_line_probabilities(residuals, predicted_total, line)
 
     def fair_total(self, predicted_total: float) -> float:
         """Return the line at which the empirical over and under probabilities are equal."""
-        return float(predicted_total + np.median(self._totals()))
+        return empirical_fair_line(self._totals(), predicted_total)
 
     def total_pit(self, predicted_totals: Vector, actual_totals: Vector) -> Vector:
         """Probability integral transform of observed totals under the smoothed empirical distribution."""

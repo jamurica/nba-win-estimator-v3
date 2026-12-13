@@ -55,6 +55,13 @@ GAME_FIELDS = (
     "visitor_team_score",
     "neutral_site",
 )
+# v4.2 keeps the documented period scores. Older snapshots simply lack these fields.
+PERIOD_FIELDS = tuple(
+    f"{side}_{period}"
+    for side in ("home", "visitor")
+    for period in ("q1", "q2", "q3", "q4", "ot1", "ot2", "ot3")
+)
+GAME_FIELDS = GAME_FIELDS + PERIOD_FIELDS
 TEAM_FIELDS = ("id", "abbreviation", "city", "name", "full_name")
 
 
@@ -243,6 +250,11 @@ def load_games_snapshot(manifest_path: str | Path) -> GameSnapshot:
         or manifest.get("request_parameters") != _window(manifest.get("request_parameters"))
     ):
         raise BallDontLieError("Invalid BALLDONTLIE snapshot provenance")
+    allowed = manifest.get("allowed_game_fields")
+    if allowed is not None and (
+        not isinstance(allowed, list) or not all(isinstance(field, str) for field in allowed)
+    ):
+        raise BallDontLieError("Invalid BALLDONTLIE allowed game fields")
     start = _time_from_iso(manifest.get("extraction_started_at_utc"))
     end = _time_from_iso(manifest.get("extraction_completed_at_utc"))
     page_count = manifest.get("page_count")
@@ -482,6 +494,7 @@ def _download(
         "bytes": len(content),
         "page_count": len(cursors) - 1,
         "game_count": len(rows),
+        "allowed_game_fields": list(GAME_FIELDS),
     }
     metadata = _json_bytes(manifest)
     manifest_path = cache_dir / "manifests" / f"{_digest(metadata)}.json"

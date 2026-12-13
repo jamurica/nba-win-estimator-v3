@@ -86,6 +86,15 @@ class GameObservation:
     snapshot_sha256: str
     home_score: int | None = None
     away_score: int | None = None
+    home_periods: tuple[int, ...] | None = None
+    away_periods: tuple[int, ...] | None = None
+
+    @property
+    def q1_score(self) -> tuple[int, int] | None:
+        """Return the provider's first-quarter score when it reconciles with the final."""
+        if self.state != FINAL or self.home_periods is None or self.away_periods is None:
+            return None
+        return self.home_periods[0], self.away_periods[0]
 
     def completed_game(self) -> Game | None:
         if self.state != FINAL:
@@ -96,6 +105,20 @@ class GameObservation:
             fixture.home_team_id, fixture.away_team_id, self.home_score, self.away_score,
             fixture.neutral_site, fixture.stage, fixture.stage,
         )
+
+
+def final_periods(raw: dict, side: str, final: int) -> tuple[int, ...] | None:
+    """Return a side's period scores only when all quarters exist and sum to the final score.
+
+    The provider lists three overtimes at most. A longer game, a missing quarter or a sum that
+    disagrees with the final leaves the periods unknown rather than failing the result.
+    """
+    quarters = [raw.get(f"{side}_q{number}") for number in range(1, 5)]
+    overtimes = [raw.get(f"{side}_ot{number}") for number in range(1, 4)]
+    values = quarters + [value for value in overtimes if value is not None]
+    if any(type(value) is not int or value < 0 for value in values) or sum(values) != final:
+        return None
+    return tuple(values)
 
 
 def utc_datetime(value: str) -> datetime:
@@ -173,11 +196,17 @@ def normalize_observation(
                 or home_score == away_score
             ):
                 raise ValueError("Final score must be positive and unequal")
+            home_periods = final_periods(raw, "home", home_score)
+            away_periods = final_periods(raw, "visitor", away_score)
+            if home_periods is None or away_periods is None or len(home_periods) != len(away_periods):
+                home_periods = away_periods = None
         else:
             home_score = away_score = None
+            home_periods = away_periods = None
         return GameObservation(
             Fixture(f"bdl:{identifier}", season, day, home, away, neutral, stage),
             state, tipoff, observed_at, snapshot_sha256, home_score, away_score,
+            home_periods, away_periods,
         )
     except (KeyError, TypeError, ValueError) as error:
         game_label = identifier if type(identifier) is int else "unknown"

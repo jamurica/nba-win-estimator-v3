@@ -225,3 +225,34 @@ def test_only_bounded_known_query_values_are_accepted(transport, tmp_path, query
         fetch_games_snapshot(tmp_path / "cache", query)
     assert TEST_KEY not in str(exc.value)
     assert not transport.calls
+
+
+def test_period_scores_are_kept_and_old_manifests_still_load(transport, tmp_path):
+    periods = {
+        "home_q1": 30, "home_q2": 25, "home_q3": 28, "home_q4": 27, "home_ot1": None,
+        "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 22, "visitor_q4": 28,
+        "home_timeouts_remaining": 2,
+    }
+    transport.responses.append(_page(_game(4, **periods)))
+    cache = tmp_path / "cache"
+    snapshot = fetch_games_snapshot(cache, SEASON)
+
+    row = snapshot.games[0]
+    assert row["home_q1"] == 30 and row["visitor_q4"] == 28 and row["home_ot1"] is None
+    assert "home_timeouts_remaining" not in row
+    assert snapshot.manifest["allowed_game_fields"] == list(balldontlie.GAME_FIELDS)
+    assert set(balldontlie.PERIOD_FIELDS) <= set(balldontlie.GAME_FIELDS)
+
+    # A v4.1 manifest has no allowed-field list and still verifies.
+    legacy = {key: value for key, value in snapshot.manifest.items() if key != "allowed_game_fields"}
+    content = balldontlie._json_bytes(legacy)
+    path = cache / "manifests" / f"{balldontlie._digest(content)}.json"
+    path.write_bytes(content)
+    assert load_games_snapshot(path).games == snapshot.games
+
+    broken = {**legacy, "allowed_game_fields": "home_q1"}
+    content = balldontlie._json_bytes(broken)
+    path = cache / "manifests" / f"{balldontlie._digest(content)}.json"
+    path.write_bytes(content)
+    with pytest.raises(BallDontLieError, match="allowed game fields"):
+        load_games_snapshot(path)

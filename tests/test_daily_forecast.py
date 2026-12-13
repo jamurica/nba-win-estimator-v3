@@ -45,6 +45,39 @@ def test_resultless_scheduled_row_and_past_pending_gate():
         daily_forecast._upcoming([game], SLATE + timedelta(days=1), TIPOFF)
 
 
+def _final_raw(**fields):
+    return {
+        "id": 123, "date": SLATE.isoformat(), "season": 2026, "postseason": False,
+        "postponed": False, "status_state": "final", "datetime": utc_text(TIPOFF),
+        "home_team": {"id": 2, "abbreviation": "BOS"},
+        "visitor_team": {"id": 23, "abbreviation": "PHI"},
+        "home_team_score": 112, "visitor_team_score": 104, **fields,
+    }
+
+
+@pytest.mark.parametrize(("fields", "expected"), [
+    ({"home_q1": 30, "home_q2": 25, "home_q3": 30, "home_q4": 27,
+      "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 26, "visitor_q4": 28}, (30, 24)),
+    ({"home_q1": 25, "home_q2": 25, "home_q3": 25, "home_q4": 25, "home_ot1": 12,
+      "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 25, "visitor_q4": 25, "visitor_ot1": 4},
+     (25, 24)),
+    ({}, None),
+    ({"home_q1": 31, "home_q2": 25, "home_q3": 30, "home_q4": 27,
+      "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 26, "visitor_q4": 28}, None),
+    ({"home_q1": 30, "home_q2": 25, "home_q3": 30, "home_q4": 27,
+      "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 26}, None),
+    ({"home_q1": 30, "home_q2": 25, "home_q3": 30, "home_q4": 27, "home_ot1": 0,
+      "visitor_q1": 24, "visitor_q2": 26, "visitor_q3": 26, "visitor_q4": 28}, None),
+])
+def test_final_period_scores_must_reconcile_with_the_final(fields, expected):
+    game = normalize_observation(
+        _final_raw(**fields), season=2027, start=SLATE, end=SLATE, observed_at=ISSUED,
+        snapshot_sha256="b" * 64,
+    )
+    assert (game.home_score, game.away_score) == (112, 104)
+    assert game.q1_score == expected
+
+
 def test_month_boundary_cache_from_last_game_day_is_refreshed_once(tmp_path, monkeypatch):
     month_end = date(2026, 11, 30)
     window = daily_forecast._current_windows(date(2026, 12, 14))
