@@ -4,8 +4,10 @@ from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 
+from nba_win_estimator.current_data import GameObservation
 from nba_win_estimator.data import Game
-from nba_win_estimator.features import FeatureRow
+from nba_win_estimator.features import FeatureRow, Fixture
+from nba_win_estimator.forecast_ledger import fingerprint, settle_results
 from nba_win_estimator.q1_data import Q1Label
 from nba_win_estimator.q1_operational import BasePoints, artifact_bytes, fit_q1_model
 
@@ -65,3 +67,48 @@ def synthetic_artifact(*, games: int = 1200, ensemble: str = ENSEMBLE, champion:
 
 def synthetic_payload(**options) -> bytes:
     return artifact_bytes(synthetic_artifact(**options))
+
+
+# --- A small synthetic journal for issuance, inputs and settlement ---------------------------------------------
+
+DAY = date(2026, 12, 1)
+TIP = datetime(2026, 12, 2, 1, tzinfo=UTC)
+ISSUE = TIP - timedelta(hours=5)
+FINAL_SEEN = TIP + timedelta(hours=4)
+MAIN = Fixture("bdl:500", 2027, DAY, "BOS", "PHI")
+OTHER = Fixture("bdl:501", 2027, DAY, "NYK", "MIA")
+NEUTRAL = Fixture("bdl:502", 2027, DAY, "LAL", "GSW", neutral_site=True)
+FIXTURES = (MAIN, OTHER, NEUTRAL)
+# Every labelled game scores a quarter of its points in Q1, so the league share is exactly 0.25.
+HISTORY = [Game("h:1", 2026, date(2026, 3, 1), "BOS", "PHI", 104, 96),
+           Game("h:2", 2027, date(2026, 11, 20), "NYK", "MIA", 110, 90)]
+LABELS = {"h:1": Q1Label("h:1", 26, 24, (26, 26, 26, 26), (24, 24, 24, 24), "espn1", "schedule_identity", "0" * 64),
+          "h:2": Q1Label("h:2", 28, 22, (28, 27, 28, 27), (22, 23, 22, 23), "espn2", "schedule_identity", "0" * 64)}
+HOME_PERIODS, AWAY_PERIODS = (30, 27, 28, 27), (25, 26, 27, 26)
+
+
+def observation(fixture: Fixture, state: str = "scheduled", seen: datetime = ISSUE, scores=(None, None),
+                periods=(None, None)) -> GameObservation:
+    return GameObservation(fixture, state, TIP, seen, "a" * 64, *scores, *periods)
+
+
+def final(fixture: Fixture = MAIN, scores=(112, 104), periods=(HOME_PERIODS, AWAY_PERIODS)) -> GameObservation:
+    return observation(fixture, "final", FINAL_SEEN, scores, periods)
+
+
+def scheduled(ledger, fixtures=FIXTURES) -> None:
+    settle_results(ledger, observations=[observation(fixture) for fixture in fixtures], now=ISSUE)
+
+
+def base_row(fixture: Fixture, *, ensemble: bool = False, home: float = 115.0, away: float = 110.0,
+             version: str | None = None) -> dict:
+    row = {"fixture_id": fixture.game_id, "variant": "ensemble" if ensemble else None,
+           "model_version": version or (ENSEMBLE if ensemble else CHAMPION),
+           "model_parameters_sha256": ENSEMBLE_SHA if ensemble else CHAMPION_SHA,
+           "projected_home_points": home, "projected_away_points": away}
+    return {**row, "forecast_id": fingerprint(row)}
+
+
+def entry(fixture: Fixture = MAIN, row: int = 1, **values) -> dict:
+    return {"row": row, "fixture_id": fixture.game_id, "game_date": fixture.game_date.isoformat(),
+            "away_team_id": fixture.away_team_id, "home_team_id": fixture.home_team_id, **values}

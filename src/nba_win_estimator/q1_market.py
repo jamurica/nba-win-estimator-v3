@@ -1,0 +1,1082 @@
+"""First-quarter forecasts, manual absence flags and Q1 lines: issue, price, settle and evaluate prospectively.
+
+B0 is the league Q1 share times the full-game points of the same issuance. B0+offsets adds the operational
+model's bucket offsets for the user's missing-core flags; a blank flag counts as zero and is reported as
+unconfirmed. Every typed change is stored as an immutable input revision with the import time, the default odds
+and the thresholds in force. Its signal prices each entered line with the empirical residuals of the forecast
+variant it uses: B0+offsets when both flags are entered, otherwise B0. Tiers are hypotheses to measure.
+"""
+
+import math
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .current_data import INACTIVE_STATES, utc_datetime
+from .forecast_ledger import (
+    FIXTURE_KEYS,
+    LedgerSnapshot,
+    Q1Records,
+    append_q1_records,
+    fingerprint,
+    fixture_key,
+    latest_q1_results,
+    q1_outcomes,
+    utc_text,
+    write_csv,
+)
+from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
+from .v40_model import empirical_fair_line, empirical_line_probabilities
+from .v41_market import (
+    RECENT_DAYS,
+    SMALL_SAMPLE,
+    TOLERANCE,
+    UPCOMING_DAYS,
+    _errors,
+    _poland,
+    _round_half,
+    expected_value,
+    minimum_odds,
+    wilson_interval,
+)
+
+MARKETS = ("total", "home", "away")
+MARKET_LABELS = {"total": "Q1 total", "home": "Home Q1", "away": "Away Q1"}
+LINE_LIMITS = {"total": (30.0, 90.0), "home": (10.0, 50.0), "away": (10.0, 50.0)}
+CONFIRMED, PARTIAL, UNCONFIRMED = "confirmed", "partial", "unconfirmed"
+FLAG_GROUPS = ("All", "0/0", "Any absence", "Unconfirmed")
+MARKET_GROUPS = ("All", "Total", "Team")
+TIER_SEGMENTS = ("All lines", "A", "B", "A+B", "PASS")
+WINDOWS = (None, 30, 100, 300)
+POINT_TARGETS = ("total", "team", "home", "away")
+LADDER_OFFSETS = (-3, -2, -1, 0, 1, 2, 3)
+PRICED = "Priced"
+NO_FORECAST = "No eligible Q1 forecast"
+MODEL_UNAVAILABLE = "Q1 model unavailable"
+LATE = "Recorded at or after tipoff"
+MANUAL_SOURCE = "manual"
+
+FORECAST_FILE = "q1_forecasts.csv"
+FORECAST_COLUMNS = (
+    "row_type", "game_date", "fixture_id", "matchup", "away_team_id", "home_team_id", "tipoff_utc", "tipoff_pl",
+    "source", "base_model_version", "q1_model_version", "league_q1_share", "b0_home", "b0_away", "b0_total",
+    "offsets_home", "offsets_away", "offsets_total", "home_missing", "away_missing", "flag_status",
+    "input_revision", "priced_variant", "signal_status",
+    *(f"{market}_{name}" for market in MARKETS
+      for name in ("line", "edge", "p_over", "p_push", "side", "ev", "min_odds", "fair_line", "tier", "result")),
+    "actual_home_q1", "actual_away_q1", "actual_total_q1", "q1_result_status", "forecast_issued_pl", "message",
+)
+FIXTURES_FILE = "q1_fixtures.csv"
+FIXTURE_COLUMNS = (
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_utc", "tipoff_pl", "fixture_state",
+    "stored_home_missing", "stored_away_missing", "stored_total_line", "stored_home_line", "stored_away_line",
+    "revision", "status", "home_core_players", "away_core_players",
+)
+ISSUES_FILE = "q1_issues.csv"
+ISSUE_COLUMNS = ("fixture_id", "row", "message", "as_of_utc")
+JOURNAL_FILE = "q1_journal.csv"
+JOURNAL_COLUMNS = (
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_pl", "revision", "recorded_pl", "reason",
+    "late", "home_missing", "away_missing", "flag_status", "odds", "status", "priced_variant", "source",
+    "base_model_version", "q1_model_version", "forecast_issued_pl", "b0_total", "offsets_total",
+    *(f"{market}_{name}" for market in MARKETS
+      for name in ("line", "forecast", "edge", "p_over", "p_under", "p_push", "side", "ev", "min_odds", "fair_line",
+                   "tier", "tier_reason", "actual", "result", "profit")),
+    "used_in_evaluation", "evaluation_note", "notes", "input_id",
+)
+POINT_FILE = "q1_point_evaluation.csv"
+POINT_COLUMNS = (
+    "window", "flag_group", "target", "games", "observations", "b0_mae", "b0_rmse", "b0_mean_error",
+    "offsets_mae", "offsets_rmse", "offsets_mean_error", "line_observations", "line_mae", "line_rmse",
+    "line_mean_error", "b0_mae_line_games", "offsets_mae_line_games", "sample_note", "as_of_utc",
+)
+MARKET_FILE = "q1_market_evaluation.csv"
+MARKET_COLUMNS = (
+    "window", "market", "flag_group", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded",
+    "identity_excluded", "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95",
+    "profit_units", "roi", "mean_odds", "probability_lines", "brier_over", "brier_baseline", "log_loss_over",
+    "log_loss_baseline", "sample_note", "as_of_utc",
+)
+RESULTS_FILE = "q1_results.csv"
+RESULT_COLUMNS = (
+    "fixture_id", "game_date", "matchup", "tipoff_pl", "balldontlie_home_q1", "balldontlie_away_q1",
+    "espn_home_q1", "espn_away_q1", "home_q1", "away_q1", "total_q1", "q1_status", "conflict_id",
+)
+SCENARIO_FILE = "q1_scenarios.csv"
+SCENARIO_COLUMNS = (
+    "fixture_id", "game_date", "matchup", "home_missing", "away_missing", "home_q1", "away_q1", "total_q1",
+    "entered", "source", "q1_model_version",
+)
+LADDER_FILE = "q1_ladder.csv"
+LADDER_COLUMNS = (
+    "fixture_id", "game_date", "matchup", "market", "offset", "line", "p_over", "p_under", "p_push",
+    "min_odds_over", "min_odds_under", "fair_line", "entered_line", "priced_variant",
+)
+
+type ModelLoader = Callable[[str], Q1Model]
+
+
+# --- Settings and typed values ---------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Q1Settings:
+    """Default price, tier thresholds and the confirmed-flag rule frozen with every input revision."""
+
+    odds: float = 1.85
+    a_ev: float = 0.05
+    b_ev: float = 0.02
+    require_confirmed: bool = True
+
+    def thresholds(self) -> dict:
+        return {"a_ev": self.a_ev, "b_ev": self.b_ev, "require_confirmed": self.require_confirmed}
+
+
+@dataclass(slots=True)
+class Q1Import:
+    recorded: int = 0
+    repaired: int = 0
+    unchanged: int = 0
+    issues: list[dict] = field(default_factory=list)
+
+
+def _number(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise ValueError(f"Enter a number for {label}")
+    return float(value)
+
+
+def q1_settings(controls: Mapping | None) -> Q1Settings:
+    """Validate the Control Panel Q1 parameters; blank cells use the defaults."""
+    controls = controls or {}
+    defaults = Q1Settings()
+    values: dict[str, Any] = {}
+    for key, label in (("odds", "Q1 default odds"), ("a_ev", "Q1 tier A minimum EV"),
+                       ("b_ev", "Q1 tier B minimum EV")):
+        raw = controls.get(key)
+        values[key] = getattr(defaults, key) if raw in (None, "") else _number(raw, label)
+    if not 1.01 <= values["odds"] <= 10:
+        raise ValueError("Q1 default odds must be between 1.01 and 10")
+    if not 0 <= values["b_ev"] <= values["a_ev"] < 1:
+        raise ValueError("Q1 tier EV thresholds must satisfy 0 <= B <= A < 1")
+    raw = controls.get("require_confirmed")
+    if raw in (None, ""):
+        values["require_confirmed"] = defaults.require_confirmed
+    elif str(raw).strip().lower() in ("on", "true", "1", "yes"):
+        values["require_confirmed"] = True
+    elif str(raw).strip().lower() in ("off", "false", "0", "no"):
+        values["require_confirmed"] = False
+    else:
+        raise ValueError("Q1 require confirmed flags must be On or Off")
+    return Q1Settings(**values)
+
+
+def flag_value(value: object) -> str | None:
+    """Accept 0, 1 or 2+ (any whole number from 2 counts as 2+); a blank cell is an unconfirmed flag."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Enter 0, 1 or 2+ for missing core players")
+    if isinstance(value, int | float):
+        if not math.isfinite(value) or value < 0 or not float(value).is_integer():
+            raise ValueError("Enter 0, 1 or 2+ for missing core players")
+        return BUCKET_LABELS[min(int(value), 2)]
+    text = str(value).strip().replace(" ", "")
+    if text in BUCKET_LABELS:
+        return text
+    if text.isdecimal():
+        return BUCKET_LABELS[min(int(text), 2)]
+    raise ValueError("Enter 0, 1 or 2+ for missing core players")
+
+
+def flag_status(home: str | None, away: str | None) -> str:
+    if home is not None and away is not None:
+        return CONFIRMED
+    return PARTIAL if home is not None or away is not None else UNCONFIRMED
+
+
+def q1_line(value: object, market: str) -> float | None:
+    """A positive line on a half-point grid inside a plausible range for the market, or None when blank."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    label = f"the {MARKET_LABELS[market]} line"
+    line = _number(value, label)
+    if line <= 0 or not (2 * line).is_integer():
+        raise ValueError(f"The {MARKET_LABELS[market]} line must be a positive multiple of 0.5")
+    low, high = LINE_LIMITS[market]
+    if not low <= line <= high:
+        raise ValueError(f"The {MARKET_LABELS[market]} line must be between {low:.0f} and {high:.0f}")
+    return line
+
+
+def flag_group(home: str | None, away: str | None) -> str:
+    if flag_status(home, away) != CONFIRMED:
+        return "Unconfirmed"
+    return "0/0" if home == away == "0" else "Any absence"
+
+
+def eligible_fixture(fixture: Mapping) -> bool:
+    return fixture.get("stage") == "regular" and not fixture.get("neutral_site")
+
+
+# --- Forecast rows ---------------------------------------------------------------------------------------------
+
+
+CARRIED = (
+    "row_type", *FIXTURE_KEYS, "season_end_year", "matchup", "schedule_revision_sha256", "source",
+    "base_forecast_id", "base_model_version", "base_parameters_sha256", "base_home_points", "base_away_points",
+    "league_q1_share", "share_team_games", "share_labels_through", "model_version", "q1_model_sha256",
+)
+
+
+def b0_row(fixture: Mapping, *, base_forecast_id: str, base_version: str, base_sha256: str, home_points: float,
+           away_points: float, source: str, share: Mapping, model: Q1Model, issued_at: datetime) -> dict:
+    """B0: the league Q1 share times each full-game point forecast of the same issuance."""
+    value = share["league_q1_share"]
+    if value is None or not 0 < value < 1:
+        raise ValueError("No verified league Q1 share is available")
+    revision = {key: fixture[key] for key in FIXTURE_KEYS}
+    identity = {
+        "schedule_revision_sha256": fingerprint(revision), "variant": "b0", "model_version": model.model_version,
+        "q1_model_sha256": model.parameters_sha256, "base_forecast_id": base_forecast_id, "league_q1_share": value,
+    }
+    home, away = value * home_points, value * away_points
+    return {
+        "row_type": "q1_forecast", **revision, "season_end_year": fixture["season_end_year"],
+        "matchup": f"{fixture['game_date']} {fixture['away_team_id']} @ {fixture['home_team_id']} [{fixture['fixture_id']}]",
+        **identity, "source": source, "base_model_version": base_version, "base_parameters_sha256": base_sha256,
+        "base_home_points": home_points, "base_away_points": away_points,
+        "share_team_games": share.get("season_team_games"), "share_labels_through": share.get("labels_through"),
+        "generated_at_utc": utc_text(issued_at), "projected_home_q1": home, "projected_away_q1": away,
+        "projected_total_q1": home + away, "forecast_id": fingerprint(identity),
+    }
+
+
+def offsets_row(b0: Mapping, entry: Mapping | None, model: Q1Model, generated_at: datetime) -> dict:
+    """B0+offsets from the user's flags; blank flags add nothing, and no intercept is ever added."""
+    if model.model_version != b0["model_version"]:
+        raise ValueError("The B0 forecast was issued with a different Q1 model")
+    home_flag = entry.get("home_missing") if entry else None
+    away_flag = entry.get("away_missing") if entry else None
+    home_shift, away_shift = model.shifts(bucket_value(home_flag), bucket_value(away_flag))
+    identity = {
+        "b0_forecast_id": b0["forecast_id"], "variant": "b0_offsets", "model_version": model.model_version,
+        "q1_model_sha256": model.parameters_sha256, "input_id": entry["input_id"] if entry else None,
+        "home_missing": home_flag, "away_missing": away_flag,
+    }
+    home = b0["projected_home_q1"] + home_shift
+    away = b0["projected_away_q1"] + away_shift
+    return {
+        **{key: b0[key] for key in CARRIED}, **identity, "flag_status": flag_status(home_flag, away_flag),
+        "input_revision": entry["revision"] if entry else None, "home_offset": home_shift, "away_offset": away_shift,
+        "generated_at_utc": utc_text(generated_at), "projected_home_q1": home, "projected_away_q1": away,
+        "projected_total_q1": home + away, "forecast_id": fingerprint(identity),
+    }
+
+
+def _identity(row: Mapping) -> tuple:
+    return row["game_date"], row["home_team_id"], row["away_team_id"], utc_datetime(row["tipoff_utc"])
+
+
+def latest_forecast(forecasts: Iterable[dict], fixture: Mapping, variant: str, before: datetime) -> dict | None:
+    """The newest forecast of a variant issued before ``before`` and before tipoff, for the same identity."""
+    identity = _identity(fixture)
+    rows = [row for row in forecasts if row["fixture_id"] == fixture["fixture_id"] and row["variant"] == variant
+            and _identity(row) == identity and utc_datetime(row["generated_at_utc"]) < min(before, identity[3])]
+    return max(rows, key=lambda row: (row["generated_at_utc"], row["forecast_id"]), default=None)
+
+
+def latest_input(inputs: Iterable[dict], fixture_id: str, before: datetime) -> dict | None:
+    """The newest timely input revision recorded at or before ``before``."""
+    rows = [row for row in inputs if row["fixture_id"] == fixture_id and not row["late"]
+            and utc_datetime(row["recorded_at_utc"]) <= before]
+    return max(rows, key=lambda row: row["revision"], default=None)
+
+
+# --- Pricing ---------------------------------------------------------------------------------------------------
+
+
+def assign_q1_tier(ev: float | None, settings: Q1Settings, *, late: bool, confirmed: bool) -> tuple[str, str]:
+    """EV thresholds first; with the confirmed-flag rule on, unconfirmed flags cap the tier at PASS."""
+    if late:
+        return "PASS", "Recorded at or after tipoff"
+    if ev is None:
+        return "PASS", "Probabilities unavailable"
+    tier = "A" if ev >= settings.a_ev - TOLERANCE else "B" if ev >= settings.b_ev - TOLERANCE else "PASS"
+    if tier == "PASS":
+        return tier, "EV below tier B"
+    if settings.require_confirmed and not confirmed:
+        return "PASS", f"Tier {tier} EV, but both missing-core flags are not entered"
+    return tier, f"EV meets tier {tier}"
+
+
+def _priced_model(load: ModelLoader, forecast: Mapping) -> tuple[Q1Model | None, str]:
+    try:
+        model = load(forecast["model_version"])
+    except (OSError, ValueError, KeyError):
+        return None, MODEL_UNAVAILABLE
+    if model.parameters_sha256 != forecast.get("q1_model_sha256"):
+        return None, MODEL_UNAVAILABLE
+    if not model.matches(forecast["source"], forecast.get("base_model_version")):
+        return model, f"Refit the Q1 model for {forecast.get('base_model_version')}"
+    return model, PRICED
+
+
+def _price_market(line: float, odds: float, value: float, residuals, *, late: bool, confirmed: bool,
+                  settings: Q1Settings) -> dict:
+    entry = {"line": line, "odds": odds, "forecast": value, "edge": value - line, "p_over": None, "p_under": None,
+             "p_push": None, "ev_over": None, "ev_under": None, "side": None, "ev": None, "min_odds": None,
+             "fair_line": None}
+    if residuals is not None:
+        p_over, p_under, p_push = empirical_line_probabilities(residuals, value, line)
+        ev_over, ev_under = expected_value(p_over, p_push, odds), expected_value(p_under, p_push, odds)
+        if abs(ev_over - ev_under) > TOLERANCE:
+            side = "OVER" if ev_over > ev_under else "UNDER"
+        else:
+            side = "OVER" if value >= line else "UNDER"
+        chosen = p_over if side == "OVER" else p_under
+        entry.update(p_over=p_over, p_under=p_under, p_push=p_push, ev_over=ev_over, ev_under=ev_under, side=side,
+                     ev=ev_over if side == "OVER" else ev_under, min_odds=minimum_odds(chosen, p_push),
+                     fair_line=empirical_fair_line(residuals, value))
+    entry["tier"], entry["tier_reason"] = assign_q1_tier(entry["ev"], settings, late=late, confirmed=confirmed)
+    return entry
+
+
+def _projection(row: Mapping | None) -> dict | None:
+    if row is None:
+        return None
+    return {"home": row["projected_home_q1"], "away": row["projected_away_q1"], "total": row["projected_total_q1"]}
+
+
+def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, load: ModelLoader,
+                settings: Q1Settings) -> dict:
+    """The frozen signal of one input revision: B0+offsets with confirmed flags, otherwise B0."""
+    confirmed = entry["flag_status"] == CONFIRMED
+    variant = "b0_offsets" if confirmed and offsets is not None else "b0"
+    priced = offsets if variant == "b0_offsets" else b0
+    signal: dict[str, Any] = {
+        "input_id": entry["input_id"], "fixture_id": entry["fixture_id"], "status": NO_FORECAST,
+        "flag_status": entry["flag_status"], "priced_variant": variant if b0 is not None else None,
+        "b0_forecast_id": b0["forecast_id"] if b0 else None,
+        "offsets_forecast_id": offsets["forecast_id"] if offsets else None,
+        "source": b0["source"] if b0 else None, "base_model_version": b0["base_model_version"] if b0 else None,
+        "q1_model_version": b0["model_version"] if b0 else None,
+        "forecast_generated_at_utc": b0["generated_at_utc"] if b0 else None,
+        "b0": _projection(b0), "b0_offsets": _projection(offsets), "markets": dict.fromkeys(MARKETS),
+        "thresholds": settings.thresholds(), "computed_at_utc": entry["recorded_at_utc"],
+    }
+    model = None
+    if entry["late"]:
+        signal["status"] = LATE
+    elif priced is not None:
+        model, signal["status"] = _priced_model(load, priced)
+    for market in MARKETS:
+        line = entry.get(f"{market}_line")
+        if line is None:
+            continue
+        if priced is None or entry["late"]:
+            signal["markets"][market] = {"line": line, "odds": entry["odds"], "tier": "PASS",
+                                         "tier_reason": LATE if entry["late"] else NO_FORECAST, "side": None}
+            continue
+        residuals = model.distribution(priced["source"], variant, market) if signal["status"] == PRICED else None
+        signal["markets"][market] = _price_market(
+            line, entry["odds"], float(priced[f"projected_{market}_q1"]), residuals, late=entry["late"],
+            confirmed=confirmed, settings=settings)
+    return {**signal, "signal_id": fingerprint(signal)}
+
+
+# --- Input import ----------------------------------------------------------------------------------------------
+
+
+INPUT_FIELDS = ("home_missing", "away_missing", "total_line", "home_line", "away_line")
+
+
+def _latest_inputs(inputs: Iterable[dict]) -> dict[str, dict]:
+    latest: dict[str, dict] = {}
+    for row in inputs:
+        if row["fixture_id"] not in latest or row["revision"] > latest[row["fixture_id"]]["revision"]:
+            latest[row["fixture_id"]] = row
+    return latest
+
+
+def _typed(entry: Mapping) -> dict:
+    values = {"home_missing": flag_value(entry.get("home_missing")),
+              "away_missing": flag_value(entry.get("away_missing"))}
+    for market in MARKETS:
+        values[f"{market}_line"] = q1_line(entry.get(f"{market}_line"), market)
+    return values
+
+
+def _submitted(entry: Mapping) -> bool:
+    return bool(entry.get("entry_error")) or any(
+        entry.get(name) not in (None, "") and not (isinstance(entry.get(name), str) and not entry[name].strip())
+        for name in INPUT_FIELDS)
+
+
+def plan_q1_import(
+    snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: Q1Settings, *, recorded_at: datetime,
+    load: ModelLoader,
+) -> tuple[Q1Records, Q1Import]:
+    """Validate typed flags and lines and return new revisions, their B0+offsets forecasts and signals.
+
+    A blank cell keeps the stored value; enter a new value to change it. A revision recorded at or after tipoff
+    is stored as late, priced as PASS and never issues a forecast.
+    """
+    stamp = utc_text(recorded_at)
+    submitted = [entry for entry in entries if _submitted(entry)]
+    counts = Counter(entry.get("fixture_id") for entry in submitted)
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    latest = _latest_inputs(snapshot.q1_inputs)
+    signals = {row["input_id"]: row for row in snapshot.q1_signals}
+    records, report = Q1Records(), Q1Import()
+    for entry in submitted:
+        identifier = entry.get("fixture_id")
+        try:
+            if entry.get("entry_error"):
+                raise ValueError(str(entry["entry_error"]))
+            if counts[identifier] > 1:
+                raise ValueError("Multiple Q1 input rows refer to this fixture")
+            fixture = fixtures.get(identifier)
+            if fixture is None:
+                raise ValueError("Fixture ID is not in the schedule")
+            if any(str(entry.get(key) or "").strip() != str(fixture[key]) for key in
+                   ("game_date", "away_team_id", "home_team_id")):
+                raise ValueError("Fixture date or teams differ from the verified schedule")
+            if not eligible_fixture(fixture):
+                raise ValueError("Q1 forecasts cover regular-season games at a home venue only")
+            if not fixture.get("tipoff_utc"):
+                raise ValueError("Fixture has no verified tipoff")
+            if fixture.get("fixture_state") in INACTIVE_STATES:
+                raise ValueError("Fixture is postponed or canceled")
+            typed = _typed(entry)
+            previous = latest.get(identifier)
+            values = {name: typed[name] if typed[name] is not None else (previous or {}).get(name)
+                      for name in INPUT_FIELDS}
+            late = recorded_at >= utc_datetime(fixture["tipoff_utc"])
+            changed = previous is None or any(values[name] != previous.get(name) for name in INPUT_FIELDS)
+            row = {
+                **{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), **values,
+                "flag_status": flag_status(values["home_missing"], values["away_missing"]), "odds": settings.odds,
+                **settings.thresholds(), "source": MANUAL_SOURCE,
+                "revision": previous["revision"] + 1 if previous else 1, "recorded_at_utc": stamp, "late": late,
+                "reason": "new" if previous is None else "changed" if changed else "repaired",
+                "notes": str(entry.get("notes") or "").strip()[:500],
+            }
+            row["input_id"] = fingerprint(row)
+            forecasts = snapshot.q1_forecasts
+            b0 = None if late else latest_forecast(forecasts, fixture, "b0", recorded_at + timedelta(microseconds=1))
+            offsets = None
+            if b0 is not None:
+                try:
+                    offsets = offsets_row(b0, row, load(b0["model_version"]), recorded_at)
+                except (OSError, ValueError, KeyError):
+                    offsets = None
+            signal = price_input(row, b0, offsets, load, settings)
+            if row["reason"] == "repaired":
+                stored = signals.get(previous["input_id"], {})
+                if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
+                    report.unchanged += 1
+                    continue
+                report.repaired += 1
+            records.inputs.append(row)
+            records.signals.append(signal)
+            if offsets is not None:
+                records.forecasts.append(offsets)
+            report.recorded += 1
+        except (ValueError, KeyError, TypeError) as error:
+            report.issues.append({
+                "fixture_id": identifier, "row": entry.get("row"),
+                "message": str(error) if isinstance(error, ValueError) else "Invalid fixture, flag or line fields",
+            })
+    return records, report
+
+
+def import_q1_inputs(
+    ledger: Path, entries: Iterable[Mapping], settings: Q1Settings, *, load: ModelLoader,
+    now: datetime | None = None, backup_dir: Path | None = None,
+) -> tuple[LedgerSnapshot, Q1Import]:
+    recorded_at = now or datetime.now(UTC)
+    entries = list(entries)
+    return append_q1_records(
+        ledger, lambda snapshot: plan_q1_import(snapshot, entries, settings, recorded_at=recorded_at, load=load),
+        now=recorded_at, backup_dir=backup_dir,
+    )
+
+
+# --- Q1 results ------------------------------------------------------------------------------------------------
+
+
+def result_rows(snapshot: LedgerSnapshot, reports: Iterable[Mapping], *, now: datetime) -> list[dict]:
+    """New Q1 observations for fixtures in the journal; an unchanged report is not stored again."""
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    latest = latest_q1_results(snapshot)
+    rows = []
+    for report in reports:
+        fixture = fixtures.get(report["fixture_id"])
+        if fixture is None or not fixture.get("tipoff_utc"):
+            continue
+        values = (report["home_q1"], report["away_q1"], report["home_score"], report["away_score"])
+        if any(type(value) is not int or value < 0 for value in values) or report["source"] not in (
+                "balldontlie", "espn"):
+            continue
+        old = latest.get((report["fixture_id"], report["source"]))
+        if old is not None and (
+            (old["home_q1"], old["away_q1"], old["home_score"], old["away_score"]) == values
+            or old["observed_at_utc"] >= report["observed_at_utc"]
+        ):
+            continue
+        row = {
+            **{key: fixture[key] for key in FIXTURE_KEYS}, "source": report["source"],
+            "home_q1": values[0], "away_q1": values[1], "home_score": values[2], "away_score": values[3],
+            "home_periods": list(report.get("home_periods") or ()), "away_periods": list(report.get("away_periods") or ()),
+            "observed_at_utc": report["observed_at_utc"], "recorded_at_utc": utc_text(now),
+            "evidence": report.get("evidence", {}),
+        }
+        row["q1_result_id"] = fingerprint(row)
+        rows.append(row)
+        latest[(row["fixture_id"], row["source"])] = row
+    return rows
+
+
+# --- Settlement ------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Q1Revision:
+    """Settlement view of one stored input revision and its markets."""
+
+    entry: dict
+    signal: dict
+    kind: str  # evaluated, pending, late, identity or superseded
+    markets: dict[str, dict]
+    outcome: dict | None = None
+    superseded_by: int | None = None
+
+    @property
+    def used(self) -> bool:
+        return self.kind == "evaluated"
+
+    @property
+    def note(self) -> str:
+        if self.kind == "superseded":
+            return f"Superseded by revision {self.superseded_by}"
+        return {"evaluated": "Settled", "pending": "Awaiting Q1 result", "late": "Recorded at or after tipoff",
+                "identity": "Fixture date, teams or tipoff changed"}[self.kind]
+
+
+def _outcome(actual: int, line: float, side: str, odds: float) -> tuple[str, float]:
+    if actual == line:
+        return "PUSH", 0.0
+    won = (actual > line) == (side == "OVER")
+    return ("WIN", odds - 1) if won else ("LOSS", -1.0)
+
+
+def _actual(outcome: Mapping, market: str) -> int:
+    return int(outcome[f"{market}_q1"])
+
+
+def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = None) -> list[Q1Revision]:
+    """Grade the latest valid pre-tipoff revision of each fixture against the accepted Q1 score."""
+    accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
+    signals = {row["input_id"]: row for row in snapshot.q1_signals}
+    by_fixture: dict[str, list[dict]] = {}
+    for row in snapshot.q1_inputs:
+        by_fixture.setdefault(row["fixture_id"], []).append(row)
+    settled = []
+    for fixture_id, revisions in by_fixture.items():
+        revisions.sort(key=lambda row: row["revision"])
+        outcome = accepted.get(fixture_id)
+
+        def valid(row: dict, outcome: dict | None = outcome) -> bool:
+            if row["late"]:
+                return False
+            if outcome is None:
+                return True
+            recorded = utc_datetime(row["recorded_at_utc"])
+            return (all(row[key] == outcome[key] for key in ("game_date", "home_team_id", "away_team_id"))
+                    and recorded < min(utc_datetime(row["tipoff_utc"]), utc_datetime(outcome["tipoff_utc"])))
+
+        chosen = next((row for row in reversed(revisions) if valid(row)), None)
+        for row in revisions:
+            signal = signals.get(row["input_id"], {})
+            if row is not chosen:
+                if row["late"]:
+                    kind, later = "late", None
+                elif chosen is not None and chosen["revision"] > row["revision"]:
+                    kind, later = "superseded", chosen["revision"]
+                else:
+                    kind, later = "identity", None
+                settled.append(Q1Revision(row, signal, kind, {}, superseded_by=later))
+                continue
+            markets = {}
+            for market, priced in (signal.get("markets") or {}).items():
+                if priced is None:
+                    continue
+                if not priced.get("side"):
+                    markets[market] = {"kind": "no_side"}
+                elif outcome is None:
+                    markets[market] = {"kind": "pending"}
+                else:
+                    actual = _actual(outcome, market)
+                    result, profit = _outcome(actual, priced["line"], priced["side"], priced["odds"])
+                    markets[market] = {"kind": "graded", "actual": actual, "result": result, "profit": profit}
+            settled.append(Q1Revision(row, signal, "evaluated" if outcome else "pending", markets, outcome))
+    return settled
+
+
+def _display(settled: Sequence[Q1Revision]) -> dict[str, Q1Revision]:
+    shown: dict[str, Q1Revision] = {}
+    for item in settled:
+        fixture_id = item.entry["fixture_id"]
+        current = shown.get(fixture_id)
+        rank = (item.kind in ("evaluated", "pending"), item.entry["revision"])
+        if current is None or rank > (current.kind in ("evaluated", "pending"), current.entry["revision"]):
+            shown[fixture_id] = item
+    return shown
+
+
+# --- Evaluation ------------------------------------------------------------------------------------------------
+
+
+def _note(count: int, window: int | None) -> str:
+    notes = []
+    if count < SMALL_SAMPLE:
+        notes.append(f"Small sample: {count}")
+    if window is not None and count < window:
+        notes.append(f"Window not yet full ({count}/{window})")
+    return ". ".join(notes)
+
+
+@dataclass(frozen=True, slots=True)
+class PointCase:
+    tipoff: datetime
+    group: str
+    actual: dict
+    b0: dict
+    offsets: dict
+    lines: dict
+
+
+def point_cases(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], settled: Sequence[Q1Revision]) -> list[PointCase]:
+    """Accepted Q1 scores paired with the latest B0 and B0+offsets forecasts issued before tipoff."""
+    chosen = {item.entry["fixture_id"]: item for item in settled if item.kind == "evaluated"}
+    cases = []
+    for fixture_id, outcome in accepted.items():
+        rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture_id]
+        before = utc_datetime(outcome["tipoff_utc"])
+        b0 = latest_forecast(rows, outcome, "b0", before)
+        offsets = latest_forecast(rows, outcome, "b0_offsets", before)
+        if b0 is None:
+            continue
+        offsets = offsets or b0
+        item = chosen.get(fixture_id)
+        lines = {market: item.entry.get(f"{market}_line") for market in MARKETS} if item else {}
+        cases.append(PointCase(before, flag_group(offsets.get("home_missing"), offsets.get("away_missing")),
+                               outcome, _projection(b0), _projection(offsets), lines))
+    return sorted(cases, key=lambda case: (case.tipoff, case.actual["fixture_id"]))
+
+
+def _pairs(cases: Sequence[PointCase], target: str, kind: str) -> list[tuple[float, float]]:
+    markets = ("home", "away") if target == "team" else (target,)
+    output = []
+    for case in cases:
+        for market in markets:
+            if kind == "line":
+                if case.lines.get(market) is None:
+                    continue
+                output.append((case.actual[f"{market}_q1"], case.lines[market]))
+            else:
+                output.append((case.actual[f"{market}_q1"], getattr(case, kind)[market]))
+    return output
+
+
+def _with_line(cases: Sequence[PointCase], target: str) -> list[PointCase]:
+    markets = ("home", "away") if target == "team" else (target,)
+    return [PointCase(case.tipoff, case.group, case.actual, case.b0, case.offsets,
+                      {market: case.lines.get(market) for market in markets})
+            for case in cases if any(case.lines.get(market) is not None for market in markets)]
+
+
+def point_evaluation_rows(cases: Sequence[PointCase], *, as_of: datetime) -> list[dict]:
+    """MAE, RMSE and mean error (actual minus forecast) of B0, B0+offsets and the typed line."""
+    stamp = utc_text(as_of)
+    output = []
+    for group in FLAG_GROUPS:
+        members = [case for case in cases if group == "All" or case.group == group]
+        for window in WINDOWS:
+            recent = members if window is None else members[-window:]
+            for target in POINT_TARGETS:
+                row = {"window": "all" if window is None else f"last_{window}", "flag_group": group,
+                       "target": target, "games": len(recent), "sample_note": _note(len(recent), window),
+                       "as_of_utc": stamp}
+                for kind, prefix in (("b0", "b0"), ("offsets", "offsets")):
+                    errors = [actual - forecast for actual, forecast in _pairs(recent, target, kind)]
+                    row["observations"] = len(errors)
+                    row[f"{prefix}_mae"], row[f"{prefix}_rmse"], row[f"{prefix}_mean_error"] = _errors(errors)
+                lined = _with_line(recent, target)
+                line_errors = [actual - line for actual, line in _pairs(lined, target, "line")]
+                row["line_observations"] = len(line_errors)
+                row["line_mae"], row["line_rmse"], row["line_mean_error"] = _errors(line_errors)
+                for kind in ("b0", "offsets"):
+                    same = [(actual, forecast) for case in lined for market in MARKETS
+                            if case.lines.get(market) is not None
+                            for actual, forecast in [(case.actual[f"{market}_q1"], getattr(case, kind)[market])]]
+                    row[f"{kind}_mae_line_games"] = _errors([actual - forecast for actual, forecast in same])[0]
+                output.append(row)
+    return output
+
+
+@dataclass(frozen=True, slots=True)
+class MarketCase:
+    tipoff: datetime
+    market: str
+    group: str
+    tier: str
+    kind: str
+    priced: dict
+    graded: dict
+
+
+def market_cases(settled: Sequence[Q1Revision]) -> list[MarketCase]:
+    cases = []
+    for item in settled:
+        if item.kind not in ("evaluated", "pending"):
+            continue
+        group = flag_group(item.entry.get("home_missing"), item.entry.get("away_missing"))
+        for market, graded in item.markets.items():
+            priced = item.signal["markets"][market]
+            cases.append(MarketCase(utc_datetime(item.entry["tipoff_utc"]), market, group,
+                                    priced.get("tier") or "PASS", graded["kind"], priced, graded))
+    return sorted(cases, key=lambda case: (case.tipoff, case.market))
+
+
+def _market_metrics(rows: Sequence[MarketCase]) -> dict:
+    wins = sum(row.graded.get("result") == "WIN" for row in rows)
+    losses = sum(row.graded.get("result") == "LOSS" for row in rows)
+    decided = wins + losses
+    low, high = wilson_interval(wins, decided)
+    profit = sum(row.graded["profit"] for row in rows)
+    probabilities = [(row.priced["p_over"] / (row.priced["p_over"] + row.priced["p_under"]),
+                      row.graded["actual"] > row.priced["line"]) for row in rows
+                     if row.priced.get("p_over") is not None and row.graded["result"] != "PUSH"]
+    metrics = {
+        "settled": len(rows), "wins": wins, "losses": losses, "pushes": len(rows) - decided,
+        "hit_rate": wins / decided if decided else None, "hit_rate_low95": low, "hit_rate_high95": high,
+        "profit_units": profit, "roi": profit / decided if decided else None,
+        "mean_odds": sum(row.priced["odds"] for row in rows) / len(rows) if rows else None,
+        "probability_lines": len(probabilities),
+    }
+    if probabilities:
+        clipped = [(min(max(p, 1e-12), 1 - 1e-12), over) for p, over in probabilities]
+        metrics.update(
+            brier_over=sum((p - over) ** 2 for p, over in clipped) / len(clipped), brier_baseline=0.25,
+            log_loss_over=-sum(math.log(p if over else 1 - p) for p, over in clipped) / len(clipped),
+            log_loss_baseline=math.log(2),
+        )
+    return metrics
+
+
+def _segments(tier: str) -> tuple[str, ...]:
+    return ("All lines", tier, *(("A+B",) if tier in ("A", "B") else ()))
+
+
+def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) -> list[dict]:
+    """Hit rate, ROI and P(over) scores per window, market, flag group and tier, with every count shown."""
+    stamp = utc_text(as_of)
+    cases = market_cases(settled)
+    evaluated = {item.entry["fixture_id"] for item in settled if item.kind in ("evaluated", "pending")}
+    excluded = {item.entry["fixture_id"] for item in settled} - evaluated
+    late = {fixture for fixture in excluded
+            if all(item.entry["late"] for item in settled if item.entry["fixture_id"] == fixture)}
+    output = []
+    for market_group in MARKET_GROUPS:
+        for group in FLAG_GROUPS:
+            for segment in TIER_SEGMENTS:
+                members = [case for case in cases
+                           if (market_group == "All" or (case.market == "total") == (market_group == "Total"))
+                           and (group == "All" or case.group == group) and segment in _segments(case.tier)]
+                graded = [case for case in members if case.kind == "graded"]
+                for window in WINDOWS:
+                    recent = graded if window is None else graded[-window:]
+                    row = {"window": "all" if window is None else f"last_{window}", "market": market_group,
+                           "flag_group": group, "segment": segment, **_market_metrics(recent),
+                           "sample_note": _note(len(recent), window), "as_of_utc": stamp}
+                    if window is None:
+                        first = market_group == "All" and group == "All" and segment == "All lines"
+                        row.update(lines=len(members), pending=sum(case.kind == "pending" for case in members),
+                                   no_forecast=sum(case.kind == "no_side" for case in members),
+                                   late_excluded=len(late) if first else None,
+                                   identity_excluded=len(excluded - late) if first else None)
+                    output.append(row)
+    return output
+
+
+# --- Views -----------------------------------------------------------------------------------------------------
+
+
+def _market_fields(item: Q1Revision | None) -> dict:
+    fields: dict[str, Any] = {}
+    for market in MARKETS:
+        priced = (item.signal.get("markets") or {}).get(market) if item else None
+        graded = item.markets.get(market, {}) if item else {}
+        for name in ("line", "edge", "p_over", "p_push", "side", "ev", "min_odds", "fair_line", "tier"):
+            fields[f"{market}_{name}"] = priced.get(name) if priced else None
+        fields[f"{market}_result"] = graded.get("result")
+    return fields
+
+
+def forecast_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], accepted: Mapping[str, dict], *,
+                  now: datetime, message: str = "") -> list[dict]:
+    """One row per fixture with Q1 forecasts: the latest forecasts before tipoff and the shown input revision."""
+    shown = _display(settled)
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    output = [{"row_type": "status", "message": message, "game_date": now.date().isoformat()}]
+    for fixture_id in sorted({row["fixture_id"] for row in snapshot.q1_forecasts}):
+        fixture = fixtures.get(fixture_id) or next(row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture_id)
+        if not fixture.get("tipoff_utc"):
+            continue
+        rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture_id]
+        moment = now + timedelta(microseconds=1)
+        b0 = latest_forecast(rows, fixture, "b0", moment)
+        offsets = latest_forecast(rows, fixture, "b0_offsets", moment)
+        if b0 is None:
+            continue
+        item = shown.get(fixture_id)
+        outcome = accepted.get(fixture_id)
+        output.append({
+            "row_type": "game", **{key: fixture[key] for key in ("game_date", "fixture_id", "away_team_id",
+                                                                   "home_team_id", "tipoff_utc")},
+            "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}", "tipoff_pl": _poland(fixture["tipoff_utc"]),
+            "source": b0["source"], "base_model_version": b0["base_model_version"],
+            "q1_model_version": b0["model_version"], "league_q1_share": b0["league_q1_share"],
+            "b0_home": b0["projected_home_q1"], "b0_away": b0["projected_away_q1"], "b0_total": b0["projected_total_q1"],
+            "offsets_home": offsets["projected_home_q1"] if offsets else None,
+            "offsets_away": offsets["projected_away_q1"] if offsets else None,
+            "offsets_total": offsets["projected_total_q1"] if offsets else None,
+            "home_missing": offsets.get("home_missing") if offsets else None,
+            "away_missing": offsets.get("away_missing") if offsets else None,
+            "flag_status": offsets["flag_status"] if offsets else UNCONFIRMED,
+            "input_revision": item.entry["revision"] if item else None,
+            "priced_variant": item.signal.get("priced_variant") if item else None,
+            "signal_status": ("Late input" if item.entry["late"] else item.signal.get("status")) if item else None,
+            **_market_fields(item),
+            "actual_home_q1": outcome["home_q1"] if outcome else None,
+            "actual_away_q1": outcome["away_q1"] if outcome else None,
+            "actual_total_q1": outcome["total_q1"] if outcome else None,
+            "q1_result_status": outcome["q1_status"] if outcome else None,
+            "forecast_issued_pl": _poland(b0["generated_at_utc"]),
+        })
+    return output
+
+
+def journal_rows(settled: Sequence[Q1Revision]) -> list[dict]:
+    rows = []
+    for item in settled:
+        entry, signal = item.entry, item.signal
+        row = {
+            **{key: entry.get(key) for key in ("fixture_id", "game_date", "away_team_id", "home_team_id", "revision",
+                                               "reason", "home_missing", "away_missing", "flag_status", "odds",
+                                               "notes", "input_id")},
+            "tipoff_pl": _poland(entry["tipoff_utc"]), "recorded_pl": _poland(entry["recorded_at_utc"]),
+            "late": "Yes" if entry["late"] else "No", "status": signal.get("status"),
+            "priced_variant": signal.get("priced_variant"), "source": signal.get("source"),
+            "base_model_version": signal.get("base_model_version"), "q1_model_version": signal.get("q1_model_version"),
+            "forecast_issued_pl": _poland(signal.get("forecast_generated_at_utc")),
+            "b0_total": (signal.get("b0") or {}).get("total"),
+            "offsets_total": (signal.get("b0_offsets") or {}).get("total"),
+            "used_in_evaluation": "Yes" if item.used else "No", "evaluation_note": item.note,
+        }
+        for market in MARKETS:
+            priced = (signal.get("markets") or {}).get(market) or {}
+            graded = item.markets.get(market, {})
+            for name in ("line", "forecast", "edge", "p_over", "p_under", "p_push", "side", "ev", "min_odds",
+                         "fair_line", "tier", "tier_reason"):
+                row[f"{market}_{name}"] = priced.get(name)
+            row.update({f"{market}_actual": graded.get("actual"), f"{market}_result": graded.get("result"),
+                        f"{market}_profit": graded.get("profit")})
+        rows.append(row)
+    return sorted(rows, key=lambda row: (row["recorded_pl"], row["fixture_id"], row["revision"]), reverse=True)
+
+
+def _names(core: Mapping[tuple[str, str], str], fixture_id: str, side: str) -> str:
+    return core.get((fixture_id, side), "")
+
+
+def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
+                 core: Mapping[tuple[str, str], str] | None = None) -> list[dict]:
+    """Recent and upcoming eligible fixtures with stored inputs, used to pre-fill the Q1 Inputs sheet."""
+    core = core or {}
+    shown = _display(settled)
+    latest = _latest_inputs(snapshot.q1_inputs)
+    output = []
+    for fixture in snapshot.fixtures:
+        tipoff = fixture.get("tipoff_utc")
+        if not tipoff or not eligible_fixture(fixture) or not (
+                now - timedelta(days=RECENT_DAYS) <= utc_datetime(tipoff) <= now + timedelta(days=UPCOMING_DAYS)):
+            continue
+        stored = latest.get(fixture["fixture_id"])
+        item = shown.get(fixture["fixture_id"])
+        if stored is None:
+            status = "No Q1 inputs stored"
+        elif stored["late"]:
+            status = f"Late input stored (r{stored['revision']})"
+        else:
+            flags = f"flags {stored['home_missing'] or '?'}/{stored['away_missing'] or '?'} {stored['flag_status']}"
+            tiers = ", ".join(f"{market} {priced['tier']}" for market, priced in
+                              ((item.signal.get("markets") or {}) if item else {}).items() if priced)
+            status = f"Stored r{stored['revision']}: {flags}" + (f"; {tiers}" if tiers else "")
+        output.append({
+            **{key: fixture.get(key) for key in ("fixture_id", "game_date", "away_team_id", "home_team_id",
+                                                 "tipoff_utc", "fixture_state")},
+            "tipoff_pl": _poland(tipoff),
+            **{f"stored_{name}": stored.get(name) if stored else None for name in INPUT_FIELDS},
+            "revision": stored["revision"] if stored else None, "status": status,
+            "home_core_players": _names(core, fixture["fixture_id"], "home"),
+            "away_core_players": _names(core, fixture["fixture_id"], "away"),
+        })
+    return sorted(output, key=lambda row: (row["tipoff_utc"], row["fixture_id"]))
+
+
+def results_rows(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], conflicts: Sequence[dict]) -> list[dict]:
+    latest = latest_q1_results(snapshot)
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    open_conflicts = {row["fixture_id"]: row for row in conflicts}
+    output = []
+    for fixture_id in sorted({key[0] for key in latest}):
+        fixture = fixtures.get(fixture_id)
+        if fixture is None:
+            continue
+        api, espn = latest.get((fixture_id, "balldontlie")), latest.get((fixture_id, "espn"))
+        outcome, conflict = accepted.get(fixture_id), open_conflicts.get(fixture_id)
+        output.append({
+            "fixture_id": fixture_id, "game_date": fixture["game_date"],
+            "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}", "tipoff_pl": _poland(fixture.get("tipoff_utc")),
+            "balldontlie_home_q1": api["home_q1"] if api else None, "balldontlie_away_q1": api["away_q1"] if api else None,
+            "espn_home_q1": espn["home_q1"] if espn else None, "espn_away_q1": espn["away_q1"] if espn else None,
+            "home_q1": outcome["home_q1"] if outcome else None, "away_q1": outcome["away_q1"] if outcome else None,
+            "total_q1": outcome["total_q1"] if outcome else None,
+            "q1_status": outcome["q1_status"] if outcome else "Open conflict" if conflict else "Final score pending",
+            "conflict_id": conflict["conflict_id"] if conflict else None,
+        })
+    return sorted(output, key=lambda row: (row["game_date"], row["fixture_id"]), reverse=True)
+
+
+def _upcoming(snapshot: LedgerSnapshot, now: datetime) -> list[tuple[dict, dict]]:
+    pairs = []
+    for fixture in snapshot.fixtures:
+        tipoff = fixture.get("tipoff_utc")
+        if not tipoff or utc_datetime(tipoff) <= now or fixture.get("fixture_state") in INACTIVE_STATES:
+            continue
+        b0 = latest_forecast([row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]],
+                             fixture, "b0", now + timedelta(microseconds=1))
+        if b0 is not None:
+            pairs.append((fixture, b0))
+    return pairs
+
+
+def scenario_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -> list[dict]:
+    """Home bucket x away bucket Q1 forecasts for each upcoming fixture with a B0 forecast."""
+    latest = _latest_inputs(snapshot.q1_inputs)
+    output = []
+    for fixture, b0 in _upcoming(snapshot, now):
+        try:
+            model = load(b0["model_version"])
+        except (OSError, ValueError, KeyError):
+            continue
+        stored = latest.get(fixture["fixture_id"])
+        for home in BUCKET_LABELS:
+            for away in BUCKET_LABELS:
+                home_shift, away_shift = model.shifts(bucket_value(home), bucket_value(away))
+                entered = bool(stored and not stored["late"] and (stored.get("home_missing"), stored.get("away_missing"))
+                               == (home, away))
+                output.append({
+                    **{key: fixture[key] for key in ("fixture_id", "game_date")},
+                    "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}",
+                    "home_missing": home, "away_missing": away,
+                    "home_q1": b0["projected_home_q1"] + home_shift, "away_q1": b0["projected_away_q1"] + away_shift,
+                    "total_q1": b0["projected_total_q1"] + home_shift + away_shift,
+                    "entered": "Yes" if entered else "", "source": b0["source"], "q1_model_version": b0["model_version"],
+                })
+    return output
+
+
+def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
+                load: ModelLoader) -> list[dict]:
+    """Alternative lines around the fair line of each entered market. Display only, never graded."""
+    shown = _display(settled)
+    output = []
+    for fixture, b0 in _upcoming(snapshot, now):
+        item = shown.get(fixture["fixture_id"])
+        if item is None or item.entry["late"]:
+            continue
+        rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]]
+        offsets = latest_forecast(rows, fixture, "b0_offsets", now + timedelta(microseconds=1))
+        confirmed = item.entry["flag_status"] == CONFIRMED and offsets is not None
+        variant, priced = ("b0_offsets", offsets) if confirmed else ("b0", b0)
+        model, status = _priced_model(load, priced)
+        if status != PRICED:
+            continue
+        for market in MARKETS:
+            entered = item.entry.get(f"{market}_line")
+            if entered is None:
+                continue
+            residuals = model.distribution(priced["source"], variant, market)
+            value = float(priced[f"projected_{market}_q1"])
+            fair = empirical_fair_line(residuals, value)
+            for offset in LADDER_OFFSETS:
+                line = _round_half(fair) + offset
+                if line <= 0:
+                    continue
+                p_over, p_under, p_push = empirical_line_probabilities(residuals, value, line)
+                output.append({
+                    **{key: fixture[key] for key in ("fixture_id", "game_date")},
+                    "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}", "market": MARKET_LABELS[market],
+                    "offset": offset, "line": line, "p_over": p_over, "p_under": p_under, "p_push": p_push,
+                    "min_odds_over": minimum_odds(p_over, p_push), "min_odds_under": minimum_odds(p_under, p_push),
+                    "fair_line": fair, "entered_line": entered, "priced_variant": variant,
+                })
+    return output
+
+
+def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
+                   core: Mapping[tuple[str, str], str] | None = None, message: str = "") -> dict:
+    """Write every Q1 export and return the counts shown on the Control Panel."""
+    accepted, conflicts = q1_outcomes(snapshot)
+    settled = settle_q1(snapshot, accepted)
+    write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
+                                                                      message=message))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core))
+    write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
+    write_csv(output / POINT_FILE, POINT_COLUMNS,
+              point_evaluation_rows(point_cases(snapshot, accepted, settled), as_of=now))
+    write_csv(output / MARKET_FILE, MARKET_COLUMNS, market_evaluation_rows(settled, as_of=now))
+    write_csv(output / RESULTS_FILE, RESULT_COLUMNS, results_rows(snapshot, accepted, conflicts))
+    write_csv(output / SCENARIO_FILE, SCENARIO_COLUMNS, scenario_rows(snapshot, now=now, load=load))
+    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load))
+    return {
+        "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
+        "q1_settled_lines": sum(market["kind"] == "graded" for item in settled for market in item.markets.values()),
+        "q1_results_accepted": len(accepted), "q1_conflicts": len(conflicts),
+    }
+
+
+def registry_loader(data_dir: Path) -> ModelLoader:
+    """Load each registered Q1 model version at most once per run, with checksum verification."""
+    from .model_registry import load_q1_version
+
+    cache: dict[str, Any] = {}
+
+    def load(version: str) -> Q1Model:
+        if version not in cache:
+            try:
+                cache[version] = load_q1_version(data_dir, version)
+            except (OSError, ValueError) as error:
+                cache[version] = error
+        if isinstance(cache[version], Exception):
+            raise cache[version]
+        return cache[version]
+
+    return load
