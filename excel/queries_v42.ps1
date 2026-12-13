@@ -21,9 +21,14 @@ foreach ($market in $v42Markets.Keys) {
 }
 $v42ForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1|Actual away Q1|integer',
     'actual_total_q1|Actual total Q1|integer','q1_result_status|Q1 result status',
-    'forecast_issued_pl|Issued Poland|datetime','message|Details')
+    'forecast_issued_pl|Issued Poland|datetime','active_q1_model|Active Q1 model',
+    'challenger_model_version|Challenger model','challenger_home|Challenger home|number',
+    'challenger_away|Challenger away|number','challenger_total|Challenger total|number',
+    'challenger_total_edge|Challenger total edge|number','challenger_home_edge|Challenger home edge|number',
+    'challenger_away_edge|Challenger away edge|number','challenger_flag_status|Challenger flag status',
+    'challenger_issued_pl|Challenger issued Poland|datetime','message|Details')
 $v42ScenarioColumns = @(
-    'fixture_id|Fixture ID','game_date|NBA date|date','matchup|Matchup','home_missing|Home missing',
+    'fixture_id|Fixture ID','game_date|NBA date|date','matchup|Matchup','model|Model','home_missing|Home missing',
     'away_missing|Away missing','home_q1|Home Q1|number','away_q1|Away Q1|number','total_q1|Total Q1|number',
     'entered|Entered','source|Source','q1_model_version|Q1 model'
 )
@@ -91,9 +96,9 @@ $v42ResultColumns = @(
 )
 $v42Views = @(
     @{Name='V42Q1Forecasts'; Sheet='Q1 Sources'; Anchor='A1'; File='q1_forecasts.csv'; Columns=$v42ForecastColumns},
-    @{Name='V42Q1Scenarios'; Sheet='Q1 Sources'; Anchor='BJ1'; File='q1_scenarios.csv'; Columns=$v42ScenarioColumns},
-    @{Name='V42Q1Ladder'; Sheet='Q1 Sources'; Anchor='BV1'; File='q1_ladder.csv'; Columns=$v42LadderColumns},
-    @{Name='V42Q1CorePlayers'; Sheet='Q1 Sources'; Anchor='CK1'; File='q1_core_players.csv'; Columns=$v42CoreColumns},
+    @{Name='V42Q1Scenarios'; Sheet='Q1 Sources'; Anchor='BT1'; File='q1_scenarios.csv'; Columns=$v42ScenarioColumns},
+    @{Name='V42Q1Ladder'; Sheet='Q1 Sources'; Anchor='CG1'; File='q1_ladder.csv'; Columns=$v42LadderColumns},
+    @{Name='V42Q1CorePlayers'; Sheet='Q1 Sources'; Anchor='CV1'; File='q1_core_players.csv'; Columns=$v42CoreColumns},
     @{Name='V42Q1Journal'; Sheet='Q1 Journal'; Anchor='A5'; File='q1_journal.csv'; Columns=$v42JournalColumns},
     @{Name='V42Q1PointEvaluation'; Sheet='Q1 Evaluation'; Anchor='A6'; File='q1_point_evaluation.csv';
       Columns=$v42PointColumns},

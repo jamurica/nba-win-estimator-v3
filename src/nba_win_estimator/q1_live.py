@@ -1,8 +1,9 @@
 """Daily Q1 issuance, Q1 score observations and core-player lists for the Q1 Inputs sheet.
 
-Every Daily Update that issues full-game forecasts also issues B0 and B0+offsets for each regular-season fixture
-at a home venue, at the same issuance time. B0 uses the ensemble's home and away points when the ensemble row of
-this update exists and the active Champion's points otherwise (``fallback_v3``). Q1 scores are observed from
+Every Daily Update that issues full-game forecasts also issues B0, B0+offsets and the Q1 Challenger for each
+regular-season fixture at a home venue, at the same issuance time. B0 uses the ensemble's home and away points when
+the ensemble row of this update exists and the active Champion's points otherwise (``fallback_v3``). The Challenger
+is a standalone Ridge on pregame features; a failure to issue it never blocks B0. Q1 scores are observed from
 BALLDONTLIE period fields and from the ESPN schedule linescores, and both are stored for reconciliation.
 """
 
@@ -11,13 +12,25 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .current_data import FINAL, SUPPORTED_SEASON, GameObservation, utc_datetime
 from .data import Game
 from .forecast_ledger import LedgerSnapshot, Q1Records, append_q1_records, utc_text
-from .q1_market import b0_row, eligible_fixture, latest_input, offsets_row, result_rows
+from .q1_market import (
+    ACTIVE_B0,
+    b0_row,
+    eligible_fixture,
+    latest_input,
+    offsets_row,
+    result_rows,
+    ridge_row,
+)
 from .q1_operational import Q1Model, league_share
+
+if TYPE_CHECKING:
+    from .features import FeatureRow
+    from .q1_challenger import Q1Challenger
 
 CORE_FILE = "q1_core_players.csv"
 CORE_COLUMNS = (
@@ -26,13 +39,18 @@ CORE_COLUMNS = (
 )
 CORE_DAYS = 7
 NO_MODEL = "No Q1 model is registered for this NBA date. Run 16 Fit Q1 Model."
+NO_CHALLENGER = "No Q1 Challenger is registered for this NBA date. Run 17 Train Q1 Challenger."
 
 
 @dataclass(slots=True)
 class Q1Context:
-    """Inputs read once per update: the active Q1 model, verified Q1 labels and player boxes."""
+    """Inputs read once per update: the B0 model, the Challenger, the active Q1 model, verified Q1 labels and
+    player boxes."""
 
     model: Q1Model | None = None
+    challenger: "Q1Challenger | None" = None
+    active: str = ACTIVE_B0
+    advanced: Any = None
     messages: list[str] = field(default_factory=list)
     labels: dict = field(default_factory=dict)
     label_observed: dict[int, str] = field(default_factory=dict)
@@ -50,7 +68,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     Each failure is reported and leaves the rest available: issuance needs the model and the labels, the core
     lists need the player boxes.
     """
-    from .model_registry import load_q1_model
+    from .model_registry import active_q1, load_q1_challenger, load_q1_model
     from .q1_absence import CoreIndex
     from .q1_data import download_player_boxes, load_player_boxes, q1_labels
     from .v40_data import _read_manifest, load_advanced
@@ -63,11 +81,23 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     else:
         if context.model is None:
             context.messages.append(NO_MODEL)
+    try:
+        context.challenger = load_q1_challenger(data_dir, day, as_of=as_of)
+    except (OSError, ValueError):
+        context.messages.append("The registered Q1 Challenger could not be verified.")
+    else:
+        if context.challenger is None:
+            context.messages.append(NO_CHALLENGER)
+    try:
+        context.active = active_q1(data_dir)
+    except (OSError, ValueError) as error:
+        context.messages.append(f"The active Q1 model could not be read; B0 prices the lines. {error}")
     seasons = {SUPPORTED_SEASON - 1, SUPPORTED_SEASON}
     games = [game for game in history if game.season_end_year in seasons and game.game_date < day]
     try:
         if advanced is None:
             advanced = load_advanced(data_dir, history)
+        context.advanced = advanced
         context.labels, report = q1_labels(data_dir, games, advanced)
         for year in seasons:
             if str(year) in report and report[str(year)].get("schedule_sha256"):
@@ -106,19 +136,28 @@ def base_rows(champion_rows: Iterable[dict], ensemble_rows: Iterable[dict]) -> d
     return bases
 
 
+def _issuable(fixtures: Mapping[str, dict], observation: GameObservation, issued_at: datetime) -> dict | None:
+    stored = fixtures.get(observation.fixture.game_id)
+    if stored is None or not eligible_fixture(stored) or not stored.get("tipoff_utc") \
+            or utc_datetime(stored["tipoff_utc"]) <= issued_at:
+        return None
+    return stored
+
+
 def plan_issue(
     snapshot: LedgerSnapshot, *, upcoming: Sequence[GameObservation], bases: Mapping[str, tuple[str, dict]],
-    model: Q1Model, history: Sequence[Game], labels: Mapping, issued_at: datetime,
+    model: Q1Model | None, history: Sequence[Game], labels: Mapping, issued_at: datetime,
 ) -> tuple[list[dict], list[dict]]:
     """B0 and B0+offsets rows for each eligible upcoming fixture, and the fixtures skipped with a reason."""
+    if model is None:
+        return [], []
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     shares: dict[tuple, dict] = {}
     rows, skipped = [], []
     for observation in upcoming:
         fixture = observation.fixture
-        stored = fixtures.get(fixture.game_id)
-        if stored is None or not eligible_fixture(stored) or not stored.get("tipoff_utc") \
-                or utc_datetime(stored["tipoff_utc"]) <= issued_at:
+        stored = _issuable(fixtures, observation, issued_at)
+        if stored is None:
             continue
         base = bases.get(fixture.game_id)
         if base is None:
@@ -139,6 +178,30 @@ def plan_issue(
             continue
         entry = latest_input(snapshot.q1_inputs, fixture.game_id, issued_at)
         rows.extend((b0, offsets_row(b0, entry, model, issued_at)))
+    return rows, skipped
+
+
+def plan_challenger(
+    snapshot: LedgerSnapshot, *, upcoming: Sequence[GameObservation], model: "Q1Challenger",
+    features: Mapping[str, "FeatureRow"], issued_at: datetime,
+) -> tuple[list[dict], list[dict]]:
+    """Challenger rows for each eligible upcoming fixture with pregame features, with the latest typed flags."""
+    from .q1_challenger import feature_sha256
+
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    rows, skipped = [], []
+    for observation in upcoming:
+        stored = _issuable(fixtures, observation, issued_at)
+        if stored is None:
+            continue
+        row = features.get(stored["fixture_id"])
+        if row is None:
+            skipped.append({"fixture_id": stored["fixture_id"], "message": "No Q1 Challenger features in this update"})
+            continue
+        base = model.base([row])[0]
+        entry = latest_input(snapshot.q1_inputs, stored["fixture_id"], issued_at)
+        rows.append(ridge_row(stored, model=model, base=(float(base[0]), float(base[1])),
+                              feature_sha256=feature_sha256(row), entry=entry, generated_at=issued_at))
     return rows, skipped
 
 
@@ -180,7 +243,7 @@ def espn_reports(context: Q1Context, games: Iterable[Game]) -> list[dict]:
 
 
 def _tracked(snapshot: LedgerSnapshot) -> set[str]:
-    return {row["fixture_id"] for row in (*snapshot.q1_forecasts, *snapshot.q1_inputs)}
+    return {row["fixture_id"] for row in (*snapshot.q1_forecasts, *snapshot.q1_model_forecasts, *snapshot.q1_inputs)}
 
 
 def record_q1(
@@ -188,18 +251,25 @@ def record_q1(
     backup_dir: Path | None = None,
 ) -> tuple[LedgerSnapshot, dict]:
     """Append new Q1 observations for fixtures with Q1 forecasts or inputs and, with ``issue``, this update's
-    Q1 forecasts. ``issue`` holds the keyword arguments of :func:`plan_issue` except the snapshot."""
+    Q1 forecasts. ``issue`` holds the keyword arguments of :func:`plan_issue` except the snapshot, and optionally
+    ``challenger``: the keyword arguments of :func:`plan_challenger` other than the shared ones."""
 
     def plan(snapshot: LedgerSnapshot) -> tuple[Q1Records, dict]:
-        forecasts, skipped = plan_issue(snapshot, **issue) if issue else ([], [])
-        tracked = _tracked(snapshot) | {row["fixture_id"] for row in forecasts}
+        options = dict(issue or {})
+        challenger = options.pop("challenger", None)
+        forecasts, skipped = plan_issue(snapshot, **options) if options else ([], [])
+        ridges, ridge_skipped = plan_challenger(
+            snapshot, upcoming=options["upcoming"], issued_at=options["issued_at"], **challenger,
+        ) if challenger else ([], [])
+        tracked = _tracked(snapshot) | {row["fixture_id"] for row in (*forecasts, *ridges)}
         stamp = utc_text(now)
         observed = [row for row in reports if row["fixture_id"] in tracked and row["observed_at_utc"] <= stamp]
         results = result_rows(snapshot, observed, now=now)
-        return Q1Records(forecasts=forecasts, results=results), {
+        return Q1Records(forecasts=forecasts, results=results, model_forecasts=ridges), {
             "q1_forecasts_issued": sum(row["variant"] == "b0" for row in forecasts),
             "q1_fallback_forecasts": sum(row["variant"] == "b0" and row["source"] == "fallback_v3" for row in forecasts),
-            "q1_skipped": skipped, "q1_results_recorded": len(results),
+            "q1_challenger_issued": len(ridges), "q1_skipped": [*skipped, *ridge_skipped],
+            "q1_results_recorded": len(results),
         }
 
     return append_q1_records(ledger, plan, now=now, backup_dir=backup_dir)
@@ -250,16 +320,40 @@ def stored_core(output: Path) -> dict[tuple[str, str], str]:
 # --- Daily Update steps ----------------------------------------------------------------------------------------
 
 
+def challenger_features(context: Q1Context, history: Sequence[Game],
+                        upcoming: Sequence[GameObservation]) -> dict[str, "FeatureRow"]:
+    """Pregame Challenger rows for this update's fixtures: full-game state from strictly earlier finals and Q1
+    state from verified labels on earlier NBA dates."""
+    from .q1_challenger import live_rows
+
+    if context.challenger is None or not upcoming:
+        return {}
+    advanced = getattr(context.advanced, "games", None)
+    rows = live_rows(history, [row.fixture for row in upcoming], advanced, context.labels, context.challenger.elo_config)
+    return {row.game.game_id: row for row in rows}
+
+
 def issue_q1(
     ledger: Path, context: Q1Context, *, upcoming: Sequence[GameObservation], bases: Mapping[str, tuple[str, dict]],
     history: Sequence[Game], issued_at: datetime, backup_dir: Path | None = None,
 ) -> dict:
-    """Store B0 and B0+offsets for this update's fixtures at the full-game issuance time."""
-    if context.model is None:
-        return {"q1_forecasts_issued": 0, "q1_fallback_forecasts": 0, "q1_skipped": []}
+    """Store B0, B0+offsets and the Challenger for this update's fixtures at the full-game issuance time.
+
+    A Challenger that cannot be built is reported and leaves B0 and B0+offsets to be issued as usual.
+    """
+    empty = {"q1_forecasts_issued": 0, "q1_fallback_forecasts": 0, "q1_challenger_issued": 0, "q1_skipped": []}
+    challenger = None
+    if context.challenger is not None:
+        try:
+            challenger = {"model": context.challenger,
+                          "features": challenger_features(context, history, upcoming)}
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError) as error:
+            context.messages.append(f"Q1 Challenger forecasts were not issued. {error}")
+    if context.model is None and challenger is None:
+        return empty
     _, status = record_q1(ledger, reports=(), now=issued_at, backup_dir=backup_dir, issue={
         "upcoming": upcoming, "bases": bases, "model": context.model, "history": history, "labels": context.labels,
-        "issued_at": issued_at,
+        "issued_at": issued_at, **({"challenger": challenger} if challenger else {}),
     })
     return status
 
@@ -273,6 +367,7 @@ def q1_step(
     ``q1`` holds ``settings`` and ``entries`` or an ``error`` from validating the Control Panel.
     """
     from .forecast_ledger import read_snapshot, write_csv
+    from .q1_comparison import write_comparison
     from .q1_market import (
         ISSUE_COLUMNS,
         ISSUES_FILE,
@@ -291,7 +386,7 @@ def q1_step(
         report.issues.append({"fixture_id": "", "row": "", "message": q1["error"]})
     elif q1 is not None:
         _, report = import_q1_inputs(ledger, q1.get("entries", ()), q1["settings"], load=load, now=now,
-                                     backup_dir=backup_dir)
+                                     backup_dir=backup_dir, active=context.active)
     skipped = list((issued or {}).get("q1_skipped", ()))
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS, [
         {**row, "as_of_utc": utc_text(now)} for row in [*report.issues, *skipped]])
@@ -304,9 +399,14 @@ def q1_step(
         names = stored_core(output)
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
-    counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message)
+    counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
+                            active=context.active)
+    counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
+                                   gate_error=(q1 or {}).get("gate_error", "")))
     status = {
-        "q1_model": context.model.model_version if context.model else "", "q1_message": context.message,
+        "q1_model": context.model.model_version if context.model else "",
+        "q1_challenger": context.challenger.model_version if context.challenger else "",
+        "q1_active_model": context.active, "q1_message": context.message,
         "q1_results_recorded": recorded["q1_results_recorded"], "q1_inputs_recorded": report.recorded,
         "q1_inputs_repaired": report.repaired, "q1_input_issues": len(report.issues) + len(skipped), **counts,
     }
@@ -315,5 +415,6 @@ def q1_step(
     if issued is not None:
         # A Q1 import without a Daily Update keeps the slate counts of the last update.
         status.update(q1_forecasts_issued=issued.get("q1_forecasts_issued", 0),
-                      q1_fallback_forecasts=issued.get("q1_fallback_forecasts", 0))
+                      q1_fallback_forecasts=issued.get("q1_fallback_forecasts", 0),
+                      q1_challenger_issued=issued.get("q1_challenger_issued", 0))
     return status

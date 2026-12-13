@@ -2,9 +2,12 @@
 
 B0 is the league Q1 share times the full-game points of the same issuance. B0+offsets adds the operational
 model's bucket offsets for the user's missing-core flags; a blank flag counts as zero and is reported as
-unconfirmed. Every typed change is stored as an immutable input revision with the import time, the default odds
-and the thresholds in force. Its signal prices each entered line with the empirical residuals of the forecast
-variant it uses: B0+offsets when both flags are entered, otherwise B0. Tiers are hypotheses to measure.
+unconfirmed. The Challenger is a standalone Ridge issued at the same time: its own forecast with both buckets at
+0, plus additive bucket effects for the same flags. Every typed change is stored as an immutable input revision
+with the import time, the default odds and the thresholds in force, and re-issues B0+offsets and the Challenger
+with the new flags. Its signal prices each entered line with the empirical residuals of the active Q1 model:
+for B0 (the default) B0+offsets when both flags are entered, otherwise B0; for a promoted Challenger its own
+forecast. Tiers are hypotheses to measure.
 """
 
 import math
@@ -13,7 +16,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .current_data import INACTIVE_STATES, utc_datetime
 from .forecast_ledger import (
@@ -29,6 +32,9 @@ from .forecast_ledger import (
     write_csv,
 )
 from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
+
+if TYPE_CHECKING:
+    from .q1_challenger import Q1Challenger
 from .v40_model import empirical_fair_line, empirical_line_probabilities
 from .v41_market import (
     RECENT_DAYS,
@@ -58,6 +64,10 @@ NO_FORECAST = "No eligible Q1 forecast"
 MODEL_UNAVAILABLE = "Q1 model unavailable"
 LATE = "Recorded at or after tipoff"
 MANUAL_SOURCE = "manual"
+ACTIVE_B0 = "B0"
+RIDGE = "ridge"
+STANDALONE = "standalone"
+MODEL_LABELS = {"b0_offsets": "B0+offsets", RIDGE: "Challenger"}
 
 FORECAST_FILE = "q1_forecasts.csv"
 FORECAST_COLUMNS = (
@@ -67,7 +77,9 @@ FORECAST_COLUMNS = (
     "input_revision", "priced_variant", "signal_status",
     *(f"{market}_{name}" for market in MARKETS
       for name in ("line", "edge", "p_over", "p_push", "side", "ev", "min_odds", "fair_line", "tier", "result")),
-    "actual_home_q1", "actual_away_q1", "actual_total_q1", "q1_result_status", "forecast_issued_pl", "message",
+    "actual_home_q1", "actual_away_q1", "actual_total_q1", "q1_result_status", "forecast_issued_pl",
+    "active_q1_model", "challenger_model_version", "challenger_home", "challenger_away", "challenger_total",
+    *(f"challenger_{market}_edge" for market in MARKETS), "challenger_flag_status", "challenger_issued_pl", "message",
 )
 FIXTURES_FILE = "q1_fixtures.csv"
 FIXTURE_COLUMNS = (
@@ -108,7 +120,7 @@ RESULT_COLUMNS = (
 )
 SCENARIO_FILE = "q1_scenarios.csv"
 SCENARIO_COLUMNS = (
-    "fixture_id", "game_date", "matchup", "home_missing", "away_missing", "home_q1", "away_q1", "total_q1",
+    "fixture_id", "game_date", "matchup", "model", "home_missing", "away_missing", "home_q1", "away_q1", "total_q1",
     "entered", "source", "q1_model_version",
 )
 LADDER_FILE = "q1_ladder.csv"
@@ -117,7 +129,7 @@ LADDER_COLUMNS = (
     "min_odds_over", "min_odds_under", "fair_line", "entered_line", "priced_variant",
 )
 
-type ModelLoader = Callable[[str], Q1Model]
+type ModelLoader = Callable[[str], "Q1Model | Q1Challenger"]
 
 
 # --- Settings and typed values ---------------------------------------------------------------------------------
@@ -278,6 +290,57 @@ def offsets_row(b0: Mapping, entry: Mapping | None, model: Q1Model, generated_at
     }
 
 
+def ridge_row(fixture: Mapping, *, model: "Q1Challenger", base: tuple[float, float], feature_sha256: str,
+              entry: Mapping | None, generated_at: datetime, parent_forecast_id: str | None = None) -> dict:
+    """The Challenger: its own forecast with both buckets at 0 plus the additive effects of the user's flags.
+
+    ``fixture`` is the stored fixture at issuance, or the Challenger row being re-issued for a new input revision.
+    A blank flag counts as bucket 0.
+    """
+    home_flag = entry.get("home_missing") if entry else None
+    away_flag = entry.get("away_missing") if entry else None
+    home_shift, away_shift = model.shifts(bucket_value(home_flag), bucket_value(away_flag))
+    revision = {key: fixture[key] for key in FIXTURE_KEYS}
+    identity = {
+        "schedule_revision_sha256": fingerprint(revision), "variant": RIDGE, "model_version": model.model_version,
+        "q1_model_sha256": model.parameters_sha256, "feature_sha256": feature_sha256,
+        "input_id": entry["input_id"] if entry else None, "home_missing": home_flag, "away_missing": away_flag,
+    }
+    home, away = float(base[0]) + home_shift, float(base[1]) + away_shift
+    return {
+        "row_type": "q1_model_forecast", **revision, "season_end_year": fixture["season_end_year"],
+        "matchup": f"{fixture['game_date']} {fixture['away_team_id']} @ {fixture['home_team_id']} [{fixture['fixture_id']}]",
+        **identity, "source": STANDALONE, "flag_status": flag_status(home_flag, away_flag),
+        "input_revision": entry["revision"] if entry else None, "base_home_q1": float(base[0]),
+        "base_away_q1": float(base[1]), "home_offset": home_shift, "away_offset": away_shift,
+        "parent_forecast_id": parent_forecast_id, "generated_at_utc": utc_text(generated_at),
+        "projected_home_q1": home, "projected_away_q1": away, "projected_total_q1": home + away,
+        "forecast_id": fingerprint(identity),
+    }
+
+
+def reissue_ridge(snapshot: LedgerSnapshot, fixture: Mapping, entry: Mapping, *, load: ModelLoader,
+                  recorded_at: datetime) -> list[dict]:
+    """Challenger rows for a new input revision: the latest row of each Challenger version with the new flags."""
+    rows = [row for row in snapshot.q1_model_forecasts if row["fixture_id"] == fixture["fixture_id"]]
+    output = []
+    for version in sorted({row["model_version"] for row in rows}):
+        parent = latest_forecast([row for row in rows if row["model_version"] == version], fixture, RIDGE,
+                                 recorded_at + timedelta(microseconds=1))
+        if parent is None:
+            continue
+        try:
+            model = load(version)
+        except (OSError, ValueError, KeyError):
+            continue
+        if model.parameters_sha256 != parent.get("q1_model_sha256"):
+            continue
+        output.append(ridge_row(parent, model=model, base=(parent["base_home_q1"], parent["base_away_q1"]),
+                                feature_sha256=parent["feature_sha256"], entry=entry, generated_at=recorded_at,
+                                parent_forecast_id=parent["forecast_id"]))
+    return output
+
+
 def _identity(row: Mapping) -> tuple:
     return row["game_date"], row["home_team_id"], row["away_team_id"], utc_datetime(row["tipoff_utc"])
 
@@ -352,12 +415,26 @@ def _projection(row: Mapping | None) -> dict | None:
     return {"home": row["projected_home_q1"], "away": row["projected_away_q1"], "total": row["projected_total_q1"]}
 
 
+def _priced_rows(active: str, confirmed: bool, b0: Mapping | None, offsets: Mapping | None,
+                 ridges: Sequence[Mapping]) -> tuple[str, Mapping | None]:
+    """The variant and forecast the active Q1 model prices with.
+
+    For B0 (the default): B0+offsets with confirmed flags, otherwise B0. For a promoted Challenger: its own
+    forecast, or the B0 rule when that Challenger has no forecast for the fixture.
+    """
+    ridge = next((row for row in ridges if row["model_version"] == active), None)
+    if active != ACTIVE_B0 and ridge is not None:
+        return RIDGE, ridge
+    if confirmed and offsets is not None:
+        return "b0_offsets", offsets
+    return "b0", b0
+
+
 def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, load: ModelLoader,
-                settings: Q1Settings) -> dict:
-    """The frozen signal of one input revision: B0+offsets with confirmed flags, otherwise B0."""
+                settings: Q1Settings, *, ridges: Sequence[Mapping] = (), active: str = ACTIVE_B0) -> dict:
+    """The frozen signal of one input revision, priced with the active Q1 model."""
     confirmed = entry["flag_status"] == CONFIRMED
-    variant = "b0_offsets" if confirmed and offsets is not None else "b0"
-    priced = offsets if variant == "b0_offsets" else b0
+    variant, priced = _priced_rows(active, confirmed, b0, offsets, ridges)
     signal: dict[str, Any] = {
         "input_id": entry["input_id"], "fixture_id": entry["fixture_id"], "status": NO_FORECAST,
         "flag_status": entry["flag_status"], "priced_variant": variant if b0 is not None else None,
@@ -369,6 +446,13 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         "b0": _projection(b0), "b0_offsets": _projection(offsets), "markets": dict.fromkeys(MARKETS),
         "thresholds": settings.thresholds(), "computed_at_utc": entry["recorded_at_utc"],
     }
+    if active != ACTIVE_B0 or ridges:
+        # Challenger fields are stored from schema 4 on; older signals keep their original payload.
+        signal.update(active_q1_model=active, ridge={row["model_version"]: _projection(row) for row in ridges},
+                      ridge_forecast_ids=[row["forecast_id"] for row in ridges])
+    if variant == RIDGE:
+        signal.update(priced_variant=RIDGE, source=priced["source"], q1_model_version=priced["model_version"],
+                      base_model_version=None, forecast_generated_at_utc=priced["generated_at_utc"])
     model = None
     if entry["late"]:
         signal["status"] = LATE
@@ -419,9 +503,10 @@ def _submitted(entry: Mapping) -> bool:
 
 def plan_q1_import(
     snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: Q1Settings, *, recorded_at: datetime,
-    load: ModelLoader,
+    load: ModelLoader, active: str = ACTIVE_B0,
 ) -> tuple[Q1Records, Q1Import]:
-    """Validate typed flags and lines and return new revisions, their B0+offsets forecasts and signals.
+    """Validate typed flags and lines and return new revisions, their B0+offsets and Challenger forecasts and
+    signals.
 
     A blank cell keeps the stored value; enter a new value to change it. A revision recorded at or after tipoff
     is stored as late, priced as PASS and never issues a forecast.
@@ -475,7 +560,8 @@ def plan_q1_import(
                     offsets = offsets_row(b0, row, load(b0["model_version"]), recorded_at)
                 except (OSError, ValueError, KeyError):
                     offsets = None
-            signal = price_input(row, b0, offsets, load, settings)
+            ridges = [] if late else reissue_ridge(snapshot, fixture, row, load=load, recorded_at=recorded_at)
+            signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active)
             if row["reason"] == "repaired":
                 stored = signals.get(previous["input_id"], {})
                 if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
@@ -486,6 +572,7 @@ def plan_q1_import(
             records.signals.append(signal)
             if offsets is not None:
                 records.forecasts.append(offsets)
+            records.model_forecasts.extend(ridges)
             report.recorded += 1
         except (ValueError, KeyError, TypeError) as error:
             report.issues.append({
@@ -497,12 +584,13 @@ def plan_q1_import(
 
 def import_q1_inputs(
     ledger: Path, entries: Iterable[Mapping], settings: Q1Settings, *, load: ModelLoader,
-    now: datetime | None = None, backup_dir: Path | None = None,
+    now: datetime | None = None, backup_dir: Path | None = None, active: str = ACTIVE_B0,
 ) -> tuple[LedgerSnapshot, Q1Import]:
     recorded_at = now or datetime.now(UTC)
     entries = list(entries)
     return append_q1_records(
-        ledger, lambda snapshot: plan_q1_import(snapshot, entries, settings, recorded_at=recorded_at, load=load),
+        ledger, lambda snapshot: plan_q1_import(snapshot, entries, settings, recorded_at=recorded_at, load=load,
+                                                active=active),
         now=recorded_at, backup_dir=backup_dir,
     )
 
@@ -841,8 +929,28 @@ def _market_fields(item: Q1Revision | None) -> dict:
     return fields
 
 
+def latest_ridge(snapshot: LedgerSnapshot, fixture: Mapping, before: datetime, version: str | None = None) -> dict | None:
+    """The newest Challenger forecast before ``before`` and tipoff, of one version or of any version."""
+    rows = [row for row in snapshot.q1_model_forecasts if row["fixture_id"] == fixture["fixture_id"]
+            and (version is None or row["model_version"] == version)]
+    return latest_forecast(rows, fixture, RIDGE, before)
+
+
+def _challenger_fields(ridge: Mapping | None, item: Q1Revision | None, active: str) -> dict:
+    fields: dict[str, Any] = {"active_q1_model": active}
+    if ridge is None:
+        return fields
+    fields.update(challenger_model_version=ridge["model_version"], challenger_home=ridge["projected_home_q1"],
+                  challenger_away=ridge["projected_away_q1"], challenger_total=ridge["projected_total_q1"],
+                  challenger_flag_status=ridge["flag_status"], challenger_issued_pl=_poland(ridge["generated_at_utc"]))
+    for market in MARKETS:
+        line = item.entry.get(f"{market}_line") if item else None
+        fields[f"challenger_{market}_edge"] = None if line is None else ridge[f"projected_{market}_q1"] - line
+    return fields
+
+
 def forecast_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], accepted: Mapping[str, dict], *,
-                  now: datetime, message: str = "") -> list[dict]:
+                  now: datetime, message: str = "", active: str = ACTIVE_B0) -> list[dict]:
     """One row per fixture with Q1 forecasts: the latest forecasts before tipoff and the shown input revision."""
     shown = _display(settled)
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
@@ -859,6 +967,7 @@ def forecast_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], accep
             continue
         item = shown.get(fixture_id)
         outcome = accepted.get(fixture_id)
+        ridge = latest_ridge(snapshot, fixture, moment)
         output.append({
             "row_type": "game", **{key: fixture[key] for key in ("game_date", "fixture_id", "away_team_id",
                                                                    "home_team_id", "tipoff_utc")},
@@ -881,6 +990,7 @@ def forecast_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], accep
             "actual_total_q1": outcome["total_q1"] if outcome else None,
             "q1_result_status": outcome["q1_status"] if outcome else None,
             "forecast_issued_pl": _poland(b0["generated_at_utc"]),
+            **_challenger_fields(ridge, item, active),
         })
     return output
 
@@ -990,35 +1100,56 @@ def _upcoming(snapshot: LedgerSnapshot, now: datetime) -> list[tuple[dict, dict]
     return pairs
 
 
+def _grid(fixture: Mapping, stored: Mapping | None, model, *, label: str, home_base: float, away_base: float,
+          source: str) -> list[dict]:
+    rows = []
+    for home in BUCKET_LABELS:
+        for away in BUCKET_LABELS:
+            home_shift, away_shift = model.shifts(bucket_value(home), bucket_value(away))
+            entered = bool(stored and not stored["late"] and (stored.get("home_missing"), stored.get("away_missing"))
+                           == (home, away))
+            rows.append({
+                **{key: fixture[key] for key in ("fixture_id", "game_date")},
+                "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}", "model": label,
+                "home_missing": home, "away_missing": away, "home_q1": home_base + home_shift,
+                "away_q1": away_base + away_shift, "total_q1": home_base + home_shift + away_base + away_shift,
+                "entered": "Yes" if entered else "", "source": source, "q1_model_version": model.model_version,
+            })
+    return rows
+
+
 def scenario_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -> list[dict]:
-    """Home bucket x away bucket Q1 forecasts for each upcoming fixture with a B0 forecast."""
+    """Home bucket x away bucket Q1 forecasts for each upcoming fixture: B0+offsets from its B0 forecast and the
+    Challenger from its own forecast with both buckets at 0."""
     latest = _latest_inputs(snapshot.q1_inputs)
     output = []
-    for fixture, b0 in _upcoming(snapshot, now):
-        try:
-            model = load(b0["model_version"])
-        except (OSError, ValueError, KeyError):
+    for fixture in snapshot.fixtures:
+        tipoff = fixture.get("tipoff_utc")
+        if not tipoff or utc_datetime(tipoff) <= now or fixture.get("fixture_state") in INACTIVE_STATES:
             continue
+        moment = now + timedelta(microseconds=1)
         stored = latest.get(fixture["fixture_id"])
-        for home in BUCKET_LABELS:
-            for away in BUCKET_LABELS:
-                home_shift, away_shift = model.shifts(bucket_value(home), bucket_value(away))
-                entered = bool(stored and not stored["late"] and (stored.get("home_missing"), stored.get("away_missing"))
-                               == (home, away))
-                output.append({
-                    **{key: fixture[key] for key in ("fixture_id", "game_date")},
-                    "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}",
-                    "home_missing": home, "away_missing": away,
-                    "home_q1": b0["projected_home_q1"] + home_shift, "away_q1": b0["projected_away_q1"] + away_shift,
-                    "total_q1": b0["projected_total_q1"] + home_shift + away_shift,
-                    "entered": "Yes" if entered else "", "source": b0["source"], "q1_model_version": b0["model_version"],
-                })
+        b0 = latest_forecast([row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]],
+                             fixture, "b0", moment)
+        ridge = latest_ridge(snapshot, fixture, moment)
+        for row, label in ((b0, MODEL_LABELS["b0_offsets"]), (ridge, MODEL_LABELS[RIDGE])):
+            if row is None:
+                continue
+            try:
+                model = load(row["model_version"])
+            except (OSError, ValueError, KeyError):
+                continue
+            home_base, away_base = ((row["projected_home_q1"], row["projected_away_q1"]) if row is b0
+                                    else (row["base_home_q1"], row["base_away_q1"]))
+            output.extend(_grid(fixture, stored, model, label=label, home_base=home_base, away_base=away_base,
+                                source=row["source"]))
     return output
 
 
 def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
-                load: ModelLoader) -> list[dict]:
-    """Alternative lines around the fair line of each entered market. Display only, never graded."""
+                load: ModelLoader, active: str = ACTIVE_B0) -> list[dict]:
+    """Alternative lines around the fair line of each entered market, priced with the active Q1 model.
+    Display only, never graded."""
     shown = _display(settled)
     output = []
     for fixture, b0 in _upcoming(snapshot, now):
@@ -1026,9 +1157,11 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
         if item is None or item.entry["late"]:
             continue
         rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]]
-        offsets = latest_forecast(rows, fixture, "b0_offsets", now + timedelta(microseconds=1))
-        confirmed = item.entry["flag_status"] == CONFIRMED and offsets is not None
-        variant, priced = ("b0_offsets", offsets) if confirmed else ("b0", b0)
+        moment = now + timedelta(microseconds=1)
+        offsets = latest_forecast(rows, fixture, "b0_offsets", moment)
+        ridge = None if active == ACTIVE_B0 else latest_ridge(snapshot, fixture, moment, active)
+        variant, priced = _priced_rows(active, item.entry["flag_status"] == CONFIRMED, b0, offsets,
+                                       [ridge] if ridge else [])
         model, status = _priced_model(load, priced)
         if status != PRICED:
             continue
@@ -1055,12 +1188,13 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
 
 
 def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
-                   core: Mapping[tuple[str, str], str] | None = None, message: str = "") -> dict:
+                   core: Mapping[tuple[str, str], str] | None = None, message: str = "",
+                   active: str = ACTIVE_B0) -> dict:
     """Write every Q1 export and return the counts shown on the Control Panel."""
     accepted, conflicts = q1_outcomes(snapshot)
     settled = settle_q1(snapshot, accepted)
     write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
-                                                                      message=message))
+                                                                      message=message, active=active))
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core))
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / POINT_FILE, POINT_COLUMNS,
@@ -1068,9 +1202,11 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     write_csv(output / MARKET_FILE, MARKET_COLUMNS, market_evaluation_rows(settled, as_of=now))
     write_csv(output / RESULTS_FILE, RESULT_COLUMNS, results_rows(snapshot, accepted, conflicts))
     write_csv(output / SCENARIO_FILE, SCENARIO_COLUMNS, scenario_rows(snapshot, now=now, load=load))
-    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load))
+    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load,
+                                                                active=active))
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
+        "q1_challenger_forecasts_stored": len(snapshot.q1_model_forecasts),
         "q1_settled_lines": sum(market["kind"] == "graded" for item in settled for market in item.markets.values()),
         "q1_results_accepted": len(accepted), "q1_conflicts": len(conflicts),
     }
@@ -1082,7 +1218,7 @@ def registry_loader(data_dir: Path) -> ModelLoader:
 
     cache: dict[str, Any] = {}
 
-    def load(version: str) -> Q1Model:
+    def load(version: str) -> "Q1Model | Q1Challenger":
         if version not in cache:
             try:
                 cache[version] = load_q1_version(data_dir, version)

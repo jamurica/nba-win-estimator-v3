@@ -1,6 +1,7 @@
 """Synthetic first-quarter rows, labels and operational artifacts for tests. No real data is read."""
 
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 
 import numpy as np
 
@@ -155,3 +156,31 @@ def challenger_rows(*, seasons=range(2021, 2028), per_season: int = 240, seed: i
                                       f"espn{game_id}", "schedule_identity", "0" * 64)
     rows.sort(key=lambda row: (row.game.game_date, row.game.game_id))
     return rows, labels
+
+
+@cache
+def challenger_payload() -> bytes:
+    """A small fitted Challenger artifact, trained after the synthetic Q1 fixtures' history."""
+    from nba_win_estimator.q1_challenger import artifact_bytes, fit_challenger
+
+    rows, labels = challenger_rows(per_season=120, last_day=date(2026, 11, 20))
+    artifact = fit_challenger(rows, labels, development_end=date(2024, 10, 20), cutoff=rows[-1].game.game_date,
+                              phase_a=None, provenance={"synthetic": True}, trained_at=TRAINED, elo_config={})
+    return artifact_bytes(artifact)
+
+
+def challenger_model():
+    from nba_win_estimator.q1_challenger import Q1Challenger
+
+    return Q1Challenger.from_bytes(challenger_payload())
+
+
+def challenger_feature(fixture: Fixture, home_strength: float = 1.0, away_strength: float = -0.5) -> FeatureRow:
+    """A pregame Challenger row for a synthetic fixture, with both buckets at 0."""
+    game = Game(fixture.game_id, fixture.season_end_year, fixture.game_date, fixture.home_team_id,
+                fixture.away_team_id, 0, 0)
+    return FeatureRow(game, {
+        "league_q1_share": 0.245, "home_missing_bucket": 0, "away_missing_bucket": 0,
+        "home_q1_for_season": 28 + home_strength, "away_q1_for_season": 27 + away_strength,
+        "home_q1_against_season": 28 + 0.5 * away_strength, "away_q1_against_season": 27 + 0.5 * home_strength,
+        "home_elo": 1500 + 40 * home_strength, "away_elo": 1500 + 40 * away_strength}, 0.5)

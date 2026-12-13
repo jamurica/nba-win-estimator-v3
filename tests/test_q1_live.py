@@ -201,3 +201,180 @@ def test_tipoff_after_issuance_time_is_required(tmp_path):
     scheduled(ledger)
     status = _issue(ledger, base_rows([base_row(MAIN)], []), moment=TIP)
     assert status["q1_forecasts_issued"] == 0
+
+
+# --- The Q1 Challenger -----------------------------------------------------------------------------------------
+
+
+def _challenger_context(monkeypatch, *, model=MODEL, features=None):
+    from q1_synthetic import challenger_feature, challenger_model
+
+    from nba_win_estimator import q1_live
+
+    rows = features if features is not None else {item.game_id: challenger_feature(item) for item in (MAIN, OTHER, NEUTRAL)}
+    monkeypatch.setattr(q1_live, "challenger_features", lambda context, history, upcoming: rows)
+    return Q1Context(model=model, challenger=challenger_model(), labels=LABELS)
+
+
+def _issue_with(ledger, context, *, moment=ISSUE):
+    return issue_q1(ledger, context, upcoming=[observation(item, seen=moment) for item in (MAIN, OTHER, NEUTRAL)],
+                    bases=base_rows([base_row(MAIN), base_row(OTHER)], []), history=HISTORY, issued_at=moment)
+
+
+def test_daily_issuance_stores_b0_offsets_and_the_challenger_at_one_time(tmp_path, monkeypatch):
+    ledger = tmp_path / "journal.sqlite3"
+    scheduled(ledger)
+    context = _challenger_context(monkeypatch)
+    status = _issue_with(ledger, context)
+    assert (status["q1_forecasts_issued"], status["q1_challenger_issued"]) == (2, 2)
+    snapshot = read_snapshot(ledger, now=ISSUE)
+    ridges = {row["fixture_id"]: row for row in snapshot.q1_model_forecasts}
+    assert set(ridges) == {MAIN.game_id, OTHER.game_id}
+    stamps = {row["generated_at_utc"] for row in (*snapshot.q1_forecasts, *snapshot.q1_model_forecasts)}
+    assert stamps == {utc_text(ISSUE)}
+    ridge = ridges[MAIN.game_id]
+    assert (ridge["variant"], ridge["source"], ridge["model_version"]) == ("ridge", "standalone",
+                                                                         context.challenger.model_version)
+    assert ridge["flag_status"] == "unconfirmed" and ridge["input_id"] is None
+    assert (ridge["projected_home_q1"], ridge["projected_away_q1"]) == (ridge["base_home_q1"], ridge["base_away_q1"])
+    assert ridge["projected_total_q1"] == pytest.approx(ridge["base_home_q1"] + ridge["base_away_q1"])
+    # The Challenger reads no full-game forecast: nothing of the base rows is stored in its row.
+    assert not any(key.startswith("base_model") or key == "league_q1_share" for key in ridge)
+    _issue_with(ledger, context)
+    assert len(read_snapshot(ledger, now=ISSUE).q1_model_forecasts) == 2
+
+
+def test_a_challenger_failure_never_blocks_b0_and_the_challenger_needs_no_b0(tmp_path, monkeypatch):
+    from nba_win_estimator import q1_live
+
+    ledger = tmp_path / "journal.sqlite3"
+    scheduled(ledger)
+    context = _challenger_context(monkeypatch)
+
+    def broken(context, history, upcoming):
+        raise ValueError("synthetic feature failure")
+
+    monkeypatch.setattr(q1_live, "challenger_features", broken)
+    status = _issue_with(ledger, context)
+    assert (status["q1_forecasts_issued"], status["q1_challenger_issued"]) == (2, 0)
+    assert "Q1 Challenger forecasts were not issued. synthetic feature failure" in context.message
+    other = tmp_path / "other.sqlite3"
+    scheduled(other)
+    status = _issue_with(other, _challenger_context(monkeypatch, model=None))
+    assert (status["q1_forecasts_issued"], status["q1_challenger_issued"]) == (0, 2)
+    third = tmp_path / "third.sqlite3"
+    scheduled(third)
+    missing = _issue_with(third, _challenger_context(monkeypatch, features={}))
+    assert {row["message"] for row in missing["q1_skipped"]} == {"No Q1 Challenger features in this update"}
+
+
+def _loader(*models):
+    known = {model.model_version: model for model in models}
+
+    def load(version):
+        if version not in known:
+            raise ValueError("Unknown Q1 model")
+        return known[version]
+
+    return load
+
+
+def test_an_input_import_reissues_the_challenger_with_the_new_flags(tmp_path, monkeypatch):
+    from nba_win_estimator.q1_market import import_q1_inputs
+
+    ledger = tmp_path / "journal.sqlite3"
+    scheduled(ledger)
+    context = _challenger_context(monkeypatch)
+    _issue_with(ledger, context)
+    challenger = context.challenger
+    moment = ISSUE + timedelta(minutes=5)
+    entries = [{"row": 1, "fixture_id": MAIN.game_id, "game_date": "2026-12-01", "away_team_id": "PHI",
+                "home_team_id": "BOS", "home_missing": "1", "away_missing": "2+", "total_line": 50.5}]
+    snapshot, report = import_q1_inputs(ledger, entries, Q1Settings(), load=_loader(MODEL, challenger), now=moment)
+    assert report.recorded == 1
+    rows = sorted((row for row in snapshot.q1_model_forecasts if row["fixture_id"] == MAIN.game_id),
+                  key=lambda row: row["generated_at_utc"])
+    parent, child = rows
+    assert child["generated_at_utc"] == utc_text(moment) and child["parent_forecast_id"] == parent["forecast_id"]
+    assert (child["home_missing"], child["away_missing"], child["flag_status"]) == ("1", "2+", "confirmed")
+    home_shift, away_shift = challenger.shifts(1, 2)
+    assert child["projected_home_q1"] == pytest.approx(parent["base_home_q1"] + home_shift)
+    assert child["projected_away_q1"] == pytest.approx(parent["base_away_q1"] + away_shift)
+    assert child["input_id"] == snapshot.q1_inputs[-1]["input_id"]
+    # B0 stays the active model, so B0+offsets prices the line; the Challenger is recorded alongside.
+    signal = snapshot.q1_signals[-1]
+    assert (signal["priced_variant"], signal["active_q1_model"]) == ("b0_offsets", "B0")
+    assert signal["ridge"][challenger.model_version]["total"] == pytest.approx(child["projected_total_q1"])
+    assert signal["ridge_forecast_ids"] == [child["forecast_id"]]
+
+
+def test_a_promoted_challenger_prices_lines_with_its_own_forecast_and_residuals(tmp_path, monkeypatch):
+    from nba_win_estimator.q1_market import PRICED, import_q1_inputs
+
+    ledger = tmp_path / "journal.sqlite3"
+    scheduled(ledger)
+    context = _challenger_context(monkeypatch)
+    _issue_with(ledger, context)
+    challenger = context.challenger
+    entries = [{"row": 1, "fixture_id": MAIN.game_id, "game_date": "2026-12-01", "away_team_id": "PHI",
+                "home_team_id": "BOS", "home_missing": "0", "away_missing": "0", "total_line": 50.5}]
+    snapshot, _ = import_q1_inputs(ledger, entries, Q1Settings(), load=_loader(MODEL, challenger),
+                                   now=ISSUE + timedelta(minutes=5), active=challenger.model_version)
+    signal = snapshot.q1_signals[-1]
+    assert (signal["priced_variant"], signal["status"], signal["q1_model_version"]) == (
+        "ridge", PRICED, challenger.model_version)
+    total = signal["markets"]["total"]
+    child = max((row for row in snapshot.q1_model_forecasts if row["fixture_id"] == MAIN.game_id),
+                key=lambda row: row["generated_at_utc"])
+    assert total["forecast"] == pytest.approx(child["projected_total_q1"])
+    assert total["p_over"] is not None and total["fair_line"] is not None
+
+
+def test_q1_step_writes_challenger_columns_scenarios_and_the_comparison_exports(tmp_path, monkeypatch):
+    from q1_synthetic import challenger_payload
+
+    from nba_win_estimator.model_registry import register_q1_challenger
+    from nba_win_estimator.q1_comparison import COMPARISON_COLUMNS, PROMOTION_COLUMNS
+
+    data_dir = tmp_path / "data"
+    output = tmp_path / "out"
+    output.mkdir()
+    ledger = output / "forecast_ledger.sqlite3"
+    model = register_q1_model(data_dir, synthetic_payload(), reason="Synthetic test")
+    challenger = register_q1_challenger(data_dir, challenger_payload(), reason="Synthetic shadow")
+    scheduled(ledger)
+    context = _challenger_context(monkeypatch, model=model)
+    issued = _issue_with(ledger, context)
+    status = q1_step(data_dir, output, context, q1={"settings": Q1Settings(), "entries": []}, observations=[],
+                     games=[], issued=issued, now=ISSUE + timedelta(minutes=5))
+    assert (status["q1_challenger"], status["q1_challenger_issued"]) == (challenger.model_version, 2)
+    assert status["q1_gate_status"] == "Insufficient games" and status["q1_active_model"] == "B0"
+    with (output / "q1_forecasts.csv").open(encoding="utf-8") as stream:
+        shown = {row["fixture_id"]: row for row in csv.DictReader(stream) if row["row_type"] == "game"}
+    assert shown[MAIN.game_id]["challenger_model_version"] == challenger.model_version
+    assert shown[MAIN.game_id]["active_q1_model"] == "B0" and shown[MAIN.game_id]["challenger_total"] != ""
+    with (output / "q1_scenarios.csv").open(encoding="utf-8") as stream:
+        scenarios = [row for row in csv.DictReader(stream) if row["fixture_id"] == MAIN.game_id]
+    assert [row["model"] for row in scenarios].count("Challenger") == 9
+    assert [row["model"] for row in scenarios].count("B0+offsets") == 9
+    for name, columns in (("q1_model_comparison.csv", COMPARISON_COLUMNS), ("q1_promotion.csv", PROMOTION_COLUMNS)):
+        with (output / name).open(encoding="utf-8") as stream:
+            assert tuple(next(csv.reader(stream))) == columns
+    with (output / "q1_model_registry.csv").open(encoding="utf-8") as stream:
+        registry = {row["model_version"]: row["status"] for row in csv.DictReader(stream)}
+    assert registry == {model.model_version: "Q1 Champion", challenger.model_version: "Q1 challenger (shadow)"}
+
+
+def test_challenger_features_build_pregame_rows_with_both_buckets_at_zero():
+    from q1_synthetic import challenger_model
+
+    from nba_win_estimator.q1_live import challenger_features
+
+    context = Q1Context(challenger=challenger_model(), labels=LABELS)
+    rows = challenger_features(context, HISTORY, [observation(MAIN), observation(OTHER)])
+    assert set(rows) == {MAIN.game_id, OTHER.game_id}
+    assert all(row.features["home_missing_bucket"] == row.features["away_missing_bucket"] == 0 for row in rows.values())
+    assert rows[MAIN.game_id].features["league_q1_share"] == pytest.approx(0.25)
+    forecast = context.challenger.base([rows[MAIN.game_id]])[0]
+    assert all(10 < value < 45 for value in forecast)
+    assert challenger_features(Q1Context(labels=LABELS), HISTORY, [observation(MAIN)]) == {}
