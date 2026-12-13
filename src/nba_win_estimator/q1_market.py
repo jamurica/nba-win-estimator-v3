@@ -89,9 +89,10 @@ JOURNAL_COLUMNS = (
 )
 POINT_FILE = "q1_point_evaluation.csv"
 POINT_COLUMNS = (
-    "window", "flag_group", "target", "games", "observations", "b0_mae", "b0_rmse", "b0_mean_error",
-    "offsets_mae", "offsets_rmse", "offsets_mean_error", "line_observations", "line_mae", "line_rmse",
-    "line_mean_error", "b0_mae_line_games", "offsets_mae_line_games", "sample_note", "as_of_utc",
+    "window", "flag_group", "target", "games", "observations", "b0_mae", "b0_rmse", "b0_mse", "b0_mean_error",
+    "offsets_mae", "offsets_rmse", "offsets_mse", "offsets_mean_error", "line_observations", "line_mae",
+    "line_rmse", "line_mse", "line_mean_error", "b0_mae_line_games", "b0_rmse_line_games", "b0_mse_line_games",
+    "offsets_mae_line_games", "offsets_rmse_line_games", "offsets_mse_line_games", "sample_note", "as_of_utc",
 )
 MARKET_FILE = "q1_market_evaluation.csv"
 MARKET_COLUMNS = (
@@ -701,7 +702,11 @@ def _with_line(cases: Sequence[PointCase], target: str) -> list[PointCase]:
 
 
 def point_evaluation_rows(cases: Sequence[PointCase], *, as_of: datetime) -> list[dict]:
-    """MAE, RMSE and mean error (actual minus forecast) of B0, B0+offsets and the typed line."""
+    """MAE, RMSE, MSE and mean error (actual minus forecast) of B0, B0+offsets and the typed line.
+
+    The line columns cover the games with a typed line; the ``_line_games`` columns score B0 and B0+offsets on
+    exactly those games, so the three can be compared like for like.
+    """
     stamp = utc_text(as_of)
     output = []
     for group in FLAG_GROUPS:
@@ -712,21 +717,29 @@ def point_evaluation_rows(cases: Sequence[PointCase], *, as_of: datetime) -> lis
                 row = {"window": "all" if window is None else f"last_{window}", "flag_group": group,
                        "target": target, "games": len(recent), "sample_note": _note(len(recent), window),
                        "as_of_utc": stamp}
-                for kind, prefix in (("b0", "b0"), ("offsets", "offsets")):
+                for kind in ("b0", "offsets"):
                     errors = [actual - forecast for actual, forecast in _pairs(recent, target, kind)]
                     row["observations"] = len(errors)
-                    row[f"{prefix}_mae"], row[f"{prefix}_rmse"], row[f"{prefix}_mean_error"] = _errors(errors)
+                    _set_errors(row, kind, errors)
                 lined = _with_line(recent, target)
                 line_errors = [actual - line for actual, line in _pairs(lined, target, "line")]
                 row["line_observations"] = len(line_errors)
-                row["line_mae"], row["line_rmse"], row["line_mean_error"] = _errors(line_errors)
+                _set_errors(row, "line", line_errors)
                 for kind in ("b0", "offsets"):
-                    same = [(actual, forecast) for case in lined for market in MARKETS
+                    same = [actual - getattr(case, kind)[market] for case in lined for market in MARKETS
                             if case.lines.get(market) is not None
-                            for actual, forecast in [(case.actual[f"{market}_q1"], getattr(case, kind)[market])]]
-                    row[f"{kind}_mae_line_games"] = _errors([actual - forecast for actual, forecast in same])[0]
+                            for actual in [case.actual[f"{market}_q1"]]]
+                    _set_errors(row, kind, same, suffix="_line_games")
                 output.append(row)
     return output
+
+
+def _set_errors(row: dict, prefix: str, errors: list[float], *, suffix: str = "") -> None:
+    mae, rmse, mean = _errors(errors)
+    row.update({f"{prefix}_mae{suffix}": mae, f"{prefix}_rmse{suffix}": rmse,
+                f"{prefix}_mse{suffix}": None if rmse is None else rmse * rmse})
+    if not suffix:
+        row[f"{prefix}_mean_error"] = mean
 
 
 @dataclass(frozen=True, slots=True)

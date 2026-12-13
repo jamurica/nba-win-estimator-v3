@@ -247,8 +247,13 @@ def test_settlement_grades_the_latest_timely_revision_and_excludes_late_inputs(t
     assert total_row["b0_mae"] == pytest.approx(1.25) and total_row["b0_mean_error"] == pytest.approx(-1.25)
     assert total_row["offsets_mae"] == pytest.approx(abs(55 - 56.25 - shift))
     assert (total_row["line_mae"], total_row["line_observations"]) == (pytest.approx(4.5), 1)
+    assert (total_row["b0_mse"], total_row["line_mse"]) == (pytest.approx(1.25 ** 2), pytest.approx(4.5 ** 2))
+    assert total_row["b0_mae_line_games"] == pytest.approx(1.25)
+    assert total_row["offsets_rmse_line_games"] == pytest.approx(abs(55 - 56.25 - shift))
     team = rows[("all", "All", "team")]
     assert team["observations"] == 2 and team["line_observations"] == 1
+    # Only the home line was typed, so the like-for-like team comparison uses the home side alone.
+    assert team["b0_mae_line_games"] == pytest.approx(abs(30 - 28.75))
     assert team["b0_mae"] == pytest.approx((abs(30 - 28.75) + abs(25 - 27.5)) / 2)
     assert rows[("all", "0/0", "total")]["games"] == 0
     assert rows[("last_30", "All", "total")]["sample_note"] == "Small sample: 1. Window not yet full (1/30)"
