@@ -287,13 +287,13 @@ def test_v40_journal_reads_unchanged_and_migrates_additively_with_a_backup(tmp_p
     assert backup_path is not None and "_pre_v41_" in backup_path.name
     with closing(sqlite3.connect(backup_path)) as backup, closing(sqlite3.connect(ledger)) as conn:
         assert backup.execute("PRAGMA user_version").fetchone() == (1,)
-        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (2,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (3,)
         for table in sorted(_JOURNAL_TABLES):
             query = f"SELECT COUNT(*) FROM {table}"
             assert backup.execute(query).fetchone() == conn.execute(query).fetchone()
         tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert {"market_lines", "market_signals"} <= tables
-        assert not {"market_lines", "market_signals"} & {
+        assert {"market_lines", "market_signals", "q1_forecasts", "q1_inputs", "q1_results"} <= tables
+        assert not {"market_lines", "market_signals", "q1_forecasts"} & {
             name for (name,) in backup.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     after = read_snapshot(ledger, now=ISSUE)
     assert (after.forecasts, after.fixtures) == (before.forecasts, before.fixtures)

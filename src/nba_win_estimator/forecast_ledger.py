@@ -31,9 +31,10 @@ QUALITY_COLUMNS = (
     "accuracy", "ece_10", "margin_mae", "margin_rmse", "total_mae", "total_rmse",
     "mean_home_probability", "actual_home_rate", "as_of_utc",
 )
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 JOURNAL_SCHEMA = 1  # First version with schedule observations and conflict decisions.
 MARKET_SCHEMA = 2  # First version with manual market lines and their signals.
+Q1_SCHEMA = 3  # First version with first-quarter forecasts, inputs, signals and results.
 MANUAL_MIN_AGE = timedelta(hours=3)
 MANUAL_MAX_SCORE = 250
 FIXTURE_KEYS = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
@@ -105,8 +106,54 @@ CREATE TABLE market_signals (
 );
 """
 
+_Q1_SCHEMA = """
+CREATE TABLE q1_forecasts (
+    forecast_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    variant TEXT NOT NULL CHECK (variant IN ('b0', 'b0_offsets')),
+    model_version TEXT NOT NULL,
+    generated_at TEXT NOT NULL,
+    tipoff TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    CHECK (generated_at < tipoff)
+);
+CREATE INDEX q1_forecasts_fixture ON q1_forecasts (fixture_id, generated_at);
+CREATE TABLE q1_inputs (
+    input_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE (fixture_id, revision)
+);
+CREATE INDEX q1_inputs_fixture ON q1_inputs (fixture_id, recorded_at);
+CREATE TABLE q1_signals (
+    signal_id TEXT PRIMARY KEY,
+    input_id TEXT NOT NULL UNIQUE REFERENCES q1_inputs(input_id),
+    computed_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE TABLE q1_results (
+    q1_result_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('balldontlie', 'espn')),
+    observed_at TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX q1_results_fixture ON q1_results (fixture_id, recorded_at);
+CREATE TABLE q1_result_resolutions (
+    conflict_id TEXT PRIMARY KEY,
+    q1_result_id TEXT NOT NULL REFERENCES q1_results(q1_result_id),
+    decided_at TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)
+);
+"""
+
 _JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
 _MARKET_TABLES = frozenset({"market_lines", "market_signals"})
+_Q1_TABLES = frozenset({"q1_forecasts", "q1_inputs", "q1_signals", "q1_results", "q1_result_resolutions"})
+Q1_SOURCES = ("balldontlie", "espn")
 _V31_COLUMNS = {
     "updates": ("generated_at", "provenance"),
     "forecasts": ("forecast_id", "fixture_id", "model_version", "generated_at", "tipoff", "payload"),
@@ -124,6 +171,11 @@ class LedgerSnapshot:
     conflicts: list[dict]
     market_lines: list[dict] = field(default_factory=list)
     market_signals: list[dict] = field(default_factory=list)
+    q1_forecasts: list[dict] = field(default_factory=list)
+    q1_inputs: list[dict] = field(default_factory=list)
+    q1_signals: list[dict] = field(default_factory=list)
+    q1_results: list[dict] = field(default_factory=list)
+    q1_resolutions: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,15 +276,17 @@ def _create(connection: sqlite3.Connection, schema: str, tables: Iterable[str]) 
 
 
 def _create_tables(connection: sqlite3.Connection) -> None:
-    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA, _JOURNAL_TABLES | _MARKET_TABLES)
+    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA + _Q1_SCHEMA,
+            _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | None:
     """Upgrade in one SQLite transaction, with a coherent backup of any earlier database.
 
-    Version 1 to 2 only adds the market tables. Code from v4.0 refuses a version-2 journal, so a downgrade
-    restores the ``pre_v41`` backup written here.
+    Each step only adds tables. Version 1 gains the market tables, version 2 the first-quarter tables.
+    Older code refuses a newer journal, so a downgrade restores the ``pre_v41`` or ``pre_v42`` backup
+    written here.
     """
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
@@ -242,15 +296,23 @@ def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | No
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
         if version == SCHEMA_VERSION:
-            if not _JOURNAL_TABLES | _MARKET_TABLES <= names:
+            if not _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES <= names:
                 raise ValueError("The forecast journal schema is incomplete")
             return None
+        if version == MARKET_SCHEMA:
+            if not _JOURNAL_TABLES | _MARKET_TABLES <= names or names & _Q1_TABLES:
+                raise ValueError("The forecast journal schema is incomplete")
+            backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_v42",
+                                    tables=_JOURNAL_TABLES | _MARKET_TABLES)
+            _create(connection, _Q1_SCHEMA, _Q1_TABLES)
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            return backup
         if version == JOURNAL_SCHEMA:
-            if not _JOURNAL_TABLES <= names or names & _MARKET_TABLES:
+            if not _JOURNAL_TABLES <= names or names & (_MARKET_TABLES | _Q1_TABLES):
                 raise ValueError("The forecast journal schema is incomplete")
             backup = _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_v41",
                                     tables=_JOURNAL_TABLES)
-            _create(connection, _MARKET_SCHEMA, _MARKET_TABLES)
+            _create(connection, _MARKET_SCHEMA + _Q1_SCHEMA, _MARKET_TABLES | _Q1_TABLES)
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             return backup
         if version != 0 or (names and set(_V31_COLUMNS) != names):
@@ -629,6 +691,22 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         signals = [json.loads(payload) for (payload,) in connection.execute(
             "SELECT payload FROM market_signals WHERE computed_at <= ? ORDER BY computed_at, signal_id", (now,),
         )]
+    q1 = {name: [] for name in ("forecasts", "inputs", "signals", "results", "resolutions")}
+    if version >= Q1_SCHEMA:
+        for name, query in (
+            ("forecasts", "SELECT payload FROM q1_forecasts WHERE generated_at <= ? ORDER BY generated_at, forecast_id"),
+            ("inputs", "SELECT payload FROM q1_inputs WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, revision"),
+            ("signals", "SELECT payload FROM q1_signals WHERE computed_at <= ? ORDER BY computed_at, signal_id"),
+            ("results", "SELECT payload FROM q1_results WHERE recorded_at <= ? ORDER BY recorded_at, q1_result_id"),
+        ):
+            q1[name] = [json.loads(payload) for (payload,) in connection.execute(query, (now,))]
+        q1["resolutions"] = [
+            {"conflict_id": conflict, "q1_result_id": chosen, "decided_at_utc": decided, "reason": reason}
+            for conflict, chosen, decided, reason in connection.execute(
+                "SELECT conflict_id, q1_result_id, decided_at, reason FROM q1_result_resolutions "
+                "WHERE decided_at <= ? ORDER BY decided_at, conflict_id", (now,),
+            )
+        ]
     return LedgerSnapshot(
         forecasts,
         sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
@@ -636,6 +714,11 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"])),
         lines,
         signals,
+        q1["forecasts"],
+        q1["inputs"],
+        q1["signals"],
+        q1["results"],
+        q1["resolutions"],
     )
 
 
@@ -753,6 +836,166 @@ def append_market_records[T](
                                (_content_id(row, "signal_id"), row["line_id"], stamp, canonical_json(row)))
         snapshot = _snapshot(connection, stamp)
     return snapshot, outcome
+
+
+@dataclass(slots=True)
+class Q1Records:
+    """First-quarter rows to append in one journal transaction."""
+
+    forecasts: list[dict] = field(default_factory=list)
+    inputs: list[dict] = field(default_factory=list)
+    signals: list[dict] = field(default_factory=list)
+    results: list[dict] = field(default_factory=list)
+
+
+def append_q1_records[T](
+    ledger: Path, plan: Callable[[LedgerSnapshot], tuple[Q1Records, T]], *,
+    now: datetime, backup_dir: Path | None = None,
+) -> tuple[LedgerSnapshot, T]:
+    """Plan and append Q1 forecasts, input revisions, signals and results against one journal view.
+
+    Every new row carries the transaction time. Forecasts and results with an existing identity are kept as
+    first stored, so a repeated run adds nothing.
+    """
+    migrate_ledger(ledger, backup_dir=backup_dir)
+    stamp = utc_text(now)
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        records, outcome = plan(_snapshot(connection, stamp))
+        for row in records.forecasts:
+            tipoff = utc_text(utc_datetime(row["tipoff_utc"]))
+            if row["generated_at_utc"] != stamp or tipoff <= stamp or row.get("variant") not in ("b0", "b0_offsets"):
+                raise ValueError("A Q1 forecast must be issued before tipoff in this transaction")
+            connection.execute(
+                "INSERT INTO q1_forecasts VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (row["forecast_id"], row["fixture_id"], row["variant"], row["model_version"], stamp, tipoff,
+                 canonical_json(row)),
+            )
+        for row in records.inputs:
+            input_id = _content_id(row, "input_id")
+            revision = row["revision"]
+            previous, = connection.execute(
+                "SELECT COALESCE(MAX(revision), 0) FROM q1_inputs WHERE fixture_id = ?", (row["fixture_id"],),
+            ).fetchone()
+            if row["recorded_at_utc"] != stamp or type(revision) is not int or revision != previous + 1:
+                raise ValueError("A Q1 input revision does not follow the stored history")
+            connection.execute("INSERT INTO q1_inputs VALUES (?, ?, ?, ?, ?)",
+                               (input_id, row["fixture_id"], revision, stamp, canonical_json(row)))
+        for row in records.signals:
+            if row["computed_at_utc"] != stamp:
+                raise ValueError("A Q1 signal must be computed when its input is recorded")
+            connection.execute("INSERT INTO q1_signals VALUES (?, ?, ?, ?)",
+                               (_content_id(row, "signal_id"), row["input_id"], stamp, canonical_json(row)))
+        for row in records.results:
+            if row["recorded_at_utc"] != stamp or row.get("source") not in Q1_SOURCES:
+                raise ValueError("A Q1 result must name its source and be recorded in this transaction")
+            if row["observed_at_utc"] > stamp:
+                raise ValueError("A Q1 result was observed after this update")
+            connection.execute(
+                "INSERT INTO q1_results VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                (_content_id(row, "q1_result_id"), row["fixture_id"], row["source"], row["observed_at_utc"], stamp,
+                 canonical_json(row)),
+            )
+        snapshot = _snapshot(connection, stamp)
+    return snapshot, outcome
+
+
+Q1_SOURCE_LABELS = {"balldontlie": "BALLDONTLIE", "espn": "ESPN"}
+
+
+def latest_q1_results(snapshot: LedgerSnapshot) -> dict[tuple[str, str], dict]:
+    """The latest stored Q1 observation per fixture and source."""
+    latest: dict[tuple[str, str], dict] = {}
+    for row in snapshot.q1_results:
+        key = (row["fixture_id"], row["source"])
+        older = latest.get(key)
+        if older is None or (row["observed_at_utc"], row["recorded_at_utc"]) >= (
+            older["observed_at_utc"], older["recorded_at_utc"]
+        ):
+            latest[key] = row
+    return latest
+
+
+def q1_outcomes(snapshot: LedgerSnapshot) -> tuple[dict[str, dict], list[dict]]:
+    """Accept one Q1 score per fixture with an accepted final, and list open source disagreements.
+
+    A source counts only when its game and final score match the journal's accepted final. Agreeing sources
+    confirm each other, a single source is used alone and a disagreement stays open until a decision.
+    """
+    finals = {row["fixture_id"]: row for row in snapshot.results}
+    latest = latest_q1_results(snapshot)
+    decisions = {row["conflict_id"]: row["q1_result_id"] for row in snapshot.q1_resolutions}
+    accepted, conflicts = {}, []
+    for fixture_id, final in finals.items():
+        candidates = {}
+        for source in Q1_SOURCES:
+            row = latest.get((fixture_id, source))
+            if row is None or any(row[key] != final[key] for key in _OUTCOME_KEYS) or (
+                row["home_score"], row["away_score"]
+            ) != (final["home_score"], final["away_score"]):
+                continue
+            candidates[source] = row
+        if not candidates:
+            continue
+        api, espn = candidates.get("balldontlie"), candidates.get("espn")
+        resolution = None
+        if api and espn and (api["home_q1"], api["away_q1"]) != (espn["home_q1"], espn["away_q1"]):
+            resolution = fingerprint({"balldontlie_result_id": api["q1_result_id"],
+                                      "espn_result_id": espn["q1_result_id"]})
+            decision = decisions.get(resolution)
+            if decision is None:
+                conflicts.append({
+                    **{key: final[key] for key in (*FIXTURE_KEYS, "season_end_year")},
+                    "conflict_id": resolution,
+                    "balldontlie_result_id": api["q1_result_id"], "espn_result_id": espn["q1_result_id"],
+                    "balldontlie_home_q1": api["home_q1"], "balldontlie_away_q1": api["away_q1"],
+                    "espn_home_q1": espn["home_q1"], "espn_away_q1": espn["away_q1"],
+                })
+                continue
+            if decision not in {api["q1_result_id"], espn["q1_result_id"]}:
+                raise ValueError("The chosen Q1 result does not belong to the recorded conflict")
+            chosen = api if decision == api["q1_result_id"] else espn
+            status = f"Resolved ({Q1_SOURCE_LABELS[chosen['source']]})"
+        elif api and espn:
+            chosen, status = api, "Confirmed"
+        else:
+            chosen = api or espn
+            status = f"{Q1_SOURCE_LABELS[chosen['source']]} only"
+        accepted[fixture_id] = {
+            **{key: final[key] for key in (*FIXTURE_KEYS, "season_end_year")},
+            "home_q1": chosen["home_q1"], "away_q1": chosen["away_q1"],
+            "total_q1": chosen["home_q1"] + chosen["away_q1"], "q1_status": status, "q1_source": chosen["source"],
+            "q1_result_id": chosen["q1_result_id"], "resolved_conflict_id": resolution,
+            "sources": sorted(candidates),
+        }
+    return accepted, sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"]))
+
+
+def resolve_q1_conflict(
+    ledger: Path, conflict_id: str, *, prefer: str, reason: str, now: datetime | None = None,
+) -> dict:
+    """Append a decision for one exact pair of disagreeing Q1 sources."""
+    prefer = prefer.strip().lower()
+    if prefer not in Q1_SOURCES or not reason.strip():
+        raise ValueError("A Q1 conflict decision requires BALLDONTLIE or ESPN and a reason")
+    if not ledger.is_file():
+        raise ValueError("The forecast journal is missing")
+    stamp = utc_text(now or datetime.now(UTC))
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("BEGIN IMMEDIATE")
+        version, = connection.execute("PRAGMA user_version").fetchone()
+        if version < Q1_SCHEMA:
+            raise ValueError("The forecast journal has no Q1 results yet")
+        _, conflicts = q1_outcomes(_snapshot(connection, stamp))
+        conflict = next((row for row in conflicts if row["conflict_id"] == conflict_id), None)
+        if conflict is None:
+            raise ValueError("The Q1 conflict is already resolved or stale")
+        result_id = conflict[f"{prefer}_result_id"]
+        connection.execute("INSERT INTO q1_result_resolutions VALUES (?, ?, ?, ?)",
+                           (conflict_id, result_id, stamp, reason.strip()))
+    return {"conflict_id": conflict_id, "fixture_id": conflict["fixture_id"], "q1_result_id": result_id}
 
 
 def earliest_forecasts(forecasts: Iterable[dict], results: Iterable[dict]) -> list[tuple[dict, dict]]:
