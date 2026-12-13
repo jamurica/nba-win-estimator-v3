@@ -1,5 +1,16 @@
 # Changelog
 
+## v4.2.0
+
+- Added daily first-quarter (Q1) point forecasts for regular-season games at a home venue. **B0** multiplies the ensemble's home and away points by the league Q1 share of game points on earlier dates, the rule validated in the Q1 research. When the ensemble row is missing, B0 scales the Champion's points and is marked `fallback_v3`. **B0 + offsets** adds fixed shifts for the user's missing-core-player flags. No level correction is applied: flags of 0 and 0, or blank flags, give exactly B0.
+- Added launcher operation `16` **Fit Q1 Model**. It fits the missing-core offsets and the empirical Q1 residuals of each base forecast source from local data and registers a checksummed artifact in a separate `q1_models` registry family. Probabilities are withheld when the base forecast comes from a different model version than the fit.
+- The SQLite journal migrates additively to schema 3 with append-only Q1 forecast, input, signal, result and resolution tables and a verified `pre_v42` backup. v4.1 code does not open a migrated journal.
+- Q1 scores are recorded from BALLDONTLIE period fields and verified ESPN linescores. Agreeing sources confirm the score, and a single source is used alone. A disagreement stays open until it is resolved with `10` **Resolve Result Conflict** and the new Q1 conflict cells in **Control Panel**.
+- Added **Q1 Inputs** and launcher operation `15` **Import Q1 Inputs** for missing-core flags (0, 1 or 2+) and manual Q1 total, home and away lines. Each change is an immutable revision with its recording time, default odds and tier thresholds. Inputs recorded at or after tipoff are kept but excluded. **Q1 Inputs** lists the core players of each team from earlier box scores.
+- Typed Q1 lines get over, under and push probabilities, expected value, break-even odds, the fair line and a ladder from the empirical residuals. Tiers A and B need EV of at least 5% and 2%. With **Q1 require confirmed flags** On, a line without both flags entered stays in PASS. Tiers are hypotheses under evaluation.
+- Added a prospective Q1 evaluation: MAE, RMSE, MSE and mean signed error of B0 and B0 + offsets by flag group, the same errors on games with a typed line beside the line itself, and hit rate with Wilson 95% intervals, ROI, Brier score and log loss by tier and market, in cumulative and rolling 30/100/300 windows.
+- The v4.1 workbook builder adds **Q1 Forecasts**, **Q1 Scenarios**, **Q1 Inputs**, **Q1 Journal** and **Q1 Evaluation**, a Q1 block in **Control Panel** and a hidden **Q1 Sources** sheet. All v3.2, v4.0 and v4.1 queries, tables and columns are unchanged. The public workbook adds fictional Q1 Demo data.
+
 ## v4.1.0
 
 - Added a prospective evaluation of manual bookmaker total lines. **Market Lines** records the main over/under line per game. Each change is an immutable revision with its import time, default odds and tier thresholds. A line recorded at or after tipoff is kept but excluded.

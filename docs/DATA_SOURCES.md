@@ -95,8 +95,18 @@ Each season asset is stored as a content-addressed file under `data/q1/snapshots
 - the size and SHA-256, checked against GitHub's digest
 - the attribution and licence links
 
-Downloaded seasons are immutable. Only `--refresh-season` rechecks one season. The research exports, core-player lists and reports stay local under `data/q1/exports/`.
+Stored snapshots are immutable. Only `--refresh-season`, and from v4.2 the online refresh of the current season described below, rechecks a season. The research exports, core-player lists and reports stay local under `data/q1/exports/`.
 
 ## v4.1 manual market lines
 
 Market total lines are private user input. The project does not download odds or connect to a bookmaker. Each imported line is stored in the local SQLite journal with source `manual`, its revision number, its import time in UTC, the default odds and tier thresholds then in force, and any note typed with it. The import time is the recording time, not the time the bookmaker quoted the line. Market lines, signals and the private workbook stay local with the rest of `data/` and `outputs/`. The public v4.1 workbook contains only fictional lines for the synthetic Demo fixtures. Check the terms of the bookmaker or odds service before copying their prices.
+
+## v4.2 Q1 scores, player boxes and inputs
+
+From v4.2, the BALLDONTLIE Games allow-list also keeps the period scores `home_q1` to `home_q4`, `home_ot1` to `home_ot3` and the matching `visitor_*` fields. The names follow the provider's Games documentation and have not yet been checked against a live response. The fields are optional. A final contributes a Q1 score only when its periods are non-negative whole numbers that add up to each final score. New manifests record the allow-list under `allowed_game_fields`. Earlier snapshots lack the period fields and still load unchanged. [Games endpoint](https://docs.balldontlie.io/#get-all-games)
+
+Each Daily Update stores a Q1 score from each source in the journal, with its observation time and evidence. BALLDONTLIE evidence is the snapshot SHA-256. ESPN evidence is the linescore of the verified `data/v40` schedule snapshot, its SHA-256, the ESPN game ID and the join, accepted under the rules in [Q1 labels and player box scores](#q1-labels-and-player-box-scores). A source is used only when its final score matches the journal's accepted final. Agreeing sources confirm each other, a single source is used alone and a disagreement waits for the user's decision. The `data/v40` snapshots are read and never changed.
+
+When online, Daily Update and Fit Q1 Model recheck the current season's `player_box_<season>.parquet` asset and store a changed release as a new content-addressed snapshot under `data/q1/`, with the same receipt and manifest fields as above. Earlier seasons are not downloaded again. If the refresh fails, the core-player lists use the last snapshot and show its latest box-score date. The core players of a fixture come only from box scores on earlier NBA dates.
+
+Missing-core flags, Q1 lines and notes are private user input, typed in the private workbook and stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models, Q1 exports and the private workbook stay local. The public workbook contains only fictional Q1 forecasts, flags, lines, players and results for the synthetic Demo fixtures.

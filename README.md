@@ -1,8 +1,12 @@
-# NBA Win Estimator v4.1
+# NBA Win Estimator v4.2
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
+
+## First-quarter points
+
+The same [Demo workbook](excel/NBA_Win_Estimator_v4.1.xlsx) shows fictional first-quarter (Q1) forecasts. **B0** is the league's Q1 share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. In **Q1 Inputs**, enter how many core players each team will miss (0, 1 or 2+) and any Q1 total or team lines. **B0 + offsets** shifts B0 for those absences, and typed lines get probabilities, expected value and a provisional tier. **Q1 Evaluation** compares B0, B0 + offsets and your lines prospectively. Run **Fit Q1 Model** once before the first Daily Update and again after each new ensemble version. [Q1 guide](docs/USER_GUIDE_V41.md#q1-points-v42) · [Q1 methodology](docs/METHODOLOGY.md#q1-points-operational-phase-b)
 
 ## Market totals evaluation
 

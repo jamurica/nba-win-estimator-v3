@@ -267,3 +267,59 @@ The residual SD of the total is about 8.1–8.3 points. At the fair whole-number
 - B0 with v4 exists only from 2025-02-13, so its residual distribution rests on 421 games. The v3 auxiliaries cover the longer period.
 - The chosen alphas of 1000 and the B1 prior of 40 sit at the edges of their grids.
 - 2026–27 has too few blocks for an interval. The BALLDONTLIE cache holds no quarter scores for a second-source check.
+
+## Q1 points operational (Phase B)
+
+v4.2 issues B0 every day and adds the user's missing-core flags as fixed offsets. It prices manually typed Q1 lines and evaluates forecasts and lines prospectively. The population is the Phase A cohort: regular-season games at a home venue. The Phase A holdout results above remain the reference evaluation.
+
+### Forecasts
+
+- **B0** is the league Q1 share times the home and away points of the full-game forecast issued in the same Daily Update. The base is the ensemble row of that update, marked `ensemble`, or the Champion's row when the ensemble is unavailable, marked `fallback_v3`. Both Q1 forecasts are stored with the same issuance time as the full-game forecasts.
+- **League Q1 share** follows the Phase A rule and is computed for each issuance from verified ESPN labels on earlier NBA dates: the season's ratio of sums, blended with up to 100 team-games of the previous season. Each forecast stores the share, its team-games and the labels-through date. The registered model stores the rule and its value at the training cutoff for reference only.
+- **B0 + offsets** adds one shift per team for its own and its opponent's missing-core bucket (0, 1 or 2+), using the flags of the latest input revision recorded before issuance. A blank flag adds nothing. An input import also stores a new B0 + offsets forecast from the latest B0 issued before that recording, unless the input is late.
+
+**No level correction is applied.** Flags of 0 and 0, or blank flags, give exactly B0. On the report cohort, B0's total bias is −0.01 points on games without absences and −0.28 on games with any absence, which is what the offsets address. The overall level error changes sign between seasons (+0.09 in 2025–26, −1.20 in early 2026–27) and is about one standard error. It comes from the full-game level of the base forecast. The Phase A intercept of +0.34 per team was fitted on the v3 base and mostly measures v3's under-forecast, so applying it to the v4-based B0 would add about 0.7 points to every total. B0's away score has been below the forecast in every period studied (−0.21 on the report cohort). Q1 Evaluation shows the home and away mean signed error so this can be monitored prospectively.
+
+### Fit
+
+Launcher operation `16` **Fit Q1 Model** (`python -m nba_win_estimator.q1_operational fit`) uses every eligible labelled game through the latest completed NBA date. Research is closed, so no holdout is withheld.
+
+- **Offsets** come from a ridge-shrunk regression of team-perspective Q1 residuals of B0-v3, the league share times the frozen v3 points, from 2022–23, the first season outside the v3 fit. Each game gives a home and an away perspective with four indicators: own team 1 or 2+ missing, opponent 1 or 2+ missing. Unpenalized season intercepts absorb each season's level error. They are stored as diagnostics and never applied. The penalty is the residual variance over a prior variance of 0.5² points² per bucket effect. At least 400 perspectives are required. The training bucket counts core players without positive minutes in the target game (Phase A rule). The artifact stores the shrunk and unshrunk coefficients, the counts, the naive standard errors and the fit window. Bucket gaps barely depend on the base: on the Phase A report cohort, B0's own-team gaps against bucket 0 were −0.24 and −0.77 points and B0-v3's −0.23 and −0.82.
+- **Residuals** are stored as sorted actual-minus-forecast values for the home, away and total Q1, for B0 and for B0 + offsets with the training buckets. The `ensemble` set replays the active registered ensemble from its out-of-sample start; the fit stops unless the replay reproduces the artifact's stored residuals. The `fallback_v3` set scales the active Champion after its training cutoff. Each set needs at least 200 games and records its base model version and parameter checksum.
+- The artifact is canonical JSON named `q1-b0-YYYYMMDD-<fingerprint>`. It is registered in a separate `q1_models` registry family with its SHA-256 and the reason, and its provenance lists the history, label, player-box and Phase A selection checksums. Loading verifies the checksum and the version fingerprint. The most recently fitted model whose training cutoff precedes the slate date is active.
+
+If an issuance uses a base model version other than the one the residuals were measured on, the forecasts are still issued, but probabilities are withheld with the status `Refit the Q1 model for <version>`. Run Fit Q1 Model after each new ensemble or Champion version.
+
+### Inputs and pricing
+
+Q1 Inputs takes two flags and up to three lines per fixture. A flag is 0, 1 or 2+, and any whole number from 2 counts as 2+. A Q1 total line is a multiple of 0.5 from 30 to 90, and a team line a multiple of 0.5 from 10 to 50. The fixture's date and teams must match the verified schedule. Flag status is `confirmed` when both flags are entered, `partial` with one and `unconfirmed` with none.
+
+Revisions follow the v4.1 rules. A change to any flag or line adds the next revision. A blank cell keeps the stored value. Notes alone do not add a revision. Each revision freezes the default odds, the tier thresholds and the confirmed-flag rule. An input recorded at or after tipoff is stored as late, priced as PASS and excluded from evaluation. If the latest revision has no probabilities and a priced forecast now exists before tipoff, the next import stores the unchanged values with reason `repaired`.
+
+- With confirmed flags, a line is priced from B0 + offsets and its residuals. Otherwise it is priced from B0 and the B0 residuals.
+- Each line uses the matching residual set (total, home or away) and the v4.1 empirical rule: a whole-number line has a push band of ±0.5 points, and the smoothed over, under and push probabilities sum to one. EV, side, break-even odds and the fair line (forecast plus the median residual) are as in v4.1. Edge is the forecast minus the line.
+- **Tier A** needs EV of at least 5% and **tier B** at least 2%. No model-range criterion applies. With **Q1 require confirmed flags** On (the default), a line without both flags entered is capped at PASS. Late inputs and lines without probabilities are PASS.
+- The ladder prices the fair line, rounded to 0.5, at offsets of 0, ±1, ±2 and ±3 points for each market with a typed line. It is never graded.
+- **Q1 Scenarios** shows the home, away and total forecasts for every combination of the two flags.
+
+### Results and settlement
+
+Q1 scores come from two sources: BALLDONTLIE period fields that sum to the final score, and ESPN linescores verified as in Phase A. Each source counts only when its final score matches the journal's accepted final. Agreeing sources give `Confirmed`. A single source is used alone. A disagreement stays open and keeps the fixture pending until operation `10` **Resolve Result Conflict** records which source to use, with a reason.
+
+For each fixture, the latest revision that is not late and was recorded before both the recorded and the final tipoff is graded, with its frozen signal. Its date and teams must match the accepted final. Earlier revisions are superseded. A settled line returns WIN, LOSS or PUSH with profit `odds − 1`, `−1` or `0`.
+
+### Evaluation
+
+The point evaluation pairs each accepted Q1 score with the latest B0 and B0 + offsets forecasts issued before tipoff, including fixtures without inputs. Flag groups follow the flags of that B0 + offsets forecast: **0/0**, **Any absence** (both flags entered, at least one above 0) and **Unconfirmed** (not both entered), plus **All**. For the total, the pooled team score, home and away, it reports MAE, RMSE, MSE and mean signed error (actual minus forecast) of both forecasts. The line columns compare the typed line with the result on the games that have one, and score B0 and B0 + offsets on exactly those games.
+
+The market evaluation reports each window, market (all, total, team) and flag group by tier segment (all lines, A, B, A+B, PASS). It shows line, pending, no-probability, late and identity counts, wins, losses and pushes, the hit rate with a Wilson 95% interval, profit, ROI over wins plus losses, mean odds, and the Brier score and log loss of the no-push P(over) against 0.25 and ln 2. Windows are cumulative and the last 30, 100 and 300 settled items by tipoff. Rows with fewer than 30 settled items, and rolling windows that are not yet full, are marked. Counts are never hidden.
+
+### Limitations
+
+- The flags are the user's judgment before tipoff. The offsets were fitted on the target game's actual minutes, an idealized version of the flag, so late scratches and minutes limits weaken them in practice.
+- B0 inherits the level error of the full-game forecast. That error has changed sign between seasons and is not corrected.
+- The ensemble residual set rests on the games since the ensemble's out-of-sample start, a few hundred at first.
+- The BALLDONTLIE period fields are optional. Their names follow the provider's documentation and have not yet been checked against a live response, so ESPN can be the only source.
+- Recorded times are import times, and the default odds are assumed for both sides. Q1 markets often carry a larger margin than full-game totals.
+- Tiers and thresholds are hypotheses. Many segments, markets and windows are compared, so some differences will be due to chance.
+- The journal migration is additive. To return to v4.1 code, restore the `pre_v42` backup, because v4.1 does not open a schema-3 journal.
