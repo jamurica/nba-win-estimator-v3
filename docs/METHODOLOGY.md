@@ -211,21 +211,34 @@ The final fit uses 5,727 games through 2024-04-14. Residual distributions come f
 
 ### Results
 
-The report cohort covers 1,578 common games: 1,225 from 2025–26 and 353 observed from 2026–27. MAE and RMSE are in Q1 points. "Total bias" is the mean signed error of the total, actual minus predicted. The difference column shows the change in the mean of home and away MAE against B0, with its paired 14-day block-bootstrap 95% interval.
+The report cohort covers 1,578 common games: 1,225 from 2025–26 and 353 observed from 2026–27. MAE and RMSE are in Q1 points. "Mean team MAE" is the mean of home and away MAE per game. "Total MAE" is the MAE of the Q1 total. "Total bias" is the mean signed error of the total, actual minus predicted. Each difference column compares that metric with B0 and gives its paired 14-day block-bootstrap 95% interval (19 blocks).
 
-| Model | Home MAE | Away MAE | Total MAE | Total RMSE | Total bias | Difference vs B0 [95% CI] |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| B0, league share × v4 | 4.756 | 4.621 | 6.552 | 8.268 | −0.20 | — |
-| B1, team shares × v4 | 4.774 | 4.613 | 6.564 | 8.282 | −0.23 | +0.005 [−0.014, +0.024] |
-| B0+A, B0 with bucket offsets | 4.747 | 4.617 | 6.541 | 8.266 | +0.02 | −0.007 [−0.018, +0.005] |
-| B0-v3, league share × v3 | 4.780 | 4.649 | 6.579 | 8.313 | +0.46 | +0.026 [+0.005, +0.049] |
-| B2, Q1 averages | 4.983 | 4.765 | 6.805 | 8.555 | +0.10 | +0.185 [+0.132, +0.237] |
-| Ridge, full-game inputs | 4.767 | 4.630 | 6.583 | 8.297 | +0.32 | +0.010 [−0.015, +0.034] |
-| Ridge, Q1 inputs (selected) | 4.764 | 4.623 | 6.566 | 8.282 | −0.13 | +0.005 [−0.018, +0.026] |
-| Ridge, both | 4.751 | 4.609 | 6.555 | 8.257 | +0.02 | −0.008 [−0.028, +0.012] |
-| Ridge, both + buckets (operational) | 4.743 | 4.604 | 6.552 | 8.256 | +0.06 | −0.015 [−0.036, +0.006] |
-| Ridge, both + missing share | 4.741 | 4.604 | 6.552 | 8.257 | +0.05 | −0.016 [−0.038, +0.006] |
-| Boosting, both + buckets | 4.795 | 4.616 | 6.563 | 8.288 | −0.23 | +0.017 [−0.006, +0.038] |
+| Model | Home MAE | Away MAE | Mean team MAE | Mean team MAE vs B0 [95% CI] | Total MAE | Total MAE vs B0 [95% CI] | Total RMSE | Total bias |
+| --- | ---: | ---: | ---: | --- | ---: | --- | ---: | ---: |
+| B0, league share × v4 | 4.756 | 4.621 | 4.688 | — | 6.552 | — | 8.268 | −0.20 |
+| B1, team shares × v4 | 4.774 | 4.613 | 4.694 | +0.005 [−0.014, +0.024] | 6.564 | +0.012 [−0.019, +0.043] | 8.282 | −0.23 |
+| B0+A, B0 with bucket offsets | 4.747 | 4.617 | 4.682 | −0.007 [−0.018, +0.005] | 6.541 | −0.011 [−0.028, +0.007] | 8.266 | +0.02 |
+| B0-v3, league share × v3 | 4.780 | 4.649 | 4.715 | +0.026 [+0.005, +0.049] | 6.579 | +0.027 [−0.046, +0.099] | 8.313 | +0.46 |
+| B2, Q1 averages | 4.983 | 4.765 | 4.874 | +0.185 [+0.132, +0.237] | 6.805 | +0.253 [+0.141, +0.356] | 8.555 | +0.10 |
+| Ridge, full-game inputs | 4.767 | 4.630 | 4.698 | +0.010 [−0.015, +0.034] | 6.583 | +0.031 [−0.010, +0.074] | 8.297 | +0.32 |
+| Ridge, Q1 inputs (selected) | 4.764 | 4.623 | 4.693 | +0.005 [−0.018, +0.026] | 6.566 | +0.014 [−0.032, +0.059] | 8.282 | −0.13 |
+| Ridge, both | 4.751 | 4.609 | 4.680 | −0.008 [−0.028, +0.012] | 6.555 | +0.003 [−0.025, +0.037] | 8.257 | +0.02 |
+| Ridge, both + buckets (operational) | 4.743 | 4.604 | 4.673 | −0.015 [−0.036, +0.006] | 6.552 | −0.000 [−0.033, +0.038] | 8.256 | +0.05 |
+| Ridge, both + missing share | 4.741 | 4.604 | 4.672 | −0.016 [−0.038, +0.006] | 6.552 | −0.000 [−0.032, +0.036] | 8.257 | +0.05 |
+| Ridge, both + buckets + share (report only) | 4.740 | 4.604 | 4.672 | −0.016 [−0.040, +0.006] | 6.552 | −0.000 [−0.034, +0.038] | 8.256 | +0.05 |
+| Ridge, both + buckets + top-two flag (report only) | 4.746 | 4.598 | 4.672 | −0.017 [−0.040, +0.007] | 6.553 | +0.001 [−0.033, +0.041] | 8.256 | +0.06 |
+| Boosting, both + buckets | 4.795 | 4.616 | 4.706 | +0.017 [−0.006, +0.038] | 6.563 | +0.011 [−0.038, +0.056] | 8.288 | −0.23 |
+
+B0's mean signed error, actual minus forecast, in Q1 points:
+
+| B0 cohort | Games | Home | Away | Total |
+| --- | ---: | ---: | ---: | ---: |
+| Report cohort | 1,578 | +0.007 | −0.208 | −0.201 |
+| 2025–26 | 1,225 | +0.130 | −0.043 | +0.087 |
+| 2026–27, observed | 353 | −0.422 | −0.779 | −1.201 |
+| Report cohort, no core absence | 563 | +0.169 | −0.176 | −0.008 |
+| Report cohort, any core absence | 1,008 | −0.082 | −0.193 | −0.275 |
+| Residual block, 2025-02-13 to 2025-04-13 | 421 | +0.147 | −0.472 | −0.325 |
 
 **No dedicated model beats B0 on the pre-specified report cohort.** All Ridge intervals include zero. The difference in total MAE is within ±0.04 points with intervals spanning zero. B2 is clearly worse. Scaling v4 beats scaling v3. In 2025–26 alone, the absence-aware Ridge variants improve the mean score MAE by 0.025 to 0.028 points, with intervals ending just below zero. In 2026–27 they are 0.02 points worse, from 353 games and too few calendar blocks for an interval. Many candidates were compared, so a single interval that excludes zero is weak evidence.
 
