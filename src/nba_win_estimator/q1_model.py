@@ -176,7 +176,11 @@ def rolling_average(rows: Sequence[FeatureRow]) -> Vector:
 
 @dataclass(frozen=True, slots=True)
 class AbsenceOffsets:
-    """B0+A: fixed point offsets by own and opponent missing-core bucket, added to a scaled forecast."""
+    """B0+A: fixed point offsets by own and opponent missing-core bucket, added to a scaled forecast.
+
+    The fitted intercept is a diagnostic of the base model's level error and is never added; the operational
+    model in ``q1_operational`` keeps the same rule.
+    """
 
     offsets: dict[str, float]
     intercept: float

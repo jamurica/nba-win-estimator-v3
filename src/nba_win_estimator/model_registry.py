@@ -20,6 +20,7 @@ from .modeling import PREDICTOR_NAMES, ModelSuite
 from .v31_experiment import HISTORY_STAGES, _eligible, _input_fingerprint
 
 if TYPE_CHECKING:
+    from .q1_operational import Q1Model
     from .v40_model import V40Ensemble
 
 REGISTRY_DIR = Path("models/v32")
@@ -29,6 +30,7 @@ MODEL_FORMAT = 1
 FEATURE_VERSION = "v3-four-pregame-predictors"
 DEPLOYABLE_ELO = ("E0",)
 ENSEMBLE_VERSION = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
+Q1_VERSION = re.compile(r"q1-b0-[0-9]{8}-[a-f0-9]{16}")
 REGISTRY_COLUMNS = (
     "model_version", "status", "is_active", "trained_at_utc", "training_start",
     "training_end", "training_cutoff", "start_season", "end_season", "observations",
@@ -289,6 +291,71 @@ def rollback_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reaso
     return version
 
 
+def _q1_entries(manifest: dict) -> dict:
+    entries = manifest.get("q1_models", {})
+    if not isinstance(entries, dict) or any(
+        not Q1_VERSION.fullmatch(version) or not isinstance(item, dict)
+        or not re.fullmatch(r"[a-f0-9]{64}", str(item.get("sha256", "")))
+        or not isinstance(item.get("reason"), str)
+        for version, item in entries.items()
+    ):
+        raise ValueError("Invalid Q1 model registry entries")
+    return entries
+
+
+def _read_q1(folder: Path, version: str, entry: dict) -> "Q1Model":
+    from .q1_operational import Q1Model
+
+    model = Q1Model.load(folder / "artifacts" / f"{version}.json", expected_sha256=entry["sha256"])
+    if model.model_version != version:
+        raise ValueError("Q1 registry version differs from the verified artifact")
+    return model
+
+
+def register_q1_model(data_dir: Path, payload: bytes, *, reason: str) -> "Q1Model":
+    """Record an immutable operational Q1 artifact in the separate ``q1_models`` family."""
+    from .q1_operational import Q1Model
+
+    reason = _reason(reason)
+    digest = hashlib.sha256(payload).hexdigest()
+    model = Q1Model.from_bytes(payload, expected_sha256=digest)
+    version = model.model_version
+    if not Q1_VERSION.fullmatch(version):
+        raise ValueError("Invalid Q1 model version")
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        _registry_state(manifest)
+        entries = _q1_entries(manifest)
+        target = folder / "artifacts" / f"{version}.json"
+        if target.exists() and target.read_bytes() != payload:
+            raise ValueError(f"Immutable model artifact already differs for {version}")
+        if not target.exists():
+            _atomic_write(target, payload)
+        entries.setdefault(version, {"sha256": digest, "reason": reason})
+        _read_q1(folder, version, entries[version])
+        manifest["q1_models"] = entries
+        _write_manifest(folder, manifest)
+    return model
+
+
+def load_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime) -> "Q1Model | None":
+    """Return the most recently fitted Q1 model whose cutoff precedes the slate date."""
+    folder = data_dir / REGISTRY_DIR
+    entries = _q1_entries(_read_manifest(folder))
+    models = (_read_q1(folder, version, entry) for version, entry in entries.items())
+    eligible = [model for model in models if model.training_cutoff < slate_date and model.trained_at_utc <= as_of]
+    return max(eligible, key=lambda model: (model.trained_at_utc, model.model_version), default=None)
+
+
+def load_q1_version(data_dir: Path, version: str) -> "Q1Model":
+    folder = data_dir / REGISTRY_DIR
+    entries = _q1_entries(_read_manifest(folder))
+    if version not in entries:
+        raise ValueError(f"Unknown registered Q1 model {version}")
+    return _read_q1(folder, version, entries[version])
+
+
 def load_models(data_dir: Path, frozen_v3: FrozenV3Model, *, slate_date: date | None = None) -> ModelSelection:
     """Resolve the approved champion and latest usable challenger without changing roles."""
     folder = data_dir / REGISTRY_DIR
@@ -526,7 +593,33 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
                 parameters_sha256=candidate.parameters_sha256,
             )
         rows.append(row)
-    return rows
+    try:
+        q1_entries = _q1_entries(manifest)
+    except ValueError:
+        q1_entries = {}
+    q1_rows = []
+    for version, entry in sorted(q1_entries.items()):
+        row = {"model_version": version, "is_active": 0, "status": "Q1 model", "reason": entry["reason"]}
+        try:
+            model = _read_q1(folder, version, entry)
+        except (OSError, ValueError):
+            row.update(status="Unavailable", reason="Q1 artifact verification failed")
+        else:
+            artifact = model.artifact
+            row.update(
+                trained_at_utc=utc_text(model.trained_at_utc), training_start=artifact["training"]["from"],
+                training_end=artifact["training"]["through"], training_cutoff=model.training_cutoff.isoformat(),
+                observations=artifact["games"], parameters_sha256=model.parameters_sha256,
+                features="league Q1 share x base points; own and opponent missing-core buckets",
+                start_season=int(artifact["training"]["from"][:4]) + (artifact["training"]["from"][5:7] >= "07"),
+                end_season=int(artifact["training"]["through"][:4]) + (artifact["training"]["through"][5:7] >= "07"),
+            )
+        q1_rows.append(row)
+    usable = [row for row in q1_rows if row["status"] == "Q1 model"]
+    if usable:
+        latest = max(usable, key=lambda row: (row["trained_at_utc"], row["model_version"]))
+        latest["status"] = "Q1 current"
+    return rows + q1_rows
 
 
 def _decision(manifest: dict, *, action: str, previous: str, version: str, reason: str,
