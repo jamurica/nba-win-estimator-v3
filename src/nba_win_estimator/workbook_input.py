@@ -52,7 +52,6 @@ MARKET_CONTROLS = {
     "max_range": "V41TierMaxRange",
 }
 Q1_SHEET = "Q1 Inputs"
-Q1_TABLE = "V42Q1Inputs"
 Q1_HEADERS = {
     "Fixture ID": "fixture_id",
     "NBA Date": "game_date",
@@ -80,14 +79,6 @@ Q1_WORKBOOK_CONTROLS = {
     "reason": "Q1POperationReason",
     "conflict_id": "Q1PConflictId",
     "conflict_preference": "Q1PConflictPreference",
-}
-Q1_CONTROLS = {
-    "odds": "V42Q1DefaultOdds",
-    "a_ev": "V42Q1TierAEv",
-    "b_ev": "V42Q1TierBEv",
-    "require_confirmed": "V42Q1RequireConfirmed",
-    "conflict_id": "V42Q1ConflictId",
-    "conflict_preference": "V42Q1ConflictPreference",
 }
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
@@ -226,23 +217,6 @@ def read_market_inputs(workbook: Path) -> dict | None:
             entry["game_date"] = _INVALID
         entries.append(entry)
     return {"controls": controls, "entries": entries}
-
-
-def read_q1_inputs(workbook: Path) -> dict | None:
-    """Return saved Q1 controls and typed flags and lines, or None for a workbook without Q1 Inputs."""
-    with ZipFile(workbook) as package:
-        sheets, strings, named = _parts(package)
-        if Q1_SHEET not in sheets:
-            return None
-        controls = {}
-        if "Control Panel" in sheets:
-            control_cells = _read_cells(ET.fromstring(package.read(sheets["Control Panel"])), strings)
-            for name, named_cell in Q1_CONTROLS.items():
-                match = _CONTROL_REF.fullmatch(named.get(named_cell) or "")
-                controls[name] = control_cells.get("".join(match.groups())) if match else None
-        cells, headings, rows = _table(package, sheets[Q1_SHEET], strings, Q1_TABLE, Q1_SHEET, Q1_HEADERS,
-                                       f"{Q1_SHEET} is missing the editable table {Q1_TABLE}")
-    return {"controls": controls, "entries": _q1_entries(cells, headings, rows)}
 
 
 def read_q1_workbook(workbook: Path) -> dict:

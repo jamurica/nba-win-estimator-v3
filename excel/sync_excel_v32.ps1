@@ -10,7 +10,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'queries_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v40.ps1')
 . (Join-Path $PSScriptRoot 'queries_v41.ps1')
-. (Join-Path $PSScriptRoot 'queries_v42.ps1')
 
 $target = Get-V32Path $WorkbookPath
 $exports = Get-V32Path $ExportsPath
@@ -38,8 +37,12 @@ try {
     try { $source.CopyTo($destination) } finally { $destination.Dispose() }
     $receipt = Invoke-V32Native $stage {
         param($Book, $Excel)
-        Refresh-V32Workbook $Book $exports
         $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+        if ('Q1 Sources' -in $sheets) {
+            # Q1 points moved to the Q1 Points Estimator; this layout's Q1 sheets would no longer refresh.
+            throw 'This workbook has the v4.2 layout with Q1 sheets. Rebuild it with build_excel_v41.ps1 and build_excel_q1.ps1.'
+        }
+        Refresh-V32Workbook $Book $exports
         if ('Ensemble Forecast' -in $sheets -or 'Model Comparison' -in $sheets) {
             Refresh-V40Workbook $Book $exports
         }
@@ -48,15 +51,9 @@ try {
             Refresh-V41Workbook $Book $exports
             $marketAdded = Update-V41MarketLines $Book $exports
         }
-        $q1Added = 0
-        if ('Q1 Inputs' -in $sheets) {
-            Refresh-V42Workbook $Book $exports
-            $q1Added = Update-V42Q1Inputs $Book $exports
-        }
         $added = Update-V32Results $Book $exports
         Select-V32CurrentFixture $Book $Excel
-        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; MarketRowsAdded=$marketAdded; Q1RowsAdded=$q1Added;
-            Status='Refreshed'}
+        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; MarketRowsAdded=$marketAdded; Status='Refreshed'}
     }
     if ([IO.File]::Exists($lockFile) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $before) {
         throw 'The saved workbook changed during refresh. Close it and retry with the current file.'

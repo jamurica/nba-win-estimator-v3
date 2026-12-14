@@ -342,3 +342,52 @@ function Set-V41Navigation($Book, [bool]$Private) {
     $change.Range('A19:H19').RowHeight = 33
     $change.Range('A19').Value2 = '  Added manual market total lines, over/under probabilities, expected value, provisional tiers and prospective market evaluation.'
 }
+
+# A v4.2-layout workbook carried the Q1 sheets, queries and names that now belong to the Q1 Points Estimator.
+$v41LegacyQ1Sheets = @('Q1 Inputs','Q1 Forecasts','Q1 Scenarios','Q1 Journal','Q1 Evaluation','Q1 Sources')
+$v41LegacyQ1Queries = @('V42Q1Forecasts','V42Q1Scenarios','V42Q1Ladder','V42Q1CorePlayers','V42Q1Journal',
+    'V42Q1PointEvaluation','V42Q1MarketEvaluation','V42Q1Results')
+
+function Reset-V41Block($Sheet, [string]$Address, [string]$Blank) {
+    # Untouched cells of the same sheet supply the original empty formats; Copy does not use the clipboard.
+    $block = $Sheet.Range($Address)
+    $null = $block.Hyperlinks.Delete()
+    $null = $block.FormatConditions.Delete()
+    $block.Validation.Delete()
+    $null = $block.UnMerge()
+    $null = $Sheet.Range($Blank).Copy($block)
+    $block.EntireRow.UseStandardHeight = $true
+}
+
+function Remove-V41LegacyQ1($Book) {
+    # Returns the v4.2 layout to v4.1: the Q1 Points Estimator workbook now holds these parts.
+    foreach ($name in $v41LegacyQ1Sheets) { $Book.Worksheets.Item($name).Delete() }
+    $connections = @(foreach ($connection in $Book.Connections) {
+        $text = ''
+        try { $text = [string]$connection.OLEDBConnection.Connection } catch { $text = '' }
+        foreach ($name in $v41LegacyQ1Queries) {
+            if ($text.Contains('Location=' + $name + ';')) { $connection; break }
+        }
+    })
+    foreach ($connection in $connections) { $connection.Delete() }
+    foreach ($name in $v41LegacyQ1Queries) { $Book.Queries.Item($name).Delete() }
+    foreach ($name in @($Book.Names | Where-Object { $_.Name -like 'V42*' })) { $name.Delete() }
+    $control = $Book.Worksheets.Item('Control Panel')
+    $block = $control.Range('T4:AB30')
+    $null = $block.Hyperlinks.Delete()
+    $null = $block.FormatConditions.Delete()
+    $block.Validation.Delete()
+    $null = $block.UnMerge()
+    $null = $control.Range('AD4:AL30').Copy($block)
+    $control.Range('S:AB').EntireColumn.UseStandardWidth = $true
+    $control.Range('A13:A15').EntireRow.UseStandardHeight = $true
+    # Row 17 is a v3.2 settings row; the Q1 status band had lowered it.
+    $control.Range('A17').RowHeight = 28
+    Reset-V41Block ($Book.Worksheets.Item('Guide')) 'A33:H36' 'A40:H43'
+    Reset-V41Block ($Book.Worksheets.Item('Changelog')) 'A21:H22' 'A30:H31'
+    $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+    $left = @($Book.Names | Where-Object { $_.Name -like 'V42*' }).Count + @($sheets | Where-Object { $_ -like 'Q1 *' }).Count
+    if ($left -or $Book.Queries.Count -ne 25 -or $Book.Worksheets.Count -ne 29 -or $Book.Connections.Count -ne 25) {
+        throw 'The v4.2 Q1 parts could not be removed cleanly.'
+    }
+}
