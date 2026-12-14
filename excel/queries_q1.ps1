@@ -1,9 +1,10 @@
-# v4.2 Q1 points: Power Query definitions, fictional demo rows and the Q1 Inputs synchronization.
-# Dot-source after workbook_v32.ps1, queries_v32.ps1, queries_v40.ps1 and queries_v41.ps1.
+# Q1 Points Estimator v1.0: Power Query definitions, fictional demo rows and the Q1 Inputs synchronization.
+# Dot-source after workbook_v32.ps1, queries_v32.ps1, queries_v40.ps1 and queries_v41.ps1, whose shared helpers
+# (staging, Power Query, demo expressions, Poland time) this workbook reuses. Every workbook object is named Q1P*.
 
-$v42Markets = [ordered]@{total='Total'; home='Home'; away='Away'}
-$v42MarketLabels = @{total='Q1 total'; home='Home Q1'; away='Away Q1'}
-$v42ForecastColumns = @(
+$q1pMarkets = [ordered]@{total='Total'; home='Home'; away='Away'}
+$q1pMarketLabels = @{total='Q1 total'; home='Home Q1'; away='Away Q1'}
+$q1pForecastColumns = @(
     'row_type|Row type','game_date|NBA date|date','fixture_id|Fixture ID','matchup|Matchup','away_team_id|Away',
     'home_team_id|Home','tipoff_utc|Tipoff UTC','tipoff_pl|Tipoff Poland|datetime','source|Source',
     'base_model_version|Base model','q1_model_version|Q1 model','league_q1_share|League Q1 share|number',
@@ -12,14 +13,14 @@ $v42ForecastColumns = @(
     'away_missing|Away missing','flag_status|Flag status','input_revision|Input revision|integer',
     'priced_variant|Priced variant','signal_status|Signal status'
 )
-foreach ($market in $v42Markets.Keys) {
-    $label = $v42Markets[$market]
-    $v42ForecastColumns += @("${market}_line|$label line|number","${market}_edge|$label edge|number",
+foreach ($market in $q1pMarkets.Keys) {
+    $label = $q1pMarkets[$market]
+    $q1pForecastColumns += @("${market}_line|$label line|number","${market}_edge|$label edge|number",
         "${market}_p_over|$label P over|number","${market}_p_push|$label P push|number","${market}_side|$label side",
         "${market}_ev|$label EV|number","${market}_min_odds|$label min odds|number",
         "${market}_fair_line|$label fair line|number","${market}_tier|$label tier","${market}_result|$label result")
 }
-$v42ForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1|Actual away Q1|integer',
+$q1pForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1|Actual away Q1|integer',
     'actual_total_q1|Actual total Q1|integer','q1_result_status|Q1 result status',
     'forecast_issued_pl|Issued Poland|datetime','active_q1_model|Active Q1 model',
     'challenger_model_version|Challenger model','challenger_home|Challenger home|number',
@@ -27,46 +28,46 @@ $v42ForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1
     'challenger_total_edge|Challenger total edge|number','challenger_home_edge|Challenger home edge|number',
     'challenger_away_edge|Challenger away edge|number','challenger_flag_status|Challenger flag status',
     'challenger_issued_pl|Challenger issued Poland|datetime','message|Details')
-$v42ScenarioColumns = @(
+$q1pScenarioColumns = @(
     'fixture_id|Fixture ID','game_date|NBA date|date','matchup|Matchup','model|Model','home_missing|Home missing',
     'away_missing|Away missing','home_q1|Home Q1|number','away_q1|Away Q1|number','total_q1|Total Q1|number',
     'entered|Entered','source|Source','q1_model_version|Q1 model'
 )
-$v42LadderColumns = @(
+$q1pLadderColumns = @(
     'fixture_id|Fixture ID','game_date|NBA date|date','matchup|Matchup','market|Market','offset|Offset|number',
     'line|Line|number','p_over|P over|number','p_under|P under|number','p_push|P push|number',
     'min_odds_over|Min odds over|number','min_odds_under|Min odds under|number','fair_line|Fair line|number',
     'entered_line|Entered line|number','priced_variant|Priced variant'
 )
-$v42CoreColumns = @(
+$q1pCoreColumns = @(
     'fixture_id|Fixture ID','game_date|NBA date|date','side|Side','team_id|Team','rank|Rank|integer',
     'athlete_name|Player','window_minutes|Window minutes|number','window_games|Window games|integer',
     'window_start|Window start|date','window_end|Window end|date','core_source|Core source',
     'boxes_through|Box scores through|date'
 )
 # Display order differs from the CSV order; Power Query selects the columns by name.
-$v42JournalColumns = @(
+$q1pJournalColumns = @(
     'game_date|NBA date|date','tipoff_pl|Tipoff Poland|datetime','away_team_id|Away','home_team_id|Home',
     'revision|Revision|integer','recorded_pl|Recorded Poland|datetime','reason|Reason','late|Late',
     'home_missing|Home missing','away_missing|Away missing','flag_status|Flag status','odds|Odds|number',
     'priced_variant|Priced with','status|Signal status','b0_total|B0 total|number','offsets_total|Offsets total|number'
 )
-$v42JournalFields = @('line|line|number','forecast|forecast|number','edge|edge|number','p_over|P over|number',
+$q1pJournalFields = @('line|line|number','forecast|forecast|number','edge|edge|number','p_over|P over|number',
     'p_under|P under|number','p_push|P push|number','side|side','ev|EV|number','min_odds|min odds|number',
     'fair_line|fair line|number','tier|tier','tier_reason|tier reason','actual|actual|integer','result|result',
     'profit|profit|number')
-foreach ($market in $v42Markets.Keys) {
-    foreach ($field in $v42JournalFields) {
+foreach ($market in $q1pMarkets.Keys) {
+    foreach ($field in $q1pJournalFields) {
         $name, $label, $kind = $field -split '\|'
-        $definition = '{0}_{1}|{2} {3}' -f $market,$name,$v42Markets[$market],$label
+        $definition = '{0}_{1}|{2} {3}' -f $market,$name,$q1pMarkets[$market],$label
         if ($kind) { $definition += '|' + $kind }
-        $v42JournalColumns += $definition
+        $q1pJournalColumns += $definition
     }
 }
-$v42JournalColumns += @('used_in_evaluation|Used in evaluation','evaluation_note|Evaluation note','notes|Notes',
+$q1pJournalColumns += @('used_in_evaluation|Used in evaluation','evaluation_note|Evaluation note','notes|Notes',
     'source|Source','base_model_version|Base model','q1_model_version|Q1 model',
     'forecast_issued_pl|Paired forecast Poland|datetime','fixture_id|Fixture ID','input_id|Input ID')
-$v42PointColumns = @(
+$q1pPointColumns = @(
     'window|Window','flag_group|Flags','target|Target','games|Games|integer','observations|Observations|integer',
     'b0_mae|B0 MAE|number','b0_rmse|B0 RMSE|number','b0_mse|B0 MSE|number','b0_mean_error|B0 mean error|number',
     'offsets_mae|Offsets MAE|number','offsets_rmse|Offsets RMSE|number','offsets_mse|Offsets MSE|number',
@@ -77,7 +78,7 @@ $v42PointColumns = @(
     'offsets_mae_line_games|Offsets MAE on line games|number','offsets_rmse_line_games|Offsets RMSE on line games|number',
     'offsets_mse_line_games|Offsets MSE on line games|number','sample_note|Sample note','as_of_utc|As of UTC'
 )
-$v42MarketColumns = @(
+$q1pMarketColumns = @(
     'window|Window','market|Market','flag_group|Flags','segment|Segment','lines|Lines|integer','settled|Settled|integer',
     'pending|Pending|integer','no_forecast|No probability|integer','late_excluded|Late excluded|integer',
     'identity_excluded|Identity excluded|integer','wins|Wins|integer','losses|Losses|integer','pushes|Pushes|integer',
@@ -87,49 +88,90 @@ $v42MarketColumns = @(
     'log_loss_over|Log loss over|number','log_loss_baseline|Log loss baseline|number','sample_note|Sample note',
     'as_of_utc|As of UTC'
 )
-$v42ResultColumns = @(
+$q1pResultColumns = @(
     'game_date|NBA date|date','matchup|Matchup','tipoff_pl|Tipoff Poland|datetime',
     'balldontlie_home_q1|BALLDONTLIE home|integer','balldontlie_away_q1|BALLDONTLIE away|integer',
     'espn_home_q1|ESPN home|integer','espn_away_q1|ESPN away|integer','home_q1|Accepted home|integer',
     'away_q1|Accepted away|integer','total_q1|Accepted total|integer','q1_status|Q1 status','conflict_id|Conflict ID',
     'fixture_id|Fixture ID'
 )
-$v42Views = @(
-    @{Name='V42Q1Forecasts'; Sheet='Q1 Sources'; Anchor='A1'; File='q1_forecasts.csv'; Columns=$v42ForecastColumns},
-    @{Name='V42Q1Scenarios'; Sheet='Q1 Sources'; Anchor='BT1'; File='q1_scenarios.csv'; Columns=$v42ScenarioColumns},
-    @{Name='V42Q1Ladder'; Sheet='Q1 Sources'; Anchor='CG1'; File='q1_ladder.csv'; Columns=$v42LadderColumns},
-    @{Name='V42Q1CorePlayers'; Sheet='Q1 Sources'; Anchor='CV1'; File='q1_core_players.csv'; Columns=$v42CoreColumns},
-    @{Name='V42Q1Journal'; Sheet='Q1 Journal'; Anchor='A5'; File='q1_journal.csv'; Columns=$v42JournalColumns},
-    @{Name='V42Q1PointEvaluation'; Sheet='Q1 Evaluation'; Anchor='A6'; File='q1_point_evaluation.csv';
-      Columns=$v42PointColumns},
-    @{Name='V42Q1MarketEvaluation'; Sheet='Q1 Evaluation'; Anchor='AB6'; File='q1_market_evaluation.csv';
-      Columns=$v42MarketColumns},
-    @{Name='V42Q1Results'; Sheet='Q1 Evaluation'; Anchor='BC6'; File='q1_results.csv'; Columns=$v42ResultColumns}
+$q1pModelNames = [ordered]@{b0='B0'; offsets='Offsets'; challenger='Challenger'}
+$q1pComparisonColumns = @('window|Window','flag_group|Flags','target|Target','games|Games|integer',
+    'observations|Observations|integer')
+foreach ($model in $q1pModelNames.Keys) {
+    $label = $q1pModelNames[$model]
+    $q1pComparisonColumns += @("${model}_mae|$label MAE|number","${model}_rmse|$label RMSE|number",
+        "${model}_mse|$label MSE|number","${model}_mean_error|$label mean error|number")
+}
+$q1pComparisonColumns += @('line_observations|Line observations|integer','line_mae|Line MAE|number',
+    'line_rmse|Line RMSE|number','line_mse|Line MSE|number','line_mean_error|Line mean error|number')
+foreach ($model in $q1pModelNames.Keys) {
+    $label = $q1pModelNames[$model]
+    $q1pComparisonColumns += @("${model}_mae_line_games|$label MAE on line games|number",
+        "${model}_rmse_line_games|$label RMSE on line games|number","${model}_mse_line_games|$label MSE on line games|number")
+}
+$q1pComparisonColumns += @('challenger_versions|Challenger versions','sample_note|Sample note','as_of_utc|As of UTC')
+$q1pPromotionColumns = @(
+    'challenger_model_version|Challenger model','training_cutoff|Training cutoff|date','active_model|Active model',
+    'target|Target','games|Shared games|integer','blocks|Calendar blocks|integer','min_games|Minimum games (N)|integer',
+    'min_blocks|Minimum blocks|integer','margin|Margin (M)|number','challenger_mae|Challenger MAE|number',
+    'active_mae|Active model MAE|number','point_difference|Difference|number','ci_low|95% CI low|number',
+    'ci_high|95% CI high|number','block_days|Block days|integer','simulations|Bootstrap trials|integer',
+    'target_status|Target status','gate_status|Gate status','passed|Passed|integer','reasons|Reasons',
+    'as_of_utc|As of UTC'
 )
-$v42Q1Headers = @('Fixture ID','NBA Date','Away','Home','Home Missing Core','Away Missing Core','Q1 Total Line',
+$q1pRegistryColumns = @(
+    'model_version|Model ID','kind|Kind','status|Status','is_active|Active|integer','trained_at_utc|Trained UTC',
+    'training_start|Training start|date','training_end|Training end|date','training_cutoff|Cutoff|date',
+    'games|Training games|integer','residual_games|Residual games','features|Features','alpha|Alpha|number',
+    'feature_version|Feature version','parameters_sha256|Parameters SHA-256','reason|Reason'
+)
+$q1pViews = @(
+    @{Name='Q1PForecasts'; Sheet='Q1 Sources'; Anchor='A1'; File='q1_forecasts.csv'; Columns=$q1pForecastColumns},
+    @{Name='Q1PScenarios'; Sheet='Q1 Sources'; Anchor='BT1'; File='q1_scenarios.csv'; Columns=$q1pScenarioColumns},
+    @{Name='Q1PLadder'; Sheet='Q1 Sources'; Anchor='CG1'; File='q1_ladder.csv'; Columns=$q1pLadderColumns},
+    @{Name='Q1PCorePlayers'; Sheet='Q1 Sources'; Anchor='CV1'; File='q1_core_players.csv'; Columns=$q1pCoreColumns},
+    @{Name='Q1PControlStatus'; Sheet='Q1 Sources'; Anchor='DI1'; File='q1_control_status.csv';
+      Columns=@('item|Item','value|Value')},
+    @{Name='Q1PPromotion'; Sheet='Q1 Model Comparison'; Anchor='A6'; File='q1_promotion.csv'; Columns=$q1pPromotionColumns},
+    @{Name='Q1PComparison'; Sheet='Q1 Model Comparison'; Anchor='W6'; File='q1_model_comparison.csv';
+      Columns=$q1pComparisonColumns},
+    @{Name='Q1PRegistry'; Sheet='Model Registry'; Anchor='A5'; File='q1_model_registry.csv'; Columns=$q1pRegistryColumns},
+    @{Name='Q1PJournal'; Sheet='Q1 Journal'; Anchor='A5'; File='q1_journal.csv'; Columns=$q1pJournalColumns},
+    @{Name='Q1PPointEvaluation'; Sheet='Q1 Evaluation'; Anchor='A6'; File='q1_point_evaluation.csv';
+      Columns=$q1pPointColumns},
+    @{Name='Q1PMarketEvaluation'; Sheet='Q1 Evaluation'; Anchor='AB6'; File='q1_market_evaluation.csv';
+      Columns=$q1pMarketColumns},
+    @{Name='Q1PResults'; Sheet='Q1 Evaluation'; Anchor='BC6'; File='q1_results.csv'; Columns=$q1pResultColumns}
+)
+$q1pInputHeaders = @('Fixture ID','NBA Date','Away','Home','Home Missing Core','Away Missing Core','Q1 Total Line',
     'Home Q1 Line','Away Q1 Line','Notes','Tipoff Poland','Status','Home Core Players','Away Core Players',
     'Stored Home Missing','Stored Away Missing','Stored Total Line','Stored Home Line','Stored Away Line','Tipoff UTC')
-$v42Q1Stored = @('stored_home_missing','stored_away_missing','stored_total_line','stored_home_line','stored_away_line')
+$q1pInputStored = @('stored_home_missing','stored_away_missing','stored_total_line','stored_home_line','stored_away_line')
 
 # --- Fictional demo rows -----------------------------------------------------------------------------------------
 
-$v42DemoOdds = 1.85
-$v42DemoModel = @{source='ensemble'; base_model_version='Demo v4.1 ensemble'; q1_model_version='Demo Q1 B0';
+$q1pDemoOdds = 1.85
+$q1pDemoModel = @{source='ensemble'; base_model_version='Demo v4.1 ensemble'; q1_model_version='Demo Q1 B0';
     league_q1_share=0.2455}
 # Fictional bucket offsets: a team's own missing core players lower its Q1 points; the opponent's raise them a little.
-$v42DemoOwn = @{'0'=0.0; '1'=-0.36; '2+'=-0.83}
-$v42DemoOpponent = @{'0'=0.0; '1'=0.10; '2+'=0.15}
-$v42DemoScale = @{total=5.0; home=3.6; away=3.6}
-$v42DemoPush = @{total=0.045; home=0.065; away=0.065}
+$q1pDemoOwn = @{'0'=0.0; '1'=-0.36; '2+'=-0.83}
+$q1pDemoOpponent = @{'0'=0.0; '1'=0.10; '2+'=0.15}
+$q1pDemoScale = @{total=5.0; home=3.6; away=3.6}
+$q1pDemoPush = @{total=0.045; home=0.065; away=0.065}
+# The fictional shadow Challenger: its own 0/0 base per game and its own additive bucket effects.
+$q1pDemoChallenger = 'Demo Q1 Ridge'
+$q1pDemoChallengerOwn = @{'0'=0.0; '1'=-0.42; '2+'=-0.95}
+$q1pDemoChallengerOpponent = @{'0'=0.0; '1'=0.06; '2+'=0.12}
 
-function Get-V42DemoPrice([string]$Market, [double]$Line, [double]$Forecast, [double]$Fair, [bool]$Confirmed) {
+function Get-Q1PDemoPrice([string]$Market, [double]$Line, [double]$Forecast, [double]$Fair, [bool]$Confirmed) {
     # A smooth fictional curve around the fair line; whole-number lines carry a push probability.
-    $push = if ($Line % 1 -eq 0) { $v42DemoPush[$Market] } else { 0.0 }
-    $over = 1 / (1 + [Math]::Exp(($Line - $Fair) / $v42DemoScale[$Market]))
+    $push = if ($Line % 1 -eq 0) { $q1pDemoPush[$Market] } else { 0.0 }
+    $over = 1 / (1 + [Math]::Exp(($Line - $Fair) / $q1pDemoScale[$Market]))
     $pOver = [Math]::Round($over * (1 - $push), 4)
     $pUnder = [Math]::Round((1 - $over) * (1 - $push), 4)
-    $evOver = $pOver * $v42DemoOdds - (1 - $push)
-    $evUnder = $pUnder * $v42DemoOdds - (1 - $push)
+    $evOver = $pOver * $q1pDemoOdds - (1 - $push)
+    $evUnder = $pUnder * $q1pDemoOdds - (1 - $push)
     $side = if ($evOver -gt $evUnder) { 'OVER' } else { 'UNDER' }
     $chosen = if ($side -eq 'OVER') { $pOver } else { $pUnder }
     $ev = [Math]::Round([Math]::Max($evOver, $evUnder), 4)
@@ -139,55 +181,65 @@ function Get-V42DemoPrice([string]$Market, [double]$Line, [double]$Forecast, [do
         $reason = "Tier $tier EV, but both missing-core flags are not entered"
         $tier = 'PASS'
     }
-    return @{line=$Line; odds=$v42DemoOdds; forecast=$Forecast; edge=[Math]::Round($Forecast - $Line, 2); p_over=$pOver;
+    return @{line=$Line; odds=$q1pDemoOdds; forecast=$Forecast; edge=[Math]::Round($Forecast - $Line, 2); p_over=$pOver;
         p_under=$pUnder; p_push=$push; side=$side; ev=$ev; min_odds=[Math]::Round((1 - $push) / $chosen, 4);
         fair_line=$Fair; tier=$tier; tier_reason=$reason}
 }
 
-function Get-V42FlagStatus($HomeFlag, $AwayFlag) {
+function Get-Q1PFlagStatus($HomeFlag, $AwayFlag) {
     if ($null -ne $HomeFlag -and $null -ne $AwayFlag) { return 'confirmed' }
     if ($null -ne $HomeFlag -or $null -ne $AwayFlag) { return 'partial' }
     return 'unconfirmed'
 }
 
-function Get-V42DemoGames {
+function Get-Q1PDemoRidge($Game, [string]$HomeFlag, [string]$AwayFlag) {
+    $homeQ1 = [Math]::Round($Game.challenger[0] + $q1pDemoChallengerOwn[$HomeFlag] + $q1pDemoChallengerOpponent[$AwayFlag], 2)
+    $awayQ1 = [Math]::Round($Game.challenger[1] + $q1pDemoChallengerOwn[$AwayFlag] + $q1pDemoChallengerOpponent[$HomeFlag], 2)
+    return @{home=$homeQ1; away=$awayQ1; total=[Math]::Round($homeQ1 + $awayQ1, 2)}
+}
+
+function Get-Q1PDemoGames {
     # Lines map a market to @(line, fictional fair line). Finals map a source to @(home Q1, away Q1).
     $games = @(
-        @{fixture_id='SYNTH-01'; game_date='2026-01-15'; away_team_id='NYK'; home_team_id='BOS'
+        @{fixture_id='SYNTH-01'; challenger=@(27.6,27.9); game_date='2026-01-15'; away_team_id='NYK'; home_team_id='BOS'
           tipoff='2026-01-15T23:30:00+00:00'; issued='2026-01-15T15:00:00+00:00'; recorded='2026-01-15T16:05:00+00:00'
           b0_home=28.0; b0_away=27.4; home_missing='1'; away_missing='0'; late=$false
           lines=@{total=@(53.5,55.0); home=@(27.5,27.4)}; balldontlie=@(30,27); espn=$null
           notes='Fictional flags and lines'},
-        @{fixture_id='SYNTH-04'; game_date='2026-01-15'; away_team_id='MIA'; home_team_id='CHI'
+        @{fixture_id='SYNTH-04'; challenger=@(26.4,26.8); game_date='2026-01-15'; away_team_id='MIA'; home_team_id='CHI'
           tipoff='2026-01-15T23:30:00+00:00'; issued='2026-01-15T15:00:00+00:00'; recorded='2026-01-15T15:40:00+00:00'
           b0_home=27.0; b0_away=26.2; home_missing=$null; away_missing=$null; late=$false
           lines=@{total=@(51.0,53.0)}; balldontlie=$null; espn=$null; notes='Fictional line without flags'},
-        @{fixture_id='SYNTH-02'; game_date='2026-01-16'; away_team_id='GSW'; home_team_id='LAL'
+        @{fixture_id='SYNTH-02'; challenger=@(28.9,27.7); game_date='2026-01-16'; away_team_id='GSW'; home_team_id='LAL'
           tipoff='2026-01-16T23:30:00+00:00'; issued='2026-01-16T15:00:00+00:00'; recorded='2026-01-16T23:45:00+00:00'
           b0_home=28.6; b0_away=28.1; home_missing='0'; away_missing='0'; late=$true
           lines=@{total=@(56.5,$null)}; balldontlie=@(26,29); espn=@(26,29); notes='Fictional late input'},
-        @{fixture_id='SYNTH-03'; game_date='2026-01-17'; away_team_id='DAL'; home_team_id='DEN'
+        @{fixture_id='SYNTH-03'; challenger=@(28.0,27.5); game_date='2026-01-17'; away_team_id='DAL'; home_team_id='DEN'
           tipoff='2026-01-17T23:30:00+00:00'; issued='2026-01-17T15:00:00+00:00'; recorded='2026-01-17T15:30:00+00:00'
           b0_home=28.3; b0_away=27.2; home_missing='0'; away_missing='2+'; late=$false
           lines=@{away=@(25.5,26.4)}; balldontlie=@(29,24); espn=@(29,25); notes='Fictional flags'}
     )
     foreach ($game in $games) {
         $game.matchup = '{0} @ {1}' -f $game.away_team_id,$game.home_team_id
-        $game.input_status = Get-V42FlagStatus $game.home_missing $game.away_missing
+        $game.input_status = Get-Q1PFlagStatus $game.home_missing $game.away_missing
         $confirmed = $game.input_status -eq 'confirmed' -and !$game.late
         # A late input never produces a B0+offsets forecast, so the issued one with blank flags stays shown.
         $game.forecast_home_missing = if ($game.late) { $null } else { $game.home_missing }
         $game.forecast_away_missing = if ($game.late) { $null } else { $game.away_missing }
-        $game.flag_status = Get-V42FlagStatus $game.forecast_home_missing $game.forecast_away_missing
+        $game.flag_status = Get-Q1PFlagStatus $game.forecast_home_missing $game.forecast_away_missing
         $homeShift = 0.0
         $awayShift = 0.0
         if ($null -ne $game.forecast_home_missing -and $null -ne $game.forecast_away_missing) {
-            $homeShift = $v42DemoOwn[$game.home_missing] + $v42DemoOpponent[$game.away_missing]
-            $awayShift = $v42DemoOwn[$game.away_missing] + $v42DemoOpponent[$game.home_missing]
+            $homeShift = $q1pDemoOwn[$game.home_missing] + $q1pDemoOpponent[$game.away_missing]
+            $awayShift = $q1pDemoOwn[$game.away_missing] + $q1pDemoOpponent[$game.home_missing]
         }
         $game.b0 = @{home=$game.b0_home; away=$game.b0_away; total=[Math]::Round($game.b0_home + $game.b0_away, 2)}
         $game.offsets = @{home=[Math]::Round($game.b0_home + $homeShift, 2); away=[Math]::Round($game.b0_away + $awayShift, 2)}
         $game.offsets.total = [Math]::Round($game.offsets.home + $game.offsets.away, 2)
+        # The Challenger treats a blank flag as 0, like B0 + offsets, and uses the flags of the issued forecast.
+        $homeFlag = if ($null -ne $game.forecast_home_missing) { $game.forecast_home_missing } else { '0' }
+        $awayFlag = if ($null -ne $game.forecast_away_missing) { $game.forecast_away_missing } else { '0' }
+        $game.ridge = Get-Q1PDemoRidge $game $homeFlag $awayFlag
         $game.priced_variant = if ($confirmed) { 'b0_offsets' } else { 'b0' }
         $priced = if ($confirmed) { $game.offsets } else { $game.b0 }
         $game.status = if ($game.late) { 'Recorded at or after tipoff' } else { 'Priced' }
@@ -202,20 +254,20 @@ function Get-V42DemoGames {
             $game.accepted = @{home=$chosen[0]; away=$chosen[1]; total=$chosen[0] + $chosen[1]; status=$label}
         }
         $game.markets = @{}
-        foreach ($market in $v42Markets.Keys) {
+        foreach ($market in $q1pMarkets.Keys) {
             if (!$game.lines.ContainsKey($market)) { continue }
             $line, $fair = $game.lines[$market]
             if ($game.late) {
-                $game.markets[$market] = @{line=$line; odds=$v42DemoOdds; tier='PASS'; tier_reason='Recorded at or after tipoff'}
+                $game.markets[$market] = @{line=$line; odds=$q1pDemoOdds; tier='PASS'; tier_reason='Recorded at or after tipoff'}
                 continue
             }
-            $price = Get-V42DemoPrice $market $line $priced[$market] $fair $confirmed
+            $price = Get-Q1PDemoPrice $market $line $priced[$market] $fair $confirmed
             if ($game.accepted) {
                 $actual = $game.accepted[$market]
                 $price.actual = $actual
                 if ($actual -eq $line) { $price.result = 'PUSH'; $price.profit = 0.0 }
                 elseif (($actual -gt $line) -eq ($price.side -eq 'OVER')) {
-                    $price.result = 'WIN'; $price.profit = [Math]::Round($v42DemoOdds - 1, 2)
+                    $price.result = 'WIN'; $price.profit = [Math]::Round($q1pDemoOdds - 1, 2)
                 } else { $price.result = 'LOSS'; $price.profit = -1.0 }
             }
             $game.markets[$market] = $price
@@ -224,11 +276,11 @@ function Get-V42DemoGames {
     }
 }
 
-function Get-V42DemoInputStatus($Game) {
+function Get-Q1PDemoInputStatus($Game) {
     if ($Game.late) { return 'Late input stored (r1)' }
     $homeFlag = if ($null -ne $Game.home_missing) { $Game.home_missing } else { '?' }
     $awayFlag = if ($null -ne $Game.away_missing) { $Game.away_missing } else { '?' }
-    $tiers = @(foreach ($market in $v42Markets.Keys) {
+    $tiers = @(foreach ($market in $q1pMarkets.Keys) {
         if ($Game.markets.ContainsKey($market)) { '{0} {1}' -f $market,$Game.markets[$market].tier }
     })
     $status = 'Stored r1: flags {0}/{1} {2}' -f $homeFlag,$awayFlag,$Game.input_status
@@ -236,9 +288,9 @@ function Get-V42DemoInputStatus($Game) {
     return $status
 }
 
-function New-V42DemoForecasts {
+function New-Q1PDemoForecasts {
     @{row_type='status'; game_date='2026-01-15'; message='Fictional Q1 forecasts for the demo fixtures.'}
-    foreach ($game in Get-V42DemoGames) {
+    foreach ($game in Get-Q1PDemoGames) {
         $row = @{
             row_type='game'; game_date=$game.game_date; fixture_id=$game.fixture_id; matchup=$game.matchup
             away_team_id=$game.away_team_id; home_team_id=$game.home_team_id; tipoff_utc=$game.tipoff
@@ -247,9 +299,15 @@ function New-V42DemoForecasts {
             offsets_total=$game.offsets.total; home_missing=$game.forecast_home_missing
             away_missing=$game.forecast_away_missing; flag_status=$game.flag_status; input_revision=1
             priced_variant=$game.priced_variant; signal_status=$(if ($game.late) { 'Late input' } else { $game.status })
-            forecast_issued_pl=(ConvertTo-V41DemoPoland $game.issued)
+            forecast_issued_pl=(ConvertTo-V41DemoPoland $game.issued); active_q1_model='B0'
+            challenger_model_version=$q1pDemoChallenger; challenger_home=$game.ridge.home
+            challenger_away=$game.ridge.away; challenger_total=$game.ridge.total; challenger_flag_status=$game.flag_status
+            challenger_issued_pl=(ConvertTo-V41DemoPoland $game.issued)
         }
-        foreach ($key in $v42DemoModel.Keys) { $row[$key] = $v42DemoModel[$key] }
+        foreach ($market in $game.markets.Keys) {
+            $row[('challenger_{0}_edge' -f $market)] = [Math]::Round($game.ridge[$market] - $game.markets[$market].line, 2)
+        }
+        foreach ($key in $q1pDemoModel.Keys) { $row[$key] = $q1pDemoModel[$key] }
         foreach ($market in $game.markets.Keys) {
             foreach ($name in @('line','edge','p_over','p_push','side','ev','min_odds','fair_line','tier','result')) {
                 $row[('{0}_{1}' -f $market,$name)] = $game.markets[$market][$name]
@@ -265,36 +323,43 @@ function New-V42DemoForecasts {
     }
 }
 
-function New-V42DemoScenarios {
-    foreach ($game in Get-V42DemoGames) {
+function New-Q1PDemoScenarios {
+    foreach ($game in Get-Q1PDemoGames) {
         foreach ($homeFlag in @('0','1','2+')) {
             foreach ($awayFlag in @('0','1','2+')) {
-                $homeShift = $v42DemoOwn[$homeFlag] + $v42DemoOpponent[$awayFlag]
-                $awayShift = $v42DemoOwn[$awayFlag] + $v42DemoOpponent[$homeFlag]
+                $homeShift = $q1pDemoOwn[$homeFlag] + $q1pDemoOpponent[$awayFlag]
+                $awayShift = $q1pDemoOwn[$awayFlag] + $q1pDemoOpponent[$homeFlag]
                 $entered = !$game.late -and $game.home_missing -ceq $homeFlag -and $game.away_missing -ceq $awayFlag
-                @{fixture_id=$game.fixture_id; game_date=$game.game_date; matchup=$game.matchup; home_missing=$homeFlag
-                  away_missing=$awayFlag; home_q1=[Math]::Round($game.b0.home + $homeShift, 2)
+                $identity = @{fixture_id=$game.fixture_id; game_date=$game.game_date; matchup=$game.matchup
+                  home_missing=$homeFlag; away_missing=$awayFlag; entered=$(if ($entered) { 'Yes' } else { $null })}
+                $offsets = @{model='B0+offsets'; home_q1=[Math]::Round($game.b0.home + $homeShift, 2)
                   away_q1=[Math]::Round($game.b0.away + $awayShift, 2)
-                  total_q1=[Math]::Round($game.b0.total + $homeShift + $awayShift, 2)
-                  entered=$(if ($entered) { 'Yes' } else { $null }); source=$v42DemoModel.source
-                  q1_model_version=$v42DemoModel.q1_model_version}
+                  total_q1=[Math]::Round($game.b0.total + $homeShift + $awayShift, 2); source=$q1pDemoModel.source
+                  q1_model_version=$q1pDemoModel.q1_model_version}
+                $ridge = Get-Q1PDemoRidge $game $homeFlag $awayFlag
+                $challenger = @{model='Challenger'; home_q1=$ridge.home; away_q1=$ridge.away; total_q1=$ridge.total
+                  source='standalone'; q1_model_version=$q1pDemoChallenger}
+                foreach ($part in @($offsets, $challenger)) {
+                    foreach ($key in $identity.Keys) { $part[$key] = $identity[$key] }
+                    $part
+                }
             }
         }
     }
 }
 
-function New-V42DemoLadder {
-    foreach ($game in Get-V42DemoGames) {
+function New-Q1PDemoLadder {
+    foreach ($game in Get-Q1PDemoGames) {
         if ($game.late) { continue }
-        foreach ($market in $v42Markets.Keys) {
+        foreach ($market in $q1pMarkets.Keys) {
             if (!$game.markets.ContainsKey($market)) { continue }
             $entry = $game.markets[$market]
             $center = [Math]::Floor($entry.fair_line * 2 + 0.5) / 2
             foreach ($offset in -3..3) {
                 $line = $center + $offset
-                $price = Get-V42DemoPrice $market $line $entry.forecast $entry.fair_line $true
+                $price = Get-Q1PDemoPrice $market $line $entry.forecast $entry.fair_line $true
                 @{fixture_id=$game.fixture_id; game_date=$game.game_date; matchup=$game.matchup
-                  market=$v42MarketLabels[$market]; offset=$offset; line=$line
+                  market=$q1pMarketLabels[$market]; offset=$offset; line=$line
                   p_over=$price.p_over; p_under=$price.p_under; p_push=$price.p_push
                   min_odds_over=[Math]::Round((1 - $price.p_push) / $price.p_over, 4)
                   min_odds_under=[Math]::Round((1 - $price.p_push) / $price.p_under, 4); fair_line=$entry.fair_line
@@ -304,9 +369,9 @@ function New-V42DemoLadder {
     }
 }
 
-function New-V42DemoCore {
+function New-Q1PDemoCore {
     $minutes = @(34.6,33.1,31.8,29.5,27.2)
-    foreach ($game in Get-V42DemoGames) {
+    foreach ($game in Get-Q1PDemoGames) {
         foreach ($side in @('away','home')) {
             $team = $game[$side + '_team_id']
             for ($rank = 1; $rank -le 5; $rank++) {
@@ -319,24 +384,24 @@ function New-V42DemoCore {
     }
 }
 
-function Get-V42DemoCoreNames($Game, [string]$Side) {
+function Get-Q1PDemoCoreNames($Game, [string]$Side) {
     $team = $Game[$Side + '_team_id']
     return ((1..5) | ForEach-Object { '{0} Player {1}' -f $team,[char](64 + $_) }) -join ', '
 }
 
-function New-V42DemoJournal {
-    $rows = foreach ($game in Get-V42DemoGames) {
+function New-Q1PDemoJournal {
+    $rows = foreach ($game in Get-Q1PDemoGames) {
         $row = @{
             fixture_id=$game.fixture_id; game_date=$game.game_date; away_team_id=$game.away_team_id
             home_team_id=$game.home_team_id; tipoff_pl=(ConvertTo-V41DemoPoland $game.tipoff); revision=1
             recorded_pl=(ConvertTo-V41DemoPoland $game.recorded); reason='new'
             late=$(if ($game.late) { 'Yes' } else { 'No' }); home_missing=$game.home_missing
-            away_missing=$game.away_missing; flag_status=$game.input_status; odds=$v42DemoOdds; status=$game.status
+            away_missing=$game.away_missing; flag_status=$game.input_status; odds=$q1pDemoOdds; status=$game.status
             priced_variant=$game.priced_variant; forecast_issued_pl=(ConvertTo-V41DemoPoland $game.issued)
             b0_total=$game.b0.total; offsets_total=$(if ($game.late) { $null } else { $game.offsets.total })
             notes=$game.notes; input_id=('demo-q1-{0}-r1' -f $game.fixture_id)
         }
-        foreach ($key in $v42DemoModel.Keys) { if ($key -ne 'league_q1_share') { $row[$key] = $v42DemoModel[$key] } }
+        foreach ($key in $q1pDemoModel.Keys) { if ($key -ne 'league_q1_share') { $row[$key] = $q1pDemoModel[$key] } }
         foreach ($market in $game.markets.Keys) {
             foreach ($name in @('line','forecast','edge','p_over','p_under','p_push','side','ev','min_odds','fair_line',
                                 'tier','tier_reason','actual','result','profit')) {
@@ -358,8 +423,8 @@ function New-V42DemoJournal {
     $rows | Sort-Object -Property @{Expression={ $_.recorded_pl }; Descending=$true}
 }
 
-function New-V42DemoResults {
-    $rows = foreach ($game in Get-V42DemoGames) {
+function New-Q1PDemoResults {
+    $rows = foreach ($game in Get-Q1PDemoGames) {
         if (!$game.balldontlie -and !$game.espn) { continue }
         $row = @{fixture_id=$game.fixture_id; game_date=$game.game_date; matchup=$game.matchup
             tipoff_pl=(ConvertTo-V41DemoPoland $game.tipoff)}
@@ -385,7 +450,7 @@ function New-V42DemoResults {
     $rows | Sort-Object -Property @{Expression={ $_.game_date }; Descending=$true},@{Expression={ $_.fixture_id }}
 }
 
-function New-V42DemoPoints {
+function New-Q1PDemoPoints {
     # Scored on SYNTH-01 (flags 1/0, typed total and home lines) and SYNTH-02 (late input, so unconfirmed flags).
     $stamp = '2026-01-18T09:00:00+00:00'
     $rows = @(
@@ -420,7 +485,7 @@ function New-V42DemoPoints {
     foreach ($row in $rows) { $row.window = 'all'; $row.as_of_utc = $stamp; $row }
 }
 
-function New-V42DemoMarkets {
+function New-Q1PDemoMarkets {
     # Settled: SYNTH-01 total (tier A, WIN) and home (PASS, LOSS). Pending: SYNTH-04 total and SYNTH-03 away.
     $stamp = '2026-01-18T09:00:00+00:00'
     $win = @{settled=1; wins=1; losses=0; pushes=0; hit_rate=1.0; hit_rate_low95=0.2065; hit_rate_high95=1.0;
@@ -451,9 +516,77 @@ function New-V42DemoMarkets {
     }
 }
 
+function New-Q1PDemoComparison {
+    # The same settled games as New-Q1PDemoPoints (SYNTH-01 and SYNTH-02), with the fictional Challenger added.
+    $stamp = '2026-01-18T09:00:00+00:00'
+    $rows = @(
+        @{target='total'; observations=2; b0=@(1.65,1.6508,2.725,-0.05); offsets=@(1.78,1.7818,3.1748,0.08)
+          challenger=@(1.73,1.7349,3.0098,0.13); line=@(1,3.5,3.5,12.25,3.5); onLine=@(@(1.6,1.6,2.56),@(1.86,1.86,3.4596),@(1.86,1.86,3.4596))},
+        @{target='team'; observations=4; b0=@(1.475,1.7125,2.9325,-0.025); offsets=@(1.59,1.8296,3.3474,0.04)
+          challenger=@(1.995,2.178,4.7435,0.065); line=@(1,2.5,2.5,6.25,2.5); onLine=@(@(2.0,2.0,4.0),@(2.36,2.36,5.5696),@(2.82,2.82,7.9524))},
+        @{target='home'; observations=2; b0=@(2.3,2.3195,5.38,-0.3); offsets=@(2.48,2.4829,6.1648,-0.12)
+          challenger=@(2.86,2.8603,8.1812,-0.04); line=@(1,2.5,2.5,6.25,2.5); onLine=@(@(2.0,2.0,4.0),@(2.36,2.36,5.5696),@(2.82,2.82,7.9524))},
+        @{target='away'; observations=2; b0=@(0.65,0.6964,0.485,0.25); offsets=@(0.7,0.728,0.53,0.2)
+          challenger=@(1.13,1.1427,1.3058,0.17); line=@(0); onLine=$null}
+    )
+    foreach ($item in $rows) {
+        $row = @{window='all'; flag_group='All'; target=$item.target; games=2; observations=$item.observations
+            line_observations=$item.line[0]; challenger_versions=$q1pDemoChallenger; sample_note='Small sample: 2'
+            as_of_utc=$stamp}
+        $index = 0
+        foreach ($model in $q1pModelNames.Keys) {
+            $values = $item[$model]
+            $row["${model}_mae"], $row["${model}_rmse"], $row["${model}_mse"], $row["${model}_mean_error"] = $values
+            if ($item.onLine) {
+                $row["${model}_mae_line_games"], $row["${model}_rmse_line_games"], $row["${model}_mse_line_games"] = $item.onLine[$index]
+            }
+            $index++
+        }
+        if ($item.line[0]) { $null, $row.line_mae, $row.line_rmse, $row.line_mse, $row.line_mean_error = $item.line }
+        $row
+    }
+}
+
+function New-Q1PDemoPromotion {
+    # Two shared games fall far short of N, so the fictional gate reports insufficient games.
+    $stamp = '2026-01-18T09:00:00+00:00'
+    $reasons = 'Mean team Q1 MAE: 2 games, need 300; Q1 total MAE: 2 games, need 300'
+    foreach ($item in @(@('team',1.995,1.59), @('total',1.73,1.78))) {
+        $target, $challenger, $active = $item
+        @{challenger_model_version=$q1pDemoChallenger; training_cutoff='2026-01-10'; active_model='B0'; target=$target
+          games=2; blocks=1; min_games=300; min_blocks=8; margin=0.05; challenger_mae=$challenger; active_mae=$active
+          point_difference=[Math]::Round($challenger - $active, 4); block_days=14; simulations=2000
+          target_status='Insufficient games'; gate_status='Insufficient games'; passed=0; reasons=$reasons
+          as_of_utc=$stamp}
+    }
+}
+
+function New-Q1PDemoRegistry {
+    @{model_version=$q1pDemoModel.q1_model_version; kind='B0'; status='Q1 Champion'; is_active=1
+      trained_at_utc='2026-01-11T08:00:00+00:00'; training_start='2019-10-22'; training_end='2026-01-10'
+      training_cutoff='2026-01-10'; games=8000; residual_games='ensemble 1900, fallback_v3 5000'
+      features='league Q1 share x base points; own and opponent missing-core buckets'; reason='Fictional demo model'}
+    @{model_version=$q1pDemoChallenger; kind='Ridge Challenger'; status='Q1 challenger (shadow)'; is_active=0
+      trained_at_utc='2026-01-11T08:05:00+00:00'; training_start='2019-10-22'; training_end='2026-01-10'
+      training_cutoff='2026-01-10'; games=8000; residual_games='2600'; features='both_abs_bucket'; alpha=1000
+      feature_version='demo'; reason='Fictional demo model'}
+}
+
+$q1pStatusItems = @('Last Q1 Operation','Operation Status','Message','Active Q1 Model','B0 Model','Q1 Challenger',
+    'Q1 Status','Q1 Forecasts On Slate','Q1 Fallback Forecasts','Challenger Forecasts On Slate','Q1 Inputs Recorded',
+    'Q1 Input Issues','Settled Q1 Lines','Q1 Result Conflicts','Core Lists Through NBA Date','Common Q1 Games Scored',
+    'Q1 Gate Status')
+
+function New-Q1PDemoControlStatus {
+    $values = @('Evaluate Q1 Models','Success','2 common Q1 games scored. Gate: Insufficient games (N 300, M 0.05)','B0',
+        $q1pDemoModel.q1_model_version,$q1pDemoChallenger,'Ready','2','0','2','4','0','2','1','2026-01-14','2',
+        'Insufficient games')
+    for ($i = 0; $i -lt $q1pStatusItems.Count; $i++) { @{item=$q1pStatusItems[$i]; value=$values[$i]} }
+}
+
 # --- Queries -----------------------------------------------------------------------------------------------------
 
-function Get-V42Query($View, [string]$ExportsPath) {
+function Get-Q1PQuery($View, [string]$ExportsPath) {
     $path = ''
     if ($ExportsPath) {
         $path = Get-V32Path (Join-Path $ExportsPath $View.File)
@@ -473,14 +606,18 @@ function Get-V42Query($View, [string]$ExportsPath) {
             '    Raw = if Path = "" then Empty else', $optionalSource.TrimEnd())
     } else {
         $rows = @(switch ($View.Name) {
-            'V42Q1Forecasts' { New-V42DemoForecasts }
-            'V42Q1Scenarios' { New-V42DemoScenarios }
-            'V42Q1Ladder' { New-V42DemoLadder }
-            'V42Q1CorePlayers' { New-V42DemoCore }
-            'V42Q1Journal' { New-V42DemoJournal }
-            'V42Q1PointEvaluation' { New-V42DemoPoints }
-            'V42Q1MarketEvaluation' { New-V42DemoMarkets }
-            'V42Q1Results' { New-V42DemoResults }
+            'Q1PForecasts' { New-Q1PDemoForecasts }
+            'Q1PScenarios' { New-Q1PDemoScenarios }
+            'Q1PLadder' { New-Q1PDemoLadder }
+            'Q1PCorePlayers' { New-Q1PDemoCore }
+            'Q1PJournal' { New-Q1PDemoJournal }
+            'Q1PPointEvaluation' { New-Q1PDemoPoints }
+            'Q1PMarketEvaluation' { New-Q1PDemoMarkets }
+            'Q1PResults' { New-Q1PDemoResults }
+            'Q1PControlStatus' { New-Q1PDemoControlStatus }
+            'Q1PPromotion' { New-Q1PDemoPromotion }
+            'Q1PComparison' { New-Q1PDemoComparison }
+            'Q1PRegistry' { New-Q1PDemoRegistry }
         })
         $formula = $formula.Replace('Raw = if Path = "" then Empty else',
             ('Raw = if Path = "" then ' + (Get-V40DemoExpression $View $rows) + ' else'))
@@ -488,10 +625,10 @@ function Get-V42Query($View, [string]$ExportsPath) {
     return $formula
 }
 
-function Refresh-V42Workbook($Book, [string]$ExportsPath) {
-    foreach ($view in $v42Views) {
+function Refresh-Q1PWorkbook($Book, [string]$ExportsPath) {
+    foreach ($view in $q1pViews) {
         $query = $Book.Queries.Item($view.Name)
-        if ((Get-V32FormulaHash $query.Formula) -cne (Get-V32FormulaHash (Get-V42Query $view $ExportsPath))) {
+        if ((Get-V32FormulaHash $query.Formula) -cne (Get-V32FormulaHash (Get-Q1PQuery $view $ExportsPath))) {
             throw ('The saved Power Query formula has changed for ' + $view.Name + '.')
         }
         Invoke-V32Refresh ($Book.Worksheets.Item($view.Sheet).ListObjects.Item($view.Name)) $view.Name
@@ -500,14 +637,14 @@ function Refresh-V42Workbook($Book, [string]$ExportsPath) {
 
 # --- Q1 Inputs ---------------------------------------------------------------------------------------------------
 
-function Assert-V42Q1Table($Table) {
-    if ($Table.ListColumns.Count -ne $v42Q1Headers.Count) { throw 'Q1 Inputs has an unexpected table layout.' }
-    for ($i = 0; $i -lt $v42Q1Headers.Count; $i++) {
-        if ($Table.ListColumns.Item($i+1).Name -cne $v42Q1Headers[$i]) { throw 'Q1 Inputs headers have changed.' }
+function Assert-Q1PTable($Table) {
+    if ($Table.ListColumns.Count -ne $q1pInputHeaders.Count) { throw 'Q1 Inputs has an unexpected table layout.' }
+    for ($i = 0; $i -lt $q1pInputHeaders.Count; $i++) {
+        if ($Table.ListColumns.Item($i+1).Name -cne $q1pInputHeaders[$i]) { throw 'Q1 Inputs headers have changed.' }
     }
 }
 
-function Format-V42Q1Inputs($Sheet, $Table) {
+function Format-Q1PInputs($Sheet, $Table) {
     $body = $Table.DataBodyRange
     $rows = $body.Rows.Count
     foreach ($column in @(1,2,3,4,5,6,10,12,13,14,15,16,20)) { $body.Columns.Item($column).NumberFormat = '@' }
@@ -541,7 +678,7 @@ function Format-V42Q1Inputs($Sheet, $Table) {
     $body.RowHeight = 30
 }
 
-function Test-V42Q1Pending($Values) {
+function Test-Q1PPending($Values) {
     # Typed flags or lines that differ from the stored revision have not been imported yet.
     for ($column = 5; $column -le 9; $column++) {
         $typed = $Values[1,$column]
@@ -554,7 +691,7 @@ function Test-V42Q1Pending($Values) {
     return $false
 }
 
-function Set-V42Q1Status($Row, $Record, [hashtable]$Issues) {
+function Set-Q1PStatus($Row, $Record, [hashtable]$Issues) {
     $culture = [Globalization.CultureInfo]::InvariantCulture
     $tipoff = [datetime]::ParseExact([string]$Record.tipoff_pl, "yyyy-MM-dd'T'HH:mm:ss", $culture)
     # Windows PowerShell cannot pass a method's numeric result to a COM property without an explicit cast.
@@ -570,8 +707,8 @@ function Set-V42Q1Status($Row, $Record, [hashtable]$Issues) {
     $Row.Cells.Item(1,14).Value2 = [string]$Record.away_core_players
     $Row.Cells.Item(1,15).Value2 = [string]$Record.stored_home_missing
     $Row.Cells.Item(1,16).Value2 = [string]$Record.stored_away_missing
-    for ($i = 2; $i -lt $v42Q1Stored.Count; $i++) {
-        $value = [string]$Record.($v42Q1Stored[$i])
+    for ($i = 2; $i -lt $q1pInputStored.Count; $i++) {
+        $value = [string]$Record.($q1pInputStored[$i])
         $cell = $Row.Cells.Item(1,(15 + $i))
         if ($value) { $cell.Value2 = [double]([double]::Parse($value, $culture)) } else { $null = $cell.ClearContents() }
     }
@@ -579,15 +716,15 @@ function Set-V42Q1Status($Row, $Record, [hashtable]$Issues) {
     $Row.Cells.Item(1,20).Value2 = [string]$Record.tipoff_utc
 }
 
-function Update-V42Q1Inputs($Book, [string]$ExportsPath) {
+function Update-Q1PInputs($Book, [string]$ExportsPath) {
     # Updates only the protected columns of existing rows; typed flags, lines and notes are never changed.
     $sheet = $Book.Worksheets.Item('Q1 Inputs')
-    $table = $sheet.ListObjects.Item('V42Q1Inputs')
-    Assert-V42Q1Table $table
+    $table = $sheet.ListObjects.Item('Q1PInputs')
+    Assert-Q1PTable $table
     $source = Join-Path $ExportsPath 'q1_fixtures.csv'
     if (![IO.File]::Exists($source)) { return 0 }
     $fixtures = @(Read-V32Csv $source (@('fixture_id','game_date','away_team_id','home_team_id','tipoff_utc','tipoff_pl',
-        'fixture_state','status','home_core_players','away_core_players') + $v42Q1Stored))
+        'fixture_state','status','home_core_players','away_core_players') + $q1pInputStored))
     $byId = @{}
     foreach ($record in $fixtures) {
         $id = [string]$record.fixture_id
@@ -619,10 +756,10 @@ function Update-V42Q1Inputs($Book, [string]$ExportsPath) {
         }
         if ($current) {
             $seen[$id] = $true
-            Set-V42Q1Status $row $record $issues
+            Set-Q1PStatus $row $record $issues
             continue
         }
-        if ($id -and (Test-V42Q1Pending $values)) {
+        if ($id -and (Test-Q1PPending $values)) {
             # Keep inputs that were typed but never imported, and do not list the fixture twice.
             $seen[$id] = $true
             $row.Cells.Item(1,12).Value2 = 'Issue: the fixture changed or left the schedule window. Clear these inputs.'
@@ -645,7 +782,7 @@ function Update-V42Q1Inputs($Book, [string]$ExportsPath) {
         $row.Cells.Item(1,1).Resize(1,6).NumberFormat = '@'
         Set-V32Values ($row.Cells.Item(1,1)) @($id,[string]$record.game_date,[string]$record.away_team_id,
             [string]$record.home_team_id) -Across
-        Set-V42Q1Status $row $record $issues
+        Set-Q1PStatus $row $record $issues
         $added++
     }
     if ($table.ListRows.Count -gt 1) {
@@ -657,7 +794,7 @@ function Update-V42Q1Inputs($Book, [string]$ExportsPath) {
         $sort.Apply()
         $sort.SortFields.Clear()
     }
-    Format-V42Q1Inputs $sheet $table
+    Format-Q1PInputs $sheet $table
     $sheet.Range('A3').Value2 = if ($general.Count) {
         'Q1 inputs were not imported. ' + $general[0]
     } elseif ($issues.Count) {
@@ -669,4 +806,121 @@ function Update-V42Q1Inputs($Book, [string]$ExportsPath) {
     }
     Protect-V32Results $sheet
     return $added
+}
+
+# --- A new workbook and the carry-over from a v4.2-layout workbook -----------------------------------------------
+
+$q1pSheets = @('Guide','Q1 Forecasts','Q1 Scenarios','Q1 Inputs','Q1 Journal','Q1 Evaluation','Q1 Model Comparison',
+    'Q1 Control Panel','Model Registry','Changelog','Q1 Sources','Q1 Helpers')
+# The v4.2 layout kept these Q1 settings on the full-game Control Panel.
+$q1pLegacyControls = [ordered]@{
+    V42Q1DefaultOdds='Q1PDefaultOdds'; V42Q1TierAEv='Q1PTierAEv'; V42Q1TierBEv='Q1PTierBEv'
+    V42Q1RequireConfirmed='Q1PRequireConfirmed'; V42Q1ConflictId='Q1PConflictId'
+    V42Q1ConflictPreference='Q1PConflictPreference'
+}
+
+function New-Q1PPackage([string]$Path) {
+    # A minimal package with one Guide sheet; Excel adds the remaining parts when the build saves it.
+    Add-Type -AssemblyName System.IO.Compression
+    $main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+    $relations = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+    $package = 'http://schemas.openxmlformats.org/package/2006'
+    $office = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+    $head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    $parts = [ordered]@{
+        '[Content_Types].xml' = $head + ('<Types xmlns="{0}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{1}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="{1}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{1}.styles+xml"/></Types>' -f $package,$office)
+        '_rels/.rels' = $head + ('<Relationships xmlns="{0}/relationships"><Relationship Id="rId1" Type="{1}/officeDocument" Target="xl/workbook.xml"/></Relationships>' -f $package,$relations)
+        'xl/workbook.xml' = $head + ('<workbook xmlns="{0}" xmlns:r="{1}"><sheets><sheet name="Guide" sheetId="1" r:id="rId1"/></sheets></workbook>' -f $main,$relations)
+        'xl/_rels/workbook.xml.rels' = $head + ('<Relationships xmlns="{0}/relationships"><Relationship Id="rId1" Type="{1}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{1}/styles" Target="styles.xml"/></Relationships>' -f $package,$relations)
+        'xl/worksheets/sheet1.xml' = $head + ('<worksheet xmlns="{0}"><sheetData/></worksheet>' -f $main)
+        'xl/styles.xml' = $head + ('<styleSheet xmlns="{0}"><fonts count="1"><font><sz val="11"/><name val="Aptos Narrow"/><family val="2"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>' -f $main)
+    }
+    $stream = [IO.File]::Open($Path, 'CreateNew', 'ReadWrite', 'None')
+    try {
+        $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($name in $parts.Keys) {
+                $writer = New-Object IO.StreamWriter($zip.CreateEntry($name).Open(), (New-Object Text.UTF8Encoding($false)))
+                try { $writer.Write($parts[$name]) } finally { $writer.Dispose() }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
+}
+
+function Test-Q1PWorkbook($Book) {
+    $sheets = @($Book.Worksheets | ForEach-Object { $_.Name })
+    return 'Q1 Control Panel' -in $sheets -and 'Q1 Sources' -in $sheets -and 'Q1 Inputs' -in $sheets -and
+        'V32 Sources' -notin $sheets -and $Book.Queries.Count -eq $q1pViews.Count
+}
+
+function Read-Q1PLegacyInputs($Excel, [string]$Path) {
+    # Opens a v4.2-layout workbook read-only and returns its Q1 settings and every Q1 Inputs row as values.
+    $source = $Excel.Workbooks.Open($Path, 0, $true)
+    try {
+        $sheets = @($source.Worksheets | ForEach-Object { $_.Name })
+        if ('V41 Sources' -notin $sheets -or 'Q1 Sources' -notin $sheets -or 'Q1 Inputs' -notin $sheets) {
+            throw 'TemplatePath must be a saved Q1 Points Estimator workbook or a v4.2-layout workbook with Q1 Inputs.'
+        }
+        $table = $source.Worksheets.Item('Q1 Inputs').ListObjects.Item('V42Q1Inputs')
+        Assert-Q1PTable $table
+        $settings = [ordered]@{}
+        foreach ($name in $q1pLegacyControls.Keys) {
+            $settings[$q1pLegacyControls[$name]] = $source.Names.Item($name).RefersToRange.Value2
+        }
+        $rows = New-Object Collections.ArrayList
+        if ([string]$table.DataBodyRange.Cells.Item(1,1).Value2) {
+            for ($index = 1; $index -le $table.ListRows.Count; $index++) {
+                $values = $table.ListRows.Item($index).Range.Value2
+                $row = New-Object object[] $q1pInputHeaders.Count
+                for ($column = 1; $column -le $q1pInputHeaders.Count; $column++) { $row[$column - 1] = $values[1,$column] }
+                $null = $rows.Add($row)
+            }
+        }
+        return @{Settings=$settings; Rows=$rows}
+    } finally { $source.Close($false) }
+}
+
+function Write-Q1PCarriedInputs($Book, $Carry) {
+    # Settings, typed flags, lines and notes as saved; Update-Q1PInputs then refreshes the protected columns.
+    foreach ($name in $Carry.Settings.Keys) {
+        $value = $Carry.Settings[$name]
+        $cell = $Book.Names.Item($name).RefersToRange
+        if ($null -eq $value -or [string]$value -eq '') { $null = $cell.ClearContents() }
+        elseif ($value -is [double]) { $cell.Value2 = [double]$value }
+        else { $cell.Value2 = [string]$value }
+    }
+    if (!$Carry.Rows.Count) { return 0 }
+    $sheet = $Book.Worksheets.Item('Q1 Inputs')
+    $table = $sheet.ListObjects.Item('Q1PInputs')
+    $sheet.Unprotect()
+    $blank = ![string]$table.DataBodyRange.Cells.Item(1,1).Value2
+    foreach ($values in $Carry.Rows) {
+        if ($blank) { $row = $table.ListRows.Item(1).Range; $blank = $false } else { $row = $table.ListRows.Add().Range }
+        foreach ($column in @(1,2,3,4,5,6,10,12,13,14,15,16,20)) { $row.Cells.Item(1,$column).NumberFormat = '@' }
+        for ($column = 1; $column -le $values.Count; $column++) {
+            $value = $values[$column - 1]
+            if ($null -eq $value -or [string]$value -eq '') { continue }
+            $cell = $row.Cells.Item(1,$column)
+            if ($value -is [double]) { $cell.Value2 = [double]$value } else { $cell.Value2 = [string]$value }
+        }
+    }
+    Format-Q1PInputs $sheet $table
+    Protect-V32Results $sheet
+    return $Carry.Rows.Count
+}
+
+function Get-Q1PPackageSheets([string]$Path) {
+    # Sheet names from the package itself, read without Excel and without locking the file.
+    Add-Type -AssemblyName System.IO.Compression
+    $stream = [IO.File]::Open($Path, 'Open', 'Read', ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $zip = New-Object IO.Compression.ZipArchive($stream, [IO.Compression.ZipArchiveMode]::Read)
+        try {
+            $entry = $zip.GetEntry('xl/workbook.xml')
+            if ($null -eq $entry) { throw 'The template is not an Excel workbook package.' }
+            $reader = New-Object IO.StreamReader($entry.Open())
+            try { [xml]$workbook = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            return @($workbook.workbook.sheets.sheet | ForEach-Object { $_.name })
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
 }
