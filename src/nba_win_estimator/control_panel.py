@@ -637,7 +637,9 @@ def main(argv: list[str] | None = None) -> None:
         result = run_operation(args.data_dir, operation, day=day, controls=controls,
                                entries=entries, confirmed=confirmed)
         if args.sync_flag is not None:
-            args.sync_flag.touch(exist_ok=False)
+            # The launcher reads the operation code to choose which workbooks to refresh, also after a menu choice.
+            with args.sync_flag.open("x", encoding="ascii") as flag:
+                flag.write(operation)
         raise SystemExit(result)
     except (OSError, sqlite3.Error, ValueError, BadZipFile, EOFError) as error:
         parser.exit(1, f"Control Panel error. {_scrub(str(error))}\n")

@@ -27,7 +27,7 @@ def test_full_refresh_requires_explicit_confirmation(tmp_path, monkeypatch, caps
         control_panel.main(args)
     assert result.value.code == 0
     assert calls == [(tmp_path, "full", True)]
-    assert (tmp_path / "sync").is_file()
+    assert (tmp_path / "sync").read_text(encoding="ascii") == "full"
 
 
 def test_forced_range_uses_only_saved_ordered_dates(tmp_path, monkeypatch):

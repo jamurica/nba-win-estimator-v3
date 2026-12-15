@@ -4,46 +4,53 @@ param(
     [string]$PythonPath,
     [string]$GameDate,
     [string]$WorkbookPath,
+    [string]$Q1WorkbookPath,
     [switch]$Menu,
     [switch]$Ensemble,
     [ValidateSet('daily','manual','force','full','rebuild','train','evaluate','model','backup','resolve','key',
-        'train-ensemble','evaluate-ensemble','market','q1','fit-q1')]
+        'train-ensemble','evaluate-ensemble','market','q1','fit-q1','train-q1','evaluate-q1','model-q1')]
     [string]$Operation = 'daily',
-    [switch]$SkipWorkbookSync
+    [switch]$Offline,
+    [switch]$SkipWorkbookSync,
+    [switch]$ListWorkbooks
 )
 
+# Runs one Control Panel operation and then refreshes the workbooks in outputs/ that the operation affects.
+# excel/launcher_workbooks.ps1 recognises the workbooks and sets the refresh scope of each operation.
+# -ListWorkbooks prints that plan and exits without running Python, an operation or a refresh.
 $ErrorActionPreference = 'Stop'
+# Print a stopped launcher's reason as one plain line; cleanup in the finally blocks below has already run.
+trap {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
+. (Join-Path $PSScriptRoot 'excel\launcher_workbooks.ps1')
 if (-not $DataDirectory) { $DataDirectory = Join-Path $PSScriptRoot 'data' }
 if (-not $PythonPath) { $PythonPath = Join-Path $PSScriptRoot '.venv\Scripts\python.exe' }
-if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
+if (!$ListWorkbooks -and -not (Test-Path -LiteralPath $PythonPath -PathType Leaf)) {
     throw 'Create the project Python environment in .venv or supply -PythonPath.'
 }
 $DataDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
-# The newest ensemble workbook wins: v4.1 adds market lines to the v4.0 layout, and v4.2 adds the Q1 sheets
-# to the same V41 workbook.
-$ensembleBooks = @('NBA_Win_Estimator_V41_DAILY.xlsx', 'NBA_Win_Estimator_V40_DAILY.xlsx')
-$ensembleOperation = $Operation -in @('train-ensemble', 'evaluate-ensemble', 'market', 'q1', 'fit-q1')
-if ($WorkbookPath) {
-    $WorkbookPath = (Resolve-Path -LiteralPath $WorkbookPath).Path
-} else {
-    $defaultData = Join-Path $PSScriptRoot 'data'
-    $defaultBook = Join-Path $PSScriptRoot 'outputs\NBA_Win_Estimator_DAILY.xlsx'
-    if ($DataDirectory -eq $defaultData) {
-        $WorkbookPath = $ensembleBooks |
-            ForEach-Object { Join-Path $PSScriptRoot ('outputs\' + $_) } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-            Select-Object -First 1
-        if (!$WorkbookPath -and !$Ensemble -and !$ensembleOperation -and (Test-Path -LiteralPath $defaultBook -PathType Leaf)) {
-            $WorkbookPath = $defaultBook
-        }
-    }
+# Workbooks are discovered only for the default data directory; another data directory uses only explicit paths.
+$discover = $DataDirectory -eq (Join-Path $PSScriptRoot 'data')
+$ensembleOperation = !$Menu -and $Operation -in $launcherEnsembleOperations
+$plan = Get-LauncherPlan -Root $PSScriptRoot -Discover $discover -WorkbookPath $WorkbookPath `
+    -Q1WorkbookPath $Q1WorkbookPath -EnsembleOnly ($Ensemble -or $ensembleOperation)
+$primary = $plan.Primary
+$q1Book = $plan.Q1
+# Ensemble mode follows the primary workbook's layout, not its file name.
+$runEnsemble = $Ensemble -or $ensembleOperation -or ($primary -and $primary.Ensemble)
+if ($ListWorkbooks) {
+    Write-LauncherPlan $plan $Operation (Get-LauncherScope $Operation $SkipWorkbookSync) $runEnsemble
+    return
 }
-$runEnsemble = $Ensemble -or $ensembleOperation -or ($WorkbookPath -and ([IO.Path]::GetFileName($WorkbookPath) -in $ensembleBooks))
+
 $exports = Join-Path $DataDirectory 'exports\current'
 [void][System.IO.Directory]::CreateDirectory($exports)
 $syncFlag = Join-Path $exports ([guid]::NewGuid().ToString() + '.tmp')
 $launcherLock = $null
-$savedWorkbook = $null
+$opened = New-Object Collections.ArrayList
+$failed = @()
 
 $previousPythonPath = $env:PYTHONPATH
 $processHasKey = [bool][Environment]::GetEnvironmentVariable(
@@ -55,11 +62,15 @@ try {
     } catch [System.IO.IOException] {
         throw 'A workbook operation is already running. Wait for it to finish.'
     }
-    if ($WorkbookPath -and ($Menu -or $Operation -ne 'key')) {
-        try {
-            $savedWorkbook = [System.IO.File]::Open($WorkbookPath, 'Open', 'Read', 'Read')
-        } catch [System.IO.IOException] {
-            throw 'Save and close the daily workbook in Excel, then retry the operation.'
+    $inputs = @($primary, $q1Book | Where-Object { $_ })
+    if ($Menu -or $Operation -ne 'key') {
+        # The input workbooks stay readable but cannot be saved while the operation reads them.
+        foreach ($book in $inputs) {
+            try {
+                [void]$opened.Add([System.IO.File]::Open($book.Path, 'Open', 'Read', 'Read'))
+            } catch [System.IO.IOException] {
+                throw ('Save and close ' + $book.File + ' in Excel, then retry the operation.')
+            }
         }
     }
     if (-not $processHasKey) {
@@ -71,32 +82,35 @@ try {
     $command = if ($Menu) { 'menu' } else { $Operation }
     $arguments = @('-m', 'nba_win_estimator.control_panel', $command, '--data-dir', $DataDirectory)
     if ($runEnsemble) { $arguments += '--ensemble' }
-    if ($savedWorkbook) {
-        $arguments += @('--workbook', $WorkbookPath)
-        if (-not $SkipWorkbookSync) { $arguments += @('--sync-flag', $syncFlag) }
+    if ($opened.Count) {
+        if ($primary) { $arguments += @('--workbook', $primary.Path) }
+        if ($q1Book) { $arguments += @('--q1-workbook', $q1Book.Path) }
     }
+    if ($Offline) { $arguments += '--offline' }
+    $refreshable = @($plan.Entries | Where-Object { $_.Status -eq 'Candidate' -or $_.Role })
+    if ($refreshable.Count -and -not $SkipWorkbookSync) { $arguments += @('--sync-flag', $syncFlag) }
     if ($GameDate) {
         $arguments += @('--date', $GameDate)
     }
     & $PythonPath @arguments
     $operationResult = $LASTEXITCODE
-    if ($savedWorkbook) {
-        $savedWorkbook.Dispose()
-        $savedWorkbook = $null
-    }
+    foreach ($handle in $opened) { $handle.Dispose() }
+    $opened.Clear()
     if (Test-Path -LiteralPath $syncFlag -PathType Leaf) {
-        try {
-            & (Join-Path $PSScriptRoot 'excel\sync_excel_v32.ps1') -WorkbookPath $WorkbookPath -ExportsPath $exports
-            Write-Host ('Workbook refreshed. Open ' + [IO.Path]::GetFileName($WorkbookPath) + ' to view the result.')
-        } catch {
-            throw ('Workbook synchronization failed after the operation. Save and close Excel and retry. ' + $_.Exception.Message)
-        }
+        # The control panel writes the operation it ran, which is how a menu choice sets the refresh scope.
+        $ran = ([IO.File]::ReadAllText($syncFlag)).Trim()
+        if (!$ran) { $ran = $Operation }
+        $failed = @(Invoke-LauncherRefresh $plan $ran $PSScriptRoot $exports)
     }
     if ($operationResult -ne 0) {
         throw 'Operation failed. See the status above.'
     }
+    if ($failed.Count) {
+        throw ('Workbook refresh failed for ' + (($failed | ForEach-Object { $_.File }) -join ', ') +
+            '. Save and close Excel and run the operation again.')
+    }
 } finally {
-    if ($savedWorkbook) { $savedWorkbook.Dispose() }
+    foreach ($handle in $opened) { $handle.Dispose() }
     Remove-Item -LiteralPath $syncFlag -ErrorAction SilentlyContinue
     if ($launcherLock) { $launcherLock.Dispose() }
     $env:PYTHONPATH = $previousPythonPath

@@ -228,6 +228,7 @@ __marimo__/
 /reports_local/
 /cache/
 /outputs/
+/launcher_workbooks.json
 /tmp/
 /temp/
 NBA_Win_Estimator_v2*.xls*

@@ -1,0 +1,6 @@
+{
+  "workbooks": [
+    {"file": "NBA_Win_Estimator_V40_DAILY.xlsx", "enabled": false},
+    {"file": "NBA_Win_Estimator_DAILY.xlsx", "enabled": true}
+  ]
+}
