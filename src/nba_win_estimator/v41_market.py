@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .current_data import INACTIVE_STATES, utc_datetime
+from .current_data import INACTIVE_STATES, LEAGUE_ZONE, utc_datetime
 from .forecast_ledger import (
     LedgerSnapshot,
     append_market_records,
@@ -37,8 +37,9 @@ ROLLING_WINDOWS = (30, 100, 300)
 SMALL_SAMPLE = 30
 CALIBRATION_MINIMUM = 100
 CALIBRATION_BINS = 10
-RECENT_DAYS = 2
-UPCOMING_DAYS = 7
+# Input sheets list the current NBA date and this many later NBA dates with games (a Control Panel setting).
+INPUT_DAYS_AHEAD = 1
+INPUT_DAYS_LIMIT = 7
 TOLERANCE = 1e-9
 WARSAW_ZONE = "Europe/Warsaw"
 
@@ -91,6 +92,7 @@ class MarketSettings:
     a_ev: float = 0.05
     b_ev: float = 0.02
     max_range: float = 15.0
+    days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
         return {"a_ev": self.a_ev, "b_ev": self.b_ev, "max_range": self.max_range}
@@ -125,7 +127,32 @@ def market_settings(controls: Mapping | None) -> MarketSettings:
         raise ValueError("Tier EV thresholds must satisfy 0 <= B <= A < 1")
     if not 0 <= values["max_range"] <= 60:
         raise ValueError("Tier A maximum model range must be between 0 and 60 points")
+    values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Market Lines NBA dates ahead")
     return MarketSettings(**values)
+
+
+def days_ahead(value: object, label: str) -> int:
+    """A whole number of later NBA dates for an input sheet; a blank cell uses the default."""
+    if value in (None, ""):
+        return INPUT_DAYS_AHEAD
+    number = _number(value, label)
+    if not number.is_integer() or not 0 <= number <= INPUT_DAYS_LIMIT:
+        raise ValueError(f"{label} must be a whole number from 0 to {INPUT_DAYS_LIMIT}")
+    return int(number)
+
+
+def nba_date(fixture: Mapping) -> str:
+    """The US game date of a fixture, so games of one slate stay together whatever the time zone."""
+    if fixture.get("game_date"):
+        return str(fixture["game_date"])
+    return utc_datetime(fixture["tipoff_utc"]).astimezone(LEAGUE_ZONE).date().isoformat()
+
+
+def input_dates(fixtures: Iterable[Mapping], *, now: datetime, ahead: int = INPUT_DAYS_AHEAD) -> set[str]:
+    """The current NBA date and the next ``ahead`` NBA dates that have fixtures; earlier dates are hidden."""
+    today = now.astimezone(LEAGUE_ZONE).date().isoformat()
+    later = sorted({day for day in map(nba_date, fixtures) if day > today})
+    return {today, *later[:ahead]}
 
 
 def market_line(value: object) -> float:
@@ -640,14 +667,16 @@ def daily_market_fields(snapshot: LedgerSnapshot) -> dict[str, dict]:
     return fields
 
 
-def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
-    """Recent and upcoming fixtures with the stored line, used to pre-fill the Market Lines sheet."""
+def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime, ahead: int = INPUT_DAYS_AHEAD) -> list[dict]:
+    """Fixtures of the current and next NBA dates with the stored line, used to pre-fill the Market Lines sheet."""
     shown = _display(settle(snapshot))
+    candidates = [fixture for fixture in snapshot.fixtures if fixture.get("tipoff_utc")]
+    dates = input_dates(candidates, now=now, ahead=ahead)
     output = []
-    for fixture in snapshot.fixtures:
-        tipoff = fixture.get("tipoff_utc")
-        if not tipoff or not now - timedelta(days=RECENT_DAYS) <= utc_datetime(tipoff) <= now + timedelta(days=UPCOMING_DAYS):
+    for fixture in candidates:
+        if nba_date(fixture) not in dates:
             continue
+        tipoff = fixture["tipoff_utc"]
         item = shown.get(fixture["fixture_id"])
         if item is None:
             status = "No line stored"
@@ -707,13 +736,14 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -
     return output
 
 
-def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -> dict:
+def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
+                       ahead: int = INPUT_DAYS_AHEAD) -> dict:
     """Write the market exports and return the counts shown on the Control Panel."""
     settled = settle(snapshot)
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(settled, as_of=now))
     write_csv(output / CALIBRATION_FILE, CALIBRATION_COLUMNS, calibration_rows(settled, as_of=now))
-    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now, ahead=ahead))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load))
     return {
         "market_lines_stored": len(snapshot.market_lines),
@@ -735,8 +765,10 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
     ledger = output / "forecast_ledger.sqlite3"
     load = registry_loader(data_dir)
     report = MarketImport()
+    settings = (market or {}).get("settings")
+    ahead = settings.days_ahead if isinstance(settings, MarketSettings) else INPUT_DAYS_AHEAD
     if market is None:
-        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load)
+        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load, ahead=ahead)
         return {"market_lines_recorded": 0, "market_lines_repaired": 0, **counts}
     if market.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": market["error"]})
@@ -746,7 +778,7 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
                                                now=moment, backup_dir=backup_dir)
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
               [{**row, "as_of_utc": utc_text(moment)} for row in report.issues])
-    counts = write_market_views(output, snapshot, now=moment, load=load)
+    counts = write_market_views(output, snapshot, now=moment, load=load, ahead=ahead)
     return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
             "market_line_issues": len(report.issues), **counts}
 

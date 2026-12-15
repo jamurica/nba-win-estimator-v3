@@ -83,6 +83,7 @@ def test_v41_demo_adds_only_market_sheets_and_keeps_every_v40_table():
         assert set(after) - set(before) == V41_TABLES
         assert after["V41MarketLines"][:6] == ["Fixture ID", "NBA Date", "Away", "Home", "Market Total Line", "Notes"]
         assert not [name for name in _defined_names(demo) if name.startswith(("V42", "Q1"))]
+        assert set(_defined_names(demo)) - set(_defined_names(original)) >= {"V41DefaultOdds", "V41InputDaysAhead"}
         assert len(ET.fromstring(demo.read("xl/connections.xml"))) == 25
         assert not any(name.lower().endswith("vbaproject.bin") or name.startswith("xl/externalLinks/")
                        for name in demo.namelist())
@@ -101,7 +102,7 @@ def test_v41_demo_adds_only_market_sheets_and_keeps_every_v40_table():
 
 def test_v41_demo_market_lines_read_as_launcher_inputs():
     inputs = read_market_inputs(DEMO)
-    assert market_settings(inputs["controls"]) == MarketSettings()
+    assert market_settings(inputs["controls"]) == MarketSettings() and inputs["controls"]["days_ahead"] == 1
     assert [(row["fixture_id"], row["game_date"], row["line"]) for row in inputs["entries"]] == [
         ("SYNTH-01", "2026-01-15", 221.5), ("SYNTH-04", "2026-01-15", 231),
         ("SYNTH-02", "2026-01-16", 228.5), ("SYNTH-03", "2026-01-17", 219.5),
@@ -181,7 +182,7 @@ Invoke-V32Native $request.workbook {
     $table = $lines.ListObjects.Item('V41MarketLines')
     if ($Book.Queries.Count -ne 25 -or $Book.Worksheets.Count -ne 29 -or $Book.Worksheets.Item('V41 Sources').Visible -ne 0 -or
         $table.ListRows.Count -ne 1 -or $lines.Range('A6').Value2 -or
-        $lines.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the next seven days here.' -or
+        $lines.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' -or
         $Book.Worksheets.Item('Daily Ensemble Forecasts').Range('BB11').Value2 -ne '' -or
         $Book.Worksheets.Item('Control Panel').Range('N20').Value2 -ne 1.85 -or
         $Book.Worksheets.Item('Market Evaluation').Range('A3').Value2 -cne
@@ -207,7 +208,13 @@ Invoke-V32Native $request.workbook {
     $sheet.Range('E6').Value2 = [double]230.5
     $sheet.Range('E7').Value2 = [double]221.5
     $sheet.Range('F7').Value2 = 'manual note'
-    $Book.Worksheets.Item('Control Panel').Range('N20').Value2 = [double]1.9
+    $control = $Book.Worksheets.Item('Control Panel')
+    if ($Book.Names.Item('V41InputDaysAhead').RefersTo -cne '=''Control Panel''!$N$30' -or $control.Range('N30').Value2 -ne 1 -or
+        $control.Range('J30').Value2 -cne 'Market Lines NBA dates ahead' -or $control.Range('N30').Validation.Type -ne 1) {
+        throw 'The sync should add the Market Lines window setting once, with its default.'
+    }
+    $control.Range('N20').Value2 = [double]1.9
+    $control.Range('N30').Value2 = [double]2
 }
 """
 CHECK_MARKET = r"""
@@ -257,9 +264,25 @@ Invoke-V32Native $request.workbook {
         $journal.ListColumns.Item('Fixture ID').DataBodyRange.Cells.Item(1,1).Value2 -cne 'test:upcoming' -or
         $evaluation.ListObjects.Item('V41MarketEvaluation').ListRows.Count -ne 2 -or
         !([string]$evaluation.Range('A3').Value2).StartsWith('Hit rates show Wilson') -or
-        $Book.Worksheets.Item('Control Panel').Range('N20').Value2 -ne 1.9) {
+        $Book.Worksheets.Item('Control Panel').Range('N20').Value2 -ne 1.9 -or
+        $Book.Worksheets.Item('Control Panel').Range('N30').Value2 -ne 2) {
         throw 'Market Journal, Market Evaluation or the saved market settings did not refresh as expected.'
     }
+}
+"""
+# A workbook saved before the input window setting existed: the sync adds the setting once, with its default.
+DROP_WINDOW = r"""
+$ErrorActionPreference = 'Stop'
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+. $request.helper
+Invoke-V32Native $request.workbook {
+    param($Book, $Excel)
+    $name = $Book.Names.Item('V41InputDaysAhead')
+    $cells = $name.RefersToRange.EntireRow.Range('J1:R1')
+    $cells.Validation.Delete()
+    $null = $cells.UnMerge()
+    $null = $cells.Clear()
+    $name.Delete()
 }
 """
 CHECK_PRUNED = r"""
@@ -438,7 +461,7 @@ def test_v41_bound_copy_keeps_typed_lines_refreshes_market_views_and_strips_a_v4
         assert hashlib.sha256(bound.read_bytes()).digest() == bound_digest
         _sheet_script(powershell, CHECK_FIRST_RUN, workbook)
         assert read_market_inputs(workbook) == {
-            "controls": {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "max_range": 15}, "entries": [],
+            "controls": {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "max_range": 15, "days_ahead": 1}, "entries": [],
         }
 
         # A v4.2-layout workbook is refused by the sync and returned to the v4.1 layout by the builder.
@@ -466,10 +489,12 @@ def test_v41_bound_copy_keeps_typed_lines_refreshes_market_views_and_strips_a_v4
         both = ("test:upcoming", "test:other")
         _slate(exports, available=True)
         _market_exports(exports, stored=None, issues=[], fixtures=both)
+        _sheet_script(powershell, DROP_WINDOW, workbook)
+        assert read_market_inputs(workbook)["controls"]["days_ahead"] is None
         sync()
         _sheet_script(powershell, TYPE_LINES, workbook)
         inputs = read_market_inputs(workbook)
-        assert inputs["controls"]["odds"] == 1.9
+        assert (inputs["controls"]["odds"], inputs["controls"]["days_ahead"]) == (1.9, 2)
         assert [(row["fixture_id"], row["line"], row["notes"]) for row in inputs["entries"]] == [
             ("test:other", 230.5, None), ("test:upcoming", 221.5, "manual note"),
         ]

@@ -41,7 +41,7 @@ SHEETS = [
 TABLES = {"Q1PInputs", "Q1PForecasts", "Q1PScenarios", "Q1PLadder", "Q1PCorePlayers", "Q1PControlStatus",
           "Q1PJournal", "Q1PPointEvaluation", "Q1PMarketEvaluation", "Q1PResults", "Q1PPromotion", "Q1PComparison",
           "Q1PRegistry"}
-NAMES = {"Q1PDefaultOdds", "Q1PTierAEv", "Q1PTierBEv", "Q1PRequireConfirmed", "Q1PPromotionMinGames",
+NAMES = {"Q1PDefaultOdds", "Q1PTierAEv", "Q1PTierBEv", "Q1PRequireConfirmed", "Q1PInputDaysAhead", "Q1PPromotionMinGames",
          "Q1PNonInferiorityMargin", "Q1PSelectedModel", "Q1POperationReason", "Q1PConflictId", "Q1PConflictPreference",
          "Q1PDates", "Q1PFixtures", "Q1PModelChoices"}
 EXPORTS = {
@@ -93,7 +93,7 @@ def test_q1_demo_is_a_standalone_workbook_with_only_q1_objects():
 def test_q1_demo_inputs_and_settings_read_as_valid_launcher_inputs():
     inputs = read_q1_workbook(DEMO)
     controls = inputs["controls"]
-    assert q1_settings(controls) == Q1Settings()
+    assert q1_settings(controls) == Q1Settings() and controls["days_ahead"] == 1
     assert gate_settings(controls) == GateSettings()
     assert {key: controls[key] for key in ("model_id", "reason", "conflict_id", "conflict_preference")} == dict.fromkeys(
         ("model_id", "reason", "conflict_id", "conflict_preference"))
@@ -264,7 +264,7 @@ Invoke-V32Native $request.workbook {
     if ($Book.Queries.Count -ne 12 -or $Book.Worksheets.Count -ne 12 -or $Book.Worksheets.Item('Q1 Sources').Visible -ne 0 -or
         $Book.Worksheets.Item('Q1 Helpers').Visible -ne 0 -or !$inputs.ProtectContents -or
         $inputs.ListObjects.Item('Q1PInputs').ListRows.Count -ne 1 -or $inputs.Range('A6').Value2 -or
-        $inputs.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the next seven days here.' -or
+        $inputs.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' -or
         $Book.Worksheets.Item('Q1 Forecasts').Range('E5').Value2 -cne
             'No Q1 forecasts yet. Run 16 Fit Q1 Model and 17 Train Q1 Challenger once, then Daily Update.' -or
         $Book.Worksheets.Item('Q1 Forecasts').Range('A11').Value2 -ne '' -or
@@ -276,6 +276,21 @@ Invoke-V32Native $request.workbook {
         $control.Range('E22').Value2 -ne 300 -or $control.Range('E23').Value2 -ne 0.05 -or $control.Range('E33').Value2 -ne '') {
         throw 'Missing Q1 exports should leave the Q1 views empty and ready for the first update.'
     }
+}
+"""
+# A workbook saved before the input window setting existed: the sync adds the setting once, with its default.
+DROP_WINDOW = r"""
+$ErrorActionPreference = 'Stop'
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+. $request.helper
+Invoke-V32Native $request.workbook {
+    param($Book, $Excel)
+    $name = $Book.Names.Item('Q1PInputDaysAhead')
+    $cells = $name.RefersToRange.EntireRow.Range('A1:L1')
+    $cells.Validation.Delete()
+    $null = $cells.UnMerge()
+    $null = $cells.Clear()
+    $name.Delete()
 }
 """
 TYPE_Q1 = r"""
@@ -299,7 +314,12 @@ Invoke-V32Native $request.workbook {
     $sheet.Range('G7').Value2 = [double]54.5
     $sheet.Range('J7').Value2 = 'q1 note'
     $control = $Book.Worksheets.Item('Q1 Control Panel')
+    if ($Book.Names.Item('Q1PInputDaysAhead').RefersTo -cne '=''Q1 Control Panel''!$E$20' -or $control.Range('E20').Value2 -ne 1 -or
+        $control.Range('A20').Value2 -cne 'Q1 Inputs NBA dates ahead' -or $control.Range('E20').Validation.Type -ne 1) {
+        throw 'The sync should add the Q1 Inputs window setting once, with its default.'
+    }
     $control.Range('E16').Value2 = [double]1.9
+    $control.Range('E20').Value2 = [double]2
     $control.Range('E22').Value2 = [double]400
     $control.Range('E27').Value2 = 'q1-ridge-test'
     $control.Range('E28').Value2 = 'synthetic reason'
@@ -366,7 +386,8 @@ Invoke-V32Native $request.workbook {
         $comparison.Range('R7').DisplayFormat.Interior.Color -ne 0xD6EDFC -or
         !([string]$comparison.Range('A3').Value2).StartsWith('Difference is Challenger MAE') -or
         $Book.Worksheets.Item('Model Registry').ListObjects.Item('Q1PRegistry').ListRows.Count -ne 2 -or
-        $control.Range('E16').Value2 -ne 1.9 -or $control.Range('E33').Value2 -cne 'Daily Update' -or
+        $control.Range('E16').Value2 -ne 1.9 -or $control.Range('E20').Value2 -ne 2 -or
+        $control.Range('E33').Value2 -cne 'Daily Update' -or
         $control.Range('E44').Value2 -cne '1' -or $control.Range('E44').DisplayFormat.Interior.Color -ne 0xDDDDF8 -or
         $Book.Worksheets.Item('Q1 Helpers').Range('E2').Value2 -cne 'q1-ridge-test') {
         throw 'Q1 Evaluation, Q1 Journal, the comparison, the registry or the Q1 Control Panel did not refresh as expected.'
@@ -446,7 +467,8 @@ def test_q1_private_workbook_keeps_typed_inputs_through_syncs_and_carries_v42_in
         _ps(powershell, "-File", "excel/build_excel_q1.ps1", "-OutputPath", str(workbook), "-DataDirectory", str(data))
         _sheet_script(powershell, CHECK_FIRST_RUN, workbook)
         defaults = {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "require_confirmed": "On", "min_games": 300,
-                    "margin": 0.05, "model_id": None, "reason": None, "conflict_id": None, "conflict_preference": None}
+                    "margin": 0.05, "model_id": None, "reason": None, "conflict_id": None, "conflict_preference": None,
+                    "days_ahead": 1}
         assert read_q1_workbook(workbook) == {"controls": defaults, "entries": []}
 
         def sync() -> None:
@@ -455,11 +477,13 @@ def test_q1_private_workbook_keeps_typed_inputs_through_syncs_and_carries_v42_in
         game_date = datetime.now(UTC).date() + timedelta(days=3)
         both = ("test:upcoming", "test:other")
         _q1_exports(exports, game_date=game_date, stored=False, issues=[], fixtures=both)
+        _sheet_script(powershell, DROP_WINDOW, workbook)
+        assert read_q1_workbook(workbook)["controls"]["days_ahead"] is None
         sync()
         _sheet_script(powershell, TYPE_Q1, workbook)
         q1 = read_q1_workbook(workbook)
         assert q1["controls"] == {**defaults, "odds": 1.9, "min_games": 400, "model_id": "q1-ridge-test",
-                                  "reason": "synthetic reason"}
+                                  "reason": "synthetic reason", "days_ahead": 2}
         assert [(row["fixture_id"], row["home_missing"], row["away_missing"], row["total_line"], row["home_line"],
                  row["notes"]) for row in q1["entries"]] == [
             ("test:other", "2+", None, None, None, None), ("test:upcoming", "1", "0", 54.5, None, "q1 note"),

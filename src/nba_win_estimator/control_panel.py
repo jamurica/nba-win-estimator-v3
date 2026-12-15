@@ -176,14 +176,14 @@ def evaluate_q1(data_dir: Path, day: date, q1: dict | None, *, now: datetime | N
     """Rewrite every Q1 export from a read-only journal view: no Q1 score, input or forecast is recorded."""
     from .q1_comparison import GateSettings, write_comparison
     from .q1_live import stored_core
-    from .q1_market import registry_loader, write_q1_views
+    from .q1_market import input_days_ahead, registry_loader, write_q1_views
 
     moment = now or datetime.now(UTC)
     output = data_dir / CURRENT_OUTPUT
     snapshot = read_snapshot(output / "forecast_ledger.sqlite3", now=moment)
     context = _q1_context(data_dir, day, moment)
     counts = write_q1_views(output, snapshot, now=moment, load=registry_loader(data_dir), core=stored_core(output),
-                            message=context.message, active=context.active)
+                            message=context.message, active=context.active, ahead=input_days_ahead(q1))
     gate = (q1 or {}).get("gate") or GateSettings()
     counts.update(write_comparison(output, snapshot, data_dir, now=moment, gate=gate))
     return {**counts, "q1_model": context.model.model_version if context.model else "",

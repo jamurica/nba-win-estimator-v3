@@ -33,13 +33,15 @@ Use the [public v4.1 workbook](../excel/NBA_Win_Estimator_v4.1.xlsx) to explore 
 
    Without `-TemplatePath`, the builder first builds a private v4.0 workbook from the published v3.2 template. A saved v4.1 workbook can also serve as the template; its typed lines and market settings carry over.
 
-5. Run `1` **Daily Update**. The launcher reads inputs from the v4.1 workbook when it exists, and from the v4.0 workbook otherwise. **Market Lines** now lists the games of the next seven days. Daily Update also refreshes the other recognised workbooks in `outputs/` for viewing. Run `.\update_forecasts.ps1 -ListWorkbooks` to see which. [Which workbooks the launcher refreshes](USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
+5. Run `1` **Daily Update**. The launcher reads inputs from the v4.1 workbook when it exists, and from the v4.0 workbook otherwise. **Market Lines** now lists the games of the current and next NBA dates. Daily Update also refreshes the other recognised workbooks in `outputs/` for viewing. Run `.\update_forecasts.ps1 -ListWorkbooks` to see which. [Which workbooks the launcher refreshes](USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
 
 ## Enter lines each day
 
 1. After **Daily Update**, open the v4.1 workbook and go to **Market Lines**. Type the main total line for each game you follow in **Market Total Line**, for example `221.5`. Use the bookmaker's main line, not an alternative line. **Notes** is optional. The other columns are protected.
 2. Save and close Excel. Run `14` **Import Market Lines**. The next **Daily Update** imports typed lines as well, after issuing that day's forecasts.
 3. Reopen the workbook. **Stored Line** shows the recorded line and **Status** shows the revision, tier and later the result, for example `Stored r1: A` or `Stored r2: B, WIN`.
+
+**Market Lines** lists the games of the current NBA date and the next NBA date with games, by tipoff. NBA dates are US Eastern game dates, so a 23:00 and a 01:00 Polish-time game of the same slate stay together. Games of earlier NBA dates leave the sheet; their lines stay in **Market Journal**. To list more dates, set **Market Lines NBA dates ahead** in **Control Panel** under **Market totals (O/U)**: a whole number from 0 to 7, default 1. A line typed but never imported for a game that leaves the sheet stays, marked as an issue, until you clear it.
 
 Enter lines before tipoff. A line recorded at or after tipoff is stored as late and is never evaluated. To correct a line, type the new value and import again. The journal keeps every revision, and the newest valid one before tipoff is evaluated. Clearing a cell does not delete a stored line.
 
@@ -98,7 +100,7 @@ The model has no injury or lineup information, while the line usually does. Trea
 - **No eligible ensemble forecast**: no ensemble forecast for that game was issued before the line was recorded, for example during a fallback. Run **Daily Update** before tipoff and import again.
 - **Ensemble artifact unavailable**: the registered artifact failed its checksum or is missing. Restore it from a backup.
 - **Import Market Lines needs the v4.1 workbook**: the launcher found only a v4.0 workbook. Build the v4.1 workbook first.
-- **Market settings** errors: correct the values under **Market totals (O/U)** in **Control Panel**. Blank cells use the defaults.
+- **Market settings** errors: correct the values under **Market totals (O/U)** in **Control Panel**, including **Market Lines NBA dates ahead** in row 30. Blank cells use the defaults.
 - **This workbook has the v4.2 layout with Q1 sheets**: rebuild it with `build_excel_v41.ps1`, which removes the Q1 sheets, and build the Q1 workbook as described in the [Q1 user guide](USER_GUIDE_Q1.md#set-up-the-private-workbook).
 
 For Q1 messages, see the [Q1 user guide](USER_GUIDE_Q1.md#files-and-troubleshooting). For setup and refresh problems, use the [shared troubleshooting guide](USER_GUIDE.md#troubleshooting).

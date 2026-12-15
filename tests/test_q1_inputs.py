@@ -87,7 +87,7 @@ def test_q1_inputs_read_flags_lines_controls_and_invalid_cells(tmp_path):
     q1 = read_q1_workbook(workbook)
     assert q1["controls"] == {"odds": 1.9, "a_ev": 0.06, "b_ev": None, "require_confirmed": "Off",
                               "conflict_id": "abc", "conflict_preference": "ESPN", "min_games": 400, "margin": None,
-                              "model_id": "ROLLBACK", "reason": "Checked"}
+                              "model_id": "ROLLBACK", "reason": "Checked", "days_ahead": None}
     first, formula, text = q1["entries"]
     assert first == {"fixture_id": "SYNTH-01", "game_date": "2026-12-01", "away_team_id": "AAA",
                      "home_team_id": "BBB", "home_missing": 0, "away_missing": "2+", "total_line": 54.5,
@@ -97,6 +97,19 @@ def test_q1_inputs_read_flags_lines_controls_and_invalid_cells(tmp_path):
     payload = control_panel.q1_payload(q1)
     assert payload["settings"] == Q1Settings(1.9, 0.06, 0.02, False)
     assert payload["gate"] == GateSettings(400, 0.05) and "gate_error" not in payload
+
+
+def test_q1_inputs_window_setting_is_read_and_validated(tmp_path):
+    names = {**CONTROLS, "Q1PInputDaysAhead": "$N$40"}
+    workbook = _q1_workbook(tmp_path / "q1.xlsx", [], names=names, control_values={40: {"N": 3}})
+    q1 = read_q1_workbook(workbook)
+    assert q1["controls"]["days_ahead"] == 3
+    assert control_panel.q1_payload(q1)["settings"].days_ahead == 3
+    assert control_panel.q1_payload({"controls": {}, "entries": []})["settings"].days_ahead == 1
+    for value in (8, 1.5, -1, "two"):
+        payload = control_panel.q1_payload({"controls": {"days_ahead": value}, "entries": []})
+        assert payload["error"].startswith("Q1 settings: ")
+        assert "Q1 Inputs NBA dates ahead" in payload["error"]
 
 
 def test_other_workbooks_and_invalid_q1_controls(tmp_path):

@@ -50,6 +50,7 @@ def _synthetic_workbook(path, lines, *, controls=True):
              "<definedName name=\"V41TierAEv\">'Control Panel'!$N$21</definedName>"
              "<definedName name=\"V41TierBEv\">'Control Panel'!$N$22</definedName>"
              "<definedName name=\"V41TierMaxRange\">'Control Panel'!$N$23</definedName>"
+             "<definedName name=\"V41InputDaysAhead\">'Control Panel'!$N$30</definedName>"
              "</definedNames>") if controls else ""
     workbook = (f'<workbook xmlns="{MAIN}" xmlns:r="{RELS}"><sheets>'
                 '<sheet name="Control Panel" sheetId="1" r:id="rId1"/>'
@@ -60,7 +61,8 @@ def _synthetic_workbook(path, lines, *, controls=True):
                          f'<Relationships xmlns="{PACKAGE}">'
                          '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
                          '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>')
-        package.writestr("xl/worksheets/sheet1.xml", _sheet({20: {"N": 1.9}, 21: {"N": 0.06}, 22: {}, 23: {"N": 12}}))
+        package.writestr("xl/worksheets/sheet1.xml", _sheet({20: {"N": 1.9}, 21: {"N": 0.06}, 22: {}, 23: {"N": 12},
+                                                             30: {"N": 2}}))
         package.writestr("xl/worksheets/sheet2.xml", _sheet(rows, table=True))
         package.writestr("xl/worksheets/_rels/sheet2.xml.rels",
                          f'<Relationships xmlns="{PACKAGE}"><Relationship Id="rT" Target="../tables/table1.xml"/>'
@@ -77,13 +79,13 @@ def test_market_inputs_read_typed_lines_controls_and_invalid_cells(tmp_path):
         ("SYNTH-04", "not a date", "GGG", "HHH", "210,5", None),
     ])
     market = read_market_inputs(workbook)
-    assert market["controls"] == {"odds": 1.9, "a_ev": 0.06, "b_ev": None, "max_range": 12}
+    assert market["controls"] == {"odds": 1.9, "a_ev": 0.06, "b_ev": None, "max_range": 12, "days_ahead": 2}
     first, formula, text = market["entries"]
     assert first == {"fixture_id": "SYNTH-01", "game_date": "2026-12-01", "away_team_id": "AAA",
                      "home_team_id": "BBB", "line": 214.5, "notes": "opening", "row": 6}
     assert formula["entry_error"] and formula["notes"] == "" and formula["row"] == 8
     assert text["line"] == "210,5" and text["game_date"] == "A formula or error value"
-    assert control_panel.market_payload(market)["settings"] == MarketSettings(1.9, 0.06, 0.02, 12)
+    assert control_panel.market_payload(market)["settings"] == MarketSettings(1.9, 0.06, 0.02, 12, 2)
 
 
 def test_workbooks_without_market_lines_or_controls():
@@ -92,11 +94,15 @@ def test_workbooks_without_market_lines_or_controls():
 
 def test_missing_market_controls_use_defaults(tmp_path):
     market = read_market_inputs(_synthetic_workbook(tmp_path / "plain.xlsx", [], controls=False))
-    assert market == {"controls": dict.fromkeys(("odds", "a_ev", "b_ev", "max_range")), "entries": []}
+    assert market == {"controls": dict.fromkeys(("odds", "a_ev", "b_ev", "max_range", "days_ahead")), "entries": []}
     assert control_panel.market_payload(market)["settings"] == MarketSettings()
     invalid = control_panel.market_payload({"controls": {"odds": 0.5}, "entries": [{"line": 210.5}]})
     assert invalid == {"error": "Market settings: Default O/U odds must be between 1.01 and 10", "entries": []}
     assert control_panel.market_payload(None) is None
+    for value in (8, 0.5, -1, "1"):
+        payload = control_panel.market_payload({"controls": {"days_ahead": value}, "entries": []})
+        assert "Market Lines NBA dates ahead" in payload["error"]
+    assert control_panel.market_payload({"controls": {"days_ahead": 0.0}, "entries": []})["settings"].days_ahead == 0
 
 
 def test_menu_lists_import_market_lines_only_for_the_ensemble_workflow(monkeypatch, capsys):

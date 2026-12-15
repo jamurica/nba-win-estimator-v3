@@ -50,6 +50,7 @@ MARKET_CONTROLS = {
     "a_ev": "V41TierAEv",
     "b_ev": "V41TierBEv",
     "max_range": "V41TierMaxRange",
+    "days_ahead": "V41InputDaysAhead",
 }
 Q1_SHEET = "Q1 Inputs"
 Q1_HEADERS = {
@@ -73,6 +74,7 @@ Q1_WORKBOOK_CONTROLS = {
     "a_ev": "Q1PTierAEv",
     "b_ev": "Q1PTierBEv",
     "require_confirmed": "Q1PRequireConfirmed",
+    "days_ahead": "Q1PInputDaysAhead",
     "min_games": "Q1PPromotionMinGames",
     "margin": "Q1PNonInferiorityMargin",
     "model_id": "Q1PSelectedModel",
@@ -80,6 +82,8 @@ Q1_WORKBOOK_CONTROLS = {
     "conflict_id": "Q1PConflictId",
     "conflict_preference": "Q1PConflictPreference",
 }
+# Added after the first release: a workbook saved before its next sync lacks it, and the default applies.
+Q1_OPTIONAL_CONTROLS = frozenset({"days_ahead"})
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
 _CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")
@@ -229,6 +233,9 @@ def read_q1_workbook(workbook: Path) -> dict:
         controls = {}
         for name, named_cell in Q1_WORKBOOK_CONTROLS.items():
             match = _Q1_CONTROL_REF.fullmatch(named.get(named_cell) or "")
+            if not match and name in Q1_OPTIONAL_CONTROLS:
+                controls[name] = None
+                continue
             if not match:
                 raise ValueError(f"Q1 workbook is missing its control {named_cell}")
             controls[name] = control_cells.get("".join(match.groups()))

@@ -69,6 +69,8 @@ Run `16` **Fit Q1 Model** and `17` **Train Q1 Challenger** again after each new 
 3. Save and close Excel. Run `15` **Import Q1 Inputs**. The next Daily Update imports typed inputs as well, after issuing that day's forecasts.
 4. Reopen the workbook. **Status** shows the stored revision, the flag status and each line's tier, for example `Stored r1: flags 1/0 confirmed; total A, home PASS`.
 
+**Q1 Inputs** lists the games of the current NBA date and the next NBA date with games, by tipoff. NBA dates are US Eastern game dates, so a 23:00 and a 01:00 Polish-time game of the same slate stay together. Games of earlier NBA dates leave the sheet; their inputs stay in **Q1 Journal**. To list more dates, set **Q1 Inputs NBA dates ahead** in **Q1 Control Panel** under **Pricing settings**: a whole number from 0 to 7, default 1. Inputs typed but never imported for a game that leaves the sheet stay, marked as an issue, until you clear them.
+
 Enter flags and lines before tipoff. Each change to a flag or line is a new revision, and the newest valid one before tipoff is evaluated. Clearing a cell does not delete a stored value, and a changed note alone adds no revision. A blank flag counts as unknown for pricing: with **Q1 require confirmed flags** On, every line of that game stays in PASS. Both B0 + offsets and the Challenger treat a blank flag as 0.
 
 | What you see | Meaning |
@@ -151,7 +153,7 @@ To leave a workbook out, copy `launcher_workbooks.example.json` to `launcher_wor
 - **Refit the Q1 model for &lt;version&gt;**: the forecast's base model differs from the one the B0 residuals were measured on. Run `16` **Fit Q1 Model**, then Daily Update before tipoff.
 - **No eligible Q1 forecast**: no Q1 forecast was issued before the input was recorded. Run Daily Update before tipoff and import again.
 - **Q1 forecasts cover regular-season games at a home venue only**: play-in, playoff, NBA Cup championship and neutral-site games have no Q1 forecast.
-- **Q1 settings** errors: correct the values under **Pricing settings** in **Q1 Control Panel**. Blank cells use the defaults. A settings error stops the Q1 import but not the rest of Daily Update.
+- **Q1 settings** errors: correct the values under **Pricing settings** in **Q1 Control Panel**, including **Q1 Inputs NBA dates ahead**. Blank cells use the defaults. A settings error stops the Q1 import but not the rest of Daily Update.
 - **Core-player lists** show an older date when the player boxes could not be refreshed. **Core Lists Through NBA Date** in **Q1 Control Panel** shows the last box-score date used.
 - **Challenger columns are blank**: no Challenger is registered for that date, or it had no pregame features for the game. Run `17` **Train Q1 Challenger**, then Daily Update.
 - **Invalid gate settings**: correct N or M in **Q1 Control Panel**. An invalid value stops only operations `18` and `19`.

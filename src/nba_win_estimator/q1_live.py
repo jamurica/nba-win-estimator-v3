@@ -373,6 +373,7 @@ def q1_step(
         ISSUES_FILE,
         Q1Import,
         import_q1_inputs,
+        input_days_ahead,
         registry_loader,
         write_q1_views,
     )
@@ -400,7 +401,7 @@ def q1_step(
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
-                            active=context.active)
+                            active=context.active, ahead=input_days_ahead(q1))
     counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
                                    gate_error=(q1 or {}).get("gate_error", "")))
     status = {

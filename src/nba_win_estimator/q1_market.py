@@ -37,15 +37,17 @@ if TYPE_CHECKING:
     from .q1_challenger import Q1Challenger
 from .v40_model import empirical_fair_line, empirical_line_probabilities
 from .v41_market import (
-    RECENT_DAYS,
+    INPUT_DAYS_AHEAD,
     SMALL_SAMPLE,
     TOLERANCE,
-    UPCOMING_DAYS,
     _errors,
     _poland,
     _round_half,
+    days_ahead,
     expected_value,
+    input_dates,
     minimum_odds,
+    nba_date,
     wilson_interval,
 )
 
@@ -143,6 +145,7 @@ class Q1Settings:
     a_ev: float = 0.05
     b_ev: float = 0.02
     require_confirmed: bool = True
+    days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
         return {"a_ev": self.a_ev, "b_ev": self.b_ev, "require_confirmed": self.require_confirmed}
@@ -184,7 +187,14 @@ def q1_settings(controls: Mapping | None) -> Q1Settings:
         values["require_confirmed"] = False
     else:
         raise ValueError("Q1 require confirmed flags must be On or Off")
+    values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Q1 Inputs NBA dates ahead")
     return Q1Settings(**values)
+
+
+def input_days_ahead(q1: Mapping | None) -> int:
+    """The validated Q1 Inputs window of a Control Panel payload; invalid or missing settings use the default."""
+    settings = (q1 or {}).get("settings")
+    return settings.days_ahead if isinstance(settings, Q1Settings) else INPUT_DAYS_AHEAD
 
 
 def flag_value(value: object) -> str | None:
@@ -1029,17 +1039,19 @@ def _names(core: Mapping[tuple[str, str], str], fixture_id: str, side: str) -> s
 
 
 def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
-                 core: Mapping[tuple[str, str], str] | None = None) -> list[dict]:
-    """Recent and upcoming eligible fixtures with stored inputs, used to pre-fill the Q1 Inputs sheet."""
+                 core: Mapping[tuple[str, str], str] | None = None, ahead: int = INPUT_DAYS_AHEAD) -> list[dict]:
+    """Eligible fixtures of the current and next NBA dates with stored inputs, used to pre-fill Q1 Inputs."""
     core = core or {}
     shown = _display(settled)
     latest = _latest_inputs(snapshot.q1_inputs)
+    candidates = [fixture for fixture in snapshot.fixtures
+                  if fixture.get("tipoff_utc") and eligible_fixture(fixture)]
+    dates = input_dates(candidates, now=now, ahead=ahead)
     output = []
-    for fixture in snapshot.fixtures:
-        tipoff = fixture.get("tipoff_utc")
-        if not tipoff or not eligible_fixture(fixture) or not (
-                now - timedelta(days=RECENT_DAYS) <= utc_datetime(tipoff) <= now + timedelta(days=UPCOMING_DAYS)):
+    for fixture in candidates:
+        if nba_date(fixture) not in dates:
             continue
+        tipoff = fixture["tipoff_utc"]
         stored = latest.get(fixture["fixture_id"])
         item = shown.get(fixture["fixture_id"])
         if stored is None:
@@ -1189,13 +1201,14 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
 
 def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                    core: Mapping[tuple[str, str], str] | None = None, message: str = "",
-                   active: str = ACTIVE_B0) -> dict:
+                   active: str = ACTIVE_B0, ahead: int = INPUT_DAYS_AHEAD) -> dict:
     """Write every Q1 export and return the counts shown on the Control Panel."""
     accepted, conflicts = q1_outcomes(snapshot)
     settled = settle_q1(snapshot, accepted)
     write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
                                                                       message=message, active=active))
-    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core,
+                                                                   ahead=ahead))
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / POINT_FILE, POINT_COLUMNS,
               point_evaluation_rows(point_cases(snapshot, accepted, settled), as_of=now))
