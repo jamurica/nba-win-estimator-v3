@@ -1,18 +1,24 @@
-# NBA Win Estimator v4.2
+# NBA Win Estimator v4.1 and Q1 Points Estimator v1.0
 
 NBA Win Estimator began as a personal Excel and Power Query project for forecasting NBA games. The original workbook combines three hand-built methods based on team standings and power rankings, pace and efficiency ratings, and scoring averages.
 
 Excel remains the main interface in v3. It displays win probabilities for both teams, the expected home-minus-away point margin, total points, and projected team scores. Python imports and validates the historical results, builds date-grouped pregame features, and evaluates models in chronological order. Excel reads the local `games.csv` export through Power Query and applies the fitted parameters with worksheet formulas. [Evaluation and export contract](docs/METHODOLOGY.md)
 
-## First-quarter points
+## Q1 Points Estimator
 
-The same [Demo workbook](excel/NBA_Win_Estimator_v4.1.xlsx) shows fictional first-quarter (Q1) forecasts. **B0** is the league's Q1 share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. In **Q1 Inputs**, enter how many core players each team will miss (0, 1 or 2+) and any Q1 total or team lines. **B0 + offsets** shifts B0 for those absences, and typed lines get probabilities, expected value and a provisional tier. **Q1 Evaluation** compares B0, B0 + offsets and your lines prospectively. Run **Fit Q1 Model** once before the first Daily Update and again after each new ensemble version. [Q1 guide](docs/USER_GUIDE_V41.md#q1-points-v42) · [Q1 methodology](docs/METHODOLOGY.md#q1-points-operational-phase-b)
+The [Q1 Demo workbook](excel/NBA_Q1_Estimator_v1.0.xlsx) shows fictional first-quarter (Q1) forecasts in their own workbook. **B0** is the league's Q1 share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. In **Q1 Inputs**, enter how many core players each team will miss (0, 1 or 2+) and any Q1 total or team lines. **B0 + offsets** shifts B0 for those absences, and typed lines get probabilities, expected value and a provisional tier from the active Q1 model.
+
+A standalone Ridge **Challenger** runs in shadow beside B0. It keeps Q1 forecasts independent of the full-game ensemble; it was not more accurate in research. **Q1 Model Comparison** scores B0, B0 + offsets, the Challenger and your lines on common prospective games. A non-inferiority gate decides whether the Challenger may become the active model, and only after you confirm it. Run **Fit Q1 Model** and **Train Q1 Challenger** once before the first Daily Update and again after each new ensemble version or Champion change. Build the private workbook with `excel/build_excel_q1.ps1`. [Q1 guide](docs/USER_GUIDE_Q1.md) · [Q1 methodology](docs/METHODOLOGY.md#q1-points-estimator-v10)
 
 ## Market totals evaluation
 
 Open the [v4.1 Demo workbook](excel/NBA_Win_Estimator_v4.1.xlsx) to see the over/under evaluation with fictional lines. In **Market Lines**, type the bookmaker's main total line for a game, then run **Import Market Lines** or **Daily Update**. The ensemble's stored total residuals give the probability of over, under and push, the expected value at a default price, and a provisional tier: A, B or PASS. **Market Journal** keeps every line revision. **Market Evaluation** settles the last valid line before tipoff against the final score and reports hit rates, profit and probability scores by tier. The tiers are hypotheses that are measured prospectively. They are not betting advice. [v4.1 guide](docs/USER_GUIDE_V41.md) · [Market methodology](docs/METHODOLOGY.md#v41-market-totals-evaluation)
 
 To upgrade, build `outputs/NBA_Win_Estimator_V41_DAILY.xlsx` from the saved v4.0 workbook with `excel/build_excel_v41.ps1`. The launcher prefers it to the v4.0 file. Market lines stay in the private local journal. Probabilities need an ensemble candidate trained with v4.1 code.
+
+## Workbook refresh
+
+`update_forecasts.cmd` reads inputs from two workbooks in `outputs/`: the newest full-game workbook (V41, then V40, then v3.2) and the Q1 workbook. Daily Update and the other data operations refresh every recognised workbook at the top level of `outputs/`, the two input workbooks first and the rest for viewing only. The Q1 operations refresh the Q1 workbook, and the other full-game operations the full-game input workbook. The launcher never writes to `excel/` and skips archived and v4.2-layout workbooks with a reason. Run `.\update_forecasts.ps1 -ListWorkbooks` to see the plan without running anything. To leave a workbook out, list it with `"enabled": false` in a private `launcher_workbooks.json`; see `launcher_workbooks.example.json`. [Which workbooks the launcher refreshes](docs/USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
 
 ## Score ensemble and daily use
 

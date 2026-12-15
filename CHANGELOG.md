@@ -1,5 +1,36 @@
 # Changelog
 
+## Q1 Points Estimator v1.0
+
+- First-quarter points moved to their own workbook. `excel/NBA_Q1_Estimator_v1.0.xlsx` is the fictional Demo. `excel/build_excel_q1.ps1` builds the private workbook and `excel/sync_excel_q1.ps1` refreshes it.
+  - Sheets: **Guide**, **Q1 Forecasts**, **Q1 Scenarios**, **Q1 Inputs**, **Q1 Journal**, **Q1 Evaluation**, **Q1 Model Comparison**, **Q1 Control Panel**, **Model Registry** and **Changelog**.
+  - The builder carries Q1 settings, flags, lines and notes over from a v4.2-layout workbook, opened read-only.
+  - The launcher reads Q1 settings, inputs, model selections and Q1 conflict decisions only from this workbook.
+- Added a standalone Ridge Q1 **Challenger** on the Phase A `both_abs_bucket` features, trained with launcher operation `17` **Train Q1 Challenger**.
+  - Its alpha must reproduce the Phase A selection, and its pricing residuals come from season-ahead refits.
+  - It is issued in shadow with B0 at the same issuance time, and is re-issued when Q1 inputs are imported.
+  - It exists for independence from the full-game ensemble, not because it was more accurate.
+- Added `18` **Evaluate Q1 Models**. It scores B0, B0 + offsets, the Challenger and the typed lines on common prospective games (`q1_model_comparison.csv`) and reports a non-inferiority gate (`q1_promotion.csv`).
+  - The gate needs at least N shared games and 8 two-week blocks.
+  - For both mean team Q1 MAE and Q1 total MAE, the block-bootstrap 95% upper bound of the difference must be below +M points.
+  - N and M are set in **Q1 Control Panel**: defaults 300 and 0.05.
+- Added `19` **Change Active Q1 Model**. It activates a Challenger only when its gate passes, with a reason and a typed CONFIRM. ROLLBACK restores the previous Q1 model. Nothing is promoted automatically.
+- Q1 models are exported to `q1_model_registry.csv` with the statuses `Q1 Champion`, `Q1 challenger (shadow)`, `B0 (not active)`, `Superseded` and `Unavailable`. They no longer appear in the full-game **Model Registry** or in **Last Trained Model**.
+- The SQLite journal migrates additively to schema 4 with an append-only `q1_model_forecasts` table and a verified `pre_q1v1` backup. v4.2 code does not open a migrated journal.
+- The launcher recognises each workbook at the top level of `outputs/` by its sheets.
+  - It reads inputs from the newest full-game workbook and the Q1 workbook, and refreshes the workbooks each operation affects. Daily Update refreshes every recognised workbook.
+  - It skips archived, v4.2-layout and unrecognised workbooks with a reason, and never writes to `excel/`.
+  - `-ListWorkbooks` prints the plan without running anything.
+  - The optional `launcher_workbooks.json` leaves workbooks out.
+  - `-Q1WorkbookPath` and `-Offline` are new parameters.
+  - One failed refresh no longer stops the others.
+- Added `python -m nba_win_estimator.q1_source_check`. It is a read-only check of the BALLDONTLIE quarter fields against the verified ESPN Q1 scores.
+- Fixed: market settlement, evaluation and fixture exports are refreshed on every ensemble Daily Update, also when the input workbook has no **Market Lines** sheet.
+- The v4.1 workbook returns to the v4.1 layout.
+  - `build_excel_v41.ps1` removes the Q1 sheets, queries, names and Control Panel, Guide and Changelog rows from a v4.2-layout template.
+  - `sync_excel_v32.ps1` refuses a workbook that still has them.
+  - The public v4.1 Demo no longer contains Q1 data.
+
 ## v4.2.0
 
 - Added daily first-quarter (Q1) point forecasts for regular-season games at a home venue. **B0** multiplies the ensemble's home and away points by the league Q1 share of game points on earlier dates, the rule validated in the Q1 research. When the ensemble row is missing, B0 scales the Champion's points and is marked `fallback_v3`. **B0 + offsets** adds fixed shifts for the user's missing-core-player flags. No level correction is applied: flags of 0 and 0, or blank flags, give exactly B0.

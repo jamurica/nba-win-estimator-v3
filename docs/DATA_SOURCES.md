@@ -109,4 +109,11 @@ Each Daily Update stores a Q1 score from each source in the journal, with its ob
 
 When online, Daily Update and Fit Q1 Model recheck the current season's `player_box_<season>.parquet` asset and store a changed release as a new content-addressed snapshot under `data/q1/`, with the same receipt and manifest fields as above. Earlier seasons are not downloaded again. If the refresh fails, the core-player lists use the last snapshot and show its latest box-score date. The core players of a fixture come only from box scores on earlier NBA dates.
 
-Missing-core flags, Q1 lines and notes are private user input, typed in the private workbook and stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models, Q1 exports and the private workbook stay local. The public workbook contains only fictional Q1 forecasts, flags, lines, players and results for the synthetic Demo fixtures.
+**Live check of the BALLDONTLIE quarter fields: pending.** The field names and their agreement with ESPN are to be confirmed on the snapshot cached by a Daily Update. The read-only check prints the snapshot's UTC time and SHA-256, the quarter and overtime fields present, whether each final's periods sum to both final scores, the non-finals with a null `home_q1`, and BALLDONTLIE against the verified ESPN Q1 on overlapping finals. It writes nothing. Its Markdown output is meant to replace this paragraph.
+
+```powershell
+$env:PYTHONPATH = 'src'
+.\.venv\Scripts\python.exe -m nba_win_estimator.q1_source_check --data-dir data
+```
+
+From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed in the private Q1 workbook, `outputs/NBA_Q1_Estimator_DAILY.xlsx`. Missing-core flags, Q1 lines and notes are private user input, typed in the private workbook and stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models, Q1 exports and the private workbook stay local. The public Q1 workbook, `excel/NBA_Q1_Estimator_v1.0.xlsx`, contains only fictional Q1 forecasts, flags, lines, players, models and results for the synthetic Demo fixtures.

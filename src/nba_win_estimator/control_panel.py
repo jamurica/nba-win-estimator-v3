@@ -81,7 +81,8 @@ MARKET_OPERATIONS = {"market"}
 Q1_OPERATIONS = {"q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1"}
 Q1_GATE_OPERATIONS = {"evaluate-q1", "model-q1"}
 MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
-NO_Q1_WORKBOOK = "Import Q1 Inputs needs the Q1 Points Estimator workbook. Pass -Q1WorkbookPath."
+NO_Q1_WORKBOOK = ("Import Q1 Inputs needs the Q1 Points Estimator workbook. Build outputs\\NBA_Q1_Estimator_DAILY.xlsx "
+                  "with excel\\build_excel_q1.ps1, or pass -Q1WorkbookPath.")
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
 Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 

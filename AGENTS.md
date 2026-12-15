@@ -1,6 +1,26 @@
 # Repository guide
 
-Write code, comments, public documentation, and workbook tabs in English. Keep private project reports in `reports_local/` and use Polish there.
+## Working agreement
+
+### Stop and ask
+
+Methodology is the maintainer's decision. Pause, explain what you found, give the options and your recommendation, before you:
+
+- change, add or remove an evaluation metric, its definition or its aggregation;
+- change training, calibration or test periods, the chronological protocol, cutoffs or the eligible cohort;
+- change selection rules, hyperparameter grids, shrinkage priors, tier thresholds, default odds, promotion thresholds, or which model is the Champion;
+- use target-game information as a feature beyond the agreed absence buckets;
+- add a data source or change how sources are reconciled;
+- see results that contradict earlier research phases or look suspicious, such as possible leakage or large unexplained jumps.
+
+### Irreversible actions
+
+Never do these without asking: delete or overwrite anything in `data/` or `outputs/` (write new files instead), rewrite git history, drop or rewrite SQLite tables, restore a database backup, or run any `git push`.
+
+### Language
+
+- Everything committed to the repository is in English: code, comments, documentation, guides, CHANGELOG, README, workbook text, test names and commit messages.
+- Local, git-ignored reports and notes in `reports_local/` are written in Polish and English: one file per language with the same content (`*_PL.md` and `*_EN.md`), or one file with an English section followed by a Polish section.
 
 ## Data and models
 

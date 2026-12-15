@@ -323,3 +323,51 @@ The market evaluation reports each window, market (all, total, team) and flag gr
 - Recorded times are import times, and the default odds are assumed for both sides. Q1 markets often carry a larger margin than full-game totals.
 - Tiers and thresholds are hypotheses. Many segments, markets and windows are compared, so some differences will be due to chance.
 - The journal migration is additive. To return to v4.1 code, restore the `pre_v42` backup, because v4.1 does not open a schema-3 journal.
+
+## Q1 Points Estimator v1.0
+
+The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. The Q1 workbook is the only source of Q1 settings, flags, lines, model selections and Q1 conflict decisions.
+
+### Challenger
+
+The Challenger is the Phase A ridge model on the `both_abs_bucket` feature set: the full-game context and strength features, the shrunk Q1 scoring and Q1-share features, and the four missing-core bucket terms (own team 1 or 2+, opponent 1 or 2+). It predicts home and away Q1 points from the stacked home-attack and away-attack perspectives. It does not scale a full-game forecast, so a new ensemble version or Champion does not invalidate it.
+
+**The Challenger exists for independence from the full-game ensemble, not because it was better.** In the Phase A report, its total MAE difference against B0 was −0.015 points, 95% CI [−0.036, +0.006]. A second, standalone Q1 model keeps Q1 forecasts available if the ensemble changes or fails, and its prospective record shows whether it can replace B0.
+
+- **Selection.** Alpha is chosen from the Phase A grid (1, 10, 100, 1000) by the Phase A metric, the mean of home and away Q1 MAE, on the Phase A development folds: expanding fits tested on 2022–23 and 2023–24, using only games before the first 2024–25 NBA date. The fit stops unless the selected alpha equals the frozen Phase A selection (1000). Q1 state shrinkage keeps the fixed Phase A pseudo-games.
+- **Final fit.** All eligible labelled games through the latest completed NBA date, with the selected alpha. The training buckets are the Phase A rule: core players without positive minutes in the target game.
+- **Residuals.** Season-ahead expanding refits. For each season from 2024–25 through the current one, a fit on every earlier NBA date predicts that season's eligible games through the training cutoff. The home, away and total residuals (actual minus forecast) of those predictions price the Challenger's lines. Each set needs at least 200 games.
+- **Live forecasts.** Features come from the v4.0 fixture rows with the frozen v3 Elo configuration and the Q1 history of earlier NBA dates only. The bucket terms come from the user's flags. **A blank flag counts as bucket 0**, as for B0 + offsets, and is reported as unconfirmed. Because the bucket effects are additive (coefficient divided by the feature scale), a flag change re-issues the stored base plus fixed effects.
+- **Artifact.** Canonical JSON named `q1-ridge-YYYYMMDD-<fingerprint>`, registered in the `q1_models` family with its SHA-256 and reason. It stores the linear model, the feature version (a hash of the feature names, perspectives and shrinkage), the cohort, alpha, fold scores, sample sizes, residual sets and the checksums of the history, labels, player boxes and the Phase A selection. It references no v4 artifact. A trained Challenger runs in shadow; it never becomes active on its own.
+
+**Best-case residuals.** The Challenger's stored residuals use absence buckets read from target-game minutes, a best case. Live forecasts use your manual flags, so live errors may be somewhat larger than the stored residuals suggest. B0 + offsets has the same limitation for its offsets.
+
+### Issuance and pricing
+
+Daily Update issues B0, B0 + offsets and the Challenger with one issuance time, the same as the full-game forecasts. A Challenger failure is reported and does not stop B0. An input import re-issues B0 + offsets and the Challenger with the new flags. Challenger forecasts are stored in the append-only `q1_model_forecasts` table of journal schema 4. Existing tables are unchanged, and the migration writes a verified `pre_q1v1` backup first. Evaluation reads open the journal read-only and accept schema 3 as having no Challenger forecasts.
+
+Lines are priced by the **active Q1 model**. By default this is the latest B0 model: B0 + offsets with confirmed flags, otherwise B0, exactly as in Phase B. A Challenger activated through the gate prices from its own forecast and residuals. The Challenger's edge against each typed line is always shown.
+
+### Comparison
+
+`q1_model_comparison.csv` scores B0, B0 + offsets, the Challenger and the typed line on **common prospective games**: an accepted Q1 score and all three forecasts issued before tipoff, each the latest issued before tipoff. Windows are cumulative and the last 30, 100 and 300 games; flag groups are All, 0/0, Any absence and Unconfirmed; targets are the total, the pooled team score, home and away. Each cell reports MAE, RMSE, MSE and mean signed error. The line columns cover games with a typed line, and every model is also scored on exactly those games.
+
+### Non-inferiority gate
+
+The gate compares one Challenger with the active model as issued (B0 + offsets while B0 is active) on shared settled games after the Challenger's training cutoff, with flags pooled. It passes only when all of these hold:
+
+- at least **N** shared games, the **Q1 promotion minimum games** setting (default 300, a whole number from 100 to 5000), and at least 8 calendar blocks;
+- for **mean team Q1 MAE**, the per-game difference is the Challenger's mean absolute team error minus the active model's, and the upper bound of its paired calendar-block bootstrap 95% interval is below **+M** points, the **Q1 non-inferiority margin** setting (default 0.05, from 0.01 to 0.50);
+- for **Q1 total MAE**, the same rule with the same M.
+
+The bootstrap is the project's v4.0 interval: 14-day calendar blocks, 2,000 resamples and seed 2027. At a typical schedule, 8 blocks take about 16 weeks. `q1_promotion.csv` reports, for each target, the point difference, the interval, the games and blocks, N and M in force, and the status with reasons: `Pass`, `Fail`, `Insufficient games`, `Insufficient blocks` or invalid settings.
+
+The gate only reports evidence. Operation `19` **Change Active Q1 Model** recomputes it and activates the selected Challenger only when it passes, with a reason and an explicit CONFIRM. The decision records N, M, the games, the differences, the intervals and the blocks. ROLLBACK restores the previous Q1 model. B0 itself is not refitted by this release.
+
+### Limitations
+
+- The gate is a non-inferiority test with a small margin. A pass means the Challenger is not materially worse on the shared games, not that it is better.
+- Many windows, groups and targets are reported. Only the gate's two targets decide a model change.
+- The Challenger's residuals and offsets were measured with target-game absence buckets, a best case for manual flags.
+- The comparison starts with the first Daily Update that issues Challenger forecasts. Earlier games have no Challenger forecast and are not back-filled.
+- The journal migration is additive. To return to v4.2 code, restore the `pre_q1v1` backup, because v4.2 does not open a schema-4 journal.
