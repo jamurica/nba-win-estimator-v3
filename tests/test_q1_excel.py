@@ -21,7 +21,13 @@ from nba_win_estimator.journal_views import CONTROL_COLUMNS
 from nba_win_estimator.model_registry import Q1_REGISTRY_COLUMNS
 from nba_win_estimator.q1_comparison import GateSettings, gate_settings
 from nba_win_estimator.q1_live import CORE_COLUMNS, CORE_FILE
-from nba_win_estimator.q1_market import MARKETS, Q1Settings, flag_value, q1_line, q1_settings
+from nba_win_estimator.q1_market import (
+    MARKETS,
+    Q1Settings,
+    flag_value,
+    q1_line,
+    q1_settings,
+)
 from nba_win_estimator.workbook_input import Q1_HEADERS, read_q1_workbook
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -409,12 +415,15 @@ Invoke-V32Native $request.workbook {
     $inputs.Range('T6').Value2 = $request.tipoff
     Set-V32Values ($inputs.Range('A7')) @('test:gone','2026-01-02','DAL','DEN','2+') -Across
     $inputs.Range('T7').Value2 = '2026-01-03T01:00:00+00:00'
-    $settings = @(@('V42Q1DefaultOdds',[double]1.95),@('V42Q1TierAEv',[double]0.06),@('V42Q1TierBEv',[double]0.03),
-        @('V42Q1RequireConfirmed','Off'),@('V42Q1ConflictId','abc'),@('V42Q1ConflictPreference','ESPN'))
-    for ($i = 0; $i -lt $settings.Count; $i++) {
-        $row = $i + 10
-        $control.Range("X$row").Value2 = $settings[$i][1]
-        $null = $Book.Names.Add($settings[$i][0], ('=''Control Panel''!$X${0}' -f $row))
+    $control.Range('X10').Value2 = [double]1.95
+    $control.Range('X11').Value2 = [double]0.06
+    $control.Range('X12').Value2 = [double]0.03
+    $control.Range('X13').Value2 = 'Off'
+    $control.Range('X14').Value2 = 'abc'
+    $control.Range('X15').Value2 = 'ESPN'
+    $names = 'V42Q1DefaultOdds','V42Q1TierAEv','V42Q1TierBEv','V42Q1RequireConfirmed','V42Q1ConflictId','V42Q1ConflictPreference'
+    for ($i = 0; $i -lt $names.Count; $i++) {
+        $null = $Book.Names.Add($names[$i], ('=''Control Panel''!$X$' + [string]($i + 10)))
     }
 }
 """
