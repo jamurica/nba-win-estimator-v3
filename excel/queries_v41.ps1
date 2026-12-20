@@ -326,31 +326,20 @@ function Set-V41MarketStatus($Row, $Record, [hashtable]$Issues) {
     $Row.Cells.Item(1,10).Value2 = [string]$Record.tipoff_utc
 }
 
-function Add-V41InputWindowSetting($Book) {
-    # Market Lines lists the current NBA date and this many later NBA dates with games. A v4.1 workbook saved before
-    # the setting existed receives it once, with the default; a saved value is never changed.
-    if (@($Book.Names | Where-Object { $_.Name -ceq 'V41InputDaysAhead' }).Count) { return $false }
-    $control = $Book.Worksheets.Item('Control Panel')
-    $control.Range('J30:M30').Merge()
-    $control.Range('J30').Value2 = 'Market Lines NBA dates ahead'
-    $value = $control.Range('N30')
-    $value.NumberFormat = '0'
-    $value.Value2 = [double]1
-    $value.Interior.Color = $v32Input
-    $value.HorizontalAlignment = -4108
-    $value.Validation.Delete()
-    Add-V32Integer $value 0 7
-    $null = $Book.Names.Add('V41InputDaysAhead', '=''Control Panel''!$N$30')
-    $control.Range('O30:R30').Merge()
-    $control.Range('O30:R30').WrapText = $true
-    $control.Range('O30').Value2 = 'Later NBA dates listed in Market Lines after the current one. 1 lists today and the next NBA date with games.'
-    if ($control.Range('A30').RowHeight -lt 30) { $control.Range('A30').RowHeight = 30 }
-    return $true
+function Remove-V41InputWindowSetting($Book) {
+    # Market Lines once had a setting for the number of listed NBA dates. A workbook saved then loses it here.
+    foreach ($name in @($Book.Names | Where-Object { $_.Name -ceq 'V41InputDaysAhead' })) {
+        $cells = $name.RefersToRange.EntireRow.Range('J1:R1')
+        $cells.Validation.Delete()
+        $null = $cells.UnMerge()
+        $null = $cells.Clear()
+        $name.Delete()
+    }
 }
 
 function Update-V41MarketLines($Book, [string]$ExportsPath) {
     # Updates only Tipoff Poland, Stored Line, Status and the hidden Tipoff UTC of existing rows.
-    $null = Add-V41InputWindowSetting $Book
+    Remove-V41InputWindowSetting $Book
     $sheet = $Book.Worksheets.Item('Market Lines')
     $table = $sheet.ListObjects.Item('V41MarketLines')
     Assert-V41MarketTable $table
@@ -433,7 +422,7 @@ function Update-V41MarketLines($Book, [string]$ExportsPath) {
     } elseif ($issues.Count) {
         '{0} market line issue(s). Review Status, correct the line and run Import Market Lines again.' -f $issues.Count
     } elseif (![string]$table.DataBodyRange.Cells.Item(1,1).Value2) {
-        'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.'
+        'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.'
     } else {
         'Type the main total line (for example 221.5), save and close Excel, then run Import Market Lines. Amber lines are not imported yet.'
     }

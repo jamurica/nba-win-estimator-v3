@@ -716,31 +716,20 @@ function Set-Q1PStatus($Row, $Record, [hashtable]$Issues) {
     $Row.Cells.Item(1,20).Value2 = [string]$Record.tipoff_utc
 }
 
-function Add-Q1PInputWindowSetting($Book) {
-    # Q1 Inputs lists the current NBA date and this many later NBA dates with games. A Q1 workbook saved before the
-    # setting existed receives it once, with the default; a saved value is never changed.
-    if (@($Book.Names | Where-Object { $_.Name -ceq 'Q1PInputDaysAhead' }).Count) { return $false }
-    $sheet = $Book.Worksheets.Item('Q1 Control Panel')
-    $sheet.Range('A20:D20').Merge()
-    $sheet.Range('A20').Value2 = 'Q1 Inputs NBA dates ahead'
-    $value = $sheet.Range('E20')
-    $value.NumberFormat = '0'
-    $value.Value2 = [double]1
-    $value.Interior.Color = $v32Input
-    $value.HorizontalAlignment = -4108
-    $value.Validation.Delete()
-    Add-V32Integer $value 0 7
-    $null = $Book.Names.Add('Q1PInputDaysAhead', '=''Q1 Control Panel''!$E$20')
-    $sheet.Range('F20:L20').Merge()
-    $sheet.Range('F20:L20').WrapText = $true
-    $sheet.Range('F20').Value2 = 'Later NBA dates listed in Q1 Inputs after the current one. 1 lists today and the next NBA date with games.'
-    $sheet.Range('A20:L20').RowHeight = 30
-    return $true
+function Remove-Q1PInputWindowSetting($Book) {
+    # Q1 Inputs once had a setting for the number of listed NBA dates. A workbook saved then loses it here.
+    foreach ($name in @($Book.Names | Where-Object { $_.Name -ceq 'Q1PInputDaysAhead' })) {
+        $cells = $name.RefersToRange.EntireRow.Range('A1:L1')
+        $cells.Validation.Delete()
+        $null = $cells.UnMerge()
+        $null = $cells.Clear()
+        $name.Delete()
+    }
 }
 
 function Update-Q1PInputs($Book, [string]$ExportsPath) {
     # Updates only the protected columns of existing rows; typed flags, lines and notes are never changed.
-    $null = Add-Q1PInputWindowSetting $Book
+    Remove-Q1PInputWindowSetting $Book
     $sheet = $Book.Worksheets.Item('Q1 Inputs')
     $table = $sheet.ListObjects.Item('Q1PInputs')
     Assert-Q1PTable $table
@@ -823,7 +812,7 @@ function Update-Q1PInputs($Book, [string]$ExportsPath) {
     } elseif ($issues.Count) {
         '{0} Q1 issue(s). Review Status, correct the row and run Import Q1 Inputs again.' -f $issues.Count
     } elseif (![string]$table.DataBodyRange.Cells.Item(1,1).Value2) {
-        'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.'
+        'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.'
     } else {
         'Enter missing core players (0, 1 or 2+) and any Q1 lines, save and close Excel, then run Import Q1 Inputs. Amber cells are not imported yet.'
     }

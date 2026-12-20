@@ -83,7 +83,7 @@ def test_v41_demo_adds_only_market_sheets_and_keeps_every_v40_table():
         assert set(after) - set(before) == V41_TABLES
         assert after["V41MarketLines"][:6] == ["Fixture ID", "NBA Date", "Away", "Home", "Market Total Line", "Notes"]
         assert not [name for name in _defined_names(demo) if name.startswith(("V42", "Q1"))]
-        assert set(_defined_names(demo)) - set(_defined_names(original)) >= {"V41DefaultOdds", "V41InputDaysAhead"}
+        assert set(_defined_names(demo)) - set(_defined_names(original)) >= {"V41DefaultOdds"}
         assert len(ET.fromstring(demo.read("xl/connections.xml"))) == 25
         assert not any(name.lower().endswith("vbaproject.bin") or name.startswith("xl/externalLinks/")
                        for name in demo.namelist())
@@ -102,7 +102,7 @@ def test_v41_demo_adds_only_market_sheets_and_keeps_every_v40_table():
 
 def test_v41_demo_market_lines_read_as_launcher_inputs():
     inputs = read_market_inputs(DEMO)
-    assert market_settings(inputs["controls"]) == MarketSettings() and inputs["controls"]["days_ahead"] == 1
+    assert market_settings(inputs["controls"]) == MarketSettings()
     assert [(row["fixture_id"], row["game_date"], row["line"]) for row in inputs["entries"]] == [
         ("SYNTH-01", "2026-01-15", 221.5), ("SYNTH-04", "2026-01-15", 231),
         ("SYNTH-02", "2026-01-16", 228.5), ("SYNTH-03", "2026-01-17", 219.5),

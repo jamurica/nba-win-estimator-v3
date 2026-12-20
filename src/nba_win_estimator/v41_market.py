@@ -57,9 +57,6 @@ ROLLING_WINDOWS = (30, 100, 300)
 SMALL_SAMPLE = 30
 CALIBRATION_MINIMUM = 100
 CALIBRATION_BINS = 10
-# Input sheets list the current NBA date and this many later NBA dates with games (a Control Panel setting).
-INPUT_DAYS_AHEAD = 1
-INPUT_DAYS_LIMIT = 7
 TOLERANCE = 1e-9
 WARSAW_ZONE = "Europe/Warsaw"
 
@@ -117,7 +114,6 @@ class MarketSettings:
     max_range: float = 15.0
     bias_min_games: int = MIN_GAMES
     credible_level: float = CREDIBLE_LEVEL
-    days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
         return {"a_ev": self.a_ev, "b_ev": self.b_ev, "max_range": self.max_range,
@@ -155,18 +151,7 @@ def market_settings(controls: Mapping | None) -> MarketSettings:
     if not 0 <= values["max_range"] <= 60:
         raise ValueError("Tier A maximum model range must be between 0 and 60 points")
     values.update(bias_settings(controls, "Market"))
-    values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Market Lines NBA dates ahead")
     return MarketSettings(**values)
-
-
-def days_ahead(value: object, label: str) -> int:
-    """A whole number of later NBA dates for an input sheet; a blank cell uses the default."""
-    if value in (None, ""):
-        return INPUT_DAYS_AHEAD
-    number = _number(value, label)
-    if not number.is_integer() or not 0 <= number <= INPUT_DAYS_LIMIT:
-        raise ValueError(f"{label} must be a whole number from 0 to {INPUT_DAYS_LIMIT}")
-    return int(number)
 
 
 def nba_date(fixture: Mapping) -> str:
@@ -176,11 +161,13 @@ def nba_date(fixture: Mapping) -> str:
     return utc_datetime(fixture["tipoff_utc"]).astimezone(LEAGUE_ZONE).date().isoformat()
 
 
-def input_dates(fixtures: Iterable[Mapping], *, now: datetime, ahead: int = INPUT_DAYS_AHEAD) -> set[str]:
-    """The current NBA date and the next ``ahead`` NBA dates that have fixtures; earlier dates are hidden."""
-    today = now.astimezone(LEAGUE_ZONE).date().isoformat()
-    later = sorted({day for day in map(nba_date, fixtures) if day > today})
-    return {today, *later[:ahead]}
+def input_dates(now: datetime) -> set[str]:
+    """The NBA dates an input sheet lists: the current one and tomorrow.
+
+    The journal holds tomorrow's fixtures only after a run for that date, so a normal day lists the current slate.
+    """
+    today = now.astimezone(LEAGUE_ZONE).date()
+    return {today.isoformat(), (today + timedelta(days=1)).isoformat()}
 
 
 def market_line(value: object) -> float:
@@ -750,11 +737,11 @@ def daily_market_fields(snapshot: LedgerSnapshot) -> dict[str, dict]:
     return fields
 
 
-def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime, ahead: int = INPUT_DAYS_AHEAD) -> list[dict]:
-    """Fixtures of the current and next NBA dates with the stored line, used to pre-fill the Market Lines sheet."""
+def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
+    """Fixtures of the listed NBA dates with the stored line, used to pre-fill the Market Lines sheet."""
     shown = _display(settle(snapshot))
     candidates = [fixture for fixture in snapshot.fixtures if fixture.get("tipoff_utc")]
-    dates = input_dates(candidates, now=now, ahead=ahead)
+    dates = input_dates(now)
     output = []
     for fixture in candidates:
         if nba_date(fixture) not in dates:
@@ -829,7 +816,7 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(settled, as_of=now))
     write_csv(output / CALIBRATION_FILE, CALIBRATION_COLUMNS, calibration_rows(settled, as_of=now))
-    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now, ahead=settings.days_ahead))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings))
     return {
         "market_lines_stored": len(snapshot.market_lines),

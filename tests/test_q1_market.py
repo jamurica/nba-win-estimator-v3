@@ -319,12 +319,8 @@ def test_q1_input_window_follows_nba_dates_and_skips_ineligible_fixtures():
 
     cup = _window_fixture("w-neutral", "2026-12-16", "2026-12-16T23:00:00Z", neutral_site=True)
     snapshot = LedgerSnapshot([], [], [*WINDOW_FIXTURES, cup], [])
-    assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=WINDOW_NOW)] == ["w-2300", "w-0100", "w-next"]
-    assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=WINDOW_NOW, ahead=0)] == ["w-2300", "w-0100"]
-    assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=datetime(2026, 12, 18, 12, tzinfo=UTC),
-                                                     ahead=3)] == ["w-after"]
+    assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=WINDOW_NOW)] == ["w-2300", "w-0100"]
+    assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=datetime(2026, 12, 17, 12, tzinfo=UTC))] == [
+        "w-next", "w-after"]
     assert payload_settings(None) == payload_settings({"error": "Q1 settings: bad"}) == Q1Settings()
-    assert payload_settings({"settings": Q1Settings(days_ahead=4)}).days_ahead == 4
-    assert q1_settings({"days_ahead": 0}).days_ahead == 0
-    with pytest.raises(ValueError, match="Q1 Inputs NBA dates ahead must be a whole number from 0 to 7"):
-        q1_settings({"days_ahead": 2.5})
+    assert payload_settings({"settings": Q1Settings(bias_min_games=45)}).bias_min_games == 45

@@ -53,12 +53,12 @@ function Get-V41MarketStatus($Revision) {
 
 function Set-V41MarketLinesView($Sheet, [bool]$Private) {
     $subtitle = if ($Private) { 'Type the main total line for upcoming games. Save and close Excel, then run Import Market Lines.' }
-                else { 'Fictional lines for the demo fixtures. The private workbook lists the games of the current and next NBA dates here.' }
+                else { 'Fictional lines for the demo fixtures. The private workbook lists the games of the current NBA date here.' }
     Set-V32Banner $Sheet 'Market Lines' $subtitle 'I'
     $Sheet.Range('A3:I3').Merge()
     $Sheet.Range('A3:I3').WrapText = $true
     $Sheet.Range('A3:I3').RowHeight = 32
-    $Sheet.Range('A3').Value2 = if ($Private) { 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' }
+    $Sheet.Range('A3').Value2 = if ($Private) { 'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.' }
                                 else { 'Each changed line becomes a new revision when imported. Amber lines are not imported yet.' }
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('A4'), '', "'Market Journal'!A1", [Type]::Missing, 'Market Journal')
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Market Evaluation'!A1", [Type]::Missing, 'Market Evaluation')
@@ -326,7 +326,6 @@ function Set-V41Navigation($Book, [bool]$Private) {
         $control.Range("N${row}:R${row}").Interior.Color = $v32Pale
     }
     Add-V32Rule ($control.Range('N27:R27')) '=AND(ISNUMBER($N$27),$N$27>0)' $v32Red
-    $null = Add-V41InputWindowSetting $Book
     $guide = $Book.Worksheets.Item('Guide')
     Set-V32Band ($guide.Range('A29:H29')) 'Market totals (O/U)'
     $guide.Range('A30:H30').Merge()

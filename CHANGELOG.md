@@ -25,10 +25,11 @@
   - `-Q1WorkbookPath` and `-Offline` are new parameters.
   - One failed refresh no longer stops the others.
 - Added `python -m nba_win_estimator.q1_source_check`. It is a read-only check of the BALLDONTLIE quarter fields against the verified ESPN Q1 scores.
-- **Market Lines** and **Q1 Inputs** list the games of the current NBA date and the next NBA date with games, sorted by tipoff, instead of the games from two days back to seven days ahead.
+- **Market Lines** and **Q1 Inputs** list the games of the current NBA date, sorted by tipoff, instead of the games from two days back to seven days ahead.
   - NBA dates are US Eastern game dates, so a late and an after-midnight game of one slate stay together.
   - Games of earlier NBA dates leave the sheets; their history stays in the journals.
-  - The new settings **Market Lines NBA dates ahead** (**Control Panel**) and **Q1 Inputs NBA dates ahead** (**Q1 Control Panel**) list more dates: a whole number from 0 to 7, default 1. The next refresh adds them to saved workbooks.
+  - Tomorrow's games are added only after a run with `-GameDate` set to tomorrow.
+  - The settings **Market Lines NBA dates ahead** and **Q1 Inputs NBA dates ahead** are gone. The journal holds later games only after such a run, so a larger value listed nothing more. The next refresh removes them from saved workbooks.
   - Typed values for games still listed carry over as before.
 - Fixed: market settlement, evaluation and fixture exports are refreshed on every ensemble Daily Update, also when the input workbook has no **Market Lines** sheet.
 - The v4.1 workbook returns to the v4.1 layout.

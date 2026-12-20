@@ -431,34 +431,28 @@ WINDOW_FIXTURES = [
 ]
 
 
-def test_input_window_lists_the_current_and_next_nba_dates_by_tipoff():
+def test_input_window_lists_the_current_nba_date_and_tomorrow_by_tipoff():
     snapshot = LedgerSnapshot([], [], WINDOW_FIXTURES, [])
-    shown = [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=WINDOW_NOW)]
-    assert shown == ["w-2300", "w-0100", "w-next"]
-    assert [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=WINDOW_NOW, ahead=0)] == [
-        "w-2300", "w-0100"]
-    assert [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=WINDOW_NOW, ahead=2)] == [
-        "w-2300", "w-0100", "w-next", "w-after"]
+
+    def shown(now):
+        return [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=now)]
+
+    assert shown(WINDOW_NOW) == ["w-2300", "w-0100"]
     # After the last game of the slate has started, the slate stays until the NBA date changes in New York.
-    late_evening = datetime(2026, 12, 16, 4, 59, tzinfo=UTC)
-    assert [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=late_evening)][:2] == [
-        "w-2300", "w-0100"]
-    # A day without games lists only the next NBA date.
-    quiet = datetime(2026, 12, 16, 15, tzinfo=UTC)
-    assert [row["fixture_id"] for row in v41_market.fixture_rows(snapshot, now=quiet)] == ["w-next"]
+    assert shown(datetime(2026, 12, 16, 4, 59, tzinfo=UTC)) == ["w-2300", "w-0100"]
+    # Tomorrow's games are listed when the journal holds them, after a run with -GameDate set to tomorrow.
+    assert shown(datetime(2026, 12, 16, 15, tzinfo=UTC)) == ["w-next"]
+    assert shown(datetime(2026, 12, 17, 15, tzinfo=UTC)) == ["w-next", "w-after"]
 
 
 def test_input_window_uses_the_league_date_when_a_fixture_has_no_game_date():
     undated = _window_fixture("w-undated", "", "2026-12-16T00:00:00Z")
     assert v41_market.nba_date(undated) == "2026-12-15"
-    assert v41_market.input_dates([undated], now=WINDOW_NOW, ahead=1) == {"2026-12-15"}
-    assert market_settings({"days_ahead": None}).days_ahead == v41_market.INPUT_DAYS_AHEAD == 1
-    assert market_settings({"days_ahead": 7}).days_ahead == 7
-    with pytest.raises(ValueError, match="Market Lines NBA dates ahead must be a whole number from 0 to 7"):
-        market_settings({"days_ahead": 8})
+    assert v41_market.input_dates(WINDOW_NOW) == {"2026-12-15", "2026-12-16"}
+    assert v41_market.input_dates(datetime(2026, 12, 15, 4, 59, tzinfo=UTC)) == {"2026-12-14", "2026-12-15"}
 
 
-def test_market_step_uses_the_saved_input_window(tmp_path):
+def test_market_step_lists_the_same_dates_whatever_the_saved_settings(tmp_path):
     output = tmp_path / "exports" / "current"
     output.mkdir(parents=True)
     ledger = output / "forecast_ledger.sqlite3"
@@ -471,7 +465,7 @@ def test_market_step_uses_the_saved_input_window(tmp_path):
         with (output / v41_market.FIXTURES_FILE).open(encoding="utf-8", newline="") as stream:
             return [row["fixture_id"] for row in csv.DictReader(stream)]
 
-    assert shown({"settings": MarketSettings(days_ahead=0), "entries": []}, same_day) == [FIXTURE.game_id]
+    assert shown({"settings": MarketSettings(), "entries": []}, same_day) == [FIXTURE.game_id]
     assert shown({"error": "Market settings: bad", "entries": []}, same_day) == [FIXTURE.game_id]
     assert shown(None, same_day) == [FIXTURE.game_id]
-    assert shown({"settings": MarketSettings(days_ahead=7), "entries": []}, next_day) == []
+    assert shown({"settings": MarketSettings(), "entries": []}, next_day) == []

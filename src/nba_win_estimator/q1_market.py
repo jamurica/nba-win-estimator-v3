@@ -63,14 +63,12 @@ if TYPE_CHECKING:
     from .q1_challenger import Q1Challenger
 from .v41_market import (
     AS_RECORDED,
-    INPUT_DAYS_AHEAD,
     SMALL_SAMPLE,
     TOLERANCE,
     _errors,
     _poland,
     _round_half,
     bias_fields,
-    days_ahead,
     input_dates,
     nba_date,
     wilson_interval,
@@ -178,7 +176,6 @@ class Q1Settings:
     require_confirmed: bool = True
     bias_min_games: int = MIN_GAMES
     credible_level: float = CREDIBLE_LEVEL
-    days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
         return {"a_ev": self.a_ev, "b_ev": self.b_ev, "require_confirmed": self.require_confirmed,
@@ -223,7 +220,6 @@ def q1_settings(controls: Mapping | None) -> Q1Settings:
     else:
         raise ValueError("Q1 require confirmed flags must be On or Off")
     values.update(bias_settings(controls, "Q1"))
-    values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Q1 Inputs NBA dates ahead")
     return Q1Settings(**values)
 
 
@@ -1173,14 +1169,14 @@ def _names(core: Mapping[tuple[str, str], str], fixture_id: str, side: str) -> s
 
 
 def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
-                 core: Mapping[tuple[str, str], str] | None = None, ahead: int = INPUT_DAYS_AHEAD) -> list[dict]:
-    """Eligible fixtures of the current and next NBA dates with stored inputs, used to pre-fill Q1 Inputs."""
+                 core: Mapping[tuple[str, str], str] | None = None) -> list[dict]:
+    """Eligible fixtures of the listed NBA dates with stored inputs, used to pre-fill Q1 Inputs."""
     core = core or {}
     shown = _display(settled)
     latest = _latest_inputs(snapshot.q1_inputs)
     candidates = [fixture for fixture in snapshot.fixtures
                   if fixture.get("tipoff_utc") and eligible_fixture(fixture)]
-    dates = input_dates(candidates, now=now, ahead=ahead)
+    dates = input_dates(now)
     output = []
     for fixture in candidates:
         if nba_date(fixture) not in dates:
@@ -1343,8 +1339,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     settled = settle_q1(snapshot, accepted)
     write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
                                                                       message=message, active=active))
-    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core,
-                                                                   ahead=settings.days_ahead))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core))
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / POINT_FILE, POINT_COLUMNS,
               point_evaluation_rows(point_cases(snapshot, accepted, settled), as_of=now))

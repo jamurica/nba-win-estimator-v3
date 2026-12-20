@@ -95,12 +95,12 @@ function Add-Q1PStripes($Sheet, [string[]]$Areas, [string]$Rule) {
 
 function Set-Q1PInputsView($Sheet, [bool]$Private) {
     $subtitle = if ($Private) { 'Enter missing core players and any Q1 lines for upcoming games. Save and close Excel, then run Import Q1 Inputs.' }
-                else { 'Fictional flags and lines for the demo fixtures. The private workbook lists the games of the current and next NBA dates here.' }
+                else { 'Fictional flags and lines for the demo fixtures. The private workbook lists the games of the current NBA date here.' }
     Set-V32Banner $Sheet 'Q1 Inputs' $subtitle 'N'
     $Sheet.Range('A3:N3').Merge()
     $Sheet.Range('A3:N3').WrapText = $true
     $Sheet.Range('A3:N3').RowHeight = 32
-    $Sheet.Range('A3').Value2 = if ($Private) { 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' }
+    $Sheet.Range('A3').Value2 = if ($Private) { 'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.' }
                                 else { 'Each changed flag or line becomes a new revision when imported. Amber cells are not imported yet.' }
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('A4'), '', "'Q1 Forecasts'!A1", [Type]::Missing, 'Q1 Forecasts')
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Q1 Scenarios'!A1", [Type]::Missing, 'Q1 Scenarios')
@@ -559,7 +559,6 @@ function Set-Q1PControlPanelView($Book, $Sheet, [bool]$Private) {
     Add-V41Decimal ($Sheet.Range('E17')) 0 0.99 'Enter a percentage from 0% to 99%.'
     Add-V41Decimal ($Sheet.Range('E18')) 0 0.99 'Enter a percentage from 0% to 99%, at most the tier A value.'
     Add-V32List ($Sheet.Range('E19')) 'On,Off' 'On prices unconfirmed flags but caps their tier at PASS.'
-    $null = Add-Q1PInputWindowSetting $Book
 
     Set-V32Band ($Sheet.Range('A21:L21')) 'Promotion gate for 18 Evaluate Q1 Models and 19 Change Active Q1 Model'
     Add-Q1PSetting $Book $Sheet 22 'Q1 promotion minimum games (N)' 'Q1PPromotionMinGames' 300 '0' 'Shared settled games after the Challenger''s training cutoff, flags pooled. A whole number from 100 to 5000.'

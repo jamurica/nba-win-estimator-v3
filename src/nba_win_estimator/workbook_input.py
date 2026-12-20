@@ -52,7 +52,6 @@ MARKET_CONTROLS = {
     "max_range": "V41TierMaxRange",
     "bias_min_games": "V41BiasMinGames",
     "credible_level": "V41BiasCredibleLevel",
-    "days_ahead": "V41InputDaysAhead",
 }
 Q1_SHEET = "Q1 Inputs"
 Q1_HEADERS = {
@@ -78,7 +77,6 @@ Q1_WORKBOOK_CONTROLS = {
     "require_confirmed": "Q1PRequireConfirmed",
     "bias_min_games": "Q1PBiasMinGames",
     "credible_level": "Q1PBiasCredibleLevel",
-    "days_ahead": "Q1PInputDaysAhead",
     "min_games": "Q1PPromotionMinGames",
     "margin": "Q1PNonInferiorityMargin",
     "model_id": "Q1PSelectedModel",
@@ -87,7 +85,7 @@ Q1_WORKBOOK_CONTROLS = {
     "conflict_preference": "Q1PConflictPreference",
 }
 # Added after the first release: a workbook saved before its next sync lacks them, and the defaults apply.
-Q1_OPTIONAL_CONTROLS = frozenset({"days_ahead", "bias_min_games", "credible_level"})
+Q1_OPTIONAL_CONTROLS = frozenset({"bias_min_games", "credible_level"})
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _CELL = re.compile(r"([A-Z]+)([1-9][0-9]*)")
 _CONTROL_REF = re.compile(r"=?'?Control Panel'?\!\$?([A-Z]+)\$?([1-9][0-9]*)")

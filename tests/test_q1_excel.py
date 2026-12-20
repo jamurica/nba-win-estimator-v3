@@ -93,7 +93,7 @@ def test_q1_demo_is_a_standalone_workbook_with_only_q1_objects():
 def test_q1_demo_inputs_and_settings_read_as_valid_launcher_inputs():
     inputs = read_q1_workbook(DEMO)
     controls = inputs["controls"]
-    assert q1_settings(controls) == Q1Settings() and controls["days_ahead"] == 1
+    assert q1_settings(controls) == Q1Settings()
     assert gate_settings(controls) == GateSettings()
     assert {key: controls[key] for key in ("model_id", "reason", "conflict_id", "conflict_preference")} == dict.fromkeys(
         ("model_id", "reason", "conflict_id", "conflict_preference"))
