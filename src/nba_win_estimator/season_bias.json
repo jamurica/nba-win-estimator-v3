@@ -1,0 +1,867 @@
+{
+ "definition": "median of actual minus forecast, season-ahead refits on strictly earlier NBA dates",
+ "se": "larger of 1.2533 x sd / sqrt(n) and a bootstrap of the median on independent games",
+ "ensemble": {
+  "version": "v40-ensemble-20250413-462ab9a096eaaffe",
+  "settings": {
+   "M2": 160,
+   "M3": 100
+  },
+  "total_weights": {
+   "M2": 0.0695352,
+   "M3": 0.9304648
+  }
+ },
+ "q1_offsets": "q1-b0-20261213-90345ea5179035e3",
+ "q1_ridge": {
+  "variant": "both_abs_bucket",
+  "alpha": 1000.0
+ },
+ "through": "2026-12-19",
+ "families": {
+  "ensemble": {
+   "total": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -2.3332,
+     "sd": 18.6811,
+     "se": 0.8011
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -1.722,
+     "sd": 18.7062,
+     "se": 0.6685
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.0202,
+     "sd": 18.6658,
+     "se": 0.6676
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -3.2411,
+     "sd": 18.3064,
+     "se": 0.6948
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.3254,
+     "sd": 18.2819,
+     "se": 0.6547
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": -0.8361,
+     "sd": 18.9501,
+     "se": 0.6853
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -2.1972,
+     "sd": 18.4666,
+     "se": 1.1402
+    }
+   ]
+  },
+  "q1/ensemble/b0": {
+   "total": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -0.1791,
+     "sd": 8.366,
+     "se": 0.3551
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.0751,
+     "sd": 8.4548,
+     "se": 0.3586
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.1398,
+     "sd": 8.1792,
+     "se": 0.2925
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.5218,
+     "sd": 8.2389,
+     "se": 0.2949
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.2968,
+     "sd": 8.168,
+     "se": 0.3276
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.1256,
+     "sd": 8.3231,
+     "se": 0.298
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -1.6098,
+     "sd": 8.0199,
+     "se": 0.5035
+    }
+   ],
+   "home": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -0.3755,
+     "sd": 6.0734,
+     "se": 0.2427
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.1555,
+     "sd": 5.8627,
+     "se": 0.2095
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.2211,
+     "sd": 5.8577,
+     "se": 0.2329
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.2917,
+     "sd": 5.9327,
+     "se": 0.2124
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.0389,
+     "sd": 5.8367,
+     "se": 0.2139
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.1625,
+     "sd": 5.9194,
+     "se": 0.2128
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.5583,
+     "sd": 6.0805,
+     "se": 0.4205
+    }
+   ],
+   "away": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": 0.2591,
+     "sd": 5.712,
+     "se": 0.2379
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": 0.0766,
+     "sd": 5.9361,
+     "se": 0.2121
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.2378,
+     "sd": 5.875,
+     "se": 0.2101
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.5505,
+     "sd": 5.8602,
+     "se": 0.2098
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.0898,
+     "sd": 5.8219,
+     "se": 0.2085
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.1222,
+     "sd": 5.8548,
+     "se": 0.225
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.8493,
+     "sd": 5.9734,
+     "se": 0.3688
+    }
+   ]
+  },
+  "q1/ensemble/b0_offsets": {
+   "total": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": 0.172,
+     "sd": 8.3664,
+     "se": 0.3516
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": 0.0884,
+     "sd": 8.4605,
+     "se": 0.3526
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.3559,
+     "sd": 8.178,
+     "se": 0.2925
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.4169,
+     "sd": 8.2283,
+     "se": 0.2945
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.1447,
+     "sd": 8.1609,
+     "se": 0.3187
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.2805,
+     "sd": 8.3162,
+     "se": 0.2978
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -1.5371,
+     "sd": 8.0374,
+     "se": 0.5258
+    }
+   ],
+   "home": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -0.3382,
+     "sd": 6.0678,
+     "se": 0.2617
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.0362,
+     "sd": 5.8577,
+     "se": 0.2093
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.2849,
+     "sd": 5.8443,
+     "se": 0.225
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.1663,
+     "sd": 5.9269,
+     "se": 0.2121
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.0825,
+     "sd": 5.844,
+     "se": 0.2354
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.2874,
+     "sd": 5.9083,
+     "se": 0.2116
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.4091,
+     "sd": 6.0887,
+     "se": 0.4011
+    }
+   ],
+   "away": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": 0.3517,
+     "sd": 5.711,
+     "se": 0.2252
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": 0.1983,
+     "sd": 5.9405,
+     "se": 0.2183
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.1434,
+     "sd": 5.8695,
+     "se": 0.2099
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.4014,
+     "sd": 5.8575,
+     "se": 0.2097
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.0303,
+     "sd": 5.8163,
+     "se": 0.2083
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.2219,
+     "sd": 5.8473,
+     "se": 0.2227
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.7174,
+     "sd": 5.9751,
+     "se": 0.3689
+    }
+   ]
+  },
+  "q1/ridge": {
+   "total": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -0.3779,
+     "sd": 8.3822,
+     "se": 0.3197
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.9085,
+     "sd": 8.4122,
+     "se": 0.3517
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.5637,
+     "sd": 8.2084,
+     "se": 0.2936
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -1.4306,
+     "sd": 8.2043,
+     "se": 0.2984
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.603,
+     "sd": 8.1097,
+     "se": 0.3524
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.4472,
+     "sd": 8.2965,
+     "se": 0.2971
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -1.66,
+     "sd": 8.0827,
+     "se": 0.4991
+    }
+   ],
+   "home": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": -0.5139,
+     "sd": 6.0575,
+     "se": 0.2421
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.6008,
+     "sd": 5.847,
+     "se": 0.2146
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.1498,
+     "sd": 5.8503,
+     "se": 0.2152
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.764,
+     "sd": 5.9088,
+     "se": 0.2115
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.1992,
+     "sd": 5.8167,
+     "se": 0.2574
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.2464,
+     "sd": 5.9062,
+     "se": 0.2115
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.6238,
+     "sd": 6.139,
+     "se": 0.425
+    }
+   ],
+   "away": [
+    {
+     "season_end_year": 2021,
+     "games": 1080,
+     "through": "2021-05-16",
+     "median": 0.061,
+     "sd": 5.7183,
+     "se": 0.2181
+    },
+    {
+     "season_end_year": 2022,
+     "games": 1230,
+     "through": "2022-04-10",
+     "median": -0.3368,
+     "sd": 5.9274,
+     "se": 0.239
+    },
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.6593,
+     "sd": 5.904,
+     "se": 0.2112
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.8165,
+     "sd": 5.8439,
+     "se": 0.2092
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": -0.1424,
+     "sd": 5.795,
+     "se": 0.2075
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.2189,
+     "sd": 5.8154,
+     "se": 0.2248
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.5888,
+     "sd": 5.9467,
+     "se": 0.3672
+    }
+   ]
+  },
+  "q1/fallback_v3/b0": {
+   "total": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.4715,
+     "sd": 8.2397,
+     "se": 0.2947
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": 0.4208,
+     "sd": 8.3272,
+     "se": 0.2981
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.1561,
+     "sd": 8.2578,
+     "se": 0.2985
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.6704,
+     "sd": 8.3662,
+     "se": 0.2996
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.6976,
+     "sd": 8.0648,
+     "se": 0.5423
+    }
+   ],
+   "home": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.2639,
+     "sd": 5.8526,
+     "se": 0.2093
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": 0.21,
+     "sd": 5.9818,
+     "se": 0.2141
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.2404,
+     "sd": 5.8709,
+     "se": 0.2298
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.3815,
+     "sd": 5.9353,
+     "se": 0.2203
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.2802,
+     "sd": 6.0842,
+     "se": 0.3929
+    }
+   ],
+   "away": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": -0.0569,
+     "sd": 5.9107,
+     "se": 0.2241
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": -0.0478,
+     "sd": 5.8718,
+     "se": 0.2102
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.05,
+     "sd": 5.8521,
+     "se": 0.2096
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.3241,
+     "sd": 5.8835,
+     "se": 0.2431
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.3377,
+     "sd": 5.9891,
+     "se": 0.3944
+    }
+   ]
+  },
+  "q1/fallback_v3/b0_offsets": {
+   "total": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.7443,
+     "sd": 8.2396,
+     "se": 0.2947
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": 0.6037,
+     "sd": 8.3161,
+     "se": 0.2977
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.2982,
+     "sd": 8.2508,
+     "se": 0.301
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.9288,
+     "sd": 8.357,
+     "se": 0.2993
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.5778,
+     "sd": 8.0837,
+     "se": 0.5531
+    }
+   ],
+   "home": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.3557,
+     "sd": 5.8402,
+     "se": 0.2181
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": 0.3678,
+     "sd": 5.9761,
+     "se": 0.2139
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.3169,
+     "sd": 5.8773,
+     "se": 0.234
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.4486,
+     "sd": 5.9251,
+     "se": 0.2122
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.1997,
+     "sd": 6.0917,
+     "se": 0.4191
+    }
+   ],
+   "away": [
+    {
+     "season_end_year": 2023,
+     "games": 1228,
+     "through": "2023-04-09",
+     "median": 0.1,
+     "sd": 5.9049,
+     "se": 0.215
+    },
+    {
+     "season_end_year": 2024,
+     "games": 1226,
+     "through": "2024-04-14",
+     "median": 0.1061,
+     "sd": 5.8696,
+     "se": 0.2101
+    },
+    {
+     "season_end_year": 2025,
+     "games": 1225,
+     "through": "2025-04-13",
+     "median": 0.2061,
+     "sd": 5.8465,
+     "se": 0.2094
+    },
+    {
+     "season_end_year": 2026,
+     "games": 1225,
+     "through": "2026-04-12",
+     "median": 0.3742,
+     "sd": 5.8746,
+     "se": 0.2347
+    },
+    {
+     "season_end_year": 2027,
+     "games": 412,
+     "through": "2026-12-19",
+     "median": -0.2921,
+     "sd": 5.9911,
+     "se": 0.3699
+    }
+   ]
+  }
+ }
+}

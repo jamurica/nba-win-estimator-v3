@@ -25,6 +25,9 @@ ensemble = ["duckdb>=1.4,<2", "scipy>=1.14.1,<2"]
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+nba_win_estimator = ["season_bias.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
