@@ -379,7 +379,7 @@ def q1_step(
         ISSUES_FILE,
         Q1Import,
         import_q1_inputs,
-        input_days_ahead,
+        payload_settings,
         registry_loader,
         write_q1_views,
     )
@@ -407,7 +407,7 @@ def q1_step(
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
-                            active=context.active, ahead=input_days_ahead(q1))
+                            active=context.active, settings=payload_settings(q1))
     counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
                                    gate_error=(q1 or {}).get("gate_error", "")))
     status = {
@@ -415,7 +415,7 @@ def q1_step(
         "q1_challenger": context.challenger.model_version if context.challenger else "",
         "q1_active_model": context.active, "q1_message": context.message,
         "q1_results_recorded": recorded["q1_results_recorded"], "q1_inputs_recorded": report.recorded,
-        "q1_inputs_repaired": report.repaired, "q1_input_issues": len(report.issues) + len(skipped), **counts,
+        "q1_inputs_repaired": report.repaired, "q1_inputs_repriced": report.repriced, "q1_input_issues": len(report.issues) + len(skipped), **counts,
     }
     if context.index is not None:
         status["q1_core_through"] = context.boxes_through

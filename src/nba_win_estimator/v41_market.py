@@ -2,18 +2,37 @@
 
 The user types the bookmaker's main total line. Each changed line is stored as a new immutable revision
 with the import time, the default odds and the decision thresholds in force. The signal pairs it with the
-latest ensemble forecast issued before the line was recorded. Settlement uses the journal's accepted
-finals. Tiers are hypotheses to measure, not a betting system.
+latest ensemble forecast issued before the line was recorded and prices it under an uncertain forecast bias
+(see bias_pricing); the previous method is stored beside it for comparison. Settlement uses the journal's
+accepted finals. Tiers are hypotheses to measure, not a betting system.
 """
 
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .bias_pricing import (
+    CREDIBLE_LEVEL,
+    ENSEMBLE,
+    METHOD,
+    METHOD_LABELS,
+    MIN_GAMES,
+    PREVIOUS_METHOD,
+    BiasBook,
+    Posterior,
+    bias_settings,
+    by_method,
+    minimum_odds,
+    mixture_fair_line,
+    mixture_probabilities,
+    previous_price,
+    robust_price,
+    unchanged_reason,
+)
 from .current_data import INACTIVE_STATES, LEAGUE_ZONE, utc_datetime
 from .forecast_ledger import (
     LedgerSnapshot,
@@ -49,6 +68,7 @@ MARKET_COLUMNS = (
     "market_p_push", "market_side", "market_ev", "market_min_odds", "market_fair_line", "market_model_range",
     "market_agree", "market_tier", "market_tier_reason", "market_result", "market_status",
     "market_paired_issued_pl", "market_weighted_components", "market_component_p_over", "market_revision",
+    "market_ev_robust", "market_fair_edge", "market_bias", "market_bias_s", "market_bias_note", "market_method",
 )
 JOURNAL_FILE = "market_journal.csv"
 JOURNAL_COLUMNS = (
@@ -56,12 +76,13 @@ JOURNAL_COLUMNS = (
     "late", "line", "odds_over", "odds_under", "status", "forecast_issued_pl", "ensemble_model_version",
     "artifact_schema", "ensemble_total", "edge", "p_over", "p_under", "p_push", "side", "ev", "min_odds",
     "fair_line", "model_range", "agree_count", "tier", "tier_reason", "final_total", "result", "profit",
-    "used_in_evaluation", "evaluation_note", "notes", "line_id",
+    "used_in_evaluation", "evaluation_note", "notes", "line_id", "ev_robust", "fair_edge", "bias", "bias_s", "bias_low",
+    "bias_high", "bias_tau", "bias_note", "method", "shadow_method", "shadow_side", "shadow_ev", "shadow_tier",
 )
 EVALUATION_FILE = "market_evaluation.csv"
 SEGMENTS = ("All lines", "A", "B", "A+B", "PASS")
 EVALUATION_COLUMNS = (
-    "data_status", "window", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded",
+    "data_status", "method", "window", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded",
     "identity_excluded", "stale_excluded",
     "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95", "profit_units", "roi",
     "mean_odds", "point_games", "ensemble_total_mae", "ensemble_total_rmse", "ensemble_mean_error",
@@ -94,16 +115,20 @@ class MarketSettings:
     a_ev: float = 0.05
     b_ev: float = 0.02
     max_range: float = 15.0
+    bias_min_games: int = MIN_GAMES
+    credible_level: float = CREDIBLE_LEVEL
     days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
-        return {"a_ev": self.a_ev, "b_ev": self.b_ev, "max_range": self.max_range}
+        return {"a_ev": self.a_ev, "b_ev": self.b_ev, "max_range": self.max_range,
+                "bias_min_games": self.bias_min_games, "credible_level": self.credible_level}
 
 
 @dataclass(slots=True)
 class MarketImport:
     recorded: int = 0
     repaired: int = 0
+    repriced: int = 0
     unchanged: int = 0
     issues: list[dict] = field(default_factory=list)
 
@@ -129,6 +154,7 @@ def market_settings(controls: Mapping | None) -> MarketSettings:
         raise ValueError("Tier EV thresholds must satisfy 0 <= B <= A < 1")
     if not 0 <= values["max_range"] <= 60:
         raise ValueError("Tier A maximum model range must be between 0 and 60 points")
+    values.update(bias_settings(controls, "Market"))
     values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Market Lines NBA dates ahead")
     return MarketSettings(**values)
 
@@ -167,19 +193,9 @@ def market_line(value: object) -> float:
     return line
 
 
-def expected_value(p_side: float, p_push: float, odds: float) -> float:
-    """Flat one-unit stake: a win pays odds - 1, a push returns the stake and a loss costs it."""
-    return p_side * odds - (1 - p_push)
-
-
-def minimum_odds(p_side: float, p_push: float) -> float:
-    """Decimal odds at which the expected value is zero."""
-    return (1 - p_push) / p_side
-
-
 def assign_tier(ev: float | None, model_range: float | None, settings: MarketSettings, *,
                 late: bool = False) -> tuple[str, str]:
-    """Apply the EV thresholds first; the five-model disagreement can only downgrade A to B."""
+    """Apply the thresholds to the robust EV first; the five-model disagreement can only downgrade A to B."""
     if late:
         return "PASS", "Recorded at or after tipoff"
     if ev is None:
@@ -249,10 +265,10 @@ def _priced_model(load: ModelLoader, ensemble: Mapping) -> tuple[Any, str]:
 
 
 def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, settings: MarketSettings, *,
-               stale: bool = False) -> dict:
+               posterior: Callable[[], Posterior], stale: bool = False) -> dict:
     """Build the signal for one stored line revision from the forecasts paired with it.
 
-    A ``stale`` paired forecast keeps its point edge, but the line gets no probabilities and stays PASS.
+    ``posterior`` supplies the bias estimate and is called only for a line that can be priced. A ``stale`` paired forecast keeps its point edge, but the line gets no probabilities and stays PASS.
     """
     value, late = line["line"], line["late"]
     signal: dict[str, Any] = {
@@ -260,8 +276,8 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
         "forecast_id": None, "ensemble_model_version": None, "artifact_schema": None,
         "forecast_generated_at_utc": None, "ensemble_total": None, "edge_pts": None,
         "p_over": None, "p_under": None, "p_push": None, "ev_over": None, "ev_under": None,
-        "side": None, "ev": None, "min_odds": None, "fair_line": None,
-        "totals": dict.fromkeys(FIVE_MODELS), "model_range": None, "agree_count": None,
+        "side": None, "ev": None, "ev_robust": None, "min_odds": None, "fair_line": None, "fair_edge": None,
+        "method": None, "bias": None, "shadow": None, "totals": dict.fromkeys(FIVE_MODELS), "model_range": None, "agree_count": None,
         "weighted_components": [], "component_p_over": dict.fromkeys(COMPONENTS),
         "thresholds": settings.thresholds(), "computed_at_utc": line["recorded_at_utc"],
     }
@@ -282,18 +298,10 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
         if model is not None:
             signal["artifact_schema"] = getattr(model, "schema", None)
         if status == PRICED:
-            p_over, p_under, p_push = model.calibrations["ensemble"].total_probabilities(total, value)
-            ev_over = expected_value(p_over, p_push, line["odds_over"])
-            ev_under = expected_value(p_under, p_push, line["odds_under"])
-            if abs(ev_over - ev_under) > TOLERANCE:
-                side = "OVER" if ev_over > ev_under else "UNDER"
-            else:
-                side = "OVER" if total >= value else "UNDER"
-            chosen = p_over if side == "OVER" else p_under
-            signal.update(p_over=p_over, p_under=p_under, p_push=p_push, ev_over=ev_over, ev_under=ev_under,
-                          side=side, ev=ev_over if side == "OVER" else ev_under,
-                          min_odds=minimum_odds(chosen, p_push),
-                          fair_line=model.calibrations["ensemble"].fair_total(total))
+            bias, residuals = posterior(), model.calibrations["ensemble"].residual_total
+            odds = line["odds_over"], line["odds_under"]
+            signal.update(robust_price(residuals, total, value, *odds, bias), method=METHOD, bias=bias.fields(),
+                          shadow={"method": PREVIOUS_METHOD, **previous_price(residuals, total, value, *odds)})
             for name in COMPONENTS:
                 component = bundle.get(name)
                 if component is not None and name in model.calibrations:
@@ -310,7 +318,10 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
         side = signal["side"]
         signal["agree_count"] = sum((item > value) if side == "OVER" else (item < value) for item in available)
     signal["tier"], signal["tier_reason"] = assign_tier(
-        signal["ev"], signal["model_range"], settings, late=late)
+        signal["ev_robust"], signal["model_range"], settings, late=late)
+    if signal["shadow"]:
+        shadow = signal["shadow"]
+        shadow["tier"], shadow["tier_reason"] = assign_tier(shadow["ev"], signal["model_range"], settings, late=late)
     if signal["status"] == STALE and not late:
         signal["tier_reason"] = STALE
     return {**signal, "signal_id": fingerprint(signal)}
@@ -344,6 +355,7 @@ def plan_import(
     signals = {row["line_id"]: row for row in snapshot.market_signals}
     issued = _by_fixture(snapshot.forecasts)
     freshness = FreshnessIndex(snapshot)
+    book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level, freshness=freshness)
     report = MarketImport()
     lines, priced = [], []
     for entry in submitted:
@@ -367,23 +379,29 @@ def plan_import(
             tipoff = utc_datetime(fixture["tipoff_utc"])
             previous = latest.get(identifier)
             late = recorded_at >= tipoff
+            same = previous is not None and previous["line"] == value
+            stored = signals.get(previous["line_id"], {}) if same else {}
+            reason = ("new" if previous is None else "changed" if not same
+                      else unchanged_reason(stored.get("status"), stored.get("method"), PRICED))
             row = {
                 **{key: fixture[key] for key in ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")},
                 "fixture_key": fixture_key(fixture), "line": value, "odds_over": settings.odds,
                 "odds_under": settings.odds, "source": MANUAL_SOURCE,
                 "revision": previous["revision"] + 1 if previous else 1, "recorded_at_utc": stamp, "late": late,
-                "reason": "new" if previous is None else "changed" if previous["line"] != value else "repaired",
+                "reason": reason,
                 "notes": str(entry.get("notes") or "").strip()[:500],
             }
             row["line_id"] = fingerprint(row)
             bundle = paired_forecasts(issued.get(identifier, ()), fixture, recorded_at)
-            signal = price_line(row, bundle, load, settings, stale=freshness.is_stale(bundle.get("ensemble")))
-            if row["reason"] == "repaired":
-                stored = signals.get(previous["line_id"], {})
-                if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
+            signal = price_line(row, bundle, load, settings, posterior=lambda: book.posterior(ENSEMBLE),
+                                stale=freshness.is_stale(bundle.get("ensemble")))
+            if same:
+                if reason is None or late or previous["late"] or signal["status"] != PRICED:
                     report.unchanged += 1
                     continue
-                report.repaired += 1
+                # The earlier revision keeps its own signal.
+                report.repaired += reason == "repaired"
+                report.repriced += reason == "repriced"
             lines.append(row)
             priced.append(signal)
             report.recorded += 1
@@ -408,6 +426,7 @@ def import_market_lines(
     )
 
 
+AS_RECORDED = "As recorded"
 EVALUATED = ("graded", "pending", "no_side")  # Kinds of the one revision per fixture that enters evaluation.
 NOTES = {
     "graded": "Settled", "pending": "Awaiting final", "no_side": "No eligible ensemble forecast",
@@ -568,6 +587,9 @@ def _note(settled: int, window: int | None) -> str:
 def evaluation_rows(settled: list[Settled], *, as_of: datetime) -> list[dict]:
     """Cumulative and rolling metrics per tier, with every count shown and small samples marked.
 
+    Rows with method As recorded grade each line with the method it was priced with. The rows of the two named
+    methods grade both on the same lines: the fresh ones whose signal stores both.
+
     Rows with data status Fresh are the headline. Lines paired with a stale forecast are left out of them, counted in
     ``stale_excluded`` and, when there are any, summarized in cumulative rows of their own.
     """
@@ -584,18 +606,34 @@ def evaluation_rows(settled: list[Settled], *, as_of: datetime) -> list[dict]:
     for segment in SEGMENTS:
         base, graded = _cumulative(chosen, segment)
         output.append({
-            "data_status": FRESH_DATA, **base, "late_excluded": len(late) if segment == "All lines" else None,
+            "data_status": FRESH_DATA, "method": AS_RECORDED, **base, "late_excluded": len(late) if segment == "All lines" else None,
             "identity_excluded": len(identity) if segment == "All lines" else None,
             "stale_excluded": sum(segment in _segment(row.signal.get("tier")) for row in stale), "as_of_utc": stamp,
         })
         for window in ROLLING_WINDOWS:
             recent = graded[-window:]
-            output.append({"data_status": FRESH_DATA, "window": f"last_{window}", "segment": segment,
+            output.append({"data_status": FRESH_DATA, "method": AS_RECORDED, "window": f"last_{window}",
+                           "segment": segment,
                            **_metrics(recent), "sample_note": _note(len(recent), window), "as_of_utc": stamp})
     if stale:
-        output.extend({"data_status": STALE_DATA, **_cumulative(stale, segment)[0], "as_of_utc": stamp}
+        output.extend({"data_status": STALE_DATA, "method": AS_RECORDED, **_cumulative(stale, segment)[0], "as_of_utc": stamp}
                       for segment in SEGMENTS)
+    both = [row for row in chosen if row.signal.get("shadow")]
+    for method in (METHOD, PREVIOUS_METHOD) if both else ():
+        rows = [_graded_by(row, method) for row in both]
+        output.extend({"data_status": FRESH_DATA, "method": METHOD_LABELS[method], **_cumulative(rows, segment)[0],
+                       "as_of_utc": stamp} for segment in SEGMENTS)
     return output
+
+
+def _graded_by(item: Settled, method: str) -> Settled:
+    """The same line graded with the side and tier of one of its two stored methods."""
+    signal = by_method(item.signal, method)
+    if item.kind != "graded":
+        return replace(item, signal=signal)
+    odds = item.line["odds_over"] if signal["side"] == "OVER" else item.line["odds_under"]
+    result, profit = _outcome(item.final_total, item.line["line"], signal["side"], odds)
+    return replace(item, signal=signal, result=result, profit=profit)
 
 
 def _cumulative(rows: list[Settled], segment: str) -> tuple[dict, list[Settled]]:
@@ -637,7 +675,20 @@ def _signal_fields(signal: Mapping) -> dict:
         "p_under": signal.get("p_under"), "p_push": signal.get("p_push"), "side": signal.get("side"),
         "ev": signal.get("ev"), "min_odds": signal.get("min_odds"), "fair_line": signal.get("fair_line"),
         "model_range": signal.get("model_range"), "agree_count": signal.get("agree_count"),
-        "tier": signal.get("tier"), "tier_reason": signal.get("tier_reason"),
+        "tier": signal.get("tier"), "tier_reason": signal.get("tier_reason"), **bias_fields(signal),
+    }
+
+
+def bias_fields(signal: Mapping) -> dict:
+    """The bias estimate, the robust EV and the shadow result of a signal, for display."""
+    bias, shadow = signal.get("bias") or {}, signal.get("shadow") or {}
+    method = signal.get("method") or (PREVIOUS_METHOD if signal.get("status") == PRICED else None)
+    return {
+        "ev_robust": signal.get("ev_robust"), "fair_edge": signal.get("fair_edge"), "bias": bias.get("b_hat"),
+        "bias_s": bias.get("s"), "bias_low": bias.get("low"), "bias_high": bias.get("high"), "bias_tau": bias.get("tau"),
+        "bias_note": bias.get("note"), "method": METHOD_LABELS.get(method or ""),
+        "shadow_method": METHOD_LABELS.get(shadow.get("method") or ""), "shadow_side": shadow.get("side"),
+        "shadow_ev": shadow.get("ev"), "shadow_tier": shadow.get("tier"),
     }
 
 
@@ -677,7 +728,7 @@ def daily_market_fields(snapshot: LedgerSnapshot) -> dict[str, dict]:
     for fixture_id, item in _display(settle(snapshot)).items():
         signal, line = item.signal, item.line
         side = signal.get("side")
-        components = signal.get("component_p_over") or {}
+        components, bias = signal.get("component_p_over") or {}, bias_fields(signal)
         fields[fixture_id] = {
             "market_line": line["line"], "market_recorded_pl": _poland(line["recorded_at_utc"]),
             "market_odds": line["odds_under"] if side == "UNDER" else line["odds_over"],
@@ -693,6 +744,8 @@ def daily_market_fields(snapshot: LedgerSnapshot) -> dict[str, dict]:
             "market_component_p_over": ", ".join(f"{name} {value:.1%}" for name, value in components.items()
                                                  if value is not None),
             "market_revision": line["revision"],
+            **{f"market_{name}": bias[name] for name in ("ev_robust", "fair_edge", "bias", "bias_s", "bias_note",
+                                                         "method")},
         }
     return fields
 
@@ -730,11 +783,13 @@ def _round_half(value: float) -> float:
     return math.floor(value * 2 + 0.5) / 2
 
 
-def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -> list[dict]:
+def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
+                settings: MarketSettings = MarketSettings()) -> list[dict]:
     """Alternative lines around the fair line of each upcoming fixture. Display only, never graded."""
     latest = {fixture_id: item.line["line"] for fixture_id, item in _display(settle(snapshot)).items()}
     issued = _by_fixture(snapshot.forecasts)
     freshness = FreshnessIndex(snapshot)
+    book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level, freshness=freshness)
     output = []
     for fixture in snapshot.fixtures:
         tipoff = fixture.get("tipoff_utc")
@@ -747,15 +802,15 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -
         model, status = _priced_model(load, ensemble)
         if status != PRICED:
             continue
-        calibration = model.calibrations["ensemble"]
+        residuals, bias = model.calibrations["ensemble"].residual_total, book.posterior(ENSEMBLE)
         total = float(ensemble["projected_total"])
-        fair = calibration.fair_total(total)
+        fair = mixture_fair_line(residuals, total, bias)
         center = _round_half(fair)
         for offset in LADDER_OFFSETS:
             line = center + offset
             if line <= 0:
                 continue
-            p_over, p_under, p_push = calibration.total_probabilities(total, line)
+            p_over, p_under, p_push = mixture_probabilities(residuals, total, line, bias)
             output.append({
                 **{key: fixture[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id")},
                 "offset": offset, "line": line, "p_over": p_over, "p_under": p_under, "p_push": p_push,
@@ -768,14 +823,14 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -
 
 
 def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
-                       ahead: int = INPUT_DAYS_AHEAD) -> dict:
+                       settings: MarketSettings = MarketSettings()) -> dict:
     """Write the market exports and return the counts shown on the Control Panel."""
     settled = settle(snapshot)
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(settled, as_of=now))
     write_csv(output / CALIBRATION_FILE, CALIBRATION_COLUMNS, calibration_rows(settled, as_of=now))
-    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now, ahead=ahead))
-    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load))
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now, ahead=settings.days_ahead))
+    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings))
     return {
         "market_lines_stored": len(snapshot.market_lines),
         "settled_market_lines": sum(item.used for item in settled),
@@ -797,11 +852,10 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
     ledger = output / "forecast_ledger.sqlite3"
     load = registry_loader(data_dir)
     report = MarketImport()
-    settings = (market or {}).get("settings")
-    ahead = settings.days_ahead if isinstance(settings, MarketSettings) else INPUT_DAYS_AHEAD
+    settings = (market or {}).get("settings") or MarketSettings()
     if market is None:
-        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load, ahead=ahead)
-        return {"market_lines_recorded": 0, "market_lines_repaired": 0, **counts}
+        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load)
+        return {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0, **counts}
     if market.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": market["error"]})
         snapshot = read_snapshot(ledger, now=moment)
@@ -810,9 +864,9 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
                                                now=moment, backup_dir=backup_dir)
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
               [{**row, "as_of_utc": utc_text(moment)} for row in report.issues])
-    counts = write_market_views(output, snapshot, now=moment, load=load, ahead=ahead)
+    counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings)
     return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
-            "market_line_issues": len(report.issues), **counts}
+            "market_lines_repriced": report.repriced, "market_line_issues": len(report.issues), **counts}
 
 
 def registry_loader(data_dir: Path) -> ModelLoader:

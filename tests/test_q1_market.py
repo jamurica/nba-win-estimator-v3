@@ -19,6 +19,7 @@ from q1_synthetic import (
     synthetic_payload,
 )
 
+from nba_win_estimator.bias_pricing import Posterior
 from nba_win_estimator.forecast_ledger import (
     q1_outcomes,
     read_snapshot,
@@ -53,6 +54,7 @@ from nba_win_estimator.q1_market import (
 )
 from nba_win_estimator.q1_operational import Q1Model
 
+pytestmark = pytest.mark.usefixtures("certain_bias")
 MODEL = Q1Model.from_bytes(synthetic_payload())
 
 
@@ -103,14 +105,17 @@ def test_flags_lines_and_settings_are_validated():
 
 def test_whole_number_lines_push_and_half_lines_do_not():
     residuals = np.array([-2.0, -1.0, 0.0, 1.0, 2.0])
-    whole = _price_market(56.0, 1.85, 56.0, residuals, late=False, confirmed=True, settings=Q1Settings())
+    whole = _price_market(56.0, 1.85, 56.0, residuals, late=False, confirmed=True, settings=Q1Settings(),
+                          posterior=Posterior(0.0, 0.0))
     assert (whole["p_over"], whole["p_under"], whole["p_push"]) == pytest.approx((2.5 / 6, 2.5 / 6, 1 / 6))
     assert whole["ev"] == pytest.approx(2.5 / 6 * 1.85 - 5 / 6)
     assert whole["min_odds"] == pytest.approx((5 / 6) / (2.5 / 6)) and whole["tier"] == "PASS"
-    half = _price_market(55.5, 1.85, 56.0, residuals, late=False, confirmed=True, settings=Q1Settings())
+    half = _price_market(55.5, 1.85, 56.0, residuals, late=False, confirmed=True, settings=Q1Settings(),
+                          posterior=Posterior(0.0, 0.0))
     assert half["p_push"] == 0 and half["side"] == "OVER"
     assert half["p_over"] == pytest.approx(3.5 / 6) and half["fair_line"] == pytest.approx(56.0)
-    unpriced = _price_market(55.5, 1.85, 56.0, None, late=False, confirmed=True, settings=Q1Settings())
+    unpriced = _price_market(55.5, 1.85, 56.0, None, late=False, confirmed=True, settings=Q1Settings(),
+                          posterior=Posterior(0.0, 0.0))
     assert (unpriced["side"], unpriced["tier"], unpriced["edge"]) == (None, "PASS", 0.5)
 
 
@@ -259,7 +264,8 @@ def test_settlement_grades_the_latest_timely_revision_and_excludes_late_inputs(t
     assert rows[("last_30", "All", "total")]["sample_note"] == "Small sample: 1. Window not yet full (1/30)"
 
     market = {(row["window"], row["market"], row["flag_group"], row["segment"]): row
-              for row in market_evaluation_rows(settle_q1(snapshot), as_of=FINAL_SEEN)}
+              for row in market_evaluation_rows(settle_q1(snapshot), as_of=FINAL_SEEN)
+              if row["method"] == "As recorded"}
     overall = market[("all", "All", "All", "All lines")]
     assert (overall["lines"], overall["settled"], overall["late_excluded"], overall["pending"]) == (2, 2, 0, 0)
     assert overall["probability_lines"] == 2 and overall["brier_baseline"] == 0.25
@@ -309,7 +315,7 @@ def test_q1_input_window_follows_nba_dates_and_skips_ineligible_fixtures():
     from test_v41_market import WINDOW_FIXTURES, WINDOW_NOW, _window_fixture
 
     from nba_win_estimator.forecast_ledger import LedgerSnapshot
-    from nba_win_estimator.q1_market import fixture_rows, input_days_ahead
+    from nba_win_estimator.q1_market import fixture_rows, payload_settings
 
     cup = _window_fixture("w-neutral", "2026-12-16", "2026-12-16T23:00:00Z", neutral_site=True)
     snapshot = LedgerSnapshot([], [], [*WINDOW_FIXTURES, cup], [])
@@ -317,8 +323,8 @@ def test_q1_input_window_follows_nba_dates_and_skips_ineligible_fixtures():
     assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=WINDOW_NOW, ahead=0)] == ["w-2300", "w-0100"]
     assert [row["fixture_id"] for row in fixture_rows(snapshot, [], now=datetime(2026, 12, 18, 12, tzinfo=UTC),
                                                      ahead=3)] == ["w-after"]
-    assert input_days_ahead(None) == input_days_ahead({"error": "Q1 settings: bad"}) == 1
-    assert input_days_ahead({"settings": Q1Settings(days_ahead=4)}) == 4
+    assert payload_settings(None) == payload_settings({"error": "Q1 settings: bad"}) == Q1Settings()
+    assert payload_settings({"settings": Q1Settings(days_ahead=4)}).days_ahead == 4
     assert q1_settings({"days_ahead": 0}).days_ahead == 0
     with pytest.raises(ValueError, match="Q1 Inputs NBA dates ahead must be a whole number from 0 to 7"):
         q1_settings({"days_ahead": 2.5})

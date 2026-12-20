@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from nba_win_estimator import v41_market
+from nba_win_estimator.bias_pricing import expected_value, minimum_odds
 from nba_win_estimator.current_data import GameObservation
 from nba_win_estimator.features import Fixture
 from nba_win_estimator.forecast_ledger import (
@@ -30,16 +31,15 @@ from nba_win_estimator.v41_market import (
     assign_tier,
     calibration_rows,
     evaluation_rows,
-    expected_value,
     import_market_lines,
     ladder_rows,
     market_line,
     market_settings,
-    minimum_odds,
     settle,
     write_market_views,
 )
 
+pytestmark = pytest.mark.usefixtures("certain_bias")
 DAY = date(2026, 12, 1)
 TIP = datetime(2026, 12, 2, 1, tzinfo=UTC)
 SEEN = TIP - timedelta(hours=8)
@@ -173,7 +173,7 @@ def test_revisions_are_appended_only_for_new_changed_or_late_lines(tmp_path):
     assert (line["odds_over"], line["odds_under"], line["notes"]) == (1.85, 1.85, "opening")
     assert report.recorded == 1 and not report.issues
     assert signal["status"] == PRICED and signal["line_id"] == line["line_id"]
-    assert (signal["p_over"], signal["p_under"], signal["p_push"]) == (12.5 / 22, 9.5 / 22, 0.0)
+    assert (signal["p_over"], signal["p_under"], signal["p_push"]) == pytest.approx((12.5 / 22, 9.5 / 22, 0.0))
     assert signal["side"] == "OVER" and signal["ev"] == pytest.approx(12.5 / 22 * 1.85 - 1)
     assert signal["edge_pts"] == 1.5 and signal["fair_line"] == 220.0
     assert signal["model_range"] == 10.0 and signal["agree_count"] == 3
@@ -188,7 +188,7 @@ def test_revisions_are_appended_only_for_new_changed_or_late_lines(tmp_path):
     changed = snapshot.market_lines[-1]
     assert (changed["revision"], changed["reason"]) == (2, "changed")
     integer = snapshot.market_signals[-1]
-    assert (integer["p_over"], integer["p_under"], integer["p_push"]) == (10.5 / 22, 10.5 / 22, 1 / 22)
+    assert (integer["p_over"], integer["p_under"], integer["p_push"]) == pytest.approx((10.5 / 22, 10.5 / 22, 1 / 22))
     assert integer["min_odds"] == pytest.approx(2.0) and integer["tier"] == "PASS"
 
     snapshot, _ = _import(ledger, [_entry(221.5)], TIP)
@@ -336,7 +336,8 @@ def test_market_step_reports_settings_errors_and_unregistered_artifacts(tmp_path
     _issue(ledger, ISSUE)
     moment = ISSUE + timedelta(minutes=5)
     failed = v41_market.market_step(tmp_path, output, {"error": "Market settings: bad odds"}, now=moment)
-    assert failed == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_line_issues": 1,
+    assert failed == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0,
+                      "market_line_issues": 1,
                       "market_lines_stored": 0, "settled_market_lines": 0, "stale_market_lines": 0}
     with (output / v41_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
         assert [row["message"] for row in csv.DictReader(stream)] == ["Market settings: bad odds"]
@@ -358,7 +359,7 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     ladder = ladder_rows(snapshot, now=ISSUE + timedelta(minutes=15), load=load)
     assert [row["line"] for row in ladder] == [214.0, 216.0, 218.0, 220.0, 222.0, 224.0, 226.0]
     middle = ladder[3]
-    assert (middle["p_over"], middle["p_push"], middle["market_line"]) == (10.5 / 22, 1 / 22, 218.5)
+    assert (middle["p_over"], middle["p_push"], middle["market_line"]) == pytest.approx((10.5 / 22, 1 / 22, 218.5))
     assert middle["min_odds_over"] == pytest.approx(2.0)
     assert not ladder_rows(snapshot, now=TIP, load=load)
 
@@ -401,7 +402,8 @@ def test_market_step_without_a_market_sheet_refreshes_exports_and_keeps_issues(t
         (output / name).write_text("stale\n", encoding="utf-8")
 
     result = v41_market.market_step(tmp_path, output, None, now=moment + timedelta(minutes=5))
-    assert result == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_stored": 1,
+    assert result == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0,
+                      "market_lines_stored": 1,
                       "settled_market_lines": 0, "stale_market_lines": 0}
     assert (output / v41_market.ISSUES_FILE).read_bytes() == issues
     with (output / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:

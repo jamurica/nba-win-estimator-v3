@@ -5,19 +5,38 @@ model's bucket offsets for the user's missing-core flags; a blank flag counts as
 unconfirmed. The Challenger is a standalone Ridge issued at the same time: its own forecast with both buckets at
 0, plus additive bucket effects for the same flags. Every typed change is stored as an immutable input revision
 with the import time, the default odds and the thresholds in force, and re-issues B0+offsets and the Challenger
-with the new flags. Its signal prices each entered line with the empirical residuals of the active Q1 model:
-for B0 (the default) B0+offsets when both flags are entered, otherwise B0; for a promoted Challenger its own
-forecast. Tiers are hypotheses to measure.
+with the new flags. Its signal prices each entered line with the active Q1 model: for B0 (the default) B0+offsets
+when both flags are entered, otherwise B0; for a promoted Challenger its own forecast. The price uses the shape of
+the model's residuals and an uncertain bias (see bias_pricing); the previous method is stored beside it for
+comparison. Tiers are hypotheses to measure.
 """
 
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .bias_pricing import (
+    CREDIBLE_LEVEL,
+    METHOD,
+    METHOD_LABELS,
+    MIN_GAMES,
+    PREVIOUS_METHOD,
+    BiasBook,
+    Posterior,
+    bias_settings,
+    by_method,
+    minimum_odds,
+    mixture_fair_line,
+    mixture_probabilities,
+    previous_price,
+    q1_family,
+    robust_price,
+    unchanged_reason,
+)
 from .current_data import INACTIVE_STATES, utc_datetime
 from .forecast_ledger import (
     FIXTURE_KEYS,
@@ -42,18 +61,17 @@ from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
 
 if TYPE_CHECKING:
     from .q1_challenger import Q1Challenger
-from .v40_model import empirical_fair_line, empirical_line_probabilities
 from .v41_market import (
+    AS_RECORDED,
     INPUT_DAYS_AHEAD,
     SMALL_SAMPLE,
     TOLERANCE,
     _errors,
     _poland,
     _round_half,
+    bias_fields,
     days_ahead,
-    expected_value,
     input_dates,
-    minimum_odds,
     nba_date,
     wilson_interval,
 )
@@ -78,6 +96,8 @@ RIDGE = "ridge"
 STANDALONE = "standalone"
 MODEL_LABELS = {"b0_offsets": "B0+offsets", RIDGE: "Challenger"}
 
+BIAS_COLUMNS = ("ev_robust", "fair_edge", "bias", "bias_s")
+SHADOW_COLUMNS = ("shadow_side", "shadow_ev", "shadow_tier")
 FORECAST_FILE = "q1_forecasts.csv"
 FORECAST_COLUMNS = (
     "row_type", "game_date", "fixture_id", "matchup", "away_team_id", "home_team_id", "tipoff_utc", "tipoff_pl",
@@ -89,6 +109,7 @@ FORECAST_COLUMNS = (
     "actual_home_q1", "actual_away_q1", "actual_total_q1", "q1_result_status", "forecast_issued_pl",
     "active_q1_model", "challenger_model_version", "challenger_home", "challenger_away", "challenger_total",
     *(f"challenger_{market}_edge" for market in MARKETS), "challenger_flag_status", "challenger_issued_pl", "message",
+    *(f"{market}_{name}" for market in MARKETS for name in BIAS_COLUMNS), "bias_note", "pricing_method",
 )
 FIXTURES_FILE = "q1_fixtures.csv"
 FIXTURE_COLUMNS = (
@@ -107,19 +128,22 @@ JOURNAL_COLUMNS = (
       for name in ("line", "forecast", "edge", "p_over", "p_under", "p_push", "side", "ev", "min_odds", "fair_line",
                    "tier", "tier_reason", "actual", "result", "profit")),
     "used_in_evaluation", "evaluation_note", "notes", "input_id",
+    *(f"{market}_{name}" for market in MARKETS for name in (*BIAS_COLUMNS, *SHADOW_COLUMNS)), "bias_note",
+    "pricing_method", "shadow_method",
 )
 POINT_FILE = "q1_point_evaluation.csv"
 POINT_COLUMNS = (
-    "data_status", "window", "flag_group", "target", "games", "stale_games", "observations", "b0_mae", "b0_rmse", "b0_mse", "b0_mean_error",
+    "data_status", "window", "flag_group", "target", "games", "stale_games", "observations", "b0_mae", "b0_rmse",
+    "b0_mse", "b0_mean_error",
     "offsets_mae", "offsets_rmse", "offsets_mse", "offsets_mean_error", "line_observations", "line_mae",
     "line_rmse", "line_mse", "line_mean_error", "b0_mae_line_games", "b0_rmse_line_games", "b0_mse_line_games",
     "offsets_mae_line_games", "offsets_rmse_line_games", "offsets_mse_line_games", "sample_note", "as_of_utc",
 )
 MARKET_FILE = "q1_market_evaluation.csv"
 MARKET_COLUMNS = (
-    "data_status", "window", "market", "flag_group", "segment", "lines", "settled", "pending", "no_forecast",
-    "late_excluded", "identity_excluded", "stale_excluded", "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95",
-    "profit_units", "roi", "mean_odds", "probability_lines", "brier_over", "brier_baseline", "log_loss_over",
+    "data_status", "method", "window", "market", "flag_group", "segment", "lines", "settled", "pending",
+    "no_forecast", "late_excluded", "identity_excluded", "stale_excluded", "wins", "losses", "pushes", "hit_rate",
+    "hit_rate_low95", "hit_rate_high95", "profit_units", "roi", "mean_odds", "probability_lines", "brier_over", "brier_baseline", "log_loss_over",
     "log_loss_baseline", "sample_note", "as_of_utc",
 )
 RESULTS_FILE = "q1_results.csv"
@@ -152,16 +176,20 @@ class Q1Settings:
     a_ev: float = 0.05
     b_ev: float = 0.02
     require_confirmed: bool = True
+    bias_min_games: int = MIN_GAMES
+    credible_level: float = CREDIBLE_LEVEL
     days_ahead: int = INPUT_DAYS_AHEAD
 
     def thresholds(self) -> dict:
-        return {"a_ev": self.a_ev, "b_ev": self.b_ev, "require_confirmed": self.require_confirmed}
+        return {"a_ev": self.a_ev, "b_ev": self.b_ev, "require_confirmed": self.require_confirmed,
+                "bias_min_games": self.bias_min_games, "credible_level": self.credible_level}
 
 
 @dataclass(slots=True)
 class Q1Import:
     recorded: int = 0
     repaired: int = 0
+    repriced: int = 0
     unchanged: int = 0
     issues: list[dict] = field(default_factory=list)
 
@@ -194,14 +222,14 @@ def q1_settings(controls: Mapping | None) -> Q1Settings:
         values["require_confirmed"] = False
     else:
         raise ValueError("Q1 require confirmed flags must be On or Off")
+    values.update(bias_settings(controls, "Q1"))
     values["days_ahead"] = days_ahead(controls.get("days_ahead"), "Q1 Inputs NBA dates ahead")
     return Q1Settings(**values)
 
 
-def input_days_ahead(q1: Mapping | None) -> int:
-    """The validated Q1 Inputs window of a Control Panel payload; invalid or missing settings use the default."""
-    settings = (q1 or {}).get("settings")
-    return settings.days_ahead if isinstance(settings, Q1Settings) else INPUT_DAYS_AHEAD
+def payload_settings(q1: Mapping | None) -> Q1Settings:
+    """The validated settings of a Control Panel payload; invalid or missing settings use the defaults."""
+    return (q1 or {}).get("settings") or Q1Settings()
 
 
 def flag_value(value: object) -> str | None:
@@ -387,7 +415,7 @@ def latest_input(inputs: Iterable[dict], fixture_id: str, before: datetime) -> d
 
 
 def assign_q1_tier(ev: float | None, settings: Q1Settings, *, late: bool, confirmed: bool) -> tuple[str, str]:
-    """EV thresholds first; with the confirmed-flag rule on, unconfirmed flags cap the tier at PASS."""
+    """Robust EV thresholds first; with the confirmed-flag rule on, unconfirmed flags cap the tier at PASS."""
     if late:
         return "PASS", "Recorded at or after tipoff"
     if ev is None:
@@ -413,22 +441,16 @@ def _priced_model(load: ModelLoader, forecast: Mapping) -> tuple[Q1Model | None,
 
 
 def _price_market(line: float, odds: float, value: float, residuals, *, late: bool, confirmed: bool,
-                  settings: Q1Settings) -> dict:
+                  settings: Q1Settings, posterior: Posterior | None = None) -> dict:
     entry = {"line": line, "odds": odds, "forecast": value, "edge": value - line, "p_over": None, "p_under": None,
-             "p_push": None, "ev_over": None, "ev_under": None, "side": None, "ev": None, "min_odds": None,
-             "fair_line": None}
+             "p_push": None, "ev_over": None, "ev_under": None, "side": None, "ev": None, "ev_robust": None,
+             "min_odds": None, "fair_line": None, "fair_edge": None}
     if residuals is not None:
-        p_over, p_under, p_push = empirical_line_probabilities(residuals, value, line)
-        ev_over, ev_under = expected_value(p_over, p_push, odds), expected_value(p_under, p_push, odds)
-        if abs(ev_over - ev_under) > TOLERANCE:
-            side = "OVER" if ev_over > ev_under else "UNDER"
-        else:
-            side = "OVER" if value >= line else "UNDER"
-        chosen = p_over if side == "OVER" else p_under
-        entry.update(p_over=p_over, p_under=p_under, p_push=p_push, ev_over=ev_over, ev_under=ev_under, side=side,
-                     ev=ev_over if side == "OVER" else ev_under, min_odds=minimum_odds(chosen, p_push),
-                     fair_line=empirical_fair_line(residuals, value))
-    entry["tier"], entry["tier_reason"] = assign_q1_tier(entry["ev"], settings, late=late, confirmed=confirmed)
+        entry.update(robust_price(residuals, value, line, odds, odds, posterior), method=METHOD, bias=posterior.fields())
+        shadow = {"method": PREVIOUS_METHOD, **previous_price(residuals, value, line, odds, odds)}
+        shadow["tier"], shadow["tier_reason"] = assign_q1_tier(shadow["ev"], settings, late=late, confirmed=confirmed)
+        entry["shadow"] = shadow
+    entry["tier"], entry["tier_reason"] = assign_q1_tier(entry["ev_robust"], settings, late=late, confirmed=confirmed)
     return entry
 
 
@@ -455,9 +477,10 @@ def _priced_rows(active: str, confirmed: bool, b0: Mapping | None, offsets: Mapp
 
 def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, load: ModelLoader,
                 settings: Q1Settings, *, ridges: Sequence[Mapping] = (), active: str = ACTIVE_B0,
-                freshness: FreshnessIndex | None = None) -> dict:
+                book: BiasBook) -> dict:
     """The frozen signal of one input revision, priced with the active Q1 model.
 
+    ``book`` supplies the bias of the priced forecast's family and tells stale forecasts apart.
     Lines paired with a forecast on stale team box scores get no probabilities and stay PASS.
     """
     confirmed = entry["flag_status"] == CONFIRMED
@@ -485,7 +508,7 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         signal["status"] = LATE
     elif priced is not None:
         model, signal["status"] = _priced_model(load, priced)
-        if freshness is not None and freshness.is_stale(priced):
+        if book.freshness.is_stale(priced):
             signal["status"] = STALE
     for market in MARKETS:
         line = entry.get(f"{market}_line")
@@ -495,10 +518,14 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
             signal["markets"][market] = {"line": line, "odds": entry["odds"], "tier": "PASS",
                                          "tier_reason": LATE if entry["late"] else NO_FORECAST, "side": None}
             continue
-        residuals = model.distribution(priced["source"], variant, market) if signal["status"] == PRICED else None
+        residuals = posterior = None
+        if signal["status"] == PRICED:
+            residuals = model.distribution(priced["source"], variant, market)
+            posterior = book.posterior(q1_family(priced["source"], variant), market)
+            signal["method"] = METHOD
         signal["markets"][market] = _price_market(
             line, entry["odds"], float(priced[f"projected_{market}_q1"]), residuals, late=entry["late"],
-            confirmed=confirmed, settings=settings)
+            confirmed=confirmed, settings=settings, posterior=posterior)
         if signal["status"] == STALE:
             signal["markets"][market]["tier_reason"] = STALE
     return {**signal, "signal_id": fingerprint(signal)}
@@ -532,6 +559,13 @@ def _submitted(entry: Mapping) -> bool:
         for name in INPUT_FIELDS)
 
 
+def _stored_method(signal: Mapping) -> str | None:
+    """The method that priced a stored signal. A revision without lines has nothing to price again."""
+    if not any((signal.get("markets") or {}).values()):
+        return METHOD
+    return signal.get("method")
+
+
 def plan_q1_import(
     snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: Q1Settings, *, recorded_at: datetime,
     load: ModelLoader, active: str = ACTIVE_B0,
@@ -548,7 +582,7 @@ def plan_q1_import(
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     latest = _latest_inputs(snapshot.q1_inputs)
     signals = {row["input_id"]: row for row in snapshot.q1_signals}
-    freshness = FreshnessIndex(snapshot)
+    book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level)
     records, report = Q1Records(), Q1Import()
     for entry in submitted:
         identifier = entry.get("fixture_id")
@@ -574,13 +608,16 @@ def plan_q1_import(
             values = {name: typed[name] if typed[name] is not None else (previous or {}).get(name)
                       for name in INPUT_FIELDS}
             late = recorded_at >= utc_datetime(fixture["tipoff_utc"])
-            changed = previous is None or any(values[name] != previous.get(name) for name in INPUT_FIELDS)
+            same = previous is not None and all(values[name] == previous.get(name) for name in INPUT_FIELDS)
+            stored = signals.get(previous["input_id"], {}) if same else {}
+            reason = ("new" if previous is None else "changed" if not same
+                      else unchanged_reason(stored.get("status"), _stored_method(stored), PRICED))
             row = {
                 **{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), **values,
                 "flag_status": flag_status(values["home_missing"], values["away_missing"]), "odds": settings.odds,
                 **settings.thresholds(), "source": MANUAL_SOURCE,
                 "revision": previous["revision"] + 1 if previous else 1, "recorded_at_utc": stamp, "late": late,
-                "reason": "new" if previous is None else "changed" if changed else "repaired",
+                "reason": reason,
                 "notes": str(entry.get("notes") or "").strip()[:500],
             }
             row["input_id"] = fingerprint(row)
@@ -593,13 +630,14 @@ def plan_q1_import(
                 except (OSError, ValueError, KeyError):
                     offsets = None
             ridges = [] if late else reissue_ridge(snapshot, fixture, row, load=load, recorded_at=recorded_at)
-            signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active, freshness=freshness)
-            if row["reason"] == "repaired":
-                stored = signals.get(previous["input_id"], {})
-                if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
+            signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active, book=book)
+            if same:
+                if reason is None or late or previous["late"] or signal["status"] != PRICED:
                     report.unchanged += 1
                     continue
-                report.repaired += 1
+                # The earlier revision keeps its own signal.
+                report.repaired += reason == "repaired"
+                report.repriced += reason == "repriced"
             records.inputs.append(row)
             records.signals.append(signal)
             if offsets is not None:
@@ -861,8 +899,8 @@ def _point_rows(cases: Sequence[PointCase], stale: Sequence[PointCase], status: 
         for window in windows:
             recent = members if window is None else members[-window:]
             for target in POINT_TARGETS:
-                row = {"data_status": status, "stale_games": left_out if window is None else None, "window": "all" if window is None else f"last_{window}", "flag_group": group,
-                       "target": target, "games": len(recent), "sample_note": _note(len(recent), window),
+                row = {"data_status": status, "stale_games": left_out if window is None else None,
+                       "window": "all" if window is None else f"last_{window}", "flag_group": group, "target": target, "games": len(recent), "sample_note": _note(len(recent), window),
                        "as_of_utc": stamp}
                 for kind in ("b0", "offsets"):
                     errors = [actual - forecast for actual, forecast in _pairs(recent, target, kind)]
@@ -948,7 +986,9 @@ def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) ->
     """Hit rate, ROI and P(over) scores per window, market, flag group and tier, with every count shown.
 
     Rows with data status Fresh are the headline. Lines priced from a stale forecast are counted in
-    ``stale_excluded`` and, when there are any, have cumulative rows of their own.
+    ``stale_excluded`` and, when there are any, have cumulative rows of their own. Rows with method As recorded grade
+    each line with the method it was priced with; the rows of the two named methods grade both on the same lines,
+    over all flag groups.
     """
     every = market_cases(settled)
     stale = [case for case in every if case.stale]
@@ -956,9 +996,26 @@ def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) ->
     excluded = {item.entry["fixture_id"] for item in settled} - evaluated
     late = {fixture for fixture in excluded
             if all(item.entry["late"] for item in settled if item.entry["fixture_id"] == fixture)}
-    rows = _market_rows([case for case in every if not case.stale], stale, FRESH_DATA, WINDOWS, as_of)
+    fresh = [case for case in every if not case.stale]
+    rows = _market_rows(fresh, stale, FRESH_DATA, WINDOWS, as_of)
     rows[0].update(late_excluded=len(late), identity_excluded=len(excluded - late))
-    return [*rows, *(_market_rows(stale, (), STALE_DATA, (None,), as_of) if stale else ())]
+    if stale:
+        rows += _market_rows(stale, (), STALE_DATA, (None,), as_of)
+    both = [case for case in fresh if case.priced.get("shadow")]
+    for method in (METHOD, PREVIOUS_METHOD) if both else ():
+        rows += _market_rows([_graded_by(case, method) for case in both], (), FRESH_DATA, (None,), as_of,
+                             method=METHOD_LABELS[method], groups=("All",))
+    return rows
+
+
+def _graded_by(case: MarketCase, method: str) -> MarketCase:
+    """The same line graded with the side and tier of one of its two stored methods."""
+    priced = by_method(case.priced, method)
+    graded = case.graded
+    if case.kind == "graded":
+        result, profit = _outcome(graded["actual"], priced["line"], priced["side"], priced["odds"])
+        graded = {**graded, "result": result, "profit": profit}
+    return replace(case, priced=priced, tier=priced["tier"], graded=graded)
 
 
 def _in_row(case: MarketCase, market_group: str, group: str, segment: str) -> bool:
@@ -967,24 +1024,25 @@ def _in_row(case: MarketCase, market_group: str, group: str, segment: str) -> bo
 
 
 def _market_rows(cases: Sequence[MarketCase], stale: Sequence[MarketCase], status: str,
-                 windows: Sequence[int | None], as_of: datetime) -> list[dict]:
+                 windows: Sequence[int | None], as_of: datetime, *, method: str = AS_RECORDED,
+                 groups: Sequence[str] = FLAG_GROUPS) -> list[dict]:
     stamp = utc_text(as_of)
     output = []
     for market_group in MARKET_GROUPS:
-        for group in FLAG_GROUPS:
+        for group in groups:
             for segment in TIER_SEGMENTS:
                 members = [case for case in cases if _in_row(case, market_group, group, segment)]
                 graded = [case for case in members if case.kind == "graded"]
                 for window in windows:
                     recent = graded if window is None else graded[-window:]
-                    row = {"data_status": status, "window": "all" if window is None else f"last_{window}", "market": market_group,
-                           "flag_group": group, "segment": segment, **_market_metrics(recent),
+                    row = {"data_status": status, "method": method, "market": market_group, "flag_group": group,
+                           "window": "all" if window is None else f"last_{window}", "segment": segment, **_market_metrics(recent),
                            "sample_note": _note(len(recent), window), "as_of_utc": stamp}
                     if window is None:
                         row.update(lines=len(members), pending=sum(case.kind == "pending" for case in members),
                                    no_forecast=sum(case.kind == "no_side" for case in members),
                                    stale_excluded=sum(_in_row(case, market_group, group, segment) for case in stale)
-                                   if status == FRESH_DATA else None)
+                                   if status == FRESH_DATA and method == AS_RECORDED else None)
                     output.append(row)
     return output
 
@@ -1000,7 +1058,18 @@ def _market_fields(item: Q1Revision | None) -> dict:
         for name in ("line", "edge", "p_over", "p_push", "side", "ev", "min_odds", "fair_line", "tier"):
             fields[f"{market}_{name}"] = priced.get(name) if priced else None
         fields[f"{market}_result"] = graded.get("result")
-    return fields
+    return {**fields, **_bias_columns(item.signal if item else {}, BIAS_COLUMNS)}
+
+
+def _bias_columns(signal: Mapping, names: Sequence[str]) -> dict:
+    """Bias, robust EV and shadow columns of the three markets, with the shared note and methods."""
+    details = {market: bias_fields({"status": signal.get("status"), **((signal.get("markets") or {}).get(market) or {})})
+               for market in MARKETS}
+    priced = [row for row in details.values() if row["ev_robust"] is not None or row["method"]]
+    first = priced[0] if priced and any((signal.get("markets") or {}).values()) else {}
+    return {**{f"{market}_{name}": row[name] for market, row in details.items() for name in names},
+            "bias_note": next((row["bias_note"] for row in priced if row["bias_note"]), None),
+            "pricing_method": first.get("method"), "shadow_method": first.get("shadow_method")}
 
 
 def latest_ridge(snapshot: LedgerSnapshot, fixture: Mapping, before: datetime, version: str | None = None) -> dict | None:
@@ -1094,6 +1163,7 @@ def journal_rows(settled: Sequence[Q1Revision]) -> list[dict]:
                 row[f"{market}_{name}"] = priced.get(name)
             row.update({f"{market}_actual": graded.get("actual"), f"{market}_result": graded.get("result"),
                         f"{market}_profit": graded.get("profit")})
+        row.update(_bias_columns(signal, (*BIAS_COLUMNS, *SHADOW_COLUMNS)))
         rows.append(row)
     return sorted(rows, key=lambda row: (row["recorded_pl"], row["fixture_id"], row["revision"]), reverse=True)
 
@@ -1223,11 +1293,11 @@ def scenario_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader)
 
 
 def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now: datetime,
-                load: ModelLoader, active: str = ACTIVE_B0) -> list[dict]:
+                load: ModelLoader, active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings()) -> list[dict]:
     """Alternative lines around the fair line of each entered market, priced with the active Q1 model.
     Display only, never graded."""
     shown = _display(settled)
-    freshness = FreshnessIndex(snapshot)
+    book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level)
     output = []
     for fixture, b0 in _upcoming(snapshot, now):
         item = shown.get(fixture["fixture_id"])
@@ -1240,7 +1310,7 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
         variant, priced = _priced_rows(active, item.entry["flag_status"] == CONFIRMED, b0, offsets,
                                        [ridge] if ridge else [])
         model, status = _priced_model(load, priced)
-        if status != PRICED or freshness.is_stale(priced):
+        if status != PRICED or book.freshness.is_stale(priced):
             continue
         for market in MARKETS:
             entered = item.entry.get(f"{market}_line")
@@ -1248,12 +1318,13 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
                 continue
             residuals = model.distribution(priced["source"], variant, market)
             value = float(priced[f"projected_{market}_q1"])
-            fair = empirical_fair_line(residuals, value)
+            bias = book.posterior(q1_family(priced["source"], variant), market)
+            fair = mixture_fair_line(residuals, value, bias)
             for offset in LADDER_OFFSETS:
                 line = _round_half(fair) + offset
                 if line <= 0:
                     continue
-                p_over, p_under, p_push = empirical_line_probabilities(residuals, value, line)
+                p_over, p_under, p_push = mixture_probabilities(residuals, value, line, bias)
                 output.append({
                     **{key: fixture[key] for key in ("fixture_id", "game_date")},
                     "matchup": f"{fixture['away_team_id']} @ {fixture['home_team_id']}", "market": MARKET_LABELS[market],
@@ -1266,14 +1337,14 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
 
 def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                    core: Mapping[tuple[str, str], str] | None = None, message: str = "",
-                   active: str = ACTIVE_B0, ahead: int = INPUT_DAYS_AHEAD) -> dict:
+                   active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings()) -> dict:
     """Write every Q1 export and return the counts shown on the Control Panel."""
     accepted, conflicts = q1_outcomes(snapshot)
     settled = settle_q1(snapshot, accepted)
     write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
                                                                       message=message, active=active))
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core,
-                                                                   ahead=ahead))
+                                                                   ahead=settings.days_ahead))
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / POINT_FILE, POINT_COLUMNS,
               point_evaluation_rows(point_cases(snapshot, accepted, settled), as_of=now))
@@ -1281,7 +1352,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     write_csv(output / RESULTS_FILE, RESULT_COLUMNS, results_rows(snapshot, accepted, conflicts))
     write_csv(output / SCENARIO_FILE, SCENARIO_COLUMNS, scenario_rows(snapshot, now=now, load=load))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load,
-                                                                active=active))
+                                                                active=active, settings=settings))
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
         "q1_challenger_forecasts_stored": len(snapshot.q1_model_forecasts),

@@ -33,6 +33,7 @@ from .v40_model import empirical_fair_line, empirical_line_probabilities
 
 METHOD = "robust-bias-v1"
 PREVIOUS_METHOD = "calibration-median"
+METHOD_LABELS = {METHOD: "Robust bias v1", PREVIOUS_METHOD: "Calibration median"}
 GRID_POINTS = 21
 WINDOW_DATES = 30
 MIN_GAMES = 30
@@ -302,6 +303,22 @@ def robust_price(residuals, forecast: float, line: float, odds_over: float, odds
         p_over, p_under, p_push = empirical_line_probabilities(shape, forecast + shift, line)
         bounds.append(expected_value(p_over if over else p_under, p_push, odds_over if over else odds_under))
     return {**price, "ev_robust": min(bounds), "fair_edge": price["fair_line"] - line}
+
+
+def unchanged_reason(status: str | None, method: str | None, priced: str) -> str | None:
+    """Why an unchanged line may get a new revision: it had no price, or an earlier method priced it."""
+    if status != priced:
+        return "repaired"
+    return None if method == METHOD else "repriced"
+
+
+def by_method(priced: Mapping, method: str) -> dict:
+    """A stored price as one of the two methods it holds. The shadow has no robust EV."""
+    if priced.get("method") == method:
+        return dict(priced)
+    if priced["shadow"]["method"] != method:
+        raise ValueError(f"No stored price for the method {method}")
+    return {**priced, "ev_robust": None, **priced["shadow"]}
 
 
 # --- Evidence from the journal ---------------------------------------------------------------------------------
