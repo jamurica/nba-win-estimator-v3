@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from .current_data import FINAL, SUPPORTED_SEASON, GameObservation, utc_datetime
 from .data import Game
 from .forecast_ledger import LedgerSnapshot, Q1Records, append_q1_records, utc_text
+from .freshness import assess
 from .q1_market import (
     ACTIVE_B0,
     b0_row,
@@ -56,6 +57,7 @@ class Q1Context:
     label_observed: dict[int, str] = field(default_factory=dict)
     index: Any = None
     boxes_through: str = ""
+    freshness: dict = field(default_factory=dict)
 
     @property
     def message(self) -> str:
@@ -98,6 +100,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
         if advanced is None:
             advanced = load_advanced(data_dir, history)
         context.advanced = advanced
+        context.freshness = assess(history, getattr(advanced, "games", {}), day)
         context.labels, report = q1_labels(data_dir, games, advanced)
         for year in seasons:
             if str(year) in report and report[str(year)].get("schedule_sha256"):
@@ -147,6 +150,7 @@ def _issuable(fixtures: Mapping[str, dict], observation: GameObservation, issued
 def plan_issue(
     snapshot: LedgerSnapshot, *, upcoming: Sequence[GameObservation], bases: Mapping[str, tuple[str, dict]],
     model: Q1Model | None, history: Sequence[Game], labels: Mapping, issued_at: datetime,
+    freshness: Mapping | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """B0 and B0+offsets rows for each eligible upcoming fixture, and the fixtures skipped with a reason."""
     if model is None:
@@ -172,7 +176,7 @@ def plan_issue(
                         base_sha256=forecast["model_parameters_sha256"],
                         home_points=float(forecast["projected_home_points"]),
                         away_points=float(forecast["projected_away_points"]), source=source, share=shares[key],
-                        model=model, issued_at=issued_at)
+                        model=model, issued_at=issued_at, freshness=freshness)
         except ValueError as error:
             skipped.append({"fixture_id": fixture.game_id, "message": str(error)})
             continue
@@ -183,7 +187,7 @@ def plan_issue(
 
 def plan_challenger(
     snapshot: LedgerSnapshot, *, upcoming: Sequence[GameObservation], model: "Q1Challenger",
-    features: Mapping[str, "FeatureRow"], issued_at: datetime,
+    features: Mapping[str, "FeatureRow"], issued_at: datetime, freshness: Mapping | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Challenger rows for each eligible upcoming fixture with pregame features, with the latest typed flags."""
     from .q1_challenger import feature_sha256
@@ -201,7 +205,8 @@ def plan_challenger(
         base = model.base([row])[0]
         entry = latest_input(snapshot.q1_inputs, stored["fixture_id"], issued_at)
         rows.append(ridge_row(stored, model=model, base=(float(base[0]), float(base[1])),
-                              feature_sha256=feature_sha256(row), entry=entry, generated_at=issued_at))
+                              feature_sha256=feature_sha256(row), entry=entry, generated_at=issued_at,
+                              freshness=freshness))
     return rows, skipped
 
 
@@ -259,7 +264,8 @@ def record_q1(
         challenger = options.pop("challenger", None)
         forecasts, skipped = plan_issue(snapshot, **options) if options else ([], [])
         ridges, ridge_skipped = plan_challenger(
-            snapshot, upcoming=options["upcoming"], issued_at=options["issued_at"], **challenger,
+            snapshot, upcoming=options["upcoming"], issued_at=options["issued_at"], freshness=options.get("freshness"),
+            **challenger,
         ) if challenger else ([], [])
         tracked = _tracked(snapshot) | {row["fixture_id"] for row in (*forecasts, *ridges)}
         stamp = utc_text(now)
@@ -353,7 +359,7 @@ def issue_q1(
         return empty
     _, status = record_q1(ledger, reports=(), now=issued_at, backup_dir=backup_dir, issue={
         "upcoming": upcoming, "bases": bases, "model": context.model, "history": history, "labels": context.labels,
-        "issued_at": issued_at, **({"challenger": challenger} if challenger else {}),
+        "issued_at": issued_at, "freshness": context.freshness, **({"challenger": challenger} if challenger else {}),
     })
     return status
 

@@ -23,6 +23,7 @@ from .forecast_ledger import (
     utc_text,
     write_csv,
 )
+from .freshness import FRESH_DATA, STALE, STALE_DATA, FreshnessIndex
 
 COMPONENTS = ("M1", "M2", "M3", "M4")
 FIVE_MODELS = ("Champion", *COMPONENTS)
@@ -60,7 +61,8 @@ JOURNAL_COLUMNS = (
 EVALUATION_FILE = "market_evaluation.csv"
 SEGMENTS = ("All lines", "A", "B", "A+B", "PASS")
 EVALUATION_COLUMNS = (
-    "window", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded", "identity_excluded",
+    "data_status", "window", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded",
+    "identity_excluded", "stale_excluded",
     "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95", "profit_units", "roi",
     "mean_odds", "point_games", "ensemble_total_mae", "ensemble_total_rmse", "ensemble_mean_error",
     "line_total_mae", "line_total_rmse", "line_mean_error", "probability_games", "brier_over", "brier_baseline",
@@ -246,8 +248,12 @@ def _priced_model(load: ModelLoader, ensemble: Mapping) -> tuple[Any, str]:
     return model, PRICED
 
 
-def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, settings: MarketSettings) -> dict:
-    """Build the signal for one stored line revision from the forecasts paired with it."""
+def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, settings: MarketSettings, *,
+               stale: bool = False) -> dict:
+    """Build the signal for one stored line revision from the forecasts paired with it.
+
+    A ``stale`` paired forecast keeps its point edge, but the line gets no probabilities and stays PASS.
+    """
     value, late = line["line"], line["late"]
     signal: dict[str, Any] = {
         "line_id": line["line_id"], "fixture_id": line["fixture_id"], "status": NO_FORECAST,
@@ -270,6 +276,8 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
                                  > TOLERANCE],
         )
         model, status = _priced_model(load, ensemble)
+        if stale:
+            status = STALE
         signal["status"] = status
         if model is not None:
             signal["artifact_schema"] = getattr(model, "schema", None)
@@ -303,6 +311,8 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
         signal["agree_count"] = sum((item > value) if side == "OVER" else (item < value) for item in available)
     signal["tier"], signal["tier_reason"] = assign_tier(
         signal["ev"], signal["model_range"], settings, late=late)
+    if signal["status"] == STALE and not late:
+        signal["tier_reason"] = STALE
     return {**signal, "signal_id": fingerprint(signal)}
 
 
@@ -333,6 +343,7 @@ def plan_import(
     latest = _latest_lines(snapshot.market_lines)
     signals = {row["line_id"]: row for row in snapshot.market_signals}
     issued = _by_fixture(snapshot.forecasts)
+    freshness = FreshnessIndex(snapshot)
     report = MarketImport()
     lines, priced = [], []
     for entry in submitted:
@@ -365,7 +376,8 @@ def plan_import(
                 "notes": str(entry.get("notes") or "").strip()[:500],
             }
             row["line_id"] = fingerprint(row)
-            signal = price_line(row, paired_forecasts(issued.get(identifier, ()), fixture, recorded_at), load, settings)
+            bundle = paired_forecasts(issued.get(identifier, ()), fixture, recorded_at)
+            signal = price_line(row, bundle, load, settings, stale=freshness.is_stale(bundle.get("ensemble")))
             if row["reason"] == "repaired":
                 stored = signals.get(previous["line_id"], {})
                 if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
@@ -414,10 +426,12 @@ class Settled:
     result: str | None = None
     profit: float | None = None
     superseded_by: int | None = None
+    stale: bool = False  # The paired forecast used stale team box scores.
 
     @property
     def used(self) -> bool:
-        return self.kind == "graded"
+        """Graded and part of the headline metrics."""
+        return self.kind == "graded" and not self.stale
 
     @property
     def note(self) -> str:
@@ -425,7 +439,7 @@ class Settled:
             return f"Superseded by revision {self.superseded_by}"
         if self.kind == "no_side" and self.signal.get("status") not in (None, PRICED):
             return self.signal["status"]
-        return NOTES[self.kind]
+        return f"{NOTES[self.kind]}. {STALE}: reported separately" if self.stale else NOTES[self.kind]
 
 
 def _outcome(total: int, line: float, side: str, odds: float) -> tuple[str, float]:
@@ -439,6 +453,7 @@ def settle(snapshot: LedgerSnapshot) -> list[Settled]:
     """Grade the latest valid pre-tipoff revision per fixture against the journal's accepted final."""
     finals = {row["fixture_id"]: row for row in snapshot.results if row.get("tipoff_utc")}
     signals = {row["line_id"]: row for row in snapshot.market_signals}
+    freshness = FreshnessIndex(snapshot)
     by_fixture: dict[str, list[dict]] = {}
     for row in snapshot.market_lines:
         by_fixture.setdefault(row["fixture_id"], []).append(row)
@@ -466,15 +481,17 @@ def settle(snapshot: LedgerSnapshot) -> list[Settled]:
                     settled.append(Settled(row, signal, "superseded", superseded_by=chosen["revision"]))
                 else:
                     settled.append(Settled(row, signal, "identity"))
-            elif not signal.get("side"):
-                settled.append(Settled(row, signal, "no_side"))
+                continue
+            stale = signal.get("status") == STALE or freshness.is_stale_id(signal.get("forecast_id"))
+            if not signal.get("side"):
+                settled.append(Settled(row, signal, "no_side", stale=stale))
             elif final is None:
-                settled.append(Settled(row, signal, "pending"))
+                settled.append(Settled(row, signal, "pending", stale=stale))
             else:
                 total = int(final["home_score"]) + int(final["away_score"])
                 odds = row["odds_over"] if signal["side"] == "OVER" else row["odds_under"]
                 result, profit = _outcome(total, row["line"], signal["side"], odds)
-                settled.append(Settled(row, signal, "graded", total, result, profit))
+                settled.append(Settled(row, signal, "graded", total, result, profit, stale=stale))
     return settled
 
 
@@ -549,10 +566,15 @@ def _note(settled: int, window: int | None) -> str:
 
 
 def evaluation_rows(settled: list[Settled], *, as_of: datetime) -> list[dict]:
-    """Cumulative and rolling metrics per tier, with every count shown and small samples marked."""
+    """Cumulative and rolling metrics per tier, with every count shown and small samples marked.
+
+    Rows with data status Fresh are the headline. Lines paired with a stale forecast are left out of them, counted in
+    ``stale_excluded`` and, when there are any, summarized in cumulative rows of their own.
+    """
     stamp = utc_text(as_of)
-    chosen = [row for row in settled if row.kind in EVALUATED]
-    evaluated = {row.line["fixture_id"] for row in chosen}
+    every = [row for row in settled if row.kind in EVALUATED]
+    chosen, stale = [row for row in every if not row.stale], [row for row in every if row.stale]
+    evaluated = {row.line["fixture_id"] for row in every}
     excluded = {row.line["fixture_id"] for row in settled} - evaluated
     # A fixture with only late revisions is late; any other fixture without a valid revision changed identity.
     late = {fixture for fixture in excluded
@@ -560,23 +582,31 @@ def evaluation_rows(settled: list[Settled], *, as_of: datetime) -> list[dict]:
     identity = excluded - late
     output = []
     for segment in SEGMENTS:
-        members = [row for row in chosen if segment in _segment(row.signal.get("tier"))]
-        graded = sorted((row for row in members if row.used),
-                        key=lambda row: (utc_datetime(row.line["tipoff_utc"]), row.line["fixture_id"]))
-        base = {
-            "window": "all", "segment": segment, "lines": len(members),
-            "pending": sum(row.kind == "pending" for row in members),
-            "no_forecast": sum(row.kind == "no_side" for row in members),
-            "late_excluded": len(late) if segment == "All lines" else None,
+        base, graded = _cumulative(chosen, segment)
+        output.append({
+            "data_status": FRESH_DATA, **base, "late_excluded": len(late) if segment == "All lines" else None,
             "identity_excluded": len(identity) if segment == "All lines" else None,
-            **_metrics(graded), "sample_note": _note(len(graded), None), "as_of_utc": stamp,
-        }
-        output.append(base)
+            "stale_excluded": sum(segment in _segment(row.signal.get("tier")) for row in stale), "as_of_utc": stamp,
+        })
         for window in ROLLING_WINDOWS:
             recent = graded[-window:]
-            output.append({"window": f"last_{window}", "segment": segment, **_metrics(recent),
-                           "sample_note": _note(len(recent), window), "as_of_utc": stamp})
+            output.append({"data_status": FRESH_DATA, "window": f"last_{window}", "segment": segment,
+                           **_metrics(recent), "sample_note": _note(len(recent), window), "as_of_utc": stamp})
+    if stale:
+        output.extend({"data_status": STALE_DATA, **_cumulative(stale, segment)[0], "as_of_utc": stamp}
+                      for segment in SEGMENTS)
     return output
+
+
+def _cumulative(rows: list[Settled], segment: str) -> tuple[dict, list[Settled]]:
+    """The all-games row of one segment and its graded lines in tipoff order."""
+    members = [row for row in rows if segment in _segment(row.signal.get("tier"))]
+    graded = sorted((row for row in members if row.kind == "graded"),
+                    key=lambda row: (utc_datetime(row.line["tipoff_utc"]), row.line["fixture_id"]))
+    return {"window": "all", "segment": segment, "lines": len(members),
+            "pending": sum(row.kind == "pending" for row in members),
+            "no_forecast": sum(row.kind == "no_side" for row in members), **_metrics(graded),
+            "sample_note": _note(len(graded), None)}, graded
 
 
 def calibration_rows(settled: list[Settled], *, as_of: datetime) -> list[dict]:
@@ -704,6 +734,7 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -
     """Alternative lines around the fair line of each upcoming fixture. Display only, never graded."""
     latest = {fixture_id: item.line["line"] for fixture_id, item in _display(settle(snapshot)).items()}
     issued = _by_fixture(snapshot.forecasts)
+    freshness = FreshnessIndex(snapshot)
     output = []
     for fixture in snapshot.fixtures:
         tipoff = fixture.get("tipoff_utc")
@@ -711,7 +742,7 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader) -
             continue
         bundle = paired_forecasts(issued.get(fixture["fixture_id"], ()), fixture, now + timedelta(microseconds=1))
         ensemble = bundle.get("ensemble")
-        if ensemble is None:
+        if ensemble is None or freshness.is_stale(ensemble):
             continue
         model, status = _priced_model(load, ensemble)
         if status != PRICED:
@@ -748,6 +779,7 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     return {
         "market_lines_stored": len(snapshot.market_lines),
         "settled_market_lines": sum(item.used for item in settled),
+        "stale_market_lines": sum(item.stale for item in settled),
     }
 
 

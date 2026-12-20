@@ -31,6 +31,13 @@ from .forecast_ledger import (
     utc_text,
     write_csv,
 )
+from .freshness import (
+    FRESH_DATA,
+    STALE,
+    STALE_DATA,
+    FreshnessIndex,
+    carried,
+)
 from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
 
 if TYPE_CHECKING:
@@ -103,15 +110,15 @@ JOURNAL_COLUMNS = (
 )
 POINT_FILE = "q1_point_evaluation.csv"
 POINT_COLUMNS = (
-    "window", "flag_group", "target", "games", "observations", "b0_mae", "b0_rmse", "b0_mse", "b0_mean_error",
+    "data_status", "window", "flag_group", "target", "games", "stale_games", "observations", "b0_mae", "b0_rmse", "b0_mse", "b0_mean_error",
     "offsets_mae", "offsets_rmse", "offsets_mse", "offsets_mean_error", "line_observations", "line_mae",
     "line_rmse", "line_mse", "line_mean_error", "b0_mae_line_games", "b0_rmse_line_games", "b0_mse_line_games",
     "offsets_mae_line_games", "offsets_rmse_line_games", "offsets_mse_line_games", "sample_note", "as_of_utc",
 )
 MARKET_FILE = "q1_market_evaluation.csv"
 MARKET_COLUMNS = (
-    "window", "market", "flag_group", "segment", "lines", "settled", "pending", "no_forecast", "late_excluded",
-    "identity_excluded", "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95",
+    "data_status", "window", "market", "flag_group", "segment", "lines", "settled", "pending", "no_forecast",
+    "late_excluded", "identity_excluded", "stale_excluded", "wins", "losses", "pushes", "hit_rate", "hit_rate_low95", "hit_rate_high95",
     "profit_units", "roi", "mean_odds", "probability_lines", "brier_over", "brier_baseline", "log_loss_over",
     "log_loss_baseline", "sample_note", "as_of_utc",
 )
@@ -256,8 +263,12 @@ CARRIED = (
 
 
 def b0_row(fixture: Mapping, *, base_forecast_id: str, base_version: str, base_sha256: str, home_points: float,
-           away_points: float, source: str, share: Mapping, model: Q1Model, issued_at: datetime) -> dict:
-    """B0: the league Q1 share times each full-game point forecast of the same issuance."""
+           away_points: float, source: str, share: Mapping, model: Q1Model, issued_at: datetime,
+           freshness: Mapping | None = None) -> dict:
+    """B0: the league Q1 share times each full-game point forecast of the same issuance.
+
+    ``freshness`` describes the team box scores behind an ensemble base; the fallback base does not read them.
+    """
     value = share["league_q1_share"]
     if value is None or not 0 < value < 1:
         raise ValueError("No verified league Q1 share is available")
@@ -275,6 +286,7 @@ def b0_row(fixture: Mapping, *, base_forecast_id: str, base_version: str, base_s
         "share_team_games": share.get("season_team_games"), "share_labels_through": share.get("labels_through"),
         "generated_at_utc": utc_text(issued_at), "projected_home_q1": home, "projected_away_q1": away,
         "projected_total_q1": home + away, "forecast_id": fingerprint(identity),
+        **(carried(freshness or {}) if source == "ensemble" else {}),
     }
 
 
@@ -293,7 +305,7 @@ def offsets_row(b0: Mapping, entry: Mapping | None, model: Q1Model, generated_at
     home = b0["projected_home_q1"] + home_shift
     away = b0["projected_away_q1"] + away_shift
     return {
-        **{key: b0[key] for key in CARRIED}, **identity, "flag_status": flag_status(home_flag, away_flag),
+        **{key: b0[key] for key in CARRIED}, **carried(b0), **identity, "flag_status": flag_status(home_flag, away_flag),
         "input_revision": entry["revision"] if entry else None, "home_offset": home_shift, "away_offset": away_shift,
         "generated_at_utc": utc_text(generated_at), "projected_home_q1": home, "projected_away_q1": away,
         "projected_total_q1": home + away, "forecast_id": fingerprint(identity),
@@ -301,7 +313,8 @@ def offsets_row(b0: Mapping, entry: Mapping | None, model: Q1Model, generated_at
 
 
 def ridge_row(fixture: Mapping, *, model: "Q1Challenger", base: tuple[float, float], feature_sha256: str,
-              entry: Mapping | None, generated_at: datetime, parent_forecast_id: str | None = None) -> dict:
+              entry: Mapping | None, generated_at: datetime, parent_forecast_id: str | None = None,
+              freshness: Mapping | None = None) -> dict:
     """The Challenger: its own forecast with both buckets at 0 plus the additive effects of the user's flags.
 
     ``fixture`` is the stored fixture at issuance, or the Challenger row being re-issued for a new input revision.
@@ -325,7 +338,7 @@ def ridge_row(fixture: Mapping, *, model: "Q1Challenger", base: tuple[float, flo
         "base_away_q1": float(base[1]), "home_offset": home_shift, "away_offset": away_shift,
         "parent_forecast_id": parent_forecast_id, "generated_at_utc": utc_text(generated_at),
         "projected_home_q1": home, "projected_away_q1": away, "projected_total_q1": home + away,
-        "forecast_id": fingerprint(identity),
+        "forecast_id": fingerprint(identity), **carried(freshness or {}),
     }
 
 
@@ -347,7 +360,7 @@ def reissue_ridge(snapshot: LedgerSnapshot, fixture: Mapping, entry: Mapping, *,
             continue
         output.append(ridge_row(parent, model=model, base=(parent["base_home_q1"], parent["base_away_q1"]),
                                 feature_sha256=parent["feature_sha256"], entry=entry, generated_at=recorded_at,
-                                parent_forecast_id=parent["forecast_id"]))
+                                parent_forecast_id=parent["forecast_id"], freshness=parent))
     return output
 
 
@@ -441,8 +454,12 @@ def _priced_rows(active: str, confirmed: bool, b0: Mapping | None, offsets: Mapp
 
 
 def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, load: ModelLoader,
-                settings: Q1Settings, *, ridges: Sequence[Mapping] = (), active: str = ACTIVE_B0) -> dict:
-    """The frozen signal of one input revision, priced with the active Q1 model."""
+                settings: Q1Settings, *, ridges: Sequence[Mapping] = (), active: str = ACTIVE_B0,
+                freshness: FreshnessIndex | None = None) -> dict:
+    """The frozen signal of one input revision, priced with the active Q1 model.
+
+    Lines paired with a forecast on stale team box scores get no probabilities and stay PASS.
+    """
     confirmed = entry["flag_status"] == CONFIRMED
     variant, priced = _priced_rows(active, confirmed, b0, offsets, ridges)
     signal: dict[str, Any] = {
@@ -468,6 +485,8 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         signal["status"] = LATE
     elif priced is not None:
         model, signal["status"] = _priced_model(load, priced)
+        if freshness is not None and freshness.is_stale(priced):
+            signal["status"] = STALE
     for market in MARKETS:
         line = entry.get(f"{market}_line")
         if line is None:
@@ -480,6 +499,8 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         signal["markets"][market] = _price_market(
             line, entry["odds"], float(priced[f"projected_{market}_q1"]), residuals, late=entry["late"],
             confirmed=confirmed, settings=settings)
+        if signal["status"] == STALE:
+            signal["markets"][market]["tier_reason"] = STALE
     return {**signal, "signal_id": fingerprint(signal)}
 
 
@@ -527,6 +548,7 @@ def plan_q1_import(
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     latest = _latest_inputs(snapshot.q1_inputs)
     signals = {row["input_id"]: row for row in snapshot.q1_signals}
+    freshness = FreshnessIndex(snapshot)
     records, report = Q1Records(), Q1Import()
     for entry in submitted:
         identifier = entry.get("fixture_id")
@@ -571,7 +593,7 @@ def plan_q1_import(
                 except (OSError, ValueError, KeyError):
                     offsets = None
             ridges = [] if late else reissue_ridge(snapshot, fixture, row, load=load, recorded_at=recorded_at)
-            signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active)
+            signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active, freshness=freshness)
             if row["reason"] == "repaired":
                 stored = signals.get(previous["input_id"], {})
                 if late or previous["late"] or stored.get("status") == PRICED or signal["status"] != PRICED:
@@ -653,17 +675,20 @@ class Q1Revision:
     markets: dict[str, dict]
     outcome: dict | None = None
     superseded_by: int | None = None
+    stale: bool = False  # The priced forecast used stale team box scores.
 
     @property
     def used(self) -> bool:
-        return self.kind == "evaluated"
+        """Settled and part of the headline metrics."""
+        return self.kind == "evaluated" and not self.stale
 
     @property
     def note(self) -> str:
         if self.kind == "superseded":
             return f"Superseded by revision {self.superseded_by}"
-        return {"evaluated": "Settled", "pending": "Awaiting Q1 result", "late": "Recorded at or after tipoff",
+        note = {"evaluated": "Settled", "pending": "Awaiting Q1 result", "late": "Recorded at or after tipoff",
                 "identity": "Fixture date, teams or tipoff changed"}[self.kind]
+        return f"{note}. {STALE}: reported separately" if self.stale else note
 
 
 def _outcome(actual: int, line: float, side: str, odds: float) -> tuple[str, float]:
@@ -677,10 +702,20 @@ def _actual(outcome: Mapping, market: str) -> int:
     return int(outcome[f"{market}_q1"])
 
 
+def _priced_forecast(signal: Mapping, rows: Mapping[str, dict]) -> dict | None:
+    """The stored forecast a signal was priced with. B0+offsets shares the freshness of its B0 forecast."""
+    if signal.get("priced_variant") != RIDGE:
+        return rows.get(signal.get("b0_forecast_id") or "")
+    return next((rows[key] for key in signal.get("ridge_forecast_ids") or ()
+                 if key in rows and rows[key]["model_version"] == signal.get("q1_model_version")), None)
+
+
 def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = None) -> list[Q1Revision]:
     """Grade the latest valid pre-tipoff revision of each fixture against the accepted Q1 score."""
     accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
     signals = {row["input_id"]: row for row in snapshot.q1_signals}
+    freshness = FreshnessIndex(snapshot)
+    issued = {row["forecast_id"]: row for row in (*snapshot.q1_forecasts, *snapshot.q1_model_forecasts)}
     by_fixture: dict[str, list[dict]] = {}
     for row in snapshot.q1_inputs:
         by_fixture.setdefault(row["fixture_id"], []).append(row)
@@ -722,7 +757,9 @@ def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = No
                     actual = _actual(outcome, market)
                     result, profit = _outcome(actual, priced["line"], priced["side"], priced["odds"])
                     markets[market] = {"kind": "graded", "actual": actual, "result": result, "profit": profit}
-            settled.append(Q1Revision(row, signal, "evaluated" if outcome else "pending", markets, outcome))
+            stale = signal.get("status") == STALE or freshness.is_stale(_priced_forecast(signal, issued))
+            settled.append(Q1Revision(row, signal, "evaluated" if outcome else "pending", markets, outcome,
+                                      stale=stale))
     return settled
 
 
@@ -757,11 +794,13 @@ class PointCase:
     b0: dict
     offsets: dict
     lines: dict
+    stale: bool = False
 
 
 def point_cases(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], settled: Sequence[Q1Revision]) -> list[PointCase]:
     """Accepted Q1 scores paired with the latest B0 and B0+offsets forecasts issued before tipoff."""
     chosen = {item.entry["fixture_id"]: item for item in settled if item.kind == "evaluated"}
+    freshness = FreshnessIndex(snapshot)
     cases = []
     for fixture_id, outcome in accepted.items():
         rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture_id]
@@ -774,7 +813,8 @@ def point_cases(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], settled:
         item = chosen.get(fixture_id)
         lines = {market: item.entry.get(f"{market}_line") for market in MARKETS} if item else {}
         cases.append(PointCase(before, flag_group(offsets.get("home_missing"), offsets.get("away_missing")),
-                               outcome, _projection(b0), _projection(offsets), lines))
+                               outcome, _projection(b0), _projection(offsets), lines,
+                               freshness.is_stale(b0) or freshness.is_stale(offsets)))
     return sorted(cases, key=lambda case: (case.tipoff, case.actual["fixture_id"]))
 
 
@@ -803,16 +843,25 @@ def point_evaluation_rows(cases: Sequence[PointCase], *, as_of: datetime) -> lis
     """MAE, RMSE, MSE and mean error (actual minus forecast) of B0, B0+offsets and the typed line.
 
     The line columns cover the games with a typed line; the ``_line_games`` columns score B0 and B0+offsets on
-    exactly those games, so the three can be compared like for like.
+    exactly those games, so the three can be compared like for like. Rows with data status Fresh are the headline;
+    games with stale forecasts are counted beside them and, when there are any, have cumulative rows of their own.
     """
+    stale = [case for case in cases if case.stale]
+    return [*_point_rows([case for case in cases if not case.stale], stale, FRESH_DATA, WINDOWS, as_of),
+            *(_point_rows(stale, stale, STALE_DATA, (None,), as_of) if stale else ())]
+
+
+def _point_rows(cases: Sequence[PointCase], stale: Sequence[PointCase], status: str, windows: Sequence[int | None],
+                as_of: datetime) -> list[dict]:
     stamp = utc_text(as_of)
     output = []
     for group in FLAG_GROUPS:
         members = [case for case in cases if group == "All" or case.group == group]
-        for window in WINDOWS:
+        left_out = sum(group == "All" or case.group == group for case in stale)
+        for window in windows:
             recent = members if window is None else members[-window:]
             for target in POINT_TARGETS:
-                row = {"window": "all" if window is None else f"last_{window}", "flag_group": group,
+                row = {"data_status": status, "stale_games": left_out if window is None else None, "window": "all" if window is None else f"last_{window}", "flag_group": group,
                        "target": target, "games": len(recent), "sample_note": _note(len(recent), window),
                        "as_of_utc": stamp}
                 for kind in ("b0", "offsets"):
@@ -849,6 +898,7 @@ class MarketCase:
     kind: str
     priced: dict
     graded: dict
+    stale: bool = False
 
 
 def market_cases(settled: Sequence[Q1Revision]) -> list[MarketCase]:
@@ -860,7 +910,7 @@ def market_cases(settled: Sequence[Q1Revision]) -> list[MarketCase]:
         for market, graded in item.markets.items():
             priced = item.signal["markets"][market]
             cases.append(MarketCase(utc_datetime(item.entry["tipoff_utc"]), market, group,
-                                    priced.get("tier") or "PASS", graded["kind"], priced, graded))
+                                    priced.get("tier") or "PASS", graded["kind"], priced, graded, item.stale))
     return sorted(cases, key=lambda case: (case.tipoff, case.market))
 
 
@@ -895,32 +945,46 @@ def _segments(tier: str) -> tuple[str, ...]:
 
 
 def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) -> list[dict]:
-    """Hit rate, ROI and P(over) scores per window, market, flag group and tier, with every count shown."""
-    stamp = utc_text(as_of)
-    cases = market_cases(settled)
+    """Hit rate, ROI and P(over) scores per window, market, flag group and tier, with every count shown.
+
+    Rows with data status Fresh are the headline. Lines priced from a stale forecast are counted in
+    ``stale_excluded`` and, when there are any, have cumulative rows of their own.
+    """
+    every = market_cases(settled)
+    stale = [case for case in every if case.stale]
     evaluated = {item.entry["fixture_id"] for item in settled if item.kind in ("evaluated", "pending")}
     excluded = {item.entry["fixture_id"] for item in settled} - evaluated
     late = {fixture for fixture in excluded
             if all(item.entry["late"] for item in settled if item.entry["fixture_id"] == fixture)}
+    rows = _market_rows([case for case in every if not case.stale], stale, FRESH_DATA, WINDOWS, as_of)
+    rows[0].update(late_excluded=len(late), identity_excluded=len(excluded - late))
+    return [*rows, *(_market_rows(stale, (), STALE_DATA, (None,), as_of) if stale else ())]
+
+
+def _in_row(case: MarketCase, market_group: str, group: str, segment: str) -> bool:
+    return ((market_group == "All" or (case.market == "total") == (market_group == "Total"))
+            and (group == "All" or case.group == group) and segment in _segments(case.tier))
+
+
+def _market_rows(cases: Sequence[MarketCase], stale: Sequence[MarketCase], status: str,
+                 windows: Sequence[int | None], as_of: datetime) -> list[dict]:
+    stamp = utc_text(as_of)
     output = []
     for market_group in MARKET_GROUPS:
         for group in FLAG_GROUPS:
             for segment in TIER_SEGMENTS:
-                members = [case for case in cases
-                           if (market_group == "All" or (case.market == "total") == (market_group == "Total"))
-                           and (group == "All" or case.group == group) and segment in _segments(case.tier)]
+                members = [case for case in cases if _in_row(case, market_group, group, segment)]
                 graded = [case for case in members if case.kind == "graded"]
-                for window in WINDOWS:
+                for window in windows:
                     recent = graded if window is None else graded[-window:]
-                    row = {"window": "all" if window is None else f"last_{window}", "market": market_group,
+                    row = {"data_status": status, "window": "all" if window is None else f"last_{window}", "market": market_group,
                            "flag_group": group, "segment": segment, **_market_metrics(recent),
                            "sample_note": _note(len(recent), window), "as_of_utc": stamp}
                     if window is None:
-                        first = market_group == "All" and group == "All" and segment == "All lines"
                         row.update(lines=len(members), pending=sum(case.kind == "pending" for case in members),
                                    no_forecast=sum(case.kind == "no_side" for case in members),
-                                   late_excluded=len(late) if first else None,
-                                   identity_excluded=len(excluded - late) if first else None)
+                                   stale_excluded=sum(_in_row(case, market_group, group, segment) for case in stale)
+                                   if status == FRESH_DATA else None)
                     output.append(row)
     return output
 
@@ -1163,6 +1227,7 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
     """Alternative lines around the fair line of each entered market, priced with the active Q1 model.
     Display only, never graded."""
     shown = _display(settled)
+    freshness = FreshnessIndex(snapshot)
     output = []
     for fixture, b0 in _upcoming(snapshot, now):
         item = shown.get(fixture["fixture_id"])
@@ -1175,7 +1240,7 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
         variant, priced = _priced_rows(active, item.entry["flag_status"] == CONFIRMED, b0, offsets,
                                        [ridge] if ridge else [])
         model, status = _priced_model(load, priced)
-        if status != PRICED:
+        if status != PRICED or freshness.is_stale(priced):
             continue
         for market in MARKETS:
             entered = item.entry.get(f"{market}_line")
@@ -1220,7 +1285,9 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
         "q1_challenger_forecasts_stored": len(snapshot.q1_model_forecasts),
-        "q1_settled_lines": sum(market["kind"] == "graded" for item in settled for market in item.markets.values()),
+        "q1_settled_lines": sum(market["kind"] == "graded" for item in settled for market in item.markets.values()
+                                if not item.stale),
+        "q1_stale_inputs": sum(item.stale for item in settled),
         "q1_results_accepted": len(accepted), "q1_conflicts": len(conflicts),
     }
 

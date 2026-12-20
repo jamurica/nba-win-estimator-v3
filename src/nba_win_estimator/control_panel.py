@@ -369,6 +369,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Fallback Games On Slate": values.get("ensemble_fallback_games"),
             "Team Box Scores Through NBA Date": values.get("advanced_through_nba_date"),
             "Team Box Score Snapshot Observed UTC": values.get("advanced_observed_at_utc"),
+            "Team Box Score Freshness": values.get("team_box_status"),
             "New Eligible Ensemble Training Games": values.get("ensemble_new_eligible_games"),
             "Ensemble Training Readiness": values.get("ensemble_training_readiness"),
         })
@@ -582,7 +583,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
-                  "market_line_issues", "q1_input_issues", "q1_conflicts", "q1_error")
+                  "market_line_issues", "q1_input_issues", "q1_conflicts", "q1_error", "team_box_stale")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0

@@ -20,6 +20,7 @@ from .forecast_ledger import (
     score_quality,
     write_csv,
 )
+from .freshness import FreshnessIndex, assess, warning
 from .modeling import predictor_values
 from .v40_daily_view import COMPONENTS, SLATE_FILE, VARIANTS, mark_daily_ensemble_stale
 
@@ -42,7 +43,7 @@ SLATE_COLUMNS = (
 )
 COMPARISON_COLUMNS = (
     "cohort", "variant", "model_version", "season_end_year", "phase", "games", "eligible_games", "available_games",
-    "coverage", "common_coverage",
+    "coverage", "common_coverage", "stale_games",
     "mae_home_points", "rmse_home_points", "mae_away_points", "rmse_away_points", "mean_score_mae",
     "mean_score_rmse", "mae_margin", "rmse_margin", "mae_total", "rmse_total", "accuracy", "brier_score", "log_loss",
     "roc_auc", "ece", *(f"bias_{target}" for target in INTERVAL_TARGETS),
@@ -64,13 +65,19 @@ class EnsembleSlate:
     source_observed: str = ""
     source_references: list[dict] = field(default_factory=list)
     forecasts: dict[str, tuple[FeatureRow[Fixture], "V40Forecast"]] = field(default_factory=dict)
+    freshness: dict = field(default_factory=dict)
     prepared: "AdvancedData | None" = None  # Verified team box scores, reused for the Q1 labels of this update.
 
     def metadata(self) -> dict:
         return {
             "advanced_through_nba_date": self.advanced_date.isoformat() if self.advanced_date else "",
             "advanced_observed_at_utc": self.source_observed,
+            **self.freshness,
         }
+
+    @property
+    def stale_warning(self) -> str:
+        return warning(self.freshness, self.advanced_date.isoformat() if self.advanced_date else "")
 
 
 def open_ensemble(data_dir: Path, day: date, *, online: bool) -> EnsembleSlate:
@@ -125,6 +132,7 @@ def predict_slate(
         ), default="")
         if not slate.message:
             advanced = prepared.games
+        slate.freshness = assess(history, prepared.games, day)
         slate.prepared = prepared
     except (OSError, ValueError):
         slate.message = "Verified team box scores are unavailable. Showing the scores-only fallback."
@@ -132,6 +140,7 @@ def predict_slate(
         slate.advanced_date = None
         slate.source_observed = ""
         slate.source_references = []
+        slate.freshness = {}
 
     try:
         rows = build_fixture_rows(history, [item.fixture for item in upcoming], advanced, model.elo_config)
@@ -261,7 +270,12 @@ def _paired_comparison(pairs: list[tuple[dict, dict]]) -> dict:
 
 
 def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: str, research: Path) -> None:
-    """Display versioned prospective scores on a common sample and separate retrospective results."""
+    """Display versioned prospective scores on a common sample and separate retrospective results.
+
+    A game counts as stale when any compared forecast was built on stale team box scores. Stale games leave the
+    common sample, are counted beside it and are scored in their own cohort.
+    """
+    freshness = FreshnessIndex(snapshot)
     rows = []
     for artifact in sorted(research.glob("*.csv")) if research.is_dir() else ():
         with artifact.open(encoding="utf-8", newline="") as stream:
@@ -283,8 +297,11 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
             variants[variant] = (model_id, by_version.get(model_id, {}))
         common = opportunities.intersection(*(paired for _, paired in variants.values()))
         eligible = len(opportunities)
+        stale = {key for key in common if any(freshness.is_stale(paired[key][0]) for _, paired in variants.values())}
+        common -= stale
         cohort = {"cohort": "Prospective common games", "phase": version, "games": len(common),
-                  "eligible_games": eligible, "common_coverage": len(common) / eligible if eligible else None}
+                  "eligible_games": eligible, "common_coverage": len(common) / eligible if eligible else None,
+                  "stale_games": len(stale)}
         for variant, (model_id, paired) in variants.items():
             selected = [paired[key] for key in sorted(common)]
             available = len(opportunities.intersection(paired))
@@ -299,6 +316,12 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
                          "coverage": len(elo_pairs) / eligible, "accuracy": score["accuracy"],
                          "brier_score": score["brier"], "log_loss": score["log_loss"], "roc_auc": score["roc_auc"],
                          "ece": score["ece_10"] if len(elo_pairs) >= 100 else None})
+        if stale:
+            rows.extend({"cohort": "Prospective stale games", "phase": version, "games": len(stale),
+                         "eligible_games": eligible, "common_coverage": len(stale) / eligible, "stale_games": len(stale),
+                         "variant": variant, "model_version": model_id,
+                         **_paired_comparison([paired[key] for key in sorted(stale)])}
+                        for variant, (model_id, paired) in variants.items())
     write_csv(output / COMPARISON_FILE, COMPARISON_COLUMNS, rows)
 
 

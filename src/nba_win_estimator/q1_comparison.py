@@ -4,6 +4,9 @@ The comparison scores B0, B0+offsets, the Challenger and the typed line on commo
 Q1 score and all three forecasts issued before tipoff. Errors are actual minus forecast. The line columns cover
 games with a typed line, and the ``_line_games`` columns score each model on exactly those games.
 
+A game counts as stale when any compared forecast was built on stale team box scores. Headline rows and the gate use
+fresh games only and report how many stale games they leave out; stale games have their own comparison rows.
+
 The gate compares one Challenger with the active Q1 model as issued (B0+offsets for B0, or the active
 Challenger's own forecast) on shared settled games after the Challenger's training cutoff, with flags pooled. For
 mean team Q1 MAE and for Q1 total MAE, the per-game difference is Challenger minus active model; the upper bound
@@ -22,6 +25,7 @@ import numpy as np
 
 from .current_data import utc_datetime
 from .forecast_ledger import LedgerSnapshot, q1_outcomes, utc_text, write_csv
+from .freshness import FRESH_DATA, STALE_DATA, FreshnessIndex
 from .q1_market import (
     ACTIVE_B0,
     FLAG_GROUPS,
@@ -42,7 +46,7 @@ REGISTRY_FILE = "q1_model_registry.csv"
 MODELS = ("b0", "offsets", "challenger")
 MODEL_NAMES = {"b0": "B0", "offsets": "B0+offsets", "challenger": "Challenger"}
 COMPARISON_COLUMNS = (
-    "window", "flag_group", "target", "games", "observations",
+    "data_status", "window", "flag_group", "target", "games", "stale_games", "observations",
     *(f"{model}_{name}" for model in MODELS for name in ("mae", "rmse", "mse", "mean_error")),
     "line_observations", "line_mae", "line_rmse", "line_mse", "line_mean_error",
     *(f"{model}_{name}_line_games" for model in MODELS for name in ("mae", "rmse", "mse")),
@@ -51,7 +55,7 @@ COMPARISON_COLUMNS = (
 GATE_TARGETS = ("team", "total")
 GATE_LABELS = {"team": "Mean team Q1 MAE", "total": "Q1 total MAE"}
 PROMOTION_COLUMNS = (
-    "challenger_model_version", "training_cutoff", "active_model", "target", "games", "blocks", "min_games",
+    "challenger_model_version", "training_cutoff", "active_model", "target", "games", "stale_games", "blocks", "min_games",
     "min_blocks", "margin", "challenger_mae", "active_mae", "point_difference", "ci_low", "ci_high", "block_days",
     "simulations", "target_status", "gate_status", "passed", "reasons", "as_of_utc",
 )
@@ -100,6 +104,7 @@ class ComparisonCase:
     forecasts: dict[str, dict]
     lines: dict
     challenger_version: str
+    stale: bool = False
 
 
 def _projection(row: Mapping) -> dict:
@@ -116,6 +121,7 @@ def comparison_cases(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | No
     """Accepted Q1 scores with B0, B0+offsets and a Challenger forecast, each the latest issued before tipoff."""
     accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
     lines = _lines(snapshot, accepted)
+    freshness = FreshnessIndex(snapshot)
     cases = []
     for fixture_id, outcome in accepted.items():
         before = utc_datetime(outcome["tipoff_utc"])
@@ -130,6 +136,7 @@ def comparison_cases(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | No
             flag_group(offsets.get("home_missing"), offsets.get("away_missing")), outcome,
             {"b0": _projection(b0), "offsets": _projection(offsets), "challenger": _projection(ridge)},
             lines.get(fixture_id, {}), ridge["model_version"],
+            any(freshness.is_stale(row) for row in (b0, offsets, ridge)),
         ))
     return sorted(cases, key=lambda case: (case.tipoff, case.actual["fixture_id"]))
 
@@ -139,16 +146,28 @@ def _markets(target: str) -> tuple[str, ...]:
 
 
 def comparison_rows(cases: Sequence[ComparisonCase], *, as_of: datetime) -> list[dict]:
-    """MAE, RMSE, MSE and mean error of each model and the line, per window, flag group and target."""
+    """MAE, RMSE, MSE and mean error of each model and the line, per window, flag group and target.
+
+    Rows with data status Fresh are the headline. Stale games, when there are any, have cumulative rows of their own.
+    """
+    stale = [case for case in cases if case.stale]
+    return [*_comparison_rows([case for case in cases if not case.stale], stale, FRESH_DATA, WINDOWS, as_of),
+            *(_comparison_rows(stale, stale, STALE_DATA, (None,), as_of) if stale else ())]
+
+
+def _comparison_rows(cases: Sequence[ComparisonCase], stale: Sequence[ComparisonCase], status: str,
+                     windows: Sequence[int | None], as_of: datetime) -> list[dict]:
     stamp = utc_text(as_of)
     output = []
     for group in FLAG_GROUPS:
         members = [case for case in cases if group == "All" or case.group == group]
-        for window in WINDOWS:
+        left_out = sum(group == "All" or case.group == group for case in stale)
+        for window in windows:
             recent = members if window is None else members[-window:]
             for target in POINT_TARGETS:
                 markets = _markets(target)
                 row: dict[str, Any] = {
+                    "data_status": status, "stale_games": left_out if window is None else None,
                     "window": "all" if window is None else f"last_{window}", "flag_group": group, "target": target,
                     "games": len(recent), "observations": len(recent) * len(markets),
                     "challenger_versions": "; ".join(sorted({case.challenger_version for case in recent})),
@@ -177,13 +196,15 @@ class GateCase:
     actual: dict
     challenger: dict
     active: dict
+    stale: bool = False
 
 
 def gate_cases(snapshot: LedgerSnapshot, version: str, cutoff: date, active: str,
                accepted: Mapping[str, dict] | None = None) -> list[GateCase]:
     """Settled games after ``cutoff`` with this Challenger's forecast and the active model's forecast as issued,
-    both issued before tipoff."""
+    both issued before tipoff. A case is stale when either forecast used stale team box scores."""
     accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
+    freshness = FreshnessIndex(snapshot)
     cases = []
     for fixture_id, outcome in accepted.items():
         day = date.fromisoformat(outcome["game_date"])
@@ -198,7 +219,8 @@ def gate_cases(snapshot: LedgerSnapshot, version: str, cutoff: date, active: str
             other = latest_ridge(snapshot, outcome, before, active)
         if mine is None or other is None:
             continue
-        cases.append(GateCase(day, outcome, _projection(mine), _projection(other)))
+        cases.append(GateCase(day, outcome, _projection(mine), _projection(other),
+                              freshness.is_stale(mine) or freshness.is_stale(other)))
     return sorted(cases, key=lambda case: (case.game_date, case.actual["fixture_id"]))
 
 
@@ -262,14 +284,16 @@ def promotion_rows(snapshot: LedgerSnapshot, challengers: Sequence[tuple[str, da
     accepted = q1_outcomes(snapshot)[0]
     output = []
     for version, cutoff in candidates:
-        cases = gate_cases(snapshot, version, cutoff, active, accepted)
+        shared = gate_cases(snapshot, version, cutoff, active, accepted)
+        cases = [case for case in shared if not case.stale]
         targets = [gate_target(cases, target, settings) for target in GATE_TARGETS]
         status = _gate_status(targets)
         reasons = "; ".join(row["reason"] for row in targets if row["reason"])
         for row in targets:
             output.append({
                 "challenger_model_version": version, "training_cutoff": cutoff.isoformat(), "active_model": active,
-                **{key: value for key, value in row.items() if key != "reason"}, "gate_status": status,
+                **{key: value for key, value in row.items() if key != "reason"},
+                "stale_games": len(shared) - len(cases), "gate_status": status,
                 "passed": int(status == PASS), "reasons": reasons, "as_of_utc": stamp,
             })
     return output
@@ -288,7 +312,7 @@ def promotion_evidence(rows: Sequence[Mapping], version: str) -> dict:
         "passed": first["gate_status"] == PASS,
         "reasons": [reason for reason in str(first.get("reasons") or "").split("; ") if reason],
         "targets": {row["target"]: {key: row[key] for key in (
-            "games", "blocks", "challenger_mae", "active_mae", "point_difference", "ci_low", "ci_high",
+            "games", "stale_games", "blocks", "challenger_mae", "active_mae", "point_difference", "ci_low", "ci_high",
             "block_days", "simulations", "target_status")} for row in mine},
         "as_of_utc": first["as_of_utc"],
     }
@@ -323,5 +347,6 @@ def write_comparison(output: Path, snapshot: LedgerSnapshot, data_dir: Path, *, 
     write_csv(output / COMPARISON_FILE, COMPARISON_COLUMNS, comparison_rows(cases, as_of=now))
     write_csv(output / PROMOTION_FILE, PROMOTION_COLUMNS, promotion)
     write_csv(output / REGISTRY_FILE, Q1_REGISTRY_COLUMNS, registry)
-    return {"q1_comparison_games": len(cases), "q1_gate_status": promotion[0].get("gate_status", ""),
+    return {"q1_comparison_games": sum(not case.stale for case in cases),
+            "q1_comparison_stale_games": sum(case.stale for case in cases), "q1_gate_status": promotion[0].get("gate_status", ""),
             "q1_active_model": active}

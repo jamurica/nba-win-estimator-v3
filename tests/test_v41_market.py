@@ -83,7 +83,7 @@ def _observation(seen=SEEN, state="scheduled", scores=(None, None), fixture=FIXT
     return GameObservation(fixture, state, tip, seen, "b" * 64, *scores)
 
 
-def _issue(ledger, moment, *, version=VERSION, digest="a" * 64, totals=TOTALS, fixture=FIXTURE, tip=TIP):
+def _issue(ledger, moment, *, version=VERSION, digest="a" * 64, totals=TOTALS, fixture=FIXTURE, tip=TIP, extra=None):
     observation = _observation(fixture=fixture, tip=tip)
 
     def row(role, model_version, total, **extra):
@@ -101,6 +101,7 @@ def _issue(ledger, moment, *, version=VERSION, digest="a" * 64, totals=TOTALS, f
     shadows += [row("component", f"{version}-{name.lower()}", totals[name], variant=name,
                     ensemble_model_version=version, ensemble_weights=weights)
                 for name in ("M1", "M2", "M3", "M4") if totals.get(name) is not None]
+    shadows = [{**shadow, **(extra or {})} for shadow in shadows]
     champion = row("champion", "v3", totals["Champion"])
     record_update(ledger, provenance={}, forecasts=[champion], observations=(), generated_at=moment,
                   model="v3", season=2027, shadow_forecasts=shadows)
@@ -336,7 +337,7 @@ def test_market_step_reports_settings_errors_and_unregistered_artifacts(tmp_path
     moment = ISSUE + timedelta(minutes=5)
     failed = v41_market.market_step(tmp_path, output, {"error": "Market settings: bad odds"}, now=moment)
     assert failed == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_line_issues": 1,
-                      "market_lines_stored": 0, "settled_market_lines": 0}
+                      "market_lines_stored": 0, "settled_market_lines": 0, "stale_market_lines": 0}
     with (output / v41_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
         assert [row["message"] for row in csv.DictReader(stream)] == ["Market settings: bad odds"]
     payload = {"settings": MarketSettings(), "entries": [_entry(218.5), _entry(219.5, fixture_id="bdl:404")]}
@@ -362,7 +363,7 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     assert not ladder_rows(snapshot, now=TIP, load=load)
 
     counts = write_market_views(tmp_path, snapshot, now=ISSUE + timedelta(minutes=15), load=load)
-    assert counts == {"market_lines_stored": 1, "settled_market_lines": 0}
+    assert counts == {"market_lines_stored": 1, "settled_market_lines": 0, "stale_market_lines": 0}
     with (tmp_path / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)
     assert journal["evaluation_note"] == "Awaiting final" and journal["tier"] == "A"
@@ -401,7 +402,7 @@ def test_market_step_without_a_market_sheet_refreshes_exports_and_keeps_issues(t
 
     result = v41_market.market_step(tmp_path, output, None, now=moment + timedelta(minutes=5))
     assert result == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_stored": 1,
-                      "settled_market_lines": 0}
+                      "settled_market_lines": 0, "stale_market_lines": 0}
     assert (output / v41_market.ISSUES_FILE).read_bytes() == issues
     with (output / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)

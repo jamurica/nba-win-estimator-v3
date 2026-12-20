@@ -569,10 +569,15 @@ def run_pipeline(
             fallback_games = len(persisted) - ensemble_games
             view_state = "Fallback" if fallback_games else state
             view_message = reason or ensemble_slate.message or f"{ensemble_games} ensemble shadow forecasts. {fallback_games} fallback games."
+            stale_boxes = ensemble_slate.stale_warning if ensemble_games else ""
+            if stale_boxes:
+                view_message = f"{view_message.rstrip('.')}. {stale_boxes}"
             write_slate_view(output, day, slate=ensemble_slate, state=view_state, message=view_message,
                              champion_rows=persisted, shadows=ensemble_shadows, journal=snapshot)
             status.update(ensemble_forecasts=ensemble_games, ensemble_fallback_games=fallback_games,
-                          ensemble_status=view_message, **ensemble_slate.metadata())
+                          ensemble_status=view_message, team_box_stale=bool(stale_boxes),
+                          team_box_status=stale_boxes or ("Fresh" if ensemble_slate.freshness else "Not checked"),
+                          **ensemble_slate.metadata())
         write_daily_ensemble_view(output, snapshot)
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
