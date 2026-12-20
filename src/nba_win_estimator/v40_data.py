@@ -9,7 +9,7 @@ import io
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -583,8 +583,12 @@ def _latest(pairs: Iterable[TeamGamePair]) -> date | None:
     return max((pair.game_date for pair in pairs), default=None)
 
 
-def load_advanced(data_root: Path, games: Iterable[Game]) -> AdvancedData:
-    """Use only box scores matched to supplied completed games, including preserved home/away roles."""
+def load_advanced(data_root: Path, games: Iterable[Game], *, recorded: Mapping[str, dict] | None = None) -> AdvancedData:
+    """Use only box scores matched to supplied completed games, including preserved home/away roles.
+
+    ``recorded`` holds season manifests stored with an earlier run, keyed by season. It replaces the current manifests,
+    so the result uses the same immutable, checksummed snapshots as that run.
+    """
     root = data_root / "v40"
     by_season = defaultdict(list)
     seen = set()
@@ -597,7 +601,7 @@ def load_advanced(data_root: Path, games: Iterable[Game]) -> AdvancedData:
     reports = {}
     snapshots = {}
     for year, season_games in sorted(by_season.items()):
-        if not _manifest_path(root, year).is_file():
+        if not _manifest_path(root, year).is_file() if recorded is None else str(year) not in recorded:
             reports[str(year)] = {
                 "score_games": len(season_games), "matched_games": 0, "ready_games": 0,
                 "score_regular_games": sum(game.stage == "regular" for game in season_games),
@@ -609,7 +613,7 @@ def load_advanced(data_root: Path, games: Iterable[Game]) -> AdvancedData:
             }
             continue
         try:
-            manifest = _read_manifest(root, year)
+            manifest = _read_manifest(root, year) if recorded is None else recorded[str(year)]
             assets = manifest["assets"]
             boxes = _csv_rows(_bytes(root, assets["boxes"], "boxes", year))
             _bytes(root, assets["schedule"], "schedule", year)

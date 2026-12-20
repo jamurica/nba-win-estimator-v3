@@ -83,6 +83,7 @@ FIRST_V3_OUT_OF_SAMPLE_YEAR = 2023
 RIDGE_ALPHAS = (1.0, 10.0, 100.0, 1000.0)
 GBM_DEPTHS = (2, 3)
 TIE_POINTS = 0.01
+REPLAY_TOLERANCE = 1e-6
 EFFECT_BOOTSTRAP = 500
 EFFECT_BLOCK_DAYS = 14
 SEED = 2027
@@ -243,7 +244,44 @@ def replay_check(ensemble: V40Ensemble, rows: Sequence[FeatureRow]) -> dict:
     difference = float(np.max(np.abs(residuals - stored))) if same and len(residuals) else None
     return {"from": start.isoformat(), "through": ensemble.training_cutoff.isoformat(), "games": len(block),
             "stored_residuals": None if stored is None else len(stored), "max_abs_difference": difference,
-            "identical": bool(same and difference is not None and difference < 1e-6)}
+            "identical": bool(same and difference is not None and difference < REPLAY_TOLERANCE)}
+
+
+def recorded_replay(data_dir: Path, ensemble: V40Ensemble, history: Sequence[Game],
+                    rows: Sequence[FeatureRow]) -> dict:
+    """Replay the calibration block on the box-score snapshots recorded in the artifact.
+
+    The box-score release revises old games, so a replay on the current files differs slightly from the stored
+    residuals. With the recorded snapshots any difference is a real one. ``revision`` reports how far the current
+    files, given as ``rows``, move the ensemble total of the same games. An artifact without recorded snapshots is
+    checked on the current files.
+    """
+    snapshots = (ensemble.metadata.get("provenance") or {}).get("team_boxscores")
+    if not snapshots:
+        return {**replay_check(ensemble, rows), "box_scores": "current"}
+    games = [game for game in history if game.game_date <= ensemble.training_cutoff]
+    advanced = load_advanced(data_dir, games, recorded=snapshots)
+    original = build_matrix(games, advanced.games, ensemble.elo_config)
+    return {**replay_check(ensemble, original), "box_scores": "recorded",
+            "revision": box_score_revision(ensemble, original, rows)}
+
+
+def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], current: Sequence[FeatureRow]) -> dict:
+    """Change of the ensemble total on the calibration block between two box-score versions."""
+    start = v4_out_of_sample_start(ensemble)
+
+    def block(rows: Sequence[FeatureRow]) -> dict[str, FeatureRow]:
+        return {row.game.game_id: row for row in rows
+                if eligible(row) and start <= row.game.game_date <= ensemble.training_cutoff and advanced_ready(row)}
+
+    before, after = block(original), block(current)
+    common = [key for key in before if key in after]
+    change = np.abs(ensemble_points(ensemble, [after[key] for key in common]).sum(axis=1)
+                    - ensemble_points(ensemble, [before[key] for key in common]).sum(axis=1))
+    return {"games": len(common), "changed_games": int((change >= REPLAY_TOLERANCE).sum()),
+            "added_games": len(after.keys() - before.keys()), "removed_games": len(before.keys() - after.keys()),
+            "max_abs_total": float(change.max()) if len(change) else 0.0,
+            "mean_abs_total": float(change.mean()) if len(change) else 0.0}
 
 
 def journal_check(data_dir: Path, inputs: Inputs) -> dict:
@@ -723,7 +761,8 @@ def main(argv: list[str] | None = None) -> None:
     if ensemble.elo_config != inputs.frozen.elo_config:
         raise ValueError("The registered ensemble uses a different Elo configuration")
     inputs.audit["v4_replay"] = {"artifact": ENSEMBLE_VERSION, "artifact_sha256": ensemble.parameters_sha256,
-                                 "calibration_block": replay_check(ensemble, inputs.rows),
+                                 "calibration_block": recorded_replay(args.data_dir, ensemble, inputs.history,
+                                                                      inputs.rows),
                                  "journal": journal_check(args.data_dir, inputs)}
     result = holdout(inputs, selection, ensemble)
     result["summary"].update({"selection_sha256": selection_sha, "protocol_sha256": protocol_sha256()})

@@ -332,7 +332,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
         ENSEMBLE_VERSION,
         FIRST_V3_OUT_OF_SAMPLE_YEAR,
         prepare,
-        replay_check,
+        recorded_replay,
         v3_points,
         v4_points,
     )
@@ -355,7 +355,8 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     if ensemble is not None:
         if ensemble.elo_config != frozen.elo_config:
             raise ValueError("The registered ensemble uses a different Elo configuration")
-        replay = replay_check(ensemble, inputs.rows)
+        # The check uses the box scores of the artifact's own training; the fit below uses the current ones.
+        replay = recorded_replay(data_dir, ensemble, inputs.history, inputs.rows)
         if not replay["identical"]:
             raise ValueError("The ensemble replay does not reproduce its stored residuals. Q1 fit stopped.")
         points = v4_points(ensemble, rows)
@@ -399,7 +400,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     return {"model_version": model.model_version, "artifact_sha256": model.parameters_sha256,
             "training_cutoff": cutoff.isoformat(), "games": len(rows), "offsets": artifact["offsets"]["values"],
             "residual_sources": {name: entry["games"] for name, entry in artifact["residuals"].items()},
-            "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference}
+            "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference, "replay": replay}
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -222,6 +222,10 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
                    f'{fitted["training_cutoff"]}. Residual games: {sources}')
         if fitted["skipped_sources"]:
             message += ". Not priced: " + ", ".join(fitted["skipped_sources"])
+        revision = (fitted.get("replay") or {}).get("revision")
+        if revision and revision["changed_games"]:
+            message += (f'. Later box-score revisions move {revision["changed_games"]} of {revision["games"]} ensemble '
+                        f'totals, by at most {revision["max_abs_total"]:.4f} points')
         return message + ". Run Daily Update to issue Q1 forecasts with it.", {"q1_model": fitted["model_version"]}
     if operation == "train-q1":
         from .q1_challenger import fit_from_data as train_challenger_q1
