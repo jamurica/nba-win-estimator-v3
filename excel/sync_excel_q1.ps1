@@ -12,7 +12,9 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'queries_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v40.ps1')
 . (Join-Path $PSScriptRoot 'queries_v41.ps1')
+. (Join-Path $PSScriptRoot 'views_v41.ps1')
 . (Join-Path $PSScriptRoot 'queries_q1.ps1')
+. (Join-Path $PSScriptRoot 'views_q1.ps1')
 
 $target = Get-V32Path $WorkbookPath
 $exports = Get-V32Path $ExportsPath
@@ -43,15 +45,29 @@ try {
         if ($Book.HasVBProject -or !(Test-Q1PWorkbook $Book)) {
             throw 'WorkbookPath is not a Q1 Points Estimator workbook.'
         }
+        # A workbook saved before robust pricing is laid out again once, with its settings and typed inputs.
+        $upgraded = Update-Q1PRobustPricing $Book $Excel $exports
         Refresh-Q1PWorkbook $Book $exports
         $added = Update-Q1PInputs $Book $exports
-        [pscustomobject]@{Path=$target; Q1RowsAdded=$added; Status='Refreshed'}
+        if (!(Test-Q1PWorkbook $Book) -or $Book.Worksheets.Count -ne $q1pSheets.Count) {
+            throw 'The Q1 workbook does not have the expected sheets and queries.'
+        }
+        [pscustomobject]@{Path=$target; Q1RowsAdded=$added; Status='Refreshed'; RobustPricingAdded=$upgraded; Backup=''}
     }
     if ([IO.File]::Exists($lockFile) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $before) {
         throw 'The saved Q1 workbook changed during refresh. Close it and retry with the current file.'
     }
     [IO.File]::Replace($stage, $target, $backup)
     $replaced = $true
+    if ($receipt.RobustPricingAdded) {
+        # Keep the workbook as it was before its layout changed, beside it under backups.
+        $kept = Join-Path (Split-Path -Parent $target) 'backups'
+        $null = [IO.Directory]::CreateDirectory($kept)
+        $name = '{0}_before_robust_pricing_{1}.xlsx' -f [IO.Path]::GetFileNameWithoutExtension($target),
+            [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+        $receipt.Backup = Join-Path $kept $name
+        [IO.File]::Move($backup, $receipt.Backup)
+    }
     $receipt
 }
 finally {

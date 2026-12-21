@@ -382,6 +382,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Market Lines Recorded": values.get("market_lines_recorded"),
             "Market Line Issues": values.get("market_line_issues"),
             "Settled Market Lines": values.get("settled_market_lines"),
+            "Stale Market Lines": values.get("stale_market_lines"),
         })
     write_csv(output / "control_status.csv", CONTROL_COLUMNS, [
         {"item": label, "value": value} for label, value in summary.items()
@@ -400,9 +401,11 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Challenger Forecasts On Slate": values.get("q1_challenger_issued"),
             "Q1 Inputs Recorded": values.get("q1_inputs_recorded"),
             "Q1 Input Issues": values.get("q1_input_issues"),
+            "Q1 Inputs With Stale Forecasts": values.get("q1_stale_inputs"),
             "Settled Q1 Lines": values.get("q1_settled_lines"),
             "Q1 Result Conflicts": values.get("q1_conflicts"),
             "Core Lists Through NBA Date": values.get("q1_core_through"),
+            "Team Box Score Freshness": values.get("team_box_status"),
             "Common Q1 Games Scored": values.get("q1_comparison_games"),
             "Q1 Gate Status": values.get("q1_gate_status"),
         }

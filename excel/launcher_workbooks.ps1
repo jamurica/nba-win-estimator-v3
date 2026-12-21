@@ -286,9 +286,13 @@ function Invoke-LauncherRefresh($Plan, [string]$Operation, [string]$Root, [strin
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         try {
-            $null = & (Join-Path $Root ('excel\' + $entry.Sync)) -WorkbookPath $entry.Path -ExportsPath $Exports
+            $receipt = @(& (Join-Path $Root ('excel\' + $entry.Sync)) -WorkbookPath $entry.Path -ExportsPath $Exports)
             $entry.Seconds = $timer.Elapsed.TotalSeconds
-            $lines.Add((Format-LauncherLine 'Refreshed' $entry ($entry.Sync + (Get-LauncherRoleText $entry))))
+            $detail = $entry.Sync + (Get-LauncherRoleText $entry)
+            # A sync that adds the robust pricing layout keeps the previous workbook under backups.
+            $kept = @($receipt | Where-Object { $_ -and $_.PSObject.Properties['Backup'] -and $_.Backup })
+            if ($kept) { $detail += '; robust pricing layout added, previous copy kept as ' + $kept[0].Backup }
+            $lines.Add((Format-LauncherLine 'Refreshed' $entry $detail))
         } catch {
             $entry.Seconds = $timer.Elapsed.TotalSeconds
             [void]$failed.Add($entry)

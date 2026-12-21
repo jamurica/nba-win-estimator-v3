@@ -8,7 +8,8 @@ param(
 # Builds the Q1 Points Estimator v1.0 workbook.
 # Demo: a new workbook with fictional data only, such as excel/NBA_Q1_Estimator_v1.0.xlsx.
 # Private (-DataDirectory): a new workbook that loads data/exports/current. With -TemplatePath, either
-#   - a saved Q1 Points Estimator workbook is copied and refreshed, so settings and typed inputs carry over; or
+#   - a saved Q1 Points Estimator workbook is copied and refreshed, so settings and typed inputs carry over (one saved
+#     before robust pricing is laid out again with them); or
 #   - a v4.2-layout full-game workbook is opened read-only and its Q1 settings, flags, lines and notes are copied
 #     into a new Q1 workbook.
 # The template is never changed, and the output is always a new file.
@@ -48,47 +49,6 @@ if ($TemplatePath) {
     $copy = 'Q1 Control Panel' -in (Get-Q1PPackageSheets $template)
 }
 
-function New-Q1PWorkbook($Book, $Excel) {
-    # The sheets in display order; the package starts with Guide.
-    $sheets = @{Guide=$Book.Worksheets.Item(1)}
-    $previous = $sheets.Guide
-    foreach ($name in $q1pSheets[1..($q1pSheets.Count - 1)]) {
-        $sheet = $Book.Worksheets.Add([Type]::Missing, $previous)
-        $sheet.Name = $name
-        $sheets[$name] = $sheet
-        $previous = $sheet
-    }
-    try {
-        $null = $Book.Names.Add('Q1PNameCheck', '=1')
-        $Book.Names.Item('Q1PNameCheck').Delete()
-    } catch { throw 'Excel did not accept the Q1P name prefix of the workbook names.' }
-    foreach ($view in $q1pViews) { Add-V32Query $Book $view $exports (Get-Q1PQuery $view $exports) }
-    Set-Q1PHelpers $Book $sheets['Q1 Helpers']
-    Set-Q1PInputsView $sheets['Q1 Inputs'] $private
-    Set-Q1PForecastsView $Book $sheets['Q1 Forecasts'] $private
-    Set-Q1PScenariosView $Book $sheets['Q1 Scenarios'] $private
-    Set-Q1PJournalView $sheets['Q1 Journal']
-    Set-Q1PEvaluationView $sheets['Q1 Evaluation'] $private
-    Set-Q1PComparisonView $sheets['Q1 Model Comparison'] $private
-    Set-Q1PControlPanelView $Book $sheets['Q1 Control Panel'] $private
-    Set-Q1PRegistryView $sheets['Model Registry'] $private
-    Set-Q1PGuide $sheets['Guide'] $private
-    Set-Q1PChangelog $sheets['Changelog']
-    $sheets['Q1 Sources'].Visible = 0
-    $sheets['Q1 Helpers'].Visible = 0
-    Set-V32Window $Excel $sheets['Changelog'] 0
-    Set-V32Window $Excel $sheets['Model Registry'] 5 1
-    Set-V32Window $Excel $sheets['Q1 Control Panel'] 0
-    Set-V32Window $Excel $sheets['Q1 Model Comparison'] 6 0
-    Set-V32Window $Excel $sheets['Q1 Evaluation'] 6 0
-    Set-V32Window $Excel $sheets['Q1 Journal'] 5 4
-    Set-V32Window $Excel $sheets['Q1 Inputs'] 5 4
-    Set-V32Window $Excel $sheets['Q1 Scenarios'] 0 0
-    Set-V32Window $Excel $sheets['Q1 Forecasts'] 10 4
-    Set-V32Window $Excel $sheets['Guide'] 0
-    if ($private) { $null = $sheets['Q1 Forecasts'].Activate() }
-}
-
 $stage = New-V32Stage $output
 $folder = Split-Path -Parent $stage
 try {
@@ -96,14 +56,16 @@ try {
     $receipt = Invoke-V32Native $stage {
         param($Book, $Excel)
         $carried = 0
+        $upgraded = $false
         if ($copy) {
             if ($Book.HasVBProject -or !(Test-Q1PWorkbook $Book)) {
                 throw 'TemplatePath is not a saved Q1 Points Estimator workbook.'
             }
+            $upgraded = Update-Q1PRobustPricing $Book $Excel $exports
             Refresh-Q1PWorkbook $Book $exports
         } else {
             $carry = if ($template) { Read-Q1PLegacyInputs $Excel $template } else { $null }
-            New-Q1PWorkbook $Book $Excel
+            New-Q1PWorkbook $Book $Excel $exports $private
             if ($null -ne $carry) { $carried = Write-Q1PCarriedInputs $Book $carry }
             if (!$private) { $Book.RemovePersonalInformation = $true }
         }
@@ -113,7 +75,7 @@ try {
             throw 'The Q1 workbook does not have the expected sheets and queries.'
         }
         [pscustomobject]@{Path=$output; Mode=$(if ($private) { 'Private' } else { 'Demo' }); Queries=$Book.Queries.Count;
-            Sheets=$Book.Worksheets.Count; CarriedInputRows=$carried; Q1RowsAdded=$added}
+            Sheets=$Book.Worksheets.Count; CarriedInputRows=$carried; Q1RowsAdded=$added; RobustPricingAdded=$upgraded}
     }
     if ($template -and (Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -cne $hash) {
         throw 'The template changed during the build.'

@@ -43,7 +43,8 @@ param([string]$WorkbookPath, [string]$ExportsPath)
 $name = [IO.Path]::GetFileName($WorkbookPath)
 Add-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'sync.log') -Value ('{0}|{1}' -f '%s', $name)
 if ($name -like '*FAIL*') { throw 'stub refresh failure' }
-'receipt'
+if ($name -like '*V41*' -and $env:STUB_BACKUP) { [pscustomobject]@{Status='Refreshed'; Backup=$env:STUB_BACKUP} }
+else { 'receipt' }
 """
 
 
@@ -275,6 +276,19 @@ def test_one_failed_refresh_does_not_stop_the_others_and_the_launcher_fails_at_t
     (root / "sync.log").unlink()
     code, output = _launch(root, "-Operation", "daily", env={"STUB_EXIT": "1"})
     assert code != 0 and "Operation failed" in output and len(_synced(root)) == 5
+
+
+def test_a_sync_that_adds_the_robust_pricing_layout_reports_the_kept_copy(root):
+    _standard(root)
+    kept = str(root / "outputs" / "backups" / "NBA_Win_Estimator_V41_DAILY_before_robust_pricing_20261220T120000Z.xlsx")
+    code, output = _launch(root, "-Operation", "market", env={"STUB_BACKUP": kept})
+    assert code == 0, output
+    line = _line(output, "NBA_Win_Estimator_V41_DAILY.xlsx")
+    assert line.startswith("Refreshed") and line.endswith(" s")
+    assert "robust pricing layout added, previous copy kept as " + kept in line
+
+    code, output = _launch(root, "-Operation", "market")
+    assert "previous copy" not in _line(output, "NBA_Win_Estimator_V41_DAILY.xlsx")
 
 
 def test_ensemble_mode_follows_the_layout_and_workbooks_outside_outputs_are_refused(root):

@@ -9,7 +9,8 @@ param(
 # Demo: the published v4.0 workbook becomes the fictional v4.1 demo.
 # Private: a saved v4.0 or v4.1 workbook is copied, so settings, scores and typed lines carry over. A v4.2-layout
 # workbook is accepted too: its Q1 sheets, queries and names are removed, because Q1 points now have their own
-# workbook (build_excel_q1.ps1). Without a template, a private v4.0 workbook is built first.
+# workbook (build_excel_q1.ps1). A v4.1 workbook saved before robust pricing gets the new market columns and settings.
+# Without a template, a private v4.0 workbook is built first.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'workbook_v32.ps1')
@@ -94,7 +95,9 @@ try {
         }
         if ($isV42) { Remove-V41LegacyQ1 $Book }
         $added = 0
+        $upgraded = $false
         if ($isV41 -or $isV42) {
+            $upgraded = Update-V41RobustPricing $Book $Excel $exports
             Refresh-V41Workbook $Book $exports
             $added = Update-V41MarketLines $Book $exports
         } else {
@@ -111,6 +114,7 @@ try {
             Set-V41JournalView $journal
             Set-V41EvaluationView $evaluation $private
             Set-V41Navigation $Book $private
+            $null = Set-V41RobustSettings $Book $private
             $sources.Visible = 0
             if ($private) { $added = Update-V41MarketLines $Book $exports }
             Set-V32Window $Excel $evaluation 6 2
@@ -122,7 +126,7 @@ try {
         Set-V41DailyMarketView $dailySheet
         Set-V32Window $Excel $dailySheet 10 4
         [pscustomobject]@{Path=$output; Mode=$inputs.Range('B8').Value2; Queries=$Book.Queries.Count;
-            Sheets=$Book.Worksheets.Count; MarketRowsAdded=$added; Q1PartsRemoved=$isV42}
+            Sheets=$Book.Worksheets.Count; MarketRowsAdded=$added; Q1PartsRemoved=$isV42; RobustPricingAdded=$upgraded}
     }
     if ((Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash -cne $hash) { throw 'The template changed during the build.' }
     [IO.File]::Move($stage, $output)

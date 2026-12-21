@@ -3,20 +3,30 @@
 $v41Amber = 0xD6EDFC
 $v41Grey = 0xE6E6E6
 $v41Stripe = 0xF9F6F2
+# The signal status of a line paired with a forecast built on stale team box scores (freshness.STALE).
+$v41Stale = 'Stale team box scores'
+# Columns BB:BS of Daily Ensemble Forecasts. Tier and Result keep their own colour rules.
 $v41DailyMarket = @(
-    @{Header='Line'; Column='Line'; Format='0.0'},
-    @{Header='Edge'; Column='Edge'; Format='+0.0;-0.0;0.0'},
-    @{Header='P(over)'; Column='P over'; Format='0.0%'},
-    @{Header='Side'; Column='Side'},
-    @{Header='EV'; Column='EV'; Format='+0.0%;-0.0%;0.0%'},
-    @{Header='Min odds'; Column='Min odds'; Format='0.00'},
-    @{Header='Fair line'; Column='Fair line'; Format='0.0'},
-    @{Header='Range (5 models)'; Column='Model range'; Format='0.0'},
-    @{Header='Agree (n/5)'; Column='Agree'; Agree=$true},
-    @{Header='Tier'; Column='Tier'},
-    @{Header='Result'; Column='Result'},
-    @{Header='Signal status'; Column='Signal status'}
+    @{Header='Line'; Column='Line'; Format='0.0'; Width=8},
+    @{Header='Edge'; Column='Edge'; Format='+0.0;-0.0;0.0'; Width=8},
+    @{Header='Edge vs fair'; Column='Edge vs fair'; Format='+0.0;-0.0;0.0'; Width=9},
+    @{Header='P(over)'; Column='P over'; Format='0.0%'; Width=9},
+    @{Header='Side'; Column='Side'; Width=8},
+    @{Header='EV'; Column='EV'; Format='+0.0%;-0.0%;0.0%'; Width=8},
+    @{Header='EV robust'; Column='EV robust'; Format='+0.0%;-0.0%;0.0%'; Width=9},
+    @{Header='Min odds'; Column='Min odds'; Format='0.00'; Width=9},
+    @{Header='Fair line'; Column='Fair line'; Format='0.0'; Width=9},
+    @{Header='Bias used'; Column='Bias used'; Format='+0.00;-0.00;0.00'; Width=9},
+    @{Header='Bias SD'; Column='Bias SD'; Format='0.00'; Width=8},
+    @{Header='Range (5 models)'; Column='Model range'; Format='0.0'; Width=10},
+    @{Header='Agree (n/5)'; Column='Agree'; Agree=$true; Width=9},
+    @{Header='Tier'; Column='Tier'; Tier=$true; Width=7},
+    @{Header='Result'; Column='Result'; Result=$true; Width=8},
+    @{Header='Signal status'; Column='Signal status'; Status=$true; Width=30},
+    @{Header='Pricing method'; Column='Pricing method'; Width=16},
+    @{Header='Bias note'; Column='Bias note'; Width=40}
 )
+$v41DailyFirst = 54
 
 function Set-V41Font($Range) {
     $Range.Font.Name = 'Aptos'
@@ -30,6 +40,13 @@ function Add-V41Decimal($Range, [double]$Minimum, [double]$Maximum, [string]$Mes
     $Range.Validation.IgnoreBlank = $true
     $Range.Validation.ShowError = $true
     $Range.Validation.ErrorMessage = $Message
+}
+
+function Add-V41FirstRule($Range, [string]$Formula, [int]$Color) {
+    # Takes precedence over the rules already on the range, such as row stripes.
+    $rule = $Range.FormatConditions.Add(2, [Type]::Missing, $Formula)
+    $rule.Interior.Color = $Color
+    $rule.SetFirstPriority()
 }
 
 function Add-V41TierRules($Range, [string]$Cell) {
@@ -110,26 +127,31 @@ function Set-V41JournalView($Sheet) {
     $Sheet.Range('A3').Value2 = 'Times are import times in Poland, not bookmaker quote times. Late lines are kept but never evaluated, and only one revision per fixture enters Market Evaluation.'
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('A4'), '', "'Market Lines'!A1", [Type]::Missing, 'Market Lines')
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Market Evaluation'!A1", [Type]::Missing, 'Market Evaluation')
-    $Sheet.Range('A:AJ').ColumnWidth = 10
-    $Sheet.Range('B:B,F:F,AE:AE').ColumnWidth = 16
-    $Sheet.Range('C:D,H:H,Q:Q').ColumnWidth = 8
-    $Sheet.Range('X:X,AC:AD').ColumnWidth = 30
-    $Sheet.Range('AF:AG').ColumnWidth = 24
-    $Sheet.Range('AI:AI').ColumnWidth = 19
+    # Letters follow $v41JournalColumns: AD Tier, AF Pricing method, AH Result, AR Shadow tier, AW the hidden Line ID.
+    $Sheet.Range('A:AW').ColumnWidth = 10
+    $Sheet.Range('B:B,F:F,AM:AM').ColumnWidth = 16
+    $Sheet.Range('C:D,H:H,R:R,AP:AP').ColumnWidth = 8
+    $Sheet.Range('AE:AE,AK:AL').ColumnWidth = 30
+    $Sheet.Range('AF:AF,AO:AO').ColumnWidth = 16
+    $Sheet.Range('AN:AN').ColumnWidth = 40
+    $Sheet.Range('AS:AT').ColumnWidth = 24
+    $Sheet.Range('AV:AV').ColumnWidth = 19
     Set-V32Header ($Sheet.ListObjects.Item('V41MarketJournal').HeaderRowRange)
-    $Sheet.Range('A5:AJ5').RowHeight = 33
+    $Sheet.Range('A5:AW5').RowHeight = 33
     $Sheet.Range('A:A').NumberFormat = 'yyyy-mm-dd'
-    $Sheet.Range('B:B,F:F,AE:AE').NumberFormat = 'dd.mm.yyyy hh:mm'
-    $Sheet.Range('I:I,L:L,T:U').NumberFormat = '0.0'
-    $Sheet.Range('M:M').NumberFormat = '+0.0;-0.0;0.0'
-    $Sheet.Range('N:P').NumberFormat = '0.0%'
-    $Sheet.Range('R:R').NumberFormat = '+0.0%;-0.0%;0.0%'
-    $Sheet.Range('J:K,S:S').NumberFormat = '0.00'
-    $Sheet.Range('AA:AA').NumberFormat = '+0.00;-0.00;0.00'
-    Add-V41TierRules ($Sheet.Range('W6:W100000')) '$W6'
-    Add-V41ResultRules ($Sheet.Range('Z6:Z100000')) '$Z6'
+    $Sheet.Range('B:B,F:F,AM:AM').NumberFormat = 'dd.mm.yyyy hh:mm'
+    $Sheet.Range('I:I,L:L,V:V,AB:AB').NumberFormat = '0.0'
+    $Sheet.Range('M:N').NumberFormat = '+0.0;-0.0;0.0'
+    $Sheet.Range('O:Q').NumberFormat = '0.0%'
+    $Sheet.Range('S:T,AQ:AQ').NumberFormat = '+0.0%;-0.0%;0.0%'
+    $Sheet.Range('J:K,U:U,X:X,AA:AA').NumberFormat = '0.00'
+    $Sheet.Range('W:W,Y:Z,AI:AI').NumberFormat = '+0.00;-0.00;0.00'
+    Add-V41TierRules ($Sheet.Range('AD6:AD100000')) '$AD6'
+    Add-V41TierRules ($Sheet.Range('AR6:AR100000')) '$AR6'
+    Add-V41ResultRules ($Sheet.Range('AH6:AH100000')) '$AH6'
     Add-V32Rule ($Sheet.Range('H6:H100000')) '=$H6="Yes"' $v32Red
-    $Sheet.Range('AJ:AJ').EntireColumn.Hidden = $true
+    Add-V32Rule ($Sheet.Range('AL6:AL100000')) ('=$AL6="{0}"' -f $v41Stale) $v41Amber
+    $Sheet.Range('AW:AW').EntireColumn.Hidden = $true
 }
 
 function Set-V41EvaluationView($Sheet, [bool]$Private) {
@@ -138,79 +160,91 @@ function Set-V41EvaluationView($Sheet, [bool]$Private) {
     Set-V32Banner $Sheet 'Market Evaluation' $subtitle 'P'
     $Sheet.Range('A3:P3').Merge()
     $Sheet.Range('A3:P3').WrapText = $true
-    $Sheet.Range('A3:P3').RowHeight = 32
-    $Sheet.Range('A3').Formula2 = '=IF(SUM(V41MarketEvaluation[Settled])=0,"No settled market lines yet. Enter lines in Market Lines and run Import Market Lines.","Hit rates show Wilson 95% intervals. ROI divides profit by wins plus losses; a push returns the stake. Calibration appears from 100 settled lines.")'
+    $Sheet.Range('A3:P3').RowHeight = 45
+    $Sheet.Range('A3').Formula2 = '=IF(SUM(V41MarketEvaluation[Settled])=0,"No settled market lines yet. Enter lines in Market Lines and run Import Market Lines.","Hit rates show Wilson 95% intervals. ROI divides profit by wins plus losses; a push returns the stake. As recorded grades each line with the method it was priced with; the method rows compare both methods on the same lines. Stale rows used stale team box scores and stay out of the Fresh rows. Calibration appears from 100 settled lines.")'
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('A4'), '', "'Market Journal'!A1", [Type]::Missing, 'Market Journal')
-    $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Market Evaluation'!AG5", [Type]::Missing, 'P(over) calibration')
-    $null = $Sheet.Hyperlinks.Add($Sheet.Range('F4'), '', "'Market Evaluation'!AO5", [Type]::Missing, 'Total PIT')
-    Set-V32Band ($Sheet.Range('A5:H5')) 'Window and line counts'
-    Set-V32Band ($Sheet.Range('I5:Q5')) 'Settled results at recorded odds'
-    Set-V32Band ($Sheet.Range('R5:X5')) 'Total points vs final'
-    Set-V32Band ($Sheet.Range('Y5:AC5')) 'P(over) vs 50% baseline'
-    Set-V32Band ($Sheet.Range('AD5:AE5')) 'Sample'
-    Set-V32Band ($Sheet.Range('AG5:AM5')) 'P(over) calibration, from 100 settled'
-    Set-V32Band ($Sheet.Range('AO5:AZ5')) 'Retrospective ensemble total PIT (report only)'
-    $Sheet.Range('A:AZ').ColumnWidth = 10
-    $Sheet.Range('A:B').ColumnWidth = 11
-    $Sheet.Range('AD:AD').ColumnWidth = 46
-    $Sheet.Range('AE:AE,AM:AM').ColumnWidth = 24
-    $Sheet.Range('AF:AF,AN:AN').ColumnWidth = 3
-    $Sheet.Range('AO:AP').ColumnWidth = 24
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Market Evaluation'!AJ5", [Type]::Missing, 'P(over) calibration')
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('F4'), '', "'Market Evaluation'!AR5", [Type]::Missing, 'Total PIT')
+    # Letters follow $v41EvaluationColumns: A Data, B Method, D Segment, F Settled.
+    Set-V32Band ($Sheet.Range('A5:K5')) 'Data, method, window and line counts'
+    Set-V32Band ($Sheet.Range('L5:T5')) 'Settled results at recorded odds'
+    Set-V32Band ($Sheet.Range('U5:AA5')) 'Total points vs final'
+    Set-V32Band ($Sheet.Range('AB5:AF5')) 'P(over) vs 50% baseline'
+    Set-V32Band ($Sheet.Range('AG5:AH5')) 'Sample'
+    Set-V32Band ($Sheet.Range('AJ5:AP5')) 'P(over) calibration, from 100 settled'
+    Set-V32Band ($Sheet.Range('AR5:BC5')) 'Retrospective ensemble total PIT (report only)'
+    $Sheet.Range('A:BC').ColumnWidth = 10
+    $Sheet.Range('B:B').ColumnWidth = 16
+    $Sheet.Range('C:D').ColumnWidth = 11
+    $Sheet.Range('AG:AG').ColumnWidth = 46
+    $Sheet.Range('AH:AH,AP:AP').ColumnWidth = 24
+    $Sheet.Range('AI:AI,AQ:AQ').ColumnWidth = 3
+    $Sheet.Range('AR:AS').ColumnWidth = 24
     foreach ($name in @('V41MarketEvaluation','V41MarketCalibration','V41TotalCalibration')) {
         Set-V32Header ($Sheet.ListObjects.Item($name).HeaderRowRange)
     }
-    $Sheet.Range('A6:AZ6').RowHeight = 45
-    $Sheet.Range('L:N,P:P,AH:AI,AK:AL,AV:AW,AY:AZ').NumberFormat = '0.0%'
-    $Sheet.Range('O:O,U:U,X:X,AX:AX').NumberFormat = '+0.00;-0.00;0.00'
-    $Sheet.Range('Q:Q,S:T,V:W').NumberFormat = '0.00'
-    $Sheet.Range('Z:AC').NumberFormat = '0.000'
-    $Sheet.Range('AS:AT').NumberFormat = '0.0'
-    Add-V32Rule ($Sheet.Range('D7:D500')) '=AND(ISNUMBER($D7),$D7<30)' $v41Amber
-    Add-V32Rule ($Sheet.Range('B7:B500')) '=$B7="A"' $v32Input
-    Add-V32Rule ($Sheet.Range('B7:B500')) '=$B7="B"' $v41Amber
+    $Sheet.Range('A6:BC6').RowHeight = 45
+    $Sheet.Range('O:Q,S:S,AK:AL,AN:AO,AY:AZ,BB:BC').NumberFormat = '0.0%'
+    $Sheet.Range('R:R,X:X,AA:AA,BA:BA').NumberFormat = '+0.00;-0.00;0.00'
+    $Sheet.Range('T:T,V:W,Y:Z').NumberFormat = '0.00'
+    $Sheet.Range('AC:AF').NumberFormat = '0.000'
+    $Sheet.Range('AV:AW').NumberFormat = '0.0'
+    Add-V32Rule ($Sheet.Range('F7:F500')) '=AND(ISNUMBER($F7),$F7<30)' $v41Amber
+    Add-V32Rule ($Sheet.Range('D7:D500')) '=$D7="A"' $v32Input
+    Add-V32Rule ($Sheet.Range('D7:D500')) '=$D7="B"' $v41Amber
+    Add-V32Rule ($Sheet.Range('A7:A500')) '=$A7="Stale"' $v41Amber
 }
 
 function Set-V41DailyMarketView($Sheet) {
     foreach ($cell in @('BB11')) {
         if ($Sheet.Range($cell).HasFormula) { $null = $Sheet.Range($cell).ClearContents() }
     }
-    $area = $Sheet.Range('BB1:BM45')
+    # A workbook saved before robust pricing used BB:BM; the wider clear removes nothing else.
+    $area = $Sheet.Range('BB1:BS45')
     $area.UnMerge()
     $null = $area.Clear()
     Set-V41Font $area
-    $widths = @(8,8,9,8,8,9,9,10,9,7,8,34)
-    for ($i = 0; $i -lt $widths.Count; $i++) { $Sheet.Columns.Item(54 + $i).ColumnWidth = $widths[$i] }
+    $count = $v41DailyMarket.Count
+    $letters = @(for ($i = 0; $i -lt $count; $i++) {
+        $Sheet.Cells.Item(1, $v41DailyFirst + $i).Address($false, $false) -replace '\d', ''
+    })
+    $last = $letters[-1]
+    for ($i = 0; $i -lt $count; $i++) { $Sheet.Columns.Item($v41DailyFirst + $i).ColumnWidth = $v41DailyMarket[$i].Width }
     foreach ($row in 7,8) {
-        $note = $Sheet.Range("BB${row}:BM${row}")
+        $note = $Sheet.Range("BB${row}:$last$row")
         $note.Merge()
         $note.WrapText = $true
         $note.Font.Italic = $true
     }
-    $Sheet.Range('BB7').Value2 = 'Lines come from Market Lines through Import Market Lines. EV assumes the default odds on both sides; a push returns the stake.'
-    $Sheet.Range('BB8').Value2 = 'Tiers are hypotheses under prospective evaluation. Range covers the Champion and M1-M4 totals; Agree counts those on the chosen side.'
-    Set-V32Band ($Sheet.Range('BB9:BM9')) 'Market total (O/U)'
+    $Sheet.Range('BB7').Value2 = 'Lines come from Market Lines through Import Market Lines. EV averages over the uncertain forecast bias at the default odds; EV robust is the lower EV at the ends of the bias interval and sets the tier.'
+    $Sheet.Range('BB8').Value2 = 'Tiers are hypotheses under prospective evaluation. Range covers the Champion and M1-M4 totals; Agree counts those on the chosen side and is shown only.'
+    Set-V32Band ($Sheet.Range("BB9:${last}9")) 'Market total (O/U)'
     Set-V32Values ($Sheet.Range('BB10')) @($v41DailyMarket | ForEach-Object { $_.Header }) -Across
-    Set-V32Header ($Sheet.Range('BB10:BM10'))
-    $Sheet.Range('BB10:BM10').RowHeight = 29
-    $Sheet.Range('BB10:BL10').HorizontalAlignment = -4108
+    Set-V32Header ($Sheet.Range("BB10:${last}10"))
+    $Sheet.Range("BB10:${last}10").RowHeight = 29
+    $Sheet.Range("BB10:${last}10").HorizontalAlignment = -4108
     # Each market value is matched to the fixture IDs of the provenance spill, so rows always align.
     $parts = foreach ($item in $v41DailyMarket) {
         $lookup = 'XLOOKUP(ids,V41DailySignals[Fixture ID],IF(V41DailySignals[{0}]="","",V41DailySignals[{0}]),"")' -f $item.Column
         if ($item.ContainsKey('Agree')) { 'LET(n,{0},IF(n="","",n&"/5"))' -f $lookup } else { $lookup }
     }
     $Sheet.Range('BB11').Formula2 = '=IFERROR(LET(ids,CHOOSECOLS($AJ$11#,10),HSTACK({0})),"")' -f ($parts -join ',')
-    for ($i = 0; $i -lt $v41DailyMarket.Count; $i++) {
-        if ($v41DailyMarket[$i].ContainsKey('Format')) {
-            $Sheet.Cells.Item(11, 54 + $i).Resize(32, 1).NumberFormat = $v41DailyMarket[$i].Format
+    for ($i = 0; $i -lt $count; $i++) {
+        $item = $v41DailyMarket[$i]
+        $span = $Sheet.Range(('{0}11:{0}42' -f $letters[$i]))
+        if ($item.ContainsKey('Format')) { $span.NumberFormat = $item.Format }
+        if ($item.Width -le 10) { $span.HorizontalAlignment = -4108 }
+        if ($item.ContainsKey('Tier')) {
+            $span.Font.Bold = $true
+            Add-V41TierRules $span ('${0}11' -f $letters[$i])
+        } elseif ($item.ContainsKey('Result')) {
+            Add-V41ResultRules $span ('${0}11' -f $letters[$i])
+        } else {
+            Add-V32Rule $span '=AND($A11<>"",MOD(ROW(),2)=0)' $v41Stripe
+            if ($item.ContainsKey('Status')) { Add-V41FirstRule $span ('=${0}11="{1}"' -f $letters[$i],$v41Stale) $v41Amber }
         }
     }
-    $Sheet.Range('BB11:BL42').HorizontalAlignment = -4108
-    $Sheet.Range('BB11:BB42,BK11:BK42').Font.Bold = $true
-    foreach ($span in @('BB11:BJ42','BM11:BM42')) {
-        Add-V32Rule ($Sheet.Range($span)) '=AND($A11<>"",MOD(ROW(),2)=0)' $v41Stripe
-    }
-    Add-V41TierRules ($Sheet.Range('BK11:BK42')) '$BK11'
-    Add-V41ResultRules ($Sheet.Range('BL11:BL42')) '$BL11'
+    $Sheet.Range('BB11:BB42').Font.Bold = $true
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('U4'), '', "'Daily Ensemble Forecasts'!BB9", [Type]::Missing, 'Market lines')
 }
 
@@ -219,8 +253,11 @@ function Get-V41Signal([string]$Column) {
 }
 
 function Set-V41ForecastMarketView($Sheet) {
-    if ($Sheet.Range('A40').HasFormula) { $null = $Sheet.Range('A40').ClearContents() }
-    $area = $Sheet.Range('A31:L46')
+    # A workbook saved before robust pricing has its ladder at A40; the current layout places it at A42.
+    foreach ($cell in @('A40','A42')) {
+        if ($Sheet.Range($cell).HasFormula) { $null = $Sheet.Range($cell).ClearContents() }
+    }
+    $area = $Sheet.Range('A31:L49')
     $area.UnMerge()
     $null = $area.Clear()
     $null = $Sheet.Range('N31').Clear()
@@ -242,10 +279,16 @@ function Set-V41ForecastMarketView($Sheet) {
             @('E','Range (5 models)','F','F','Model range','0.0'), @('G','Agree (n/5)','H','H','Agree',''),
             @('I','Tier','J','J','Tier',''), @('K','Result','L','L','Result',''))},
         @{Row=35; Cells=@(
-            @('A','Tier reason','B','F','Tier reason',''), @('G','Signal status','H','L','Signal status',''))},
+            @('A','EV robust','B','B','EV robust','+0.0%;-0.0%;0.0%'),
+            @('C','Edge vs fair','D','D','Edge vs fair','+0.0;-0.0;0.0'),
+            @('E','Bias used','F','F','Bias used','+0.00;-0.00;0.00'), @('G','Bias SD','H','H','Bias SD','0.00'),
+            @('I','Pricing method','J','L','Pricing method',''))},
         @{Row=36; Cells=@(
+            @('A','Tier reason','B','F','Tier reason',''), @('G','Signal status','H','L','Signal status',''))},
+        @{Row=37; Cells=@(
             @('A','Weighted components','B','F','Weighted components',''),
-            @('G','Component P(over)','H','L','Component P over',''))}
+            @('G','Component P(over)','H','L','Component P over',''))},
+        @{Row=38; Cells=@(,@('A','Bias note','B','L','Bias note',''))}
     )
     foreach ($line in $layout) {
         $row = $line.Row
@@ -266,20 +309,25 @@ function Set-V41ForecastMarketView($Sheet) {
     }
     Add-V41TierRules ($Sheet.Range('J34')) '$J$34'
     Add-V41ResultRules ($Sheet.Range('L34')) '$L$34'
-    $Sheet.Range('A37:L37').Merge()
-    $Sheet.Range('A37').Value2 = 'EV assumes the default odds on both sides. Tiers are hypotheses under prospective evaluation, not advice.'
-    $Sheet.Range('A37').Font.Italic = $true
-    Set-V32Band ($Sheet.Range('A38:G38')) 'Alternative lines around the fair line (display only)'
-    Set-V32Values ($Sheet.Range('A39')) @('Line','P(over)','P(under)','P(push)','Min odds over','Min odds under','Note') -Across
-    Set-V32Header ($Sheet.Range('A39:G39'))
-    $Sheet.Range('A39:G39').HorizontalAlignment = -4108
-    $Sheet.Range('A40').Formula2 = '=IF($N$31="","",IFERROR(FILTER(HSTACK(V41MarketLadder[Line],V41MarketLadder[P over],V41MarketLadder[P under],V41MarketLadder[P push],V41MarketLadder[Min odds over],V41MarketLadder[Min odds under],IF(V41MarketLadder[Line]=V41MarketLadder[Market line],"Market line",IF(V41MarketLadder[Offset]=0,"Fair line, rounded",""))),V41MarketLadder[Fixture ID]=$N$31),""))'
-    $Sheet.Range('A40:A46').NumberFormat = '0.0'
-    $Sheet.Range('B40:D46').NumberFormat = '0.0%'
-    $Sheet.Range('E40:F46').NumberFormat = '0.00'
-    $Sheet.Range('A40:F46').HorizontalAlignment = -4108
-    Add-V32Rule ($Sheet.Range('A40:G46')) '=$G40="Market line"' $v32Input
-    Add-V32Rule ($Sheet.Range('A40:G46')) '=$G40="Fair line, rounded"' $v32Pale
+    $Sheet.Range('B38:L38').WrapText = $true
+    $Sheet.Range('A38:L38').RowHeight = 30
+    Add-V41FirstRule ($Sheet.Range('H36:L36')) ('=$H$36="{0}"' -f $v41Stale) $v41Amber
+    $Sheet.Range('A39:L39').Merge()
+    $Sheet.Range('A39:L39').WrapText = $true
+    $Sheet.Range('A39:L39').RowHeight = 30
+    $Sheet.Range('A39').Value2 = 'EV averages over the uncertain forecast bias at the default odds on both sides. EV robust is the lower EV at the ends of the bias interval and sets the tier. Tiers are hypotheses under prospective evaluation, not advice.'
+    $Sheet.Range('A39').Font.Italic = $true
+    Set-V32Band ($Sheet.Range('A40:G40')) 'Alternative lines around the fair line (display only)'
+    Set-V32Values ($Sheet.Range('A41')) @('Line','P(over)','P(under)','P(push)','Min odds over','Min odds under','Note') -Across
+    Set-V32Header ($Sheet.Range('A41:G41'))
+    $Sheet.Range('A41:G41').HorizontalAlignment = -4108
+    $Sheet.Range('A42').Formula2 = '=IF($N$31="","",IFERROR(FILTER(HSTACK(V41MarketLadder[Line],V41MarketLadder[P over],V41MarketLadder[P under],V41MarketLadder[P push],V41MarketLadder[Min odds over],V41MarketLadder[Min odds under],IF(V41MarketLadder[Line]=V41MarketLadder[Market line],"Market line",IF(V41MarketLadder[Offset]=0,"Fair line, rounded",""))),V41MarketLadder[Fixture ID]=$N$31),""))'
+    $Sheet.Range('A42:A48').NumberFormat = '0.0'
+    $Sheet.Range('B42:D48').NumberFormat = '0.0%'
+    $Sheet.Range('E42:F48').NumberFormat = '0.00'
+    $Sheet.Range('A42:F48').HorizontalAlignment = -4108
+    Add-V32Rule ($Sheet.Range('A42:G48')) '=$G42="Market line"' $v32Input
+    Add-V32Rule ($Sheet.Range('A42:G48')) '=$G42="Fair line, rounded"' $v32Pale
 }
 
 function Set-V41Navigation($Book, [bool]$Private) {
@@ -341,6 +389,99 @@ function Set-V41Navigation($Book, [bool]$Private) {
     $change.Range('A19:H19').WrapText = $true
     $change.Range('A19:H19').RowHeight = 33
     $change.Range('A19').Value2 = '  Added manual market total lines, over/under probabilities, expected value, provisional tiers and prospective market evaluation.'
+}
+
+function Set-V41RobustSettings($Book, [bool]$Private) {
+    # Adds the bias settings and the freshness and stale-line status rows. A workbook that has them keeps its values.
+    if (@($Book.Names | Where-Object { $_.Name -ceq 'V41BiasMinGames' }).Count) { return $false }
+    $control = $Book.Worksheets.Item('Control Panel')
+    $status = @(@(18,'Team Box Score Freshness'), @(29,'Stale Market Lines'))
+    foreach ($item in $status) {
+        $row, $label = $item
+        $control.Range("J${row}:M${row}").Merge()
+        $control.Range("N${row}:R${row}").Merge()
+        $control.Range("J$row").Value2 = $label
+        $control.Range("N$row").Formula2 = '=IF(COUNTIF(V32ControlStatus[Item],J{0})=0,"",INDEX(V32ControlStatus[Value],MATCH(J{0},V32ControlStatus[Item],0)))' -f $row
+        $control.Range("N${row}:R${row}").Interior.Color = $v32Pale
+        $control.Range("N${row}:R${row}").WrapText = $true
+    }
+    $control.Range('J18:R18').RowHeight = 32
+    Add-V32Rule ($control.Range('N18:R18')) '=LEFT($N$18,5)="Stale"' $v41Amber
+    Add-V32Rule ($control.Range('N29:R29')) '=AND(ISNUMBER($N$29),$N$29>0)' $v41Amber
+    $settings = @(
+        @(30,'Bias minimum games','V41BiasMinGames',30,'0','Settled games of the last 30 NBA dates needed before the current bias enters the estimate.'),
+        @(31,'Bias credible level','V41BiasCredibleLevel',0.9,'0%','Width of the bias interval; the lower EV at its ends sets the tier.')
+    )
+    foreach ($setting in $settings) {
+        $row, $label, $name, $default, $format, $help = $setting
+        $control.Range("J${row}:M${row}").Merge()
+        $control.Range("J$row").Value2 = $label
+        $value = $control.Range("N$row")
+        $value.NumberFormat = $format
+        $value.Value2 = [double]$default
+        $value.Interior.Color = $v32Input
+        $value.HorizontalAlignment = -4108
+        $value.Locked = $false
+        $null = $Book.Names.Add($name, ('=''Control Panel''!$N${0}' -f $row))
+        $control.Range("O${row}:R${row}").Merge()
+        $control.Range("O${row}:R${row}").WrapText = $true
+        $control.Range("O$row").Value2 = $help
+        $control.Range("J${row}:R${row}").RowHeight = 30
+    }
+    $value = $control.Range('N30')
+    $value.Validation.Delete()
+    Add-V32Integer $value 10 1000
+    Add-V41Decimal ($control.Range('N31')) 0.5 0.99 'Enter a percentage from 50% to 99%.'
+    $guide = $Book.Worksheets.Item('Guide')
+    $guide.Range('A32:H32').Merge()
+    $guide.Range('A32:H32').WrapText = $true
+    $guide.Range('A32:H32').RowHeight = 45
+    $guide.Range('A32').Value2 = if ($Private) { '  The forecast bias is uncertain: EV averages over it and EV robust, the lower EV at the ends of its interval, sets the tier. Lines paired with stale team box scores are not priced.' }
+                               else { '  EV averages over the uncertain forecast bias; EV robust, the lower EV at the ends of its interval, sets the tier.' }
+    $change = $Book.Worksheets.Item('Changelog')
+    $change.Range('A20:H20').Merge()
+    $change.Range('A20:H20').WrapText = $true
+    $change.Range('A20:H20').RowHeight = 33
+    $change.Range('A20').Value2 = '  Robust pricing: the forecast bias is estimated with its uncertainty, tiers use EV robust, and stale team box scores are flagged and kept out of evaluation.'
+    return $true
+}
+
+function Update-V41RobustPricing($Book, $Excel, [string]$ExportsPath) {
+    # Rebuilds the market query sheets of a private workbook saved before robust pricing. Market Lines, its typed lines
+    # and the Control Panel settings stay; the journal and evaluation are reloaded from the exports.
+    $layout = Get-V41Layout $Book $ExportsPath
+    if ($layout -eq 'Changed') { throw 'The saved Power Query formulas of the market sheets have changed.' }
+    # The retired NBA dates setting occupied Control Panel row 30, where the bias settings now go.
+    Remove-V41InputWindowSetting $Book
+    if ($layout -eq 'Legacy') {
+        foreach ($name in $v41QuerySheets) {
+            $old = $Book.Worksheets.Item($name)
+            $new = $Book.Worksheets.Add($old)
+            $old.Delete()
+            $new.Name = $name
+        }
+        $connections = @(foreach ($connection in $Book.Connections) {
+            $text = ''
+            try { $text = [string]$connection.OLEDBConnection.Connection } catch { $text = '' }
+            foreach ($view in $v41Views) {
+                if ($text.Contains('Location=' + $view.Name + ';')) { $connection; break }
+            }
+        })
+        foreach ($connection in $connections) { $connection.Delete() }
+        foreach ($view in $v41Views) { $Book.Queries.Item($view.Name).Delete() }
+        foreach ($view in $v41Views) { Add-V32Query $Book $view $ExportsPath (Get-V41Query $view $ExportsPath) }
+        $journal = $Book.Worksheets.Item('Market Journal')
+        $evaluation = $Book.Worksheets.Item('Market Evaluation')
+        Set-V41JournalView $journal
+        Set-V41EvaluationView $evaluation $true
+        $Book.Worksheets.Item('V41 Sources').Visible = 0
+        Set-V32Window $Excel $evaluation 6 2
+        Set-V32Window $Excel $journal 5 4
+        Set-V41ForecastMarketView ($Book.Worksheets.Item('Ensemble Forecast'))
+        Set-V41DailyMarketView ($Book.Worksheets.Item('Daily Ensemble Forecasts'))
+    }
+    $settings = Set-V41RobustSettings $Book $true
+    return ($layout -eq 'Legacy') -or $settings
 }
 
 # A v4.2-layout workbook carried the Q1 sheets, queries and names that now belong to the Q1 Points Estimator.

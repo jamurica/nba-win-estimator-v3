@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'queries_v32.ps1')
 . (Join-Path $PSScriptRoot 'queries_v40.ps1')
 . (Join-Path $PSScriptRoot 'queries_v41.ps1')
+. (Join-Path $PSScriptRoot 'views_v41.ps1')
 
 $target = Get-V32Path $WorkbookPath
 $exports = Get-V32Path $ExportsPath
@@ -47,19 +48,32 @@ try {
             Refresh-V40Workbook $Book $exports
         }
         $marketAdded = 0
+        $upgraded = $false
         if ('Market Lines' -in $sheets) {
+            # A workbook saved before robust pricing gets the new market columns and settings once.
+            $upgraded = Update-V41RobustPricing $Book $Excel $exports
             Refresh-V41Workbook $Book $exports
             $marketAdded = Update-V41MarketLines $Book $exports
         }
         $added = Update-V32Results $Book $exports
         Select-V32CurrentFixture $Book $Excel
-        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; MarketRowsAdded=$marketAdded; Status='Refreshed'}
+        [pscustomobject]@{Path=$target; ResultRowsAdded=$added; MarketRowsAdded=$marketAdded; Status='Refreshed';
+            RobustPricingAdded=$upgraded; Backup=''}
     }
     if ([IO.File]::Exists($lockFile) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $before) {
         throw 'The saved workbook changed during refresh. Close it and retry with the current file.'
     }
     [IO.File]::Replace($stage, $target, $backup)
     $replaced = $true
+    if ($receipt.RobustPricingAdded) {
+        # Keep the workbook as it was before its layout changed, beside it under backups.
+        $kept = Join-Path (Split-Path -Parent $target) 'backups'
+        $null = [IO.Directory]::CreateDirectory($kept)
+        $name = '{0}_before_robust_pricing_{1}.xlsx' -f [IO.Path]::GetFileNameWithoutExtension($target),
+            [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+        $receipt.Backup = Join-Path $kept $name
+        [IO.File]::Move($backup, $receipt.Backup)
+    }
     $receipt
 }
 finally {

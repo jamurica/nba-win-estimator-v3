@@ -13,7 +13,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from test_v32_excel_com import _ps, _sheet_script
-from test_v41_excel import _defined_names, _new_functions, _sheet_names, _tables
+from test_v41_excel import (
+    _defined_names,
+    _legacy_scripts,
+    _new_functions,
+    _run_script,
+    _sheet_names,
+    _tables,
+)
 
 from nba_win_estimator import q1_comparison, q1_market
 from nba_win_estimator.forecast_ledger import write_csv
@@ -41,7 +48,8 @@ SHEETS = [
 TABLES = {"Q1PInputs", "Q1PForecasts", "Q1PScenarios", "Q1PLadder", "Q1PCorePlayers", "Q1PControlStatus",
           "Q1PJournal", "Q1PPointEvaluation", "Q1PMarketEvaluation", "Q1PResults", "Q1PPromotion", "Q1PComparison",
           "Q1PRegistry"}
-NAMES = {"Q1PDefaultOdds", "Q1PTierAEv", "Q1PTierBEv", "Q1PRequireConfirmed", "Q1PInputDaysAhead", "Q1PPromotionMinGames",
+NAMES = {"Q1PDefaultOdds", "Q1PTierAEv", "Q1PTierBEv", "Q1PRequireConfirmed", "Q1PBiasMinGames", "Q1PBiasCredibleLevel",
+         "Q1PPromotionMinGames",
          "Q1PNonInferiorityMargin", "Q1PSelectedModel", "Q1POperationReason", "Q1PConflictId", "Q1PConflictPreference",
          "Q1PDates", "Q1PFixtures", "Q1PModelChoices"}
 EXPORTS = {
@@ -122,7 +130,8 @@ foreach ($name in 'workbook_v32','queries_v32','queries_v40','queries_v41','quer
 }
 $views = foreach ($view in $q1pViews) {
     [pscustomobject]@{Name=$view.Name; File=$view.File; Names=@($view.Columns | ForEach-Object { ($_ -split '\|')[0] });
-        Labels=@($view.Columns | ForEach-Object { ($_ -split '\|')[1] })}
+        Labels=@($view.Columns | ForEach-Object { ($_ -split '\|')[1] }); Added=@($view.Added);
+        Legacy=@((Get-V41LegacyView $view).Columns | ForEach-Object { ($_ -split '\|')[0] })}
 }
 ConvertTo-Json @($views) -Depth 3 -Compress
 """
@@ -133,6 +142,14 @@ ConvertTo-Json @($views) -Depth 3 -Compress
     for view in views:
         assert sorted(view["Names"]) == sorted(EXPORTS[view["File"]]), view["File"]
         assert len(set(view["Labels"])) == len(view["Labels"]), view["File"]
+        # A workbook saved before robust pricing selected exactly the columns that are not marked as added.
+        assert set(view["Added"]) <= set(view["Names"]), view["File"]
+        assert view["Legacy"] == [name for name in view["Names"] if name not in view["Added"]], view["File"]
+    added = {view["File"]: set(view["Added"]) for view in views}
+    assert added[q1_market.FORECAST_FILE] == set(q1_market.FORECAST_COLUMNS[q1_market.FORECAST_COLUMNS.index(
+        "total_ev_robust"):])
+    assert added[q1_market.JOURNAL_FILE] == set(q1_market.JOURNAL_COLUMNS[q1_market.JOURNAL_COLUMNS.index(
+        "total_ev_robust"):])
 
 
 # --- Desktop Excel -------------------------------------------------------------------------------------------------
@@ -188,7 +205,8 @@ def _q1_exports(exports: Path, *, game_date: date, stored: bool, issues: list[di
     if stored:
         forecast.update(input_revision=1, priced_variant="b0_offsets", signal_status="Priced", total_line=54.5,
                         total_edge=-1.26, total_p_over=0.43, total_p_push=0.0, total_side="UNDER", total_ev=0.0545,
-                        total_min_odds=1.7544, total_fair_line=53.5, total_tier="A", challenger_total_edge=-0.8)
+                        total_ev_robust=0.0512, total_min_odds=1.7544, total_fair_line=53.5, total_bias=-0.24,
+                        total_bias_s=0.3, total_tier="A", challenger_total_edge=-0.8, pricing_method="Robust bias v1")
     write_csv(exports / q1_market.FORECAST_FILE, q1_market.FORECAST_COLUMNS, [
         {"row_type": "status", "game_date": game_date.isoformat(), "message": "Synthetic Q1 fixture."}, forecast])
     grids = (("B0+offsets", "ensemble", "q1-test", 27.0, 0.4, 26.5, 0.3),
@@ -264,7 +282,7 @@ Invoke-V32Native $request.workbook {
     if ($Book.Queries.Count -ne 12 -or $Book.Worksheets.Count -ne 12 -or $Book.Worksheets.Item('Q1 Sources').Visible -ne 0 -or
         $Book.Worksheets.Item('Q1 Helpers').Visible -ne 0 -or !$inputs.ProtectContents -or
         $inputs.ListObjects.Item('Q1PInputs').ListRows.Count -ne 1 -or $inputs.Range('A6').Value2 -or
-        $inputs.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' -or
+        $inputs.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.' -or
         $Book.Worksheets.Item('Q1 Forecasts').Range('E5').Value2 -cne
             'No Q1 forecasts yet. Run 16 Fit Q1 Model and 17 Train Q1 Challenger once, then Daily Update.' -or
         $Book.Worksheets.Item('Q1 Forecasts').Range('A11').Value2 -ne '' -or
@@ -273,24 +291,51 @@ Invoke-V32Native $request.workbook {
             'No settled Q1 scores yet. Daily Update records Q1 finals from BALLDONTLIE and ESPN.' -or
         !([string]$Book.Worksheets.Item('Q1 Model Comparison').Range('A3').Value2).StartsWith('No common Q1 games yet.') -or
         $control.Range('E16').Value2 -ne 1.85 -or $control.Range('E19').Value2 -cne 'On' -or
-        $control.Range('E22').Value2 -ne 300 -or $control.Range('E23').Value2 -ne 0.05 -or $control.Range('E33').Value2 -ne '') {
+        $control.Range('E20').Value2 -ne 30 -or $control.Range('E21').Value2 -ne 0.9 -or
+        $control.Range('E23').Value2 -ne 300 -or $control.Range('E24').Value2 -ne 0.05 -or $control.Range('E34').Value2 -ne '' -or
+        @($Book.Names | Where-Object { $_.Name -ceq 'Q1PInputDaysAhead' }).Count) {
         throw 'Missing Q1 exports should leave the Q1 views empty and ready for the first update.'
     }
 }
 """
-# A workbook saved before the input window setting existed: the sync adds the setting once, with its default.
-DROP_WINDOW = r"""
+# A Q1 workbook built before robust pricing: typed inputs and changed settings, before the first sync.
+TYPE_Q1_LEGACY = r"""
 $ErrorActionPreference = 'Stop'
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 . $request.helper
 Invoke-V32Native $request.workbook {
     param($Book, $Excel)
-    $name = $Book.Names.Item('Q1PInputDaysAhead')
-    $cells = $name.RefersToRange.EntireRow.Range('A1:L1')
-    $cells.Validation.Delete()
-    $null = $cells.UnMerge()
-    $null = $cells.Clear()
-    $name.Delete()
+    $sheet = $Book.Worksheets.Item('Q1 Inputs')
+    $control = $Book.Worksheets.Item('Q1 Control Panel')
+    if ($sheet.Range('A7').Value2 -cne 'test:upcoming' -or $Book.Names.Item('Q1PInputDaysAhead').RefersTo -cne
+        '=''Q1 Control Panel''!$E$20' -or @($Book.Names | Where-Object { $_.Name -ceq 'Q1PBiasMinGames' }).Count -or
+        $Book.Names.Item('Q1PPromotionMinGames').RefersTo -cne '=''Q1 Control Panel''!$E$22') {
+        throw 'The Q1 workbook built before robust pricing has an unexpected layout.'
+    }
+    $sheet.Range('E7').Value2 = '1'
+    $sheet.Range('F7').Value2 = '0'
+    $sheet.Range('G7').Value2 = [double]54.5
+    $sheet.Range('J7').Value2 = 'kept q1 note'
+    $control.Range('E16').Value2 = [double]1.95
+    $control.Range('E22').Value2 = [double]400
+}
+"""
+CHECK_Q1_UPGRADED = r"""
+$ErrorActionPreference = 'Stop'
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+. $request.helper
+foreach ($name in 'queries_v32','queries_v40','queries_v41','queries_q1') {
+    . (Join-Path (Split-Path -Parent $request.helper) ($name + '.ps1'))
+}
+Invoke-V32Native $request.workbook {
+    param($Book, $Excel)
+    $control = $Book.Worksheets.Item('Q1 Control Panel')
+    if ((Get-Q1PLayout $Book $request.exports) -cne 'Current' -or $control.Range('A20').Value2 -cne 'Q1 bias minimum games' -or
+        $Book.Worksheets.Item('Q1 Forecasts').Range('U10').Value2 -cne 'EV robust' -or
+        $Book.Worksheets.Item('Q1 Evaluation').Range('A6').Value2 -cne 'Data' -or
+        !$Book.Worksheets.Item('Q1 Inputs').ProtectContents) {
+        throw 'The sync did not rebuild the Q1 workbook in the robust pricing layout.'
+    }
 }
 """
 TYPE_Q1 = r"""
@@ -314,15 +359,18 @@ Invoke-V32Native $request.workbook {
     $sheet.Range('G7').Value2 = [double]54.5
     $sheet.Range('J7').Value2 = 'q1 note'
     $control = $Book.Worksheets.Item('Q1 Control Panel')
-    if ($Book.Names.Item('Q1PInputDaysAhead').RefersTo -cne '=''Q1 Control Panel''!$E$20' -or $control.Range('E20').Value2 -ne 1 -or
-        $control.Range('A20').Value2 -cne 'Q1 Inputs NBA dates ahead' -or $control.Range('E20').Validation.Type -ne 1) {
-        throw 'The sync should add the Q1 Inputs window setting once, with its default.'
+    if ($Book.Names.Item('Q1PBiasMinGames').RefersTo -cne '=''Q1 Control Panel''!$E$20' -or
+        $Book.Names.Item('Q1PBiasCredibleLevel').RefersTo -cne '=''Q1 Control Panel''!$E$21' -or
+        $control.Range('A20').Value2 -cne 'Q1 bias minimum games' -or $control.Range('E20').Validation.Type -ne 1 -or
+        $control.Range('E21').Validation.Type -ne 2 -or $control.Range('E21').NumberFormat -cne '0%') {
+        throw 'The Q1 Control Panel should hold the two bias settings with their validation.'
     }
     $control.Range('E16').Value2 = [double]1.9
-    $control.Range('E20').Value2 = [double]2
-    $control.Range('E22').Value2 = [double]400
-    $control.Range('E27').Value2 = 'q1-ridge-test'
-    $control.Range('E28').Value2 = 'synthetic reason'
+    $control.Range('E20').Value2 = [double]40
+    $control.Range('E21').Value2 = [double]0.8
+    $control.Range('E23').Value2 = [double]400
+    $control.Range('E28').Value2 = 'q1-ridge-test'
+    $control.Range('E29').Value2 = 'synthetic reason'
 }
 """
 CHECK_Q1 = r"""
@@ -349,11 +397,14 @@ Invoke-V32Native $request.workbook {
     if ($forecasts.Range('C11').Value2 -cne 'NYK' -or $forecasts.Range('D11').Value2 -cne 'BOS' -or
         $forecasts.Range('E11').Value2 -cne '1' -or $forecasts.Range('G11').Value2 -cne 'confirmed' -or
         [Math]::Abs($forecasts.Range('M11').Value2 - 53.24) -gt 1e-9 -or $forecasts.Range('N11').Value2 -ne 54.5 -or
-        $forecasts.Range('R11').Value2 -cne 'UNDER' -or $forecasts.Range('V11').Value2 -cne 'A' -or
-        $forecasts.Range('V11').DisplayFormat.Interior.Color -ne 0xDAF3E2 -or $forecasts.Range('X11').Value2 -ne '' -or
-        $forecasts.Range('AX11').Value2 -ne 53.7 -or $forecasts.Range('AY11').Value2 -ne -0.8 -or
-        $forecasts.Range('BC11').Value2 -cne 'B0' -or $forecasts.Range('BI11').Value2 -cne 'q1-ridge-test' -or
-        $forecasts.Range('BN11').Value2 -cne 'test:upcoming' -or $forecasts.Range('A12').Value2 -or
+        $forecasts.Range('S11').Value2 -cne 'UNDER' -or $forecasts.Range('U11').Value2 -ne 0.0512 -or
+        $forecasts.Range('X11').Value2 -ne -0.24 -or $forecasts.Range('Y11').Value2 -ne 0.3 -or
+        $forecasts.Range('Z11').Value2 -cne 'A' -or
+        $forecasts.Range('Z11').DisplayFormat.Interior.Color -ne 0xDAF3E2 -or $forecasts.Range('AB11').Value2 -ne '' -or
+        $forecasts.Range('BJ11').Value2 -ne 53.7 -or $forecasts.Range('BK11').Value2 -ne -0.8 -or
+        $forecasts.Range('BO11').Value2 -cne 'B0' -or $forecasts.Range('BS11').Value2 -cne 'Robust bias v1' -or
+        $forecasts.Range('BW11').Value2 -cne 'q1-ridge-test' -or
+        $forecasts.Range('CB11').Value2 -cne 'test:upcoming' -or $forecasts.Range('A12').Value2 -or
         $forecasts.Range('E5').Value2 -cne '1 game. Synthetic Q1 fixture.') {
         throw 'Q1 Forecasts did not show the priced Q1 line and the Challenger for the latest slate.'
     }
@@ -379,16 +430,16 @@ Invoke-V32Native $request.workbook {
     $control = $Book.Worksheets.Item('Q1 Control Panel')
     if (!([string]$evaluation.Range('A3').Value2).StartsWith('Errors are actual minus forecast') -or
         $results.ListColumns.Item('Q1 status').DataBodyRange.Cells.Item(1,1).Value2 -cne 'Open conflict' -or
-        $evaluation.Range('BM7').DisplayFormat.Interior.Color -ne 0xDDDDF8 -or
+        $evaluation.Range('BR7').DisplayFormat.Interior.Color -ne 0xDDDDF8 -or
         $Book.Worksheets.Item('Q1 Journal').ListObjects.Item('Q1PJournal').ListRows.Count -ne 1 -or
         $comparison.ListObjects.Item('Q1PPromotion').ListRows.Count -ne 2 -or
         $comparison.Range('R7').Value2 -cne 'Insufficient games' -or
         $comparison.Range('R7').DisplayFormat.Interior.Color -ne 0xD6EDFC -or
         !([string]$comparison.Range('A3').Value2).StartsWith('Difference is Challenger MAE') -or
         $Book.Worksheets.Item('Model Registry').ListObjects.Item('Q1PRegistry').ListRows.Count -ne 2 -or
-        $control.Range('E16').Value2 -ne 1.9 -or $control.Range('E20').Value2 -ne 2 -or
-        $control.Range('E33').Value2 -cne 'Daily Update' -or
-        $control.Range('E44').Value2 -cne '1' -or $control.Range('E44').DisplayFormat.Interior.Color -ne 0xDDDDF8 -or
+        $control.Range('E16').Value2 -ne 1.9 -or $control.Range('E20').Value2 -ne 40 -or
+        $control.Range('E21').Value2 -ne 0.8 -or $control.Range('E34').Value2 -cne 'Daily Update' -or
+        $control.Range('E45').Value2 -cne '1' -or $control.Range('E45').DisplayFormat.Interior.Color -ne 0xDDDDF8 -or
         $Book.Worksheets.Item('Q1 Helpers').Range('E2').Value2 -cne 'q1-ridge-test') {
         throw 'Q1 Evaluation, Q1 Journal, the comparison, the registry or the Q1 Control Panel did not refresh as expected.'
     }
@@ -450,6 +501,21 @@ Invoke-V32Native $request.workbook {
 """
 
 
+def _structure(path: Path) -> dict:
+    """Sheets, tables with their headers, defined names other than query anchors, and query names."""
+    with ZipFile(path) as package:
+        workbook = ET.fromstring(package.read("xl/workbook.xml"))
+        connections = ET.fromstring(package.read("xl/connections.xml"))
+        return {
+            "sheets": [(sheet.attrib["name"], sheet.attrib.get("state", "visible"))
+                       for sheet in workbook.findall(".//{*}sheet")],
+            "tables": _tables(package),
+            "names": sorted(name for name in _defined_names(package) if not name.startswith("ExternalData_")),
+            "queries": sorted(re.search(r"Location=([^;]+);", item.find("{*}dbPr").attrib["connection"])[1]
+                              for item in connections),
+        }
+
+
 @pytest.mark.excel_com
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows desktop Excel COM is required")
 def test_q1_private_workbook_keeps_typed_inputs_through_syncs_and_carries_v42_inputs_in_desktop_excel():
@@ -468,22 +534,42 @@ def test_q1_private_workbook_keeps_typed_inputs_through_syncs_and_carries_v42_in
         _sheet_script(powershell, CHECK_FIRST_RUN, workbook)
         defaults = {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "require_confirmed": "On", "min_games": 300,
                     "margin": 0.05, "model_id": None, "reason": None, "conflict_id": None, "conflict_preference": None,
-                    "days_ahead": 1}
+                    "bias_min_games": 30, "credible_level": 0.9}
         assert read_q1_workbook(workbook) == {"controls": defaults, "entries": []}
 
-        def sync() -> None:
-            _ps(powershell, "-File", "excel/sync_excel_q1.ps1", "-WorkbookPath", str(workbook), "-ExportsPath", str(exports))
+        def sync(path: Path = workbook) -> None:
+            _ps(powershell, "-File", "excel/sync_excel_q1.ps1", "-WorkbookPath", str(path), "-ExportsPath", str(exports))
 
         game_date = datetime.now(UTC).date() + timedelta(days=3)
         both = ("test:upcoming", "test:other")
         _q1_exports(exports, game_date=game_date, stored=False, issues=[], fixtures=both)
-        _sheet_script(powershell, DROP_WINDOW, workbook)
-        assert read_q1_workbook(workbook)["controls"]["days_ahead"] is None
         sync()
+
+        # A Q1 workbook built before robust pricing: its first sync rebuilds the workbook, carries the typed inputs
+        # and settings and keeps the previous file.
+        legacy_root = _legacy_scripts(scratch / "legacy")
+        built = legacy_root / "outputs" / "q1-before.xlsx"
+        _ps(powershell, "-File", str(legacy_root / "excel" / "build_excel_q1.ps1"), "-OutputPath", str(built),
+            "-DataDirectory", str(data))
+        before = scratch / "q1-before.xlsx"
+        shutil.copyfile(built, before)
+        _sheet_script(powershell, TYPE_Q1_LEGACY, before)
+        sync(before)
+        kept = list((scratch / "backups").glob("q1-before_before_robust_pricing_*.xlsx"))
+        assert len(kept) == 1 and read_q1_workbook(kept[0])["controls"]["bias_min_games"] is None
+        _run_script(powershell, CHECK_Q1_UPGRADED, before, exports=exports)
+        upgraded = read_q1_workbook(before)
+        assert upgraded["controls"] == {**defaults, "odds": 1.95, "min_games": 400}
+        assert [(row["fixture_id"], row["home_missing"], row["away_missing"], row["total_line"], row["notes"])
+                for row in upgraded["entries"]] == [("test:upcoming", "1", "0", 54.5, "kept q1 note")]
+        assert _structure(before) == _structure(workbook)
+        sync(before)
+        assert len(list((scratch / "backups").glob("*.xlsx"))) == 1
+
         _sheet_script(powershell, TYPE_Q1, workbook)
         q1 = read_q1_workbook(workbook)
         assert q1["controls"] == {**defaults, "odds": 1.9, "min_games": 400, "model_id": "q1-ridge-test",
-                                  "reason": "synthetic reason", "days_ahead": 2}
+                                  "reason": "synthetic reason", "bias_min_games": 40, "credible_level": 0.8}
         assert [(row["fixture_id"], row["home_missing"], row["away_missing"], row["total_line"], row["home_line"],
                  row["notes"]) for row in q1["entries"]] == [
             ("test:other", "2+", None, None, None, None), ("test:upcoming", "1", "0", 54.5, None, "q1 note"),

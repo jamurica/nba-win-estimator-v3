@@ -9,7 +9,9 @@ $v41DailyColumns = @(
     'market_fair_line|Fair line|number','market_model_range|Model range|number','market_agree|Agree|integer',
     'market_tier|Tier','market_tier_reason|Tier reason','market_result|Result','market_status|Signal status',
     'market_paired_issued_pl|Paired forecast Poland|datetime','market_weighted_components|Weighted components',
-    'market_component_p_over|Component P over','market_revision|Revision|integer'
+    'market_component_p_over|Component P over','market_revision|Revision|integer',
+    'market_ev_robust|EV robust|number','market_fair_edge|Edge vs fair|number','market_bias|Bias used|number',
+    'market_bias_s|Bias SD|number','market_bias_note|Bias note','market_method|Pricing method'
 )
 $v41LadderColumns = @(
     'fixture_id|Fixture ID','game_date|NBA date|date','away_team_id|Away','home_team_id|Home','offset|Offset|number',
@@ -23,18 +25,23 @@ $v41JournalColumns = @(
     'game_date|NBA date|date','tipoff_pl|Tipoff Poland|datetime','away_team_id|Away','home_team_id|Home',
     'revision|Revision|integer','recorded_pl|Recorded Poland|datetime','reason|Reason','late|Late',
     'line|Line|number','odds_over|Odds over|number','odds_under|Odds under|number',
-    'ensemble_total|Ensemble total|number','edge|Edge|number','p_over|P over|number','p_under|P under|number',
-    'p_push|P push|number','side|Side','ev|EV|number','min_odds|Min odds|number','fair_line|Fair line|number',
+    'ensemble_total|Ensemble total|number','edge|Edge|number','fair_edge|Edge vs fair|number','p_over|P over|number',
+    'p_under|P under|number','p_push|P push|number','side|Side','ev|EV|number','ev_robust|EV robust|number',
+    'min_odds|Min odds|number','fair_line|Fair line|number','bias|Bias used|number','bias_s|Bias SD|number',
+    'bias_low|Bias low|number','bias_high|Bias high|number','bias_tau|Season drift SD|number',
     'model_range|Model range|number','agree_count|Agree|integer','tier|Tier','tier_reason|Tier reason',
-    'final_total|Final total|integer','result|Result','profit|Profit|number',
+    'method|Pricing method','final_total|Final total|integer','result|Result','profit|Profit|number',
     'used_in_evaluation|Used in evaluation','evaluation_note|Evaluation note','status|Signal status',
-    'forecast_issued_pl|Paired forecast Poland|datetime','notes|Notes','ensemble_model_version|Ensemble version',
-    'artifact_schema|Artifact schema|integer','fixture_id|Fixture ID','line_id|Line ID'
+    'forecast_issued_pl|Paired forecast Poland|datetime','bias_note|Bias note','shadow_method|Shadow method',
+    'shadow_side|Shadow side','shadow_ev|Shadow EV|number','shadow_tier|Shadow tier','notes|Notes',
+    'ensemble_model_version|Ensemble version','artifact_schema|Artifact schema|integer','fixture_id|Fixture ID',
+    'line_id|Line ID'
 )
 $v41EvaluationColumns = @(
-    'window|Window','segment|Segment','lines|Lines|integer','settled|Settled|integer','pending|Pending|integer',
-    'no_forecast|No forecast|integer','late_excluded|Late excluded|integer','identity_excluded|Identity excluded|integer',
-    'wins|Wins|integer','losses|Losses|integer','pushes|Pushes|integer','hit_rate|Hit rate|number',
+    'data_status|Data','method|Method','window|Window','segment|Segment','lines|Lines|integer',
+    'settled|Settled|integer','pending|Pending|integer','no_forecast|No forecast|integer',
+    'late_excluded|Late excluded|integer','identity_excluded|Identity excluded|integer',
+    'stale_excluded|Stale excluded|integer','wins|Wins|integer','losses|Losses|integer','pushes|Pushes|integer','hit_rate|Hit rate|number',
     'hit_rate_low95|Hit rate low 95%|number','hit_rate_high95|Hit rate high 95%|number',
     'profit_units|Profit units|number','roi|ROI|number','mean_odds|Mean odds|number','point_games|Point games|integer',
     'ensemble_total_mae|Ensemble total MAE|number','ensemble_total_rmse|Ensemble total RMSE|number',
@@ -53,24 +60,40 @@ $v41TotalCalibrationColumns = @(
     'bin_high|Bin high|number','count|Count|integer','share|Share|number','expected_share|Expected share|number',
     'mean_signed_error|Mean signed error|number','coverage_80|Coverage 80%|number','coverage_95|Coverage 95%|number'
 )
+# Added names the source columns introduced with robust pricing. A workbook saved before then has the formula without
+# them and the older anchors; Update-V41RobustPricing rebuilds its query sheets.
 $v41Views = @(
-    @{Name='V41DailySignals'; Sheet='V41 Sources'; Anchor='A1'; File='daily_ensemble_forecasts.csv'; Columns=$v41DailyColumns},
-    @{Name='V41MarketLadder'; Sheet='V41 Sources'; Anchor='AA1'; File='market_ladder.csv'; Columns=$v41LadderColumns},
-    @{Name='V41MarketJournal'; Sheet='Market Journal'; Anchor='A5'; File='market_journal.csv'; Columns=$v41JournalColumns},
+    @{Name='V41DailySignals'; Sheet='V41 Sources'; Anchor='A1'; File='daily_ensemble_forecasts.csv'; Columns=$v41DailyColumns;
+      Added=@('market_ev_robust','market_fair_edge','market_bias','market_bias_s','market_bias_note','market_method')},
+    @{Name='V41MarketLadder'; Sheet='V41 Sources'; Anchor='AF1'; File='market_ladder.csv'; Columns=$v41LadderColumns;
+      Added=@()},
+    @{Name='V41MarketJournal'; Sheet='Market Journal'; Anchor='A5'; File='market_journal.csv'; Columns=$v41JournalColumns;
+      Added=@('ev_robust','fair_edge','bias','bias_s','bias_low','bias_high','bias_tau','bias_note','method',
+              'shadow_method','shadow_side','shadow_ev','shadow_tier')},
     @{Name='V41MarketEvaluation'; Sheet='Market Evaluation'; Anchor='A6'; File='market_evaluation.csv';
-      Columns=$v41EvaluationColumns},
-    @{Name='V41MarketCalibration'; Sheet='Market Evaluation'; Anchor='AG6'; File='market_calibration.csv';
-      Columns=$v41CalibrationColumns},
-    @{Name='V41TotalCalibration'; Sheet='Market Evaluation'; Anchor='AO6'; File='ensemble_total_calibration.csv';
-      Columns=$v41TotalCalibrationColumns}
+      Columns=$v41EvaluationColumns; Added=@('data_status','method','stale_excluded')},
+    @{Name='V41MarketCalibration'; Sheet='Market Evaluation'; Anchor='AJ6'; File='market_calibration.csv';
+      Columns=$v41CalibrationColumns; Added=@()},
+    @{Name='V41TotalCalibration'; Sheet='Market Evaluation'; Anchor='AR6'; File='ensemble_total_calibration.csv';
+      Columns=$v41TotalCalibrationColumns; Added=@()}
 )
+$v41QuerySheets = @('Market Journal','Market Evaluation','V41 Sources')
 $v41MarketHeaders = @('Fixture ID','NBA Date','Away','Home','Market Total Line','Notes','Tipoff Poland','Stored Line',
     'Status','Tipoff UTC')
 $v41InactiveStates = @('postponed','canceled','abandoned')
 
 function Get-V41DemoRevisions {
-    # Fictional lines for the demo fixtures. The numbers follow the v4.1 pricing rules at odds 1.85.
-    $common = @{odds_over=1.85; odds_under=1.85; ensemble_model_version='Demo v4.1'; artifact_schema=2; status='Priced'}
+    # Fictional lines for the demo fixtures at odds 1.85. The bias estimate +0.45 (SD 0.90) puts each fair line half a
+    # point above the ensemble total; EV robust sets the tier, and the calibration-median price is kept as the shadow.
+    $common = @{odds_over=1.85; odds_under=1.85; ensemble_model_version='Demo v4.1'; artifact_schema=2; status='Priced';
+                bias=0.45; bias_s=0.9; bias_low=-1.03; bias_high=1.93; bias_tau=0.88; method='Robust bias v1';
+                shadow_method='Calibration median'}
+    $pricing = @{
+        'SYNTH-01-1'=@{ev_robust=0.058; fair_edge=3.5; shadow_side='OVER'; shadow_ev=0.089; shadow_tier='A'}
+        'SYNTH-01-2'=@{ev_robust=0.071; fair_edge=4.5; shadow_side='OVER'; shadow_ev=0.131; shadow_tier='A'}
+        'SYNTH-04-1'=@{ev_robust=-0.061; fair_edge=-1.0; shadow_side='UNDER'; shadow_ev=-0.025; shadow_tier='PASS'}
+        'SYNTH-03-1'=@{ev_robust=0.024; fair_edge=2.5; shadow_side='OVER'; shadow_ev=0.043; shadow_tier='B'}
+    }
     $rows = @(
         @{fixture_id='SYNTH-01'; game_date='2026-01-15'; away_team_id='NYK'; home_team_id='BOS'; revision=1;
           tipoff='2026-01-15T23:30:00+00:00'; recorded='2026-01-15T15:20:00+00:00'; reason='new'; late='No';
@@ -104,8 +127,17 @@ function Get-V41DemoRevisions {
     )
     foreach ($row in $rows) {
         $output = @{}
-        foreach ($key in $common.Keys) { $output[$key] = $common[$key] }
-        foreach ($key in $row.Keys) { $output[$key] = $row[$key] }
+        $key = '{0}-{1}' -f $row.fixture_id,$row.revision
+        if ($pricing.ContainsKey($key)) {
+            foreach ($name in $common.Keys) { $output[$name] = $common[$name] }
+            foreach ($name in $pricing[$key].Keys) { $output[$name] = $pricing[$key][$name] }
+        } else {
+            # A late line is never priced, so it carries no bias estimate.
+            foreach ($name in @('odds_over','odds_under','ensemble_model_version','artifact_schema','status')) {
+                $output[$name] = $common[$name]
+            }
+        }
+        foreach ($name in $row.Keys) { $output[$name] = $row[$name] }
         $output.line_id = 'demo-{0}-r{1}' -f $row.fixture_id,$row.revision
         $output
     }
@@ -147,7 +179,9 @@ function New-V41DemoSignals {
             market_status=$(if ($revision.late -eq 'Yes') { 'Late line' } else { $revision.status })
             market_paired_issued_pl=(ConvertTo-V41DemoPoland $revision['issued'])
             market_weighted_components=$(if ($revision['issued']) { 'M1, M2, M3, M4' } else { $null })
-            market_revision=$revision.revision
+            market_revision=$revision.revision; market_ev_robust=$revision['ev_robust']
+            market_fair_edge=$revision['fair_edge']; market_bias=$revision['bias']; market_bias_s=$revision['bias_s']
+            market_bias_note=$revision['bias_note']; market_method=$revision['method']
         }
     }
 }
@@ -209,11 +243,19 @@ function New-V41DemoEvaluation {
           point_games=0; probability_games=0; mean_odds=$null; brier_baseline=$null; log_loss_baseline=$null;
           sample_note=($note -f 0)}
     )
-    foreach ($row in $rows) {
-        $output = @{}
-        foreach ($key in $common.Keys) { $output[$key] = $common[$key] }
-        foreach ($key in $row.Keys) { $output[$key] = $row[$key] }
-        $output
+    # Every fictional line stores both methods with the same tiers, so the method rows repeat the recorded results.
+    foreach ($method in @('As recorded','Robust bias v1','Calibration median')) {
+        foreach ($row in $rows) {
+            $output = @{data_status='Fresh'; method=$method}
+            foreach ($key in $common.Keys) { $output[$key] = $common[$key] }
+            foreach ($key in $row.Keys) { $output[$key] = $row[$key] }
+            if ($method -eq 'As recorded') {
+                $output.stale_excluded = 0
+            } else {
+                foreach ($key in @('late_excluded','identity_excluded')) { $output.Remove($key) }
+            }
+            $output
+        }
     }
 }
 
@@ -259,6 +301,27 @@ function Get-V41Query($View, [string]$ExportsPath) {
             ('Raw = if Path = "" then ' + (Get-V40DemoExpression $View $rows) + ' else'))
     }
     return $formula
+}
+
+function Get-V41LegacyView($View) {
+    # The view as saved before robust pricing: the same query without the added columns.
+    $legacy = $View.Clone()
+    $legacy.Columns = @($View.Columns | Where-Object { ($_ -split '\|')[0] -notin $View.Added })
+    return $legacy
+}
+
+function Get-V41Layout($Book, [string]$ExportsPath) {
+    # Current when every saved market query matches, Legacy when every one matches the layout before robust pricing.
+    $current = $true
+    $legacy = $true
+    foreach ($view in $v41Views) {
+        $saved = Get-V32FormulaHash $Book.Queries.Item($view.Name).Formula
+        if ($saved -cne (Get-V32FormulaHash (Get-V41Query $view $ExportsPath))) { $current = $false }
+        if ($saved -cne (Get-V32FormulaHash (Get-V41Query (Get-V41LegacyView $view) $ExportsPath))) { $legacy = $false }
+    }
+    if ($current) { return 'Current' }
+    if ($legacy) { return 'Legacy' }
+    return 'Changed'
 }
 
 function Refresh-V41Workbook($Book, [string]$ExportsPath) {

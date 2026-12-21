@@ -4,12 +4,16 @@
 $q1pMarketDisplay = @(
     @{Header='Line'; Column='line'; Format='0.0'; Highlight=$true},
     @{Header='Edge'; Column='edge'; Format='+0.0;-0.0;0.0'},
+    @{Header='Edge vs fair'; Column='edge vs fair'; Format='+0.0;-0.0;0.0'},
     @{Header='P(over)'; Column='P over'; Format='0.0%'},
     @{Header='P(push)'; Column='P push'; Format='0.0%'},
     @{Header='Side'; Column='side'},
     @{Header='EV'; Column='EV'; Format='+0.0%;-0.0%;0.0%'},
+    @{Header='EV robust'; Column='EV robust'; Format='+0.0%;-0.0%;0.0%'},
     @{Header='Min odds'; Column='min odds'; Format='0.00'},
     @{Header='Fair line'; Column='fair line'; Format='0.0'},
+    @{Header='Bias used'; Column='bias used'; Format='+0.00;-0.00;0.00'},
+    @{Header='Bias SD'; Column='bias SD'; Format='0.00'},
     @{Header='Tier'; Column='tier'; Tier=$true},
     @{Header='Result'; Column='result'; Result=$true}
 )
@@ -68,7 +72,9 @@ function Get-Q1PForecastDisplay {
         @{Group=$source; Header='Active Q1 model'; Column='Active Q1 model'; Left=$true},
         @{Group=$source; Header='Source'; Column='Source'; Source=$true},
         @{Group=$source; Header='Priced with'; Column='Priced variant'},
-        @{Group=$source; Header='Signal status'; Column='Signal status'; Left=$true},
+        @{Group=$source; Header='Signal status'; Column='Signal status'; Left=$true; Status=$true},
+        @{Group=$source; Header='Pricing method'; Column='Pricing method'; Left=$true},
+        @{Group=$source; Header='Bias note'; Column='Bias note'; Left=$true},
         @{Group=$source; Header='Input revision'; Column='Input revision'; Format='0'},
         @{Group=$source; Header='Q1 model'; Column='Q1 model'; Left=$true},
         @{Group=$source; Header='Challenger model'; Column='Challenger model'; Left=$true},
@@ -162,8 +168,9 @@ function Set-Q1PForecastsView($Book, $Sheet, [bool]$Private) {
     Set-V32Banner $Sheet 'Q1 Forecasts' 'Select an NBA Eastern date. B0 is the league Q1 share times the full-game ensemble points; offsets add your missing-core flags; the Challenger is a standalone shadow model.' 'W'
     $display = Get-Q1PForecastDisplay
     $last = Get-Q1PColumn $display.Count
-    # Hidden helper cells sit in CA:CD, to the right of every display column.
-    if ($display.Count -ge 78) { throw 'Q1 Forecasts has more display columns than its helper cells allow.' }
+    # Hidden helper cells sit in CK:CN, to the right of every display column. A workbook saved before robust pricing
+    # kept them in CA:CD; the rebuild of Update-Q1PRobustPricing starts from new sheets.
+    if ($display.Count -ge 88) { throw 'Q1 Forecasts has more display columns than its helper cells allow.' }
     for ($i = 0; $i -lt $display.Count; $i++) {
         $item = $display[$i]
         $width = if ($item.ContainsKey('Left')) { 22 } elseif ($item.Header -like '*(PL)') { 16 } else { 8 }
@@ -191,19 +198,19 @@ function Set-Q1PForecastsView($Book, $Sheet, [bool]$Private) {
     Add-Q1PLink $Sheet 'L4' "'Q1 Evaluation'!A1" 'Q1 Evaluation'
     Add-Q1PLink $Sheet 'O4' "'Q1 Model Comparison'!A1" 'Q1 Model Comparison'
 
-    $Sheet.Range('CA4').Formula2 = '=IFERROR(MATCH("status",Q1PForecasts[Row type],0),0)'
-    $Sheet.Range('CB4').Formula2 = '=MAX(FILTER(Q1PForecasts[NBA date],Q1PForecasts[Row type]="game",0))'
-    $Sheet.Range('CC4').Formula2 = '=IFERROR(IF($B$4="Latest slate",$CB$4,DATE(VALUE(LEFT($B$4,4)),VALUE(MID($B$4,6,2)),VALUE(RIGHT($B$4,2)))),0)'
-    $Sheet.Range('CD4').Formula2 = '=COUNTIFS(Q1PForecasts[NBA date],$CC$4,Q1PForecasts[Row type],"game")'
+    $Sheet.Range('CK4').Formula2 = '=IFERROR(MATCH("status",Q1PForecasts[Row type],0),0)'
+    $Sheet.Range('CL4').Formula2 = '=MAX(FILTER(Q1PForecasts[NBA date],Q1PForecasts[Row type]="game",0))'
+    $Sheet.Range('CM4').Formula2 = '=IFERROR(IF($B$4="Latest slate",$CL$4,DATE(VALUE(LEFT($B$4,4)),VALUE(MID($B$4,6,2)),VALUE(RIGHT($B$4,2)))),0)'
+    $Sheet.Range('CN4').Formula2 = '=COUNTIFS(Q1PForecasts[NBA date],$CM$4,Q1PForecasts[Row type],"game")'
     Add-V32List ($Sheet.Range('B4')) '=Q1PDates' 'Choose the latest slate or a saved NBA Eastern date.'
     # The demo opens on the date with a settled line and a line capped by unconfirmed flags.
     if (!$Private) { $Sheet.Range('B4').Value2 = '2026-01-15' }
-    $Sheet.Range('CA:CD').EntireColumn.Hidden = $true
+    $Sheet.Range('CK:CN').EntireColumn.Hidden = $true
     $saved = if ($Private) { 'Saved Q1 forecasts.' } else { 'Fictional Q1 forecasts.' }
-    $Sheet.Range('B5').Formula2 = '=IF($CC$4=0,"",$CC$4)'
+    $Sheet.Range('B5').Formula2 = '=IF($CM$4=0,"",$CM$4)'
     $Sheet.Range('B5').NumberFormat = 'yyyy-mm-dd'
     $Sheet.Range('B5').HorizontalAlignment = -4131
-    $Sheet.Range('E5').Formula2 = '=IF($CC$4=0,"No Q1 forecasts yet. Run 16 Fit Q1 Model and 17 Train Q1 Challenger once, then Daily Update.",$CD$4&IF($CD$4=1," game. "," games. ")&IF(AND($CA$4>0,$CC$4=$CB$4),INDEX(Q1PForecasts[Details],$CA$4),"{0}"))' -f $saved
+    $Sheet.Range('E5').Formula2 = '=IF($CM$4=0,"No Q1 forecasts yet. Run 16 Fit Q1 Model and 17 Train Q1 Challenger once, then Daily Update.",$CN$4&IF($CN$4=1," game. "," games. ")&IF(AND($CK$4>0,$CM$4=$CL$4),INDEX(Q1PForecasts[Details],$CK$4),"{0}"))' -f $saved
     $Sheet.Range('E5:W5').WrapText = $true
     $Sheet.Range('E5:W5').Interior.Color = $v32Pale
 
@@ -221,7 +228,7 @@ function Set-Q1PForecastsView($Book, $Sheet, [bool]$Private) {
     $values = ($display | ForEach-Object {
         'IF(Q1PForecasts[{0}]="","",Q1PForecasts[{0}])' -f $_.Column
     }) -join ','
-    $Sheet.Range('A11').Formula2 = '=IFERROR(SORT(FILTER(HSTACK({0}),(Q1PForecasts[Row type]="game")*(Q1PForecasts[NBA date]=$CC$4)),2,1),"")' -f $values
+    $Sheet.Range('A11').Formula2 = '=IFERROR(SORT(FILTER(HSTACK({0}),(Q1PForecasts[Row type]="game")*(Q1PForecasts[NBA date]=$CM$4)),2,1),"")' -f $values
     $Sheet.Range("C11:${last}60").HorizontalAlignment = -4108
     $plain = @()
     for ($i = 0; $i -lt $display.Count; $i++) {
@@ -238,6 +245,7 @@ function Set-Q1PForecastsView($Book, $Sheet, [bool]$Private) {
         elseif ($item.ContainsKey('Flags')) {
             Add-V32Rule $span ('=OR(${0}11="partial",${0}11="unconfirmed")' -f $letter) $v41Amber
         } elseif ($item.ContainsKey('Source')) { Add-V32Rule $span ('=${0}11="fallback_v3"' -f $letter) $v41Amber }
+        elseif ($item.ContainsKey('Status')) { Add-V32Rule $span ('=${0}11="{1}"' -f $letter,$v41Stale) $v41Amber }
         else { $plain += "${letter}11:${letter}60" }
     }
     # Stripes skip the columns that carry their own colours, so no two rules compete for a cell.
@@ -370,14 +378,20 @@ function Set-Q1PJournalView($Sheet) {
     $Sheet.Range('C:D,H:H').ColumnWidth = 7
     $Sheet.Range('M:M').ColumnWidth = 11
     $Sheet.Range('N:N').ColumnWidth = 22
+    $Sheet.Range('O:O').ColumnWidth = 16
     Set-V32Header ($Sheet.ListObjects.Item('Q1PJournal').HeaderRowRange)
     $Sheet.Range("A5:${last}5").RowHeight = 33
     $Sheet.Range('A:A').NumberFormat = 'yyyy-mm-dd'
     $Sheet.Range('B:B,F:F').NumberFormat = 'dd.mm.yyyy hh:mm'
     $Sheet.Range('L:L').NumberFormat = '0.00'
-    $Sheet.Range('O:P').NumberFormat = '0.00'
-    $formats = @('0.0','0.00','+0.00;-0.00;0.00','0.0%','0.0%','0.0%','','+0.0%;-0.0%;0.0%','0.00','0.0','','','0','',
-        '+0.00;-0.00;0.00')
+    $Sheet.Range('P:Q').NumberFormat = '0.00'
+    Add-V32Rule ($Sheet.Range('N6:N100000')) ('=$N6="{0}"' -f $v41Stale) $v41Amber
+    # The fourth part of each per-market field definition is its display format.
+    $formats = @{}
+    foreach ($field in $q1pJournalFields) {
+        $parts = $field -split '\|'
+        if ($parts.Count -ge 4) { $formats[$parts[0]] = $parts[3] }
+    }
     $index = 0
     foreach ($definition in $q1pJournalColumns) {
         $index++
@@ -387,13 +401,13 @@ function Set-Q1PJournalView($Sheet) {
         foreach ($market in $q1pMarkets.Keys) {
             if (!$name.StartsWith($market + '_')) { continue }
             $field = $name.Substring($market.Length + 1)
-            for ($i = 0; $i -lt $q1pJournalFields.Count; $i++) {
-                if (($q1pJournalFields[$i] -split '\|')[0] -ceq $field -and $formats[$i]) { $column.NumberFormat = $formats[$i] }
-            }
-            if ($field -eq 'tier') { Add-V41TierRules ($Sheet.Range("${letter}6:${letter}100000")) "`$${letter}6" }
+            if ($formats.ContainsKey($field)) { $column.NumberFormat = $formats[$field] }
+            if ($field -in @('tier','shadow_tier')) { Add-V41TierRules ($Sheet.Range("${letter}6:${letter}100000")) "`$${letter}6" }
             if ($field -eq 'result') { Add-V41ResultRules ($Sheet.Range("${letter}6:${letter}100000")) "`$${letter}6" }
             if ($field -eq 'tier_reason') { $column.ColumnWidth = 30 }
         }
+        if ($name -in @('pricing_method','shadow_method')) { $column.ColumnWidth = 16 }
+        if ($name -eq 'bias_note') { $column.ColumnWidth = 40 }
         if ($name -in @('evaluation_note','notes')) { $column.ColumnWidth = 26 }
         if ($name -in @('base_model_version','q1_model_version')) { $column.ColumnWidth = 22 }
         if ($name -eq 'forecast_issued_pl') { $column.NumberFormat = 'dd.mm.yyyy hh:mm'; $column.ColumnWidth = 16 }
@@ -409,46 +423,50 @@ function Set-Q1PEvaluationView($Sheet, [bool]$Private) {
     Set-V32Banner $Sheet 'Q1 Evaluation' $subtitle 'Z'
     $Sheet.Range('A3:Z3').Merge()
     $Sheet.Range('A3:Z3').WrapText = $true
-    $Sheet.Range('A3:Z3').RowHeight = 32
-    $Sheet.Range('A3').Formula2 = '=IF(SUM(Q1PPointEvaluation[Games])=0,"No settled Q1 scores yet. Daily Update records Q1 finals from BALLDONTLIE and ESPN.","Errors are actual minus forecast. Line columns cover games with a typed line; the line-game columns score B0 and B0 + offsets on exactly those games. Hit rates show Wilson 95% intervals; a push returns the stake.")'
+    $Sheet.Range('A3:Z3').RowHeight = 45
+    $Sheet.Range('A3').Formula2 = '=IF(SUM(Q1PPointEvaluation[Games])=0,"No settled Q1 scores yet. Daily Update records Q1 finals from BALLDONTLIE and ESPN.","Errors are actual minus forecast. Line columns cover games with a typed line; the line-game columns score B0 and B0 + offsets on exactly those games. Hit rates show Wilson 95% intervals; a push returns the stake. Stale rows used stale team box scores and stay out of the Fresh rows. As recorded grades each line with the method it was priced with.")'
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('A4'), '', "'Q1 Evaluation'!A5", [Type]::Missing, 'Point errors')
-    $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Q1 Evaluation'!AB5", [Type]::Missing, 'Typed lines')
-    $null = $Sheet.Hyperlinks.Add($Sheet.Range('F4'), '', "'Q1 Evaluation'!BC5", [Type]::Missing, 'Q1 finals and conflicts')
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('C4'), '', "'Q1 Evaluation'!AD5", [Type]::Missing, 'Typed lines')
+    $null = $Sheet.Hyperlinks.Add($Sheet.Range('F4'), '', "'Q1 Evaluation'!BH5", [Type]::Missing, 'Q1 finals and conflicts')
     $null = $Sheet.Hyperlinks.Add($Sheet.Range('J4'), '', "'Q1 Journal'!A1", [Type]::Missing, 'Q1 Journal')
+    # Letters follow the column lists: points A:AB, typed lines AD:BF and finals BH:BT.
     $bands = @(
-        @('A5:E5','Window, flags and target'), @('F5:I5','B0'), @('J5:M5','B0 + offsets'), @('N5:R5','Typed line'),
-        @('S5:X5','B0 and B0 + offsets on line games'), @('Y5:Z5','Sample'),
-        @('AB5:AK5','Window, market, flags and counts'), @('AL5:AT5','Settled results at recorded odds'),
-        @('AU5:AY5','P(over) vs 50% baseline'), @('AZ5:BA5','Sample'), @('BC5:BO5','Q1 finals by source and open conflicts')
+        @('A5:G5','Data, window, flags and target'), @('H5:K5','B0'), @('L5:O5','B0 + offsets'), @('P5:T5','Typed line'),
+        @('U5:Z5','B0 and B0 + offsets on line games'), @('AA5:AB5','Sample'),
+        @('AD5:AP5','Data, method, window, market, flags and counts'), @('AQ5:AY5','Settled results at recorded odds'),
+        @('AZ5:BD5','P(over) vs 50% baseline'), @('BE5:BF5','Sample'), @('BH5:BT5','Q1 finals by source and open conflicts')
     )
     foreach ($band in $bands) { Set-V32Band ($Sheet.Range($band[0])) $band[1] }
-    $Sheet.Range('A:BO').ColumnWidth = 9
-    $Sheet.Range('A:C,AB:AE').ColumnWidth = 11
-    $Sheet.Range('D:E,N:N,AI:AK,AU:AU').ColumnWidth = 12
-    $Sheet.Range('Y:Y,AZ:AZ').ColumnWidth = 34
-    $Sheet.Range('Z:Z,BA:BA').ColumnWidth = 24
-    $Sheet.Range('AA:AA,BB:BB').ColumnWidth = 3
-    $Sheet.Range('BD:BD').ColumnWidth = 12
-    $Sheet.Range('BE:BE').ColumnWidth = 16
-    $Sheet.Range('BM:BM').ColumnWidth = 22
-    $Sheet.Range('BN:BO').ColumnWidth = 24
+    $Sheet.Range('A:BT').ColumnWidth = 9
+    $Sheet.Range('B:D,AF:AI').ColumnWidth = 11
+    $Sheet.Range('AE:AE').ColumnWidth = 16
+    $Sheet.Range('E:G,P:P,AM:AP,AZ:AZ').ColumnWidth = 12
+    $Sheet.Range('AA:AA,BE:BE').ColumnWidth = 34
+    $Sheet.Range('AB:AB,BF:BF').ColumnWidth = 24
+    $Sheet.Range('AC:AC,BG:BG').ColumnWidth = 3
+    $Sheet.Range('BI:BI').ColumnWidth = 12
+    $Sheet.Range('BJ:BJ').ColumnWidth = 16
+    $Sheet.Range('BR:BR').ColumnWidth = 22
+    $Sheet.Range('BS:BT').ColumnWidth = 24
     foreach ($name in @('Q1PPointEvaluation','Q1PMarketEvaluation','Q1PResults')) {
         Set-V32Header ($Sheet.ListObjects.Item($name).HeaderRowRange)
     }
-    $Sheet.Range('A6:BO6').RowHeight = 60
-    $Sheet.Range('F:H,J:L,O:Q,S:X').NumberFormat = '0.00'
-    $Sheet.Range('I:I,M:M,R:R').NumberFormat = '+0.00;-0.00;0.00'
-    $Sheet.Range('AO:AQ,AS:AS').NumberFormat = '0.0%'
-    $Sheet.Range('AR:AR').NumberFormat = '+0.00;-0.00;0.00'
-    $Sheet.Range('AT:AT').NumberFormat = '0.00'
-    $Sheet.Range('AV:AY').NumberFormat = '0.000'
-    $Sheet.Range('BC:BC').NumberFormat = 'yyyy-mm-dd'
-    $Sheet.Range('BE:BE').NumberFormat = 'dd.mm.yyyy hh:mm'
-    Add-V32Rule ($Sheet.Range('D7:D500')) '=AND(ISNUMBER($D7),$D7<30)' $v41Amber
-    Add-V32Rule ($Sheet.Range('AG7:AG2000')) '=AND(ISNUMBER($AG7),$AG7<30)' $v41Amber
-    Add-V32Rule ($Sheet.Range('AE7:AE2000')) '=$AE7="A"' $v32Input
-    Add-V32Rule ($Sheet.Range('AE7:AE2000')) '=$AE7="B"' $v41Amber
-    Add-V32Rule ($Sheet.Range('BM7:BM5000')) '=$BM7="Open conflict"' $v32Red
+    $Sheet.Range('A6:BT6').RowHeight = 60
+    $Sheet.Range('H:J,L:N,Q:S,U:Z').NumberFormat = '0.00'
+    $Sheet.Range('K:K,O:O,T:T').NumberFormat = '+0.00;-0.00;0.00'
+    $Sheet.Range('AT:AV,AX:AX').NumberFormat = '0.0%'
+    $Sheet.Range('AW:AW').NumberFormat = '+0.00;-0.00;0.00'
+    $Sheet.Range('AY:AY').NumberFormat = '0.00'
+    $Sheet.Range('BA:BD').NumberFormat = '0.000'
+    $Sheet.Range('BH:BH').NumberFormat = 'yyyy-mm-dd'
+    $Sheet.Range('BJ:BJ').NumberFormat = 'dd.mm.yyyy hh:mm'
+    Add-V32Rule ($Sheet.Range('E7:E500')) '=AND(ISNUMBER($E7),$E7<30)' $v41Amber
+    Add-V32Rule ($Sheet.Range('A7:A500')) '=$A7="Stale"' $v41Amber
+    Add-V32Rule ($Sheet.Range('AK7:AK2000')) '=AND(ISNUMBER($AK7),$AK7<30)' $v41Amber
+    Add-V32Rule ($Sheet.Range('AI7:AI2000')) '=$AI7="A"' $v32Input
+    Add-V32Rule ($Sheet.Range('AI7:AI2000')) '=$AI7="B"' $v41Amber
+    Add-V32Rule ($Sheet.Range('AD7:AD2000')) '=$AD7="Stale"' $v41Amber
+    Add-V32Rule ($Sheet.Range('BR7:BR5000')) '=$BR7="Open conflict"' $v32Red
 }
 
 function Set-Q1PHelpers($Book, $Sheet) {
@@ -466,41 +484,43 @@ function Set-Q1PHelpers($Book, $Sheet) {
 function Set-Q1PComparisonView($Sheet, [bool]$Private) {
     $subtitle = if ($Private) { 'B0, B0 + offsets and the Challenger on the same prospective games, and the non-inferiority gate for promoting a Challenger. Read every number with its count.' }
                 else { 'Fictional model comparison and gate. Counts this small say nothing about the models.' }
-    Set-V32Banner $Sheet 'Q1 Model Comparison' $subtitle 'U'
-    $Sheet.Range('A3:U3').Merge()
-    $Sheet.Range('A3:U3').WrapText = $true
-    $Sheet.Range('A3:U3').RowHeight = 45
-    $Sheet.Range('A3').Formula2 = '=IF(SUM(Q1PComparison[Games])=0,"No common Q1 games yet. A game counts when B0, B0 + offsets and the Challenger were all issued before tipoff and its Q1 score is accepted. Run 18 Evaluate Q1 Models after Daily Update.","Difference is Challenger MAE minus active model MAE on shared settled games after the Challenger''s training cutoff. A Challenger passes with at least N games, 8 two-week blocks and a 95% upper bound below +M for both targets. Errors on the right are actual minus forecast.")'
+    Set-V32Banner $Sheet 'Q1 Model Comparison' $subtitle 'V'
+    $Sheet.Range('A3:V3').Merge()
+    $Sheet.Range('A3:V3').WrapText = $true
+    $Sheet.Range('A3:V3').RowHeight = 45
+    $Sheet.Range('A3').Formula2 = '=IF(SUM(Q1PComparison[Games])=0,"No common Q1 games yet. A game counts when B0, B0 + offsets and the Challenger were all issued before tipoff and its Q1 score is accepted. Run 18 Evaluate Q1 Models after Daily Update.","Difference is Challenger MAE minus active model MAE on shared settled games after the Challenger''s training cutoff. A Challenger passes with at least N games, 8 two-week blocks and a 95% upper bound below +M for both targets. Games with a stale forecast are left out and counted. Errors on the right are actual minus forecast.")'
     Add-Q1PLink $Sheet 'A4' "'Q1 Model Comparison'!A5" 'Non-inferiority gate'
-    Add-Q1PLink $Sheet 'D4' "'Q1 Model Comparison'!W5" 'Model errors'
-    Add-Q1PLink $Sheet 'G4' "'Q1 Control Panel'!A21" 'Gate settings'
+    Add-Q1PLink $Sheet 'D4' "'Q1 Model Comparison'!X5" 'Model errors'
+    Add-Q1PLink $Sheet 'G4' "'Q1 Control Panel'!A22" 'Gate settings'
     Add-Q1PLink $Sheet 'J4' "'Model Registry'!A1" 'Model Registry'
-    Set-V32Band ($Sheet.Range('A5:U5')) 'Non-inferiority gate: Challenger minus active model, 14-day block bootstrap'
-    Set-V32Band ($Sheet.Range('W5:BD5')) 'Errors on common prospective games'
+    # Letters follow the column lists: the gate A:V and the errors X:BG.
+    Set-V32Band ($Sheet.Range('A5:V5')) 'Non-inferiority gate: Challenger minus active model, 14-day block bootstrap'
+    Set-V32Band ($Sheet.Range('X5:BG5')) 'Errors on common prospective games'
     foreach ($name in @('Q1PPromotion','Q1PComparison')) { Set-V32Header ($Sheet.ListObjects.Item($name).HeaderRowRange) }
-    $Sheet.Range('A6:BD6').RowHeight = 45
-    $Sheet.Range('A:BD').ColumnWidth = 9
+    $Sheet.Range('A6:BG6').RowHeight = 45
+    $Sheet.Range('A:BG').ColumnWidth = 9
     $Sheet.Range('A:A,C:C').ColumnWidth = 24
-    $Sheet.Range('B:B,Q:R,W:Y').ColumnWidth = 12
-    $Sheet.Range('T:T').ColumnWidth = 48
-    $Sheet.Range('U:U,BD:BD').ColumnWidth = 22
-    $Sheet.Range('V:V').ColumnWidth = 3
-    $Sheet.Range('BB:BC').ColumnWidth = 20
+    $Sheet.Range('B:B,R:S,Y:AA').ColumnWidth = 12
+    $Sheet.Range('U:U').ColumnWidth = 48
+    $Sheet.Range('V:V,BG:BG').ColumnWidth = 22
+    $Sheet.Range('W:W').ColumnWidth = 3
+    $Sheet.Range('BE:BF').ColumnWidth = 20
     $Sheet.Range('B:B').NumberFormat = 'yyyy-mm-dd'
-    $Sheet.Range('I:I').NumberFormat = '0.00'
-    $Sheet.Range('J:K').NumberFormat = '0.000'
-    $Sheet.Range('L:N').NumberFormat = '+0.000;-0.000;0.000'
-    $Sheet.Range('T:T').WrapText = $true
-    $Sheet.Range('AB:AD,AF:AH,AJ:AL,AO:AQ,AS:BA').NumberFormat = '0.00'
-    $Sheet.Range('AE:AE,AI:AI,AM:AM,AR:AR').NumberFormat = '+0.00;-0.00;0.00'
-    foreach ($column in @('Q','R')) {
+    $Sheet.Range('J:J').NumberFormat = '0.00'
+    $Sheet.Range('K:L').NumberFormat = '0.000'
+    $Sheet.Range('M:O').NumberFormat = '+0.000;-0.000;0.000'
+    $Sheet.Range('U:U').WrapText = $true
+    $Sheet.Range('AE:AG,AI:AK,AM:AO,AR:AT,AV:BD').NumberFormat = '0.00'
+    $Sheet.Range('AH:AH,AL:AL,AP:AP,AU:AU').NumberFormat = '+0.00;-0.00;0.00'
+    foreach ($column in @('R','S')) {
         $span = $Sheet.Range("${column}7:${column}200")
         Add-V32Rule $span ('=${0}7="Pass"' -f $column) $v32Input
         Add-V32Rule $span ('=${0}7="Fail"' -f $column) $v32Red
         Add-V32Rule $span ('=LEFT(${0}7,12)="Insufficient"' -f $column) $v41Amber
     }
-    Add-V32Rule ($Sheet.Range('S7:S200')) '=$S7=1' $v32Input
-    Add-V32Rule ($Sheet.Range('Z7:Z2000')) '=AND(ISNUMBER($Z7),$Z7<30)' $v41Amber
+    Add-V32Rule ($Sheet.Range('T7:T200')) '=$T7=1' $v32Input
+    Add-V32Rule ($Sheet.Range('AB7:AB2000')) '=AND(ISNUMBER($AB7),$AB7<30)' $v41Amber
+    Add-V32Rule ($Sheet.Range('X7:X2000')) '=$X7="Stale"' $v41Amber
 }
 
 function Add-Q1PSetting($Book, $Sheet, [int]$Row, [string]$Label, [string]$Name, $Default, [string]$Format, [string]$Help) {
@@ -559,31 +579,36 @@ function Set-Q1PControlPanelView($Book, $Sheet, [bool]$Private) {
     Add-V41Decimal ($Sheet.Range('E17')) 0 0.99 'Enter a percentage from 0% to 99%.'
     Add-V41Decimal ($Sheet.Range('E18')) 0 0.99 'Enter a percentage from 0% to 99%, at most the tier A value.'
     Add-V32List ($Sheet.Range('E19')) 'On,Off' 'On prices unconfirmed flags but caps their tier at PASS.'
+    Add-Q1PSetting $Book $Sheet 20 'Q1 bias minimum games' 'Q1PBiasMinGames' 30 '0' 'Settled games of the last 30 NBA dates needed before the current bias enters the estimate. A whole number from 10 to 1000.'
+    Add-Q1PSetting $Book $Sheet 21 'Q1 bias credible level' 'Q1PBiasCredibleLevel' 0.9 '0%' 'Width of the bias interval; the lower EV at its ends (EV robust) sets the tier. From 50% to 99%.'
+    $Sheet.Range('E20').Validation.Delete()
+    Add-V32Integer ($Sheet.Range('E20')) 10 1000
+    Add-V41Decimal ($Sheet.Range('E21')) 0.5 0.99 'Enter a percentage from 50% to 99%.'
 
-    Set-V32Band ($Sheet.Range('A21:L21')) 'Promotion gate for 18 Evaluate Q1 Models and 19 Change Active Q1 Model'
-    Add-Q1PSetting $Book $Sheet 22 'Q1 promotion minimum games (N)' 'Q1PPromotionMinGames' 300 '0' 'Shared settled games after the Challenger''s training cutoff, flags pooled. A whole number from 100 to 5000.'
-    Add-Q1PSetting $Book $Sheet 23 'Q1 non-inferiority margin (M)' 'Q1PNonInferiorityMargin' 0.05 '0.00' 'Points. The upper 95% bound of the Challenger-minus-active MAE difference must stay below +M. From 0.01 to 0.50.'
-    $Sheet.Range('E22').Validation.Delete()
-    Add-V32Integer ($Sheet.Range('E22')) 100 5000
-    Add-V41Decimal ($Sheet.Range('E23')) 0.01 0.5 'Enter a margin from 0.01 to 0.50 points.'
-    $Sheet.Range('A24:L24').Merge()
-    $Sheet.Range('A24:L24').WrapText = $true
-    $Sheet.Range('A24:L24').RowHeight = 45
-    $Sheet.Range('A24').Font.Italic = $true
-    $Sheet.Range('A24').Value2 = 'The Challenger exists for independence from the full-game ensemble, not because it is better. It may replace the active model only when it is not worse by more than M: at least N games and 8 two-week calendar blocks, and a 95% block-bootstrap upper bound below +M for both mean team Q1 MAE and Q1 total MAE. Invalid values stop only operations 18 and 19.'
+    Set-V32Band ($Sheet.Range('A22:L22')) 'Promotion gate for 18 Evaluate Q1 Models and 19 Change Active Q1 Model'
+    Add-Q1PSetting $Book $Sheet 23 'Q1 promotion minimum games (N)' 'Q1PPromotionMinGames' 300 '0' 'Shared settled games after the Challenger''s training cutoff, flags pooled. A whole number from 100 to 5000.'
+    Add-Q1PSetting $Book $Sheet 24 'Q1 non-inferiority margin (M)' 'Q1PNonInferiorityMargin' 0.05 '0.00' 'Points. The upper 95% bound of the Challenger-minus-active MAE difference must stay below +M. From 0.01 to 0.50.'
+    $Sheet.Range('E23').Validation.Delete()
+    Add-V32Integer ($Sheet.Range('E23')) 100 5000
+    Add-V41Decimal ($Sheet.Range('E24')) 0.01 0.5 'Enter a margin from 0.01 to 0.50 points.'
+    $Sheet.Range('A25:L25').Merge()
+    $Sheet.Range('A25:L25').WrapText = $true
+    $Sheet.Range('A25:L25').RowHeight = 45
+    $Sheet.Range('A25').Font.Italic = $true
+    $Sheet.Range('A25').Value2 = 'The Challenger exists for independence from the full-game ensemble, not because it is better. It may replace the active model only when it is not worse by more than M: at least N games and 8 two-week calendar blocks, and a 95% block-bootstrap upper bound below +M for both mean team Q1 MAE and Q1 total MAE. Invalid values stop only operations 18 and 19.'
 
-    Set-V32Band ($Sheet.Range('A26:L26')) 'Model change (19) and Q1 result conflicts (10)'
-    Add-Q1PSetting $Book $Sheet 27 'Q1 selected model' 'Q1PSelectedModel' $null '@' 'A registered Challenger to activate, or ROLLBACK to restore the previous Q1 model.'
-    Add-Q1PSetting $Book $Sheet 28 'Q1 operation reason' 'Q1POperationReason' $null '@' 'Why you change the model or resolve a conflict. Required for 19.'
-    Add-Q1PSetting $Book $Sheet 29 'Q1 conflict ID' 'Q1PConflictId' $null '@' 'Copy an ID from Q1 Evaluation, then run 10 Resolve Result Conflict.'
-    Add-Q1PSetting $Book $Sheet 30 'Q1 conflict preference' 'Q1PConflictPreference' $null '@' 'The Q1 score source to keep.'
-    Add-V32List ($Sheet.Range('E27')) '=Q1PModelChoices' 'Choose a registered Challenger or ROLLBACK.'
-    Add-V32List ($Sheet.Range('E30')) 'BALLDONTLIE,ESPN' 'Select the Q1 score source to keep.'
-    $Sheet.Range('E27:E30').HorizontalAlignment = -4131
+    Set-V32Band ($Sheet.Range('A27:L27')) 'Model change (19) and Q1 result conflicts (10)'
+    Add-Q1PSetting $Book $Sheet 28 'Q1 selected model' 'Q1PSelectedModel' $null '@' 'A registered Challenger to activate, or ROLLBACK to restore the previous Q1 model.'
+    Add-Q1PSetting $Book $Sheet 29 'Q1 operation reason' 'Q1POperationReason' $null '@' 'Why you change the model or resolve a conflict. Required for 19.'
+    Add-Q1PSetting $Book $Sheet 30 'Q1 conflict ID' 'Q1PConflictId' $null '@' 'Copy an ID from Q1 Evaluation, then run 10 Resolve Result Conflict.'
+    Add-Q1PSetting $Book $Sheet 31 'Q1 conflict preference' 'Q1PConflictPreference' $null '@' 'The Q1 score source to keep.'
+    Add-V32List ($Sheet.Range('E28')) '=Q1PModelChoices' 'Choose a registered Challenger or ROLLBACK.'
+    Add-V32List ($Sheet.Range('E31')) 'BALLDONTLIE,ESPN' 'Select the Q1 score source to keep.'
+    $Sheet.Range('E28:E31').HorizontalAlignment = -4131
 
-    Set-V32Band ($Sheet.Range('A32:L32')) 'Q1 status after the last operation'
+    Set-V32Band ($Sheet.Range('A33:L33')) 'Q1 status after the last operation'
     for ($i = 0; $i -lt $q1pStatusItems.Count; $i++) {
-        $row = $i + 33
+        $row = $i + 34
         $Sheet.Range("A${row}:D${row}").Merge()
         $Sheet.Range("E${row}:L${row}").Merge()
         $Sheet.Range("A$row").Value2 = $q1pStatusItems[$i]
@@ -592,12 +617,16 @@ function Set-Q1PControlPanelView($Book, $Sheet, [bool]$Private) {
         $Sheet.Range("E${row}:L${row}").WrapText = $true
         $Sheet.Range("E${row}:L${row}").HorizontalAlignment = -4131
     }
-    $Sheet.Range('A35:L35').RowHeight = 45
-    Add-V32Rule ($Sheet.Range('E34:L34')) '=AND($E$34<>"",$E$34<>"Success")' $v41Amber
-    Add-V32Rule ($Sheet.Range('E39:L39')) '=AND($E$39<>"",$E$39<>"Ready")' $v41Amber
-    Add-V32Rule ($Sheet.Range('E44:L44')) '=IFERROR(VALUE($E$44),0)>0' $v32Red
-    Add-V32Rule ($Sheet.Range('E46:L46')) '=IFERROR(VALUE($E$46),0)>0' $v32Red
-    Add-V32Rule ($Sheet.Range('E49:L49')) '=$E$49="Pass"' $v32Input
+    # Rows follow $q1pStatusItems from row 34.
+    $Sheet.Range('A36:L36').RowHeight = 45
+    $Sheet.Range('A50:L50').RowHeight = 32
+    Add-V32Rule ($Sheet.Range('E35:L35')) '=AND($E$35<>"",$E$35<>"Success")' $v41Amber
+    Add-V32Rule ($Sheet.Range('E40:L40')) '=AND($E$40<>"",$E$40<>"Ready")' $v41Amber
+    Add-V32Rule ($Sheet.Range('E45:L45')) '=IFERROR(VALUE($E$45),0)>0' $v32Red
+    Add-V32Rule ($Sheet.Range('E46:L46')) '=IFERROR(VALUE($E$46),0)>0' $v41Amber
+    Add-V32Rule ($Sheet.Range('E48:L48')) '=IFERROR(VALUE($E$48),0)>0' $v32Red
+    Add-V32Rule ($Sheet.Range('E50:L50')) '=LEFT($E$50,5)="Stale"' $v41Amber
+    Add-V32Rule ($Sheet.Range('E52:L52')) '=$E$52="Pass"' $v32Input
 }
 
 function Set-Q1PRegistryView($Sheet, [bool]$Private) {
@@ -636,6 +665,7 @@ function Set-Q1PGuide($Sheet, [bool]$Private) {
             'Close this workbook, then run 1 Daily Update from update_forecasts.cmd. It issues Q1 forecasts for the next games and refreshes this workbook.',
             'In Q1 Inputs, count the core players each team will miss (0, 1 or 2+) and type any Q1 lines. Save and close Excel, then run 15 Import Q1 Inputs or Daily Update.',
             'Q1 Forecasts prices each typed line with the active Q1 model. Q1 Scenarios shows every flag pair for each model, alternative lines and the core players.',
+            'The forecast bias is uncertain: EV averages over it, and EV robust, the lower EV at the ends of its interval, sets the tier. Lines paired with stale team box scores are not priced.',
             'Q1 Journal keeps every stored input revision. Q1 Evaluation scores the priced models and your lines; Q1 Model Comparison adds the Challenger and the gate.')),
         @('Models', @(
             'B0 is the league Q1 share times the full-game ensemble points. B0 + offsets adds fitted effects for your missing-core flags. Both come from 16 Fit Q1 Model.',
@@ -665,4 +695,68 @@ function Set-Q1PChangelog($Sheet) {
     Set-Q1PText $Sheet 5 'First release as its own workbook: B0 and B0 + offsets forecasts, the shadow Ridge Challenger, Q1 line pricing, scenarios and core players.'
     Set-Q1PText $Sheet 6 'Added the model comparison on common prospective games and the non-inferiority gate for changing the active Q1 model.'
     Set-Q1PText $Sheet 7 'The Q1 sheets left the full-game workbook, which returned to the v4.1 layout. Q1 settings and inputs now live only here.'
+    Set-Q1PText $Sheet 8 'Robust pricing: the forecast bias is estimated with its uncertainty, tiers use EV robust, and stale team box scores are flagged and kept out of evaluation.'
+}
+
+function New-Q1PWorkbook($Book, $Excel, [string]$ExportsPath, [bool]$Private) {
+    # Lays out every sheet of a workbook whose only sheet is an empty Guide, in display order.
+    $sheets = @{Guide=$Book.Worksheets.Item(1)}
+    $previous = $sheets.Guide
+    foreach ($name in $q1pSheets[1..($q1pSheets.Count - 1)]) {
+        $sheet = $Book.Worksheets.Add([Type]::Missing, $previous)
+        $sheet.Name = $name
+        $sheets[$name] = $sheet
+        $previous = $sheet
+    }
+    try {
+        $null = $Book.Names.Add('Q1PNameCheck', '=1')
+        $Book.Names.Item('Q1PNameCheck').Delete()
+    } catch { throw 'Excel did not accept the Q1P name prefix of the workbook names.' }
+    foreach ($view in $q1pViews) { Add-V32Query $Book $view $ExportsPath (Get-Q1PQuery $view $ExportsPath) }
+    Set-Q1PHelpers $Book $sheets['Q1 Helpers']
+    Set-Q1PInputsView $sheets['Q1 Inputs'] $Private
+    Set-Q1PForecastsView $Book $sheets['Q1 Forecasts'] $Private
+    Set-Q1PScenariosView $Book $sheets['Q1 Scenarios'] $Private
+    Set-Q1PJournalView $sheets['Q1 Journal']
+    Set-Q1PEvaluationView $sheets['Q1 Evaluation'] $Private
+    Set-Q1PComparisonView $sheets['Q1 Model Comparison'] $Private
+    Set-Q1PControlPanelView $Book $sheets['Q1 Control Panel'] $Private
+    Set-Q1PRegistryView $sheets['Model Registry'] $Private
+    Set-Q1PGuide $sheets['Guide'] $Private
+    Set-Q1PChangelog $sheets['Changelog']
+    $sheets['Q1 Sources'].Visible = 0
+    $sheets['Q1 Helpers'].Visible = 0
+    Set-V32Window $Excel $sheets['Changelog'] 0
+    Set-V32Window $Excel $sheets['Model Registry'] 5 1
+    Set-V32Window $Excel $sheets['Q1 Control Panel'] 0
+    Set-V32Window $Excel $sheets['Q1 Model Comparison'] 6 0
+    Set-V32Window $Excel $sheets['Q1 Evaluation'] 6 0
+    Set-V32Window $Excel $sheets['Q1 Journal'] 5 4
+    Set-V32Window $Excel $sheets['Q1 Inputs'] 5 4
+    Set-V32Window $Excel $sheets['Q1 Scenarios'] 0 0
+    Set-V32Window $Excel $sheets['Q1 Forecasts'] 10 4
+    Set-V32Window $Excel $sheets['Guide'] 0
+    if ($Private) { $null = $sheets['Q1 Forecasts'].Activate() }
+}
+
+function Update-Q1PRobustPricing($Book, $Excel, [string]$ExportsPath) {
+    # A private workbook saved before robust pricing is laid out again in the same file: its settings and every typed
+    # flag, line and note carry over, and the exports reload the rest. Returns whether the workbook was rebuilt.
+    $layout = Get-Q1PLayout $Book $ExportsPath
+    if ($layout -eq 'Changed') { throw 'The saved Power Query formulas of the Q1 workbook have changed.' }
+    if ($layout -eq 'Current') { return $false }
+    $carry = Read-Q1PSavedInputs $Book
+    $old = @($Book.Worksheets | ForEach-Object { $_ })
+    $guide = $Book.Worksheets.Add($old[0])
+    foreach ($sheet in $old) { $sheet.Delete() }
+    foreach ($connection in @($Book.Connections | ForEach-Object { $_ })) { $connection.Delete() }
+    foreach ($query in @($Book.Queries | ForEach-Object { $_ })) { $query.Delete() }
+    foreach ($name in @($Book.Names | Where-Object { $_.Name -like 'Q1P*' })) { $name.Delete() }
+    $guide.Name = 'Guide'
+    if ($Book.Worksheets.Count -ne 1 -or $Book.Queries.Count -or $Book.Connections.Count) {
+        throw 'The Q1 workbook could not be cleared for its new layout.'
+    }
+    New-Q1PWorkbook $Book $Excel $ExportsPath $true
+    $null = Write-Q1PCarriedInputs $Book $carry
+    return $true
 }

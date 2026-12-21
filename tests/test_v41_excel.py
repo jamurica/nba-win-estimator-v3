@@ -1,5 +1,7 @@
+import base64
 import csv
 import hashlib
+import json
 import re
 import shutil
 import subprocess
@@ -31,6 +33,7 @@ from nba_win_estimator.v41_market import (
     JOURNAL_FILE,
     LADDER_COLUMNS,
     LADDER_FILE,
+    MARKET_COLUMNS,
     MarketSettings,
     market_settings,
 )
@@ -112,6 +115,37 @@ def test_v41_demo_market_lines_read_as_launcher_inputs():
     assert read_market_inputs(V40_DEMO) is None
 
 
+def test_v41_queries_select_the_market_export_columns_and_mark_the_robust_pricing_additions():
+    script = r"""
+$ErrorActionPreference = 'Stop'
+foreach ($name in 'workbook_v32','queries_v32','queries_v40','queries_v41') {
+    . (Join-Path (Join-Path (Get-Location) 'excel') ($name + '.ps1'))
+}
+$views = foreach ($view in $v41Views) {
+    [pscustomobject]@{Name=$view.Name; File=$view.File; Names=@($view.Columns | ForEach-Object { ($_ -split '\|')[0] });
+        Labels=@($view.Columns | ForEach-Object { ($_ -split '\|')[1] }); Added=@($view.Added);
+        Legacy=@((Get-V41LegacyView $view).Columns | ForEach-Object { ($_ -split '\|')[0] })}
+}
+ConvertTo-Json @($views) -Depth 3 -Compress
+"""
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    views = {view["Name"]: view for view in json.loads(_ps(shutil.which("powershell.exe"), "-EncodedCommand", encoded))}
+    exact = {"V41MarketJournal": JOURNAL_COLUMNS, "V41MarketEvaluation": EVALUATION_COLUMNS,
+             "V41MarketCalibration": CALIBRATION_COLUMNS, "V41MarketLadder": LADDER_COLUMNS}
+    for name, columns in exact.items():
+        assert sorted(views[name]["Names"]) == sorted(columns), name
+    daily = views["V41DailySignals"]
+    assert set(MARKET_COLUMNS) <= set(daily["Names"]) <= set(DAILY_ENSEMBLE_COLUMNS)
+    for view in views.values():
+        assert len(set(view["Labels"])) == len(view["Labels"]), view["Name"]
+        assert set(view["Added"]) <= set(view["Names"]), view["Name"]
+        assert view["Legacy"] == [name for name in view["Names"] if name not in view["Added"]], view["Name"]
+    # The additions are exactly the robust-pricing and freshness columns of each export.
+    assert set(daily["Added"]) == set(MARKET_COLUMNS[MARKET_COLUMNS.index("market_ev_robust"):])
+    assert set(views["V41MarketJournal"]["Added"]) == set(JOURNAL_COLUMNS[JOURNAL_COLUMNS.index("ev_robust"):])
+    assert set(views["V41MarketEvaluation"]["Added"]) == {"data_status", "method", "stale_excluded"}
+
+
 def _read(path: Path) -> list[dict]:
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
@@ -148,6 +182,8 @@ def _market_exports(exports: Path, *, stored: float | None, issues: list[dict], 
         "market_agree": 5, "market_tier": "A", "market_tier_reason": "EV and model agreement meet tier A",
         "market_status": "Priced", "market_paired_issued_pl": poland(game["generated_at_utc"]),
         "market_weighted_components": "M1, M2, M3, M4", "market_component_p_over": "M1 58.0%", "market_revision": 1,
+        "market_ev_robust": 0.071, "market_fair_edge": 0.5, "market_bias": -0.9, "market_bias_s": 0.8,
+        "market_bias_note": "", "market_method": "Robust bias v1",
     }
     daily = [{**row, **signal} if row["fixture_id"] == "test:upcoming" else row
              for row in _read(exports / DAILY_ENSEMBLE_FILE)]
@@ -162,11 +198,13 @@ def _market_exports(exports: Path, *, stored: float | None, issues: list[dict], 
         **identity, "tipoff_pl": poland(game["tipoff_utc"]), "revision": 1, "recorded_pl": signal["market_recorded_pl"],
         "reason": "new", "late": "No", "line": stored, "odds_over": 1.9, "odds_under": 1.9, "status": "Priced",
         "tier": "A", "side": "OVER", "used_in_evaluation": "No", "evaluation_note": "Awaiting final", "line_id": "a" * 64,
+        "ev_robust": 0.071, "method": "Robust bias v1", "shadow_method": "Calibration median", "shadow_tier": "A",
     }])
     write_csv(exports / EVALUATION_FILE, EVALUATION_COLUMNS, [
-        {"window": "all", "segment": "All lines", "lines": 1, "settled": 1, "wins": 1, "hit_rate": 1.0,
-         "sample_note": "Small sample: 1 settled"},
-        {"window": "all", "segment": "A", "lines": 1, "settled": 1, "wins": 1, "hit_rate": 1.0},
+        {"data_status": "Fresh", "method": "As recorded", "window": "all", "segment": "All lines", "lines": 1,
+         "settled": 1, "stale_excluded": 0, "wins": 1, "hit_rate": 1.0, "sample_note": "Small sample: 1 settled"},
+        {"data_status": "Fresh", "method": "As recorded", "window": "all", "segment": "A", "lines": 1, "settled": 1,
+         "wins": 1, "hit_rate": 1.0},
     ])
     write_csv(exports / CALIBRATION_FILE, CALIBRATION_COLUMNS, [])
 
@@ -180,14 +218,25 @@ Invoke-V32Native $request.workbook {
     $Excel.Calculate()
     $lines = $Book.Worksheets.Item('Market Lines')
     $table = $lines.ListObjects.Item('V41MarketLines')
+    $control = $Book.Worksheets.Item('Control Panel')
     if ($Book.Queries.Count -ne 25 -or $Book.Worksheets.Count -ne 29 -or $Book.Worksheets.Item('V41 Sources').Visible -ne 0 -or
         $table.ListRows.Count -ne 1 -or $lines.Range('A6').Value2 -or
-        $lines.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current and next NBA dates here.' -or
+        $lines.Range('A3').Value2 -cne 'No upcoming fixtures yet. Daily Update lists the games of the current NBA date here.' -or
         $Book.Worksheets.Item('Daily Ensemble Forecasts').Range('BB11').Value2 -ne '' -or
-        $Book.Worksheets.Item('Control Panel').Range('N20').Value2 -ne 1.85 -or
+        $Book.Worksheets.Item('Daily Ensemble Forecasts').Range('BH10').Value2 -cne 'EV robust' -or
+        $Book.Worksheets.Item('Ensemble Forecast').Range('A35').Value2 -cne 'EV robust' -or
+        $control.Range('N20').Value2 -ne 1.85 -or
         $Book.Worksheets.Item('Market Evaluation').Range('A3').Value2 -cne
             'No settled market lines yet. Enter lines in Market Lines and run Import Market Lines.') {
         throw 'Missing market exports should leave the v4.1 views empty and ready for the first import.'
+    }
+    if (@($Book.Names | Where-Object { $_.Name -ceq 'V41InputDaysAhead' }).Count -or
+        $Book.Names.Item('V41BiasMinGames').RefersTo -cne '=''Control Panel''!$N$30' -or
+        $Book.Names.Item('V41BiasCredibleLevel').RefersTo -cne '=''Control Panel''!$N$31' -or
+        $control.Range('N30').Value2 -ne 30 -or $control.Range('N31').Value2 -ne 0.9 -or
+        $control.Range('N30').Validation.Type -ne 1 -or $control.Range('N31').Validation.Type -ne 2 -or
+        $control.Range('J18').Value2 -cne 'Team Box Score Freshness' -or $control.Range('J29').Value2 -cne 'Stale Market Lines') {
+        throw 'The bias settings and the freshness and stale-line status rows are missing from the Control Panel.'
     }
 }
 """
@@ -209,12 +258,9 @@ Invoke-V32Native $request.workbook {
     $sheet.Range('E7').Value2 = [double]221.5
     $sheet.Range('F7').Value2 = 'manual note'
     $control = $Book.Worksheets.Item('Control Panel')
-    if ($Book.Names.Item('V41InputDaysAhead').RefersTo -cne '=''Control Panel''!$N$30' -or $control.Range('N30').Value2 -ne 1 -or
-        $control.Range('J30').Value2 -cne 'Market Lines NBA dates ahead' -or $control.Range('N30').Validation.Type -ne 1) {
-        throw 'The sync should add the Market Lines window setting once, with its default.'
-    }
     $control.Range('N20').Value2 = [double]1.9
-    $control.Range('N30').Value2 = [double]2
+    $control.Range('N30').Value2 = [double]40
+    $control.Range('N31').Value2 = [double]0.8
 }
 """
 CHECK_MARKET = r"""
@@ -240,13 +286,15 @@ Invoke-V32Native $request.workbook {
         if ($daily.Range('AS' + $row).Value2 -ceq 'test:upcoming') {
             $found = $true
             if ($daily.Range('BB' + $row).Value2 -ne 221.5 -or $daily.Range('BC' + $row).Value2 -ne 4.5 -or
-                $daily.Range('BE' + $row).Value2 -cne 'OVER' -or $daily.Range('BJ' + $row).Value2 -cne '5/5' -or
-                $daily.Range('BK' + $row).Value2 -cne 'A' -or $daily.Range('BL' + $row).Value2 -cne '' -or
-                $daily.Range('BM' + $row).Value2 -cne 'Priced' -or
-                $daily.Range('BK' + $row).DisplayFormat.Interior.Color -ne 0xDAF3E2) {
+                $daily.Range('BD' + $row).Value2 -ne 0.5 -or $daily.Range('BF' + $row).Value2 -cne 'OVER' -or
+                $daily.Range('BH' + $row).Value2 -ne 0.071 -or $daily.Range('BK' + $row).Value2 -ne -0.9 -or
+                $daily.Range('BL' + $row).Value2 -ne 0.8 -or $daily.Range('BN' + $row).Value2 -cne '5/5' -or
+                $daily.Range('BO' + $row).Value2 -cne 'A' -or $daily.Range('BP' + $row).Value2 -cne '' -or
+                $daily.Range('BQ' + $row).Value2 -cne 'Priced' -or $daily.Range('BR' + $row).Value2 -cne 'Robust bias v1' -or
+                $daily.Range('BO' + $row).DisplayFormat.Interior.Color -ne 0xDAF3E2) {
                 throw 'The daily market block is not aligned with its fixture.'
             }
-        } elseif ($daily.Range('BB' + $row).Value2 -ne '' -or $daily.Range('BK' + $row).Value2 -ne '') {
+        } elseif ($daily.Range('BB' + $row).Value2 -ne '' -or $daily.Range('BO' + $row).Value2 -ne '') {
             throw 'A fixture without a stored line shows market values.'
         }
     }
@@ -254,8 +302,10 @@ Invoke-V32Native $request.workbook {
     $forecast = $Book.Worksheets.Item('Ensemble Forecast')
     if ($forecast.Range('N31').Value2 -cne 'test:upcoming' -or $forecast.Range('B32').Value2 -ne 221.5 -or
         $forecast.Range('D32').Value2 -ne 1.9 -or $forecast.Range('J34').Value2 -cne 'A' -or
-        $forecast.Range('H34').Value2 -cne '5/5' -or $forecast.Range('A40').Value2 -ne 220 -or
-        $forecast.Range('G41').Value2 -cne 'Fair line, rounded' -or $forecast.Range('A43').Value2) {
+        $forecast.Range('H34').Value2 -cne '5/5' -or $forecast.Range('B35').Value2 -ne 0.071 -or
+        $forecast.Range('F35').Value2 -ne -0.9 -or $forecast.Range('J35').Value2 -cne 'Robust bias v1' -or
+        $forecast.Range('A42').Value2 -ne 220 -or
+        $forecast.Range('G43').Value2 -cne 'Fair line, rounded' -or $forecast.Range('A45').Value2) {
         throw 'The single-game market details or ladder are incorrect.'
     }
     $journal = $Book.Worksheets.Item('Market Journal').ListObjects.Item('V41MarketJournal')
@@ -264,25 +314,53 @@ Invoke-V32Native $request.workbook {
         $journal.ListColumns.Item('Fixture ID').DataBodyRange.Cells.Item(1,1).Value2 -cne 'test:upcoming' -or
         $evaluation.ListObjects.Item('V41MarketEvaluation').ListRows.Count -ne 2 -or
         !([string]$evaluation.Range('A3').Value2).StartsWith('Hit rates show Wilson') -or
+        $evaluation.Range('A7').Value2 -cne 'Fresh' -or $evaluation.Range('B7').Value2 -cne 'As recorded' -or
         $Book.Worksheets.Item('Control Panel').Range('N20').Value2 -ne 1.9 -or
-        $Book.Worksheets.Item('Control Panel').Range('N30').Value2 -ne 2) {
+        $Book.Worksheets.Item('Control Panel').Range('N30').Value2 -ne 40 -or
+        $Book.Worksheets.Item('Control Panel').Range('N31').Value2 -ne 0.8) {
         throw 'Market Journal, Market Evaluation or the saved market settings did not refresh as expected.'
     }
 }
 """
-# A workbook saved before the input window setting existed: the sync adds the setting once, with its default.
-DROP_WINDOW = r"""
+# A v4.1 workbook built before robust pricing: a typed line and a changed setting, before the first sync.
+TYPE_LEGACY = r"""
 $ErrorActionPreference = 'Stop'
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 . $request.helper
 Invoke-V32Native $request.workbook {
     param($Book, $Excel)
-    $name = $Book.Names.Item('V41InputDaysAhead')
-    $cells = $name.RefersToRange.EntireRow.Range('J1:R1')
-    $cells.Validation.Delete()
-    $null = $cells.UnMerge()
-    $null = $cells.Clear()
-    $name.Delete()
+    $sheet = $Book.Worksheets.Item('Market Lines')
+    if ($sheet.Range('A7').Value2 -cne 'test:upcoming' -or $Book.Names.Item('V41InputDaysAhead').RefersTo -cne
+        '=''Control Panel''!$N$30' -or @($Book.Names | Where-Object { $_.Name -ceq 'V41BiasMinGames' }).Count) {
+        throw 'The workbook built before robust pricing has an unexpected layout.'
+    }
+    $sheet.Range('E7').Value2 = [double]221.5
+    $sheet.Range('F7').Value2 = 'kept note'
+    $Book.Worksheets.Item('Control Panel').Range('N23').Value2 = [double]12
+}
+"""
+CHECK_UPGRADED = r"""
+$ErrorActionPreference = 'Stop'
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+. $request.helper
+. (Join-Path (Split-Path -Parent $request.helper) 'queries_v32.ps1')
+. (Join-Path (Split-Path -Parent $request.helper) 'queries_v40.ps1')
+. (Join-Path (Split-Path -Parent $request.helper) 'queries_v41.ps1')
+Invoke-V32Native $request.workbook {
+    param($Book, $Excel)
+    $Excel.Calculate()
+    $lines = $Book.Worksheets.Item('Market Lines')
+    $control = $Book.Worksheets.Item('Control Panel')
+    $daily = $Book.Worksheets.Item('Daily Ensemble Forecasts')
+    if ((Get-V41Layout $Book $request.exports) -cne 'Current' -or $lines.Range('E7').Value2 -ne 221.5 -or
+        $lines.Range('F7').Value2 -cne 'kept note' -or $control.Range('N23').Value2 -ne 12 -or
+        $control.Range('N30').Value2 -ne 30 -or $control.Range('J30').Value2 -cne 'Bias minimum games' -or
+        $daily.Range('BH10').Value2 -cne 'EV robust' -or $daily.Range('BS10').Value2 -cne 'Bias note' -or
+        $Book.Worksheets.Item('Ensemble Forecast').Range('A41').Value2 -cne 'Line' -or
+        $Book.Worksheets.Item('Market Evaluation').Range('A6').Value2 -cne 'Data' -or
+        $Book.Worksheets.Item('Market Journal').Range('AW:AW').EntireColumn.Hidden -ne $true) {
+        throw 'The sync did not add the robust pricing layout while keeping typed lines and settings.'
+    }
 }
 """
 CHECK_PRUNED = r"""
@@ -380,6 +458,33 @@ Invoke-V32Native $request.workbook {
 """
 
 
+# The last commit before robust pricing. Its scripts build the workbooks that a sync must upgrade.
+LEGACY_COMMIT = "fc6d233"
+
+
+def _legacy_scripts(root: Path) -> Path:
+    """The workbook scripts of LEGACY_COMMIT under root/excel, with root/outputs for the private workbooks they build."""
+    if shutil.which("git") is None:
+        pytest.skip("git is required to build a workbook from before robust pricing")
+    root.mkdir(parents=True)
+    archive = root / "legacy.zip"
+    subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), LEGACY_COMMIT, "excel"],
+                   cwd=REPOSITORY, check=True, capture_output=True, timeout=60)
+    with ZipFile(archive) as package:
+        for name in package.namelist():
+            if name.endswith(".ps1"):
+                package.extract(name, root)
+    (root / "outputs").mkdir()
+    return root
+
+
+def _run_script(powershell: str, script: str, workbook: Path, **extra: Path) -> None:
+    encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+    request = {"helper": str(REPOSITORY / "excel" / "workbook_v32.ps1"), "workbook": str(workbook),
+               **{key: str(value) for key, value in extra.items()}}
+    _ps(powershell, "-EncodedCommand", encoded, script_input=json.dumps(request))
+
+
 def _sheet_paths(package: ZipFile) -> dict[str, str]:
     rels = {item.attrib["Id"]: item.attrib["Target"]
             for item in ET.fromstring(package.read("xl/_rels/workbook.xml.rels"))}
@@ -461,7 +566,9 @@ def test_v41_bound_copy_keeps_typed_lines_refreshes_market_views_and_strips_a_v4
         assert hashlib.sha256(bound.read_bytes()).digest() == bound_digest
         _sheet_script(powershell, CHECK_FIRST_RUN, workbook)
         assert read_market_inputs(workbook) == {
-            "controls": {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "max_range": 15, "days_ahead": 1}, "entries": [],
+            "controls": {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "max_range": 15, "bias_min_games": 30,
+                         "credible_level": 0.9},
+            "entries": [],
         }
 
         # A v4.2-layout workbook is refused by the sync and returned to the v4.1 layout by the builder.
@@ -489,12 +596,41 @@ def test_v41_bound_copy_keeps_typed_lines_refreshes_market_views_and_strips_a_v4
         both = ("test:upcoming", "test:other")
         _slate(exports, available=True)
         _market_exports(exports, stored=None, issues=[], fixtures=both)
-        _sheet_script(powershell, DROP_WINDOW, workbook)
-        assert read_market_inputs(workbook)["controls"]["days_ahead"] is None
         sync()
+
+        # A workbook built before robust pricing, with a typed line and the retired NBA dates setting: its first
+        # sync rebuilds the market query sheets, keeps the line and settings and keeps the previous file.
+        legacy_root = _legacy_scripts(scratch / "legacy")
+        legacy_bound = legacy_root / "outputs" / "v40-bound.xlsx"
+        shutil.copyfile(bound, legacy_bound)
+        built = legacy_root / "outputs" / "v41-before.xlsx"
+        _ps(powershell, "-File", str(legacy_root / "excel" / "build_excel_v41.ps1"), "-OutputPath", str(built),
+            "-TemplatePath", str(legacy_bound), "-DataDirectory", str(data))
+        before = scratch / "v41-before.xlsx"
+        shutil.copyfile(built, before)
+        _sheet_script(powershell, TYPE_LEGACY, before)
+        _ps(powershell, "-File", "excel/sync_excel_v32.ps1", "-WorkbookPath", str(before), "-ExportsPath", str(exports))
+        kept = list((scratch / "backups").glob("v41-before_before_robust_pricing_*.xlsx"))
+        assert len(kept) == 1 and read_market_inputs(kept[0])["controls"]["bias_min_games"] is None
+        _run_script(powershell, CHECK_UPGRADED, before, exports=exports)
+        upgraded = read_market_inputs(before)
+        assert upgraded["controls"] == {"odds": 1.85, "a_ev": 0.05, "b_ev": 0.02, "max_range": 12,
+                                        "bias_min_games": 30, "credible_level": 0.9}
+        assert [(row["fixture_id"], row["line"], row["notes"]) for row in upgraded["entries"]] == [
+            ("test:upcoming", 221.5, "kept note")]
+        expected, actual = _layout(workbook), _layout(before)
+        for part in ("sheets", "names", "queries", "tables"):
+            assert actual[part] == expected[part], part
+        for part in ("rows", "columns", "merges", "links", "validations", "rules"):
+            assert actual["Control Panel"][part] == expected["Control Panel"][part], part
+        # A second sync finds the current layout and keeps no further copy.
+        _ps(powershell, "-File", "excel/sync_excel_v32.ps1", "-WorkbookPath", str(before), "-ExportsPath", str(exports))
+        assert len(list((scratch / "backups").glob("*.xlsx"))) == 1
+
         _sheet_script(powershell, TYPE_LINES, workbook)
         inputs = read_market_inputs(workbook)
-        assert (inputs["controls"]["odds"], inputs["controls"]["days_ahead"]) == (1.9, 2)
+        assert (inputs["controls"]["odds"], inputs["controls"]["bias_min_games"], inputs["controls"]["credible_level"]) == (
+            1.9, 40, 0.8)
         assert [(row["fixture_id"], row["line"], row["notes"]) for row in inputs["entries"]] == [
             ("test:other", 230.5, None), ("test:upcoming", 221.5, "manual note"),
         ]

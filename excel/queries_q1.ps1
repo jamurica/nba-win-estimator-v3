@@ -16,9 +16,12 @@ $q1pForecastColumns = @(
 foreach ($market in $q1pMarkets.Keys) {
     $label = $q1pMarkets[$market]
     $q1pForecastColumns += @("${market}_line|$label line|number","${market}_edge|$label edge|number",
+        "${market}_fair_edge|$label edge vs fair|number",
         "${market}_p_over|$label P over|number","${market}_p_push|$label P push|number","${market}_side|$label side",
-        "${market}_ev|$label EV|number","${market}_min_odds|$label min odds|number",
-        "${market}_fair_line|$label fair line|number","${market}_tier|$label tier","${market}_result|$label result")
+        "${market}_ev|$label EV|number","${market}_ev_robust|$label EV robust|number",
+        "${market}_min_odds|$label min odds|number","${market}_fair_line|$label fair line|number",
+        "${market}_bias|$label bias used|number","${market}_bias_s|$label bias SD|number",
+        "${market}_tier|$label tier","${market}_result|$label result")
 }
 $q1pForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1|Actual away Q1|integer',
     'actual_total_q1|Actual total Q1|integer','q1_result_status|Q1 result status',
@@ -27,7 +30,8 @@ $q1pForecastColumns += @('actual_home_q1|Actual home Q1|integer','actual_away_q1
     'challenger_away|Challenger away|number','challenger_total|Challenger total|number',
     'challenger_total_edge|Challenger total edge|number','challenger_home_edge|Challenger home edge|number',
     'challenger_away_edge|Challenger away edge|number','challenger_flag_status|Challenger flag status',
-    'challenger_issued_pl|Challenger issued Poland|datetime','message|Details')
+    'challenger_issued_pl|Challenger issued Poland|datetime','message|Details','pricing_method|Pricing method',
+    'bias_note|Bias note')
 $q1pScenarioColumns = @(
     'fixture_id|Fixture ID','game_date|NBA date|date','matchup|Matchup','model|Model','home_missing|Home missing',
     'away_missing|Away missing','home_q1|Home Q1|number','away_q1|Away Q1|number','total_q1|Total Q1|number',
@@ -50,25 +54,32 @@ $q1pJournalColumns = @(
     'game_date|NBA date|date','tipoff_pl|Tipoff Poland|datetime','away_team_id|Away','home_team_id|Home',
     'revision|Revision|integer','recorded_pl|Recorded Poland|datetime','reason|Reason','late|Late',
     'home_missing|Home missing','away_missing|Away missing','flag_status|Flag status','odds|Odds|number',
-    'priced_variant|Priced with','status|Signal status','b0_total|B0 total|number','offsets_total|Offsets total|number'
+    'priced_variant|Priced with','status|Signal status','pricing_method|Pricing method','b0_total|B0 total|number',
+    'offsets_total|Offsets total|number'
 )
-$q1pJournalFields = @('line|line|number','forecast|forecast|number','edge|edge|number','p_over|P over|number',
-    'p_under|P under|number','p_push|P push|number','side|side','ev|EV|number','min_odds|min odds|number',
-    'fair_line|fair line|number','tier|tier','tier_reason|tier reason','actual|actual|integer','result|result',
-    'profit|profit|number')
+# Field, label, type and display format of each per-market journal column.
+$q1pJournalFields = @('line|line|number|0.0','forecast|forecast|number|0.00','edge|edge|number|+0.00;-0.00;0.00',
+    'fair_edge|edge vs fair|number|+0.00;-0.00;0.00','p_over|P over|number|0.0%','p_under|P under|number|0.0%',
+    'p_push|P push|number|0.0%','side|side','ev|EV|number|+0.0%;-0.0%;0.0%','ev_robust|EV robust|number|+0.0%;-0.0%;0.0%',
+    'min_odds|min odds|number|0.00','fair_line|fair line|number|0.0','bias|bias used|number|+0.00;-0.00;0.00',
+    'bias_s|bias SD|number|0.00','tier|tier','tier_reason|tier reason','actual|actual|integer|0','result|result',
+    'profit|profit|number|+0.00;-0.00;0.00','shadow_side|shadow side','shadow_ev|shadow EV|number|+0.0%;-0.0%;0.0%',
+    'shadow_tier|shadow tier')
 foreach ($market in $q1pMarkets.Keys) {
     foreach ($field in $q1pJournalFields) {
-        $name, $label, $kind = $field -split '\|'
+        $name, $label, $kind, $null = $field -split '\|'
         $definition = '{0}_{1}|{2} {3}' -f $market,$name,$q1pMarkets[$market],$label
         if ($kind) { $definition += '|' + $kind }
         $q1pJournalColumns += $definition
     }
 }
-$q1pJournalColumns += @('used_in_evaluation|Used in evaluation','evaluation_note|Evaluation note','notes|Notes',
+$q1pJournalColumns += @('used_in_evaluation|Used in evaluation','evaluation_note|Evaluation note','bias_note|Bias note',
+    'shadow_method|Shadow method','notes|Notes',
     'source|Source','base_model_version|Base model','q1_model_version|Q1 model',
     'forecast_issued_pl|Paired forecast Poland|datetime','fixture_id|Fixture ID','input_id|Input ID')
 $q1pPointColumns = @(
-    'window|Window','flag_group|Flags','target|Target','games|Games|integer','observations|Observations|integer',
+    'data_status|Data','window|Window','flag_group|Flags','target|Target','games|Games|integer',
+    'stale_games|Stale games|integer','observations|Observations|integer',
     'b0_mae|B0 MAE|number','b0_rmse|B0 RMSE|number','b0_mse|B0 MSE|number','b0_mean_error|B0 mean error|number',
     'offsets_mae|Offsets MAE|number','offsets_rmse|Offsets RMSE|number','offsets_mse|Offsets MSE|number',
     'offsets_mean_error|Offsets mean error|number','line_observations|Line observations|integer',
@@ -79,9 +90,10 @@ $q1pPointColumns = @(
     'offsets_mse_line_games|Offsets MSE on line games|number','sample_note|Sample note','as_of_utc|As of UTC'
 )
 $q1pMarketColumns = @(
-    'window|Window','market|Market','flag_group|Flags','segment|Segment','lines|Lines|integer','settled|Settled|integer',
-    'pending|Pending|integer','no_forecast|No probability|integer','late_excluded|Late excluded|integer',
-    'identity_excluded|Identity excluded|integer','wins|Wins|integer','losses|Losses|integer','pushes|Pushes|integer',
+    'data_status|Data','method|Method','window|Window','market|Market','flag_group|Flags','segment|Segment',
+    'lines|Lines|integer','settled|Settled|integer','pending|Pending|integer','no_forecast|No probability|integer',
+    'late_excluded|Late excluded|integer','identity_excluded|Identity excluded|integer',
+    'stale_excluded|Stale excluded|integer','wins|Wins|integer','losses|Losses|integer','pushes|Pushes|integer',
     'hit_rate|Hit rate|number','hit_rate_low95|Hit rate low 95%|number','hit_rate_high95|Hit rate high 95%|number',
     'profit_units|Profit units|number','roi|ROI|number','mean_odds|Mean odds|number',
     'probability_lines|Probability lines|integer','brier_over|Brier over|number','brier_baseline|Brier baseline|number',
@@ -96,8 +108,8 @@ $q1pResultColumns = @(
     'fixture_id|Fixture ID'
 )
 $q1pModelNames = [ordered]@{b0='B0'; offsets='Offsets'; challenger='Challenger'}
-$q1pComparisonColumns = @('window|Window','flag_group|Flags','target|Target','games|Games|integer',
-    'observations|Observations|integer')
+$q1pComparisonColumns = @('data_status|Data','window|Window','flag_group|Flags','target|Target','games|Games|integer',
+    'stale_games|Stale games|integer','observations|Observations|integer')
 foreach ($model in $q1pModelNames.Keys) {
     $label = $q1pModelNames[$model]
     $q1pComparisonColumns += @("${model}_mae|$label MAE|number","${model}_rmse|$label RMSE|number",
@@ -113,7 +125,8 @@ foreach ($model in $q1pModelNames.Keys) {
 $q1pComparisonColumns += @('challenger_versions|Challenger versions','sample_note|Sample note','as_of_utc|As of UTC')
 $q1pPromotionColumns = @(
     'challenger_model_version|Challenger model','training_cutoff|Training cutoff|date','active_model|Active model',
-    'target|Target','games|Shared games|integer','blocks|Calendar blocks|integer','min_games|Minimum games (N)|integer',
+    'target|Target','games|Shared games|integer','stale_games|Stale games excluded|integer',
+    'blocks|Calendar blocks|integer','min_games|Minimum games (N)|integer',
     'min_blocks|Minimum blocks|integer','margin|Margin (M)|number','challenger_mae|Challenger MAE|number',
     'active_mae|Active model MAE|number','point_difference|Difference|number','ci_low|95% CI low|number',
     'ci_high|95% CI high|number','block_days|Block days|integer','simulations|Bootstrap trials|integer',
@@ -126,24 +139,39 @@ $q1pRegistryColumns = @(
     'games|Training games|integer','residual_games|Residual games','features|Features','alpha|Alpha|number',
     'feature_version|Feature version','parameters_sha256|Parameters SHA-256','reason|Reason'
 )
+# Added names the source columns introduced with robust pricing. A workbook saved before then has the formulas without
+# them and the older anchors; Update-Q1PRobustPricing rebuilds it with its settings and typed inputs.
+$q1pAddedMarket = @('fair_edge','ev_robust','bias','bias_s')
 $q1pViews = @(
-    @{Name='Q1PForecasts'; Sheet='Q1 Sources'; Anchor='A1'; File='q1_forecasts.csv'; Columns=$q1pForecastColumns},
-    @{Name='Q1PScenarios'; Sheet='Q1 Sources'; Anchor='BT1'; File='q1_scenarios.csv'; Columns=$q1pScenarioColumns},
-    @{Name='Q1PLadder'; Sheet='Q1 Sources'; Anchor='CG1'; File='q1_ladder.csv'; Columns=$q1pLadderColumns},
-    @{Name='Q1PCorePlayers'; Sheet='Q1 Sources'; Anchor='CV1'; File='q1_core_players.csv'; Columns=$q1pCoreColumns},
-    @{Name='Q1PControlStatus'; Sheet='Q1 Sources'; Anchor='DI1'; File='q1_control_status.csv';
-      Columns=@('item|Item','value|Value')},
-    @{Name='Q1PPromotion'; Sheet='Q1 Model Comparison'; Anchor='A6'; File='q1_promotion.csv'; Columns=$q1pPromotionColumns},
-    @{Name='Q1PComparison'; Sheet='Q1 Model Comparison'; Anchor='W6'; File='q1_model_comparison.csv';
-      Columns=$q1pComparisonColumns},
-    @{Name='Q1PRegistry'; Sheet='Model Registry'; Anchor='A5'; File='q1_model_registry.csv'; Columns=$q1pRegistryColumns},
-    @{Name='Q1PJournal'; Sheet='Q1 Journal'; Anchor='A5'; File='q1_journal.csv'; Columns=$q1pJournalColumns},
+    @{Name='Q1PForecasts'; Sheet='Q1 Sources'; Anchor='A1'; File='q1_forecasts.csv'; Columns=$q1pForecastColumns;
+      Added=@(@(foreach ($market in $q1pMarkets.Keys) { $q1pAddedMarket | ForEach-Object { "${market}_$_" } }) +
+              @('pricing_method','bias_note'))},
+    @{Name='Q1PScenarios'; Sheet='Q1 Sources'; Anchor='CH1'; File='q1_scenarios.csv'; Columns=$q1pScenarioColumns; Added=@()},
+    @{Name='Q1PLadder'; Sheet='Q1 Sources'; Anchor='CU1'; File='q1_ladder.csv'; Columns=$q1pLadderColumns; Added=@()},
+    @{Name='Q1PCorePlayers'; Sheet='Q1 Sources'; Anchor='DJ1'; File='q1_core_players.csv'; Columns=$q1pCoreColumns;
+      Added=@()},
+    @{Name='Q1PControlStatus'; Sheet='Q1 Sources'; Anchor='DW1'; File='q1_control_status.csv';
+      Columns=@('item|Item','value|Value'); Added=@()},
+    @{Name='Q1PPromotion'; Sheet='Q1 Model Comparison'; Anchor='A6'; File='q1_promotion.csv'; Columns=$q1pPromotionColumns;
+      Added=@('stale_games')},
+    @{Name='Q1PComparison'; Sheet='Q1 Model Comparison'; Anchor='X6'; File='q1_model_comparison.csv';
+      Columns=$q1pComparisonColumns; Added=@('data_status','stale_games')},
+    @{Name='Q1PRegistry'; Sheet='Model Registry'; Anchor='A5'; File='q1_model_registry.csv'; Columns=$q1pRegistryColumns;
+      Added=@()},
+    @{Name='Q1PJournal'; Sheet='Q1 Journal'; Anchor='A5'; File='q1_journal.csv'; Columns=$q1pJournalColumns;
+      Added=@(@(foreach ($market in $q1pMarkets.Keys) {
+                  @($q1pAddedMarket) + @('shadow_side','shadow_ev','shadow_tier') | ForEach-Object { "${market}_$_" }
+              }) + @('pricing_method','shadow_method','bias_note'))},
     @{Name='Q1PPointEvaluation'; Sheet='Q1 Evaluation'; Anchor='A6'; File='q1_point_evaluation.csv';
-      Columns=$q1pPointColumns},
-    @{Name='Q1PMarketEvaluation'; Sheet='Q1 Evaluation'; Anchor='AB6'; File='q1_market_evaluation.csv';
-      Columns=$q1pMarketColumns},
-    @{Name='Q1PResults'; Sheet='Q1 Evaluation'; Anchor='BC6'; File='q1_results.csv'; Columns=$q1pResultColumns}
+      Columns=$q1pPointColumns; Added=@('data_status','stale_games')},
+    @{Name='Q1PMarketEvaluation'; Sheet='Q1 Evaluation'; Anchor='AD6'; File='q1_market_evaluation.csv';
+      Columns=$q1pMarketColumns; Added=@('data_status','method','stale_excluded')},
+    @{Name='Q1PResults'; Sheet='Q1 Evaluation'; Anchor='BH6'; File='q1_results.csv'; Columns=$q1pResultColumns; Added=@()}
 )
+# The settings the workbook keeps on its Q1 Control Panel. A rebuild carries their saved values.
+$q1pSettingNames = @('Q1PDefaultOdds','Q1PTierAEv','Q1PTierBEv','Q1PRequireConfirmed','Q1PBiasMinGames',
+    'Q1PBiasCredibleLevel','Q1PPromotionMinGames','Q1PNonInferiorityMargin','Q1PSelectedModel','Q1POperationReason',
+    'Q1PConflictId','Q1PConflictPreference')
 $q1pInputHeaders = @('Fixture ID','NBA Date','Away','Home','Home Missing Core','Away Missing Core','Q1 Total Line',
     'Home Q1 Line','Away Q1 Line','Notes','Tipoff Poland','Status','Home Core Players','Away Core Players',
     'Stored Home Missing','Stored Away Missing','Stored Total Line','Stored Home Line','Stored Away Line','Tipoff UTC')
@@ -164,26 +192,43 @@ $q1pDemoChallenger = 'Demo Q1 Ridge'
 $q1pDemoChallengerOwn = @{'0'=0.0; '1'=-0.42; '2+'=-0.95}
 $q1pDemoChallengerOpponent = @{'0'=0.0; '1'=0.06; '2+'=0.12}
 
-function Get-Q1PDemoPrice([string]$Market, [double]$Line, [double]$Forecast, [double]$Fair, [bool]$Confirmed) {
+# Fictional bias SDs. The demo shows both effects of an uncertain bias: SYNTH-01 total drops from A to B, SYNTH-03 away
+# from B to PASS, and SYNTH-04 total keeps A on EV robust but stays capped at PASS by its unconfirmed flags.
+$q1pDemoBiasSd = @{total=0.25; home=0.20; away=0.20}
+
+function Get-Q1PDemoCurve([string]$Market, [double]$Line, [double]$Fair) {
     # A smooth fictional curve around the fair line; whole-number lines carry a push probability.
     $push = if ($Line % 1 -eq 0) { $q1pDemoPush[$Market] } else { 0.0 }
     $over = 1 / (1 + [Math]::Exp(($Line - $Fair) / $q1pDemoScale[$Market]))
     $pOver = [Math]::Round($over * (1 - $push), 4)
     $pUnder = [Math]::Round((1 - $over) * (1 - $push), 4)
-    $evOver = $pOver * $q1pDemoOdds - (1 - $push)
-    $evUnder = $pUnder * $q1pDemoOdds - (1 - $push)
-    $side = if ($evOver -gt $evUnder) { 'OVER' } else { 'UNDER' }
-    $chosen = if ($side -eq 'OVER') { $pOver } else { $pUnder }
-    $ev = [Math]::Round([Math]::Max($evOver, $evUnder), 4)
-    $tier = if ($ev -ge 0.05) { 'A' } elseif ($ev -ge 0.02) { 'B' } else { 'PASS' }
+    return @{p_over=$pOver; p_under=$pUnder; p_push=$push; OVER=($pOver * $q1pDemoOdds - (1 - $push));
+        UNDER=($pUnder * $q1pDemoOdds - (1 - $push))}
+}
+
+function Get-Q1PDemoTier([double]$Ev, [bool]$Confirmed) {
+    $tier = if ($Ev -ge 0.05) { 'A' } elseif ($Ev -ge 0.02) { 'B' } else { 'PASS' }
     $reason = if ($tier -eq 'PASS') { 'EV below tier B' } else { "EV meets tier $tier" }
-    if ($tier -ne 'PASS' -and !$Confirmed) {
-        $reason = "Tier $tier EV, but both missing-core flags are not entered"
-        $tier = 'PASS'
-    }
-    return @{line=$Line; odds=$q1pDemoOdds; forecast=$Forecast; edge=[Math]::Round($Forecast - $Line, 2); p_over=$pOver;
-        p_under=$pUnder; p_push=$push; side=$side; ev=$ev; min_odds=[Math]::Round((1 - $push) / $chosen, 4);
-        fair_line=$Fair; tier=$tier; tier_reason=$reason}
+    if ($tier -ne 'PASS' -and !$Confirmed) { return @('PASS', "Tier $tier EV, but both missing-core flags are not entered") }
+    return @($tier, $reason)
+}
+
+function Get-Q1PDemoPrice([string]$Market, [double]$Line, [double]$Forecast, [double]$Fair, [bool]$Confirmed) {
+    # EV robust is the lower EV of the chosen side with the fair line at the ends of the 90% bias interval.
+    $curve = Get-Q1PDemoCurve $Market $Line $Fair
+    $side = if ($curve.OVER -gt $curve.UNDER) { 'OVER' } else { 'UNDER' }
+    $chosen = if ($side -eq 'OVER') { $curve.p_over } else { $curve.p_under }
+    $ev = [Math]::Round($curve[$side], 4)
+    $spread = 1.6449 * $q1pDemoBiasSd[$Market]
+    $robust = [Math]::Round([Math]::Min((Get-Q1PDemoCurve $Market $Line ($Fair - $spread))[$side],
+        (Get-Q1PDemoCurve $Market $Line ($Fair + $spread))[$side]), 4)
+    $tier, $reason = Get-Q1PDemoTier $robust $Confirmed
+    $shadowTier, $null = Get-Q1PDemoTier $ev $Confirmed
+    return @{line=$Line; odds=$q1pDemoOdds; forecast=$Forecast; edge=[Math]::Round($Forecast - $Line, 2);
+        fair_edge=[Math]::Round($Fair - $Line, 2); p_over=$curve.p_over; p_under=$curve.p_under; p_push=$curve.p_push;
+        side=$side; ev=$ev; ev_robust=$robust; min_odds=[Math]::Round((1 - $curve.p_push) / $chosen, 4); fair_line=$Fair;
+        bias=[Math]::Round($Fair - $Forecast, 2); bias_s=$q1pDemoBiasSd[$Market]; tier=$tier; tier_reason=$reason;
+        shadow_side=$side; shadow_ev=$ev; shadow_tier=$shadowTier}
 }
 
 function Get-Q1PFlagStatus($HomeFlag, $AwayFlag) {
@@ -309,10 +354,12 @@ function New-Q1PDemoForecasts {
         }
         foreach ($key in $q1pDemoModel.Keys) { $row[$key] = $q1pDemoModel[$key] }
         foreach ($market in $game.markets.Keys) {
-            foreach ($name in @('line','edge','p_over','p_push','side','ev','min_odds','fair_line','tier','result')) {
+            foreach ($name in @('line','edge','fair_edge','p_over','p_push','side','ev','ev_robust','min_odds','fair_line',
+                                'bias','bias_s','tier','result')) {
                 $row[('{0}_{1}' -f $market,$name)] = $game.markets[$market][$name]
             }
         }
+        if (!$game.late) { $row.pricing_method = 'Robust bias v1' }
         if ($game.accepted) {
             $row.actual_home_q1 = $game.accepted.home
             $row.actual_away_q1 = $game.accepted.away
@@ -403,10 +450,14 @@ function New-Q1PDemoJournal {
         }
         foreach ($key in $q1pDemoModel.Keys) { if ($key -ne 'league_q1_share') { $row[$key] = $q1pDemoModel[$key] } }
         foreach ($market in $game.markets.Keys) {
-            foreach ($name in @('line','forecast','edge','p_over','p_under','p_push','side','ev','min_odds','fair_line',
-                                'tier','tier_reason','actual','result','profit')) {
+            foreach ($field in $q1pJournalFields) {
+                $name = ($field -split '\|')[0]
                 $row[('{0}_{1}' -f $market,$name)] = $game.markets[$market][$name]
             }
+        }
+        if (!$game.late) {
+            $row.pricing_method = 'Robust bias v1'
+            $row.shadow_method = 'Calibration median'
         }
         if ($game.late) {
             $row.used_in_evaluation = 'No'
@@ -482,7 +533,13 @@ function New-Q1PDemoPoints {
           b0_mean_error=-1.7; offsets_mae=1.7; offsets_rmse=1.7; offsets_mse=2.89; offsets_mean_error=-1.7;
           line_observations=0; sample_note='Small sample: 1'}
     )
-    foreach ($row in $rows) { $row.window = 'all'; $row.as_of_utc = $stamp; $row }
+    foreach ($row in $rows) {
+        $row.data_status = 'Fresh'
+        $row.window = 'all'
+        $row.stale_games = 0
+        $row.as_of_utc = $stamp
+        $row
+    }
 }
 
 function New-Q1PDemoMarkets {
@@ -498,21 +555,41 @@ function New-Q1PDemoMarkets {
         profit_units=-0.15; roi=-0.075; mean_odds=1.85; probability_lines=2; brier_over=0.219; brier_baseline=0.25;
         log_loss_over=0.6307; log_loss_baseline=0.6931; sample_note='Small sample: 2'}
     $none = @{settled=0; wins=0; losses=0; pushes=0; profit_units=0.0; probability_lines=0; sample_note='Small sample: 0'}
-    $rows = @(
-        @(@{market='All'; flag_group='All'; segment='All lines'; lines=4; pending=2; late_excluded=1; identity_excluded=0}, $both),
-        @(@{market='All'; flag_group='All'; segment='A'; lines=1; pending=0}, $win),
-        @(@{market='All'; flag_group='All'; segment='B'; lines=1; pending=1}, $none),
-        @(@{market='All'; flag_group='All'; segment='A+B'; lines=2; pending=1}, $win),
-        @(@{market='All'; flag_group='All'; segment='PASS'; lines=2; pending=1}, $loss),
+    # As recorded and Robust bias v1 tiers: SYNTH-01 total is B on EV robust; the other three lines are PASS.
+    $robust = @(
+        @(@{segment='All lines'; lines=4; pending=2}, $both), @(@{segment='A'; lines=0; pending=0}, $none),
+        @(@{segment='B'; lines=1; pending=0}, $win), @(@{segment='A+B'; lines=1; pending=0}, $win),
+        @(@{segment='PASS'; lines=3; pending=2}, $loss)
+    )
+    # Calibration median tiers on the same lines: SYNTH-01 total A, SYNTH-03 away B.
+    $previous = @(
+        @(@{segment='All lines'; lines=4; pending=2}, $both), @(@{segment='A'; lines=1; pending=0}, $win),
+        @(@{segment='B'; lines=1; pending=1}, $none), @(@{segment='A+B'; lines=2; pending=1}, $win),
+        @(@{segment='PASS'; lines=2; pending=1}, $loss)
+    )
+    $groups = @(
         @(@{market='Total'; flag_group='All'; segment='All lines'; lines=2; pending=1}, $win),
         @(@{market='Team'; flag_group='All'; segment='All lines'; lines=2; pending=1}, $loss),
         @(@{market='All'; flag_group='Any absence'; segment='All lines'; lines=3; pending=1}, $both),
         @(@{market='All'; flag_group='Unconfirmed'; segment='All lines'; lines=1; pending=1}, $none)
     )
-    foreach ($pair in $rows) {
-        $row = @{window='all'; no_forecast=0; as_of_utc=$stamp}
-        foreach ($part in $pair) { foreach ($key in $part.Keys) { $row[$key] = $part[$key] } }
-        $row
+    $sets = @(
+        @{method='As recorded'; rows=(@($robust) + @($groups)); counts=$true},
+        @{method='Robust bias v1'; rows=$robust; counts=$false},
+        @{method='Calibration median'; rows=$previous; counts=$false}
+    )
+    foreach ($set in $sets) {
+        foreach ($pair in $set.rows) {
+            $row = @{data_status='Fresh'; method=$set.method; window='all'; market='All'; flag_group='All';
+                no_forecast=0; as_of_utc=$stamp}
+            foreach ($part in $pair) { foreach ($key in $part.Keys) { $row[$key] = $part[$key] } }
+            if ($set.counts) { $row.stale_excluded = 0 }
+            if ($set.counts -and $row.market -eq 'All' -and $row.flag_group -eq 'All' -and $row.segment -eq 'All lines') {
+                $row.late_excluded = 1
+                $row.identity_excluded = 0
+            }
+            $row
+        }
     }
 }
 
@@ -530,7 +607,8 @@ function New-Q1PDemoComparison {
           challenger=@(1.13,1.1427,1.3058,0.17); line=@(0); onLine=$null}
     )
     foreach ($item in $rows) {
-        $row = @{window='all'; flag_group='All'; target=$item.target; games=2; observations=$item.observations
+        $row = @{data_status='Fresh'; window='all'; flag_group='All'; target=$item.target; games=2; stale_games=0
+            observations=$item.observations
             line_observations=$item.line[0]; challenger_versions=$q1pDemoChallenger; sample_note='Small sample: 2'
             as_of_utc=$stamp}
         $index = 0
@@ -554,7 +632,7 @@ function New-Q1PDemoPromotion {
     foreach ($item in @(@('team',1.995,1.59), @('total',1.73,1.78))) {
         $target, $challenger, $active = $item
         @{challenger_model_version=$q1pDemoChallenger; training_cutoff='2026-01-10'; active_model='B0'; target=$target
-          games=2; blocks=1; min_games=300; min_blocks=8; margin=0.05; challenger_mae=$challenger; active_mae=$active
+          games=2; stale_games=0; blocks=1; min_games=300; min_blocks=8; margin=0.05; challenger_mae=$challenger; active_mae=$active
           point_difference=[Math]::Round($challenger - $active, 4); block_days=14; simulations=2000
           target_status='Insufficient games'; gate_status='Insufficient games'; passed=0; reasons=$reasons
           as_of_utc=$stamp}
@@ -574,13 +652,13 @@ function New-Q1PDemoRegistry {
 
 $q1pStatusItems = @('Last Q1 Operation','Operation Status','Message','Active Q1 Model','B0 Model','Q1 Challenger',
     'Q1 Status','Q1 Forecasts On Slate','Q1 Fallback Forecasts','Challenger Forecasts On Slate','Q1 Inputs Recorded',
-    'Q1 Input Issues','Settled Q1 Lines','Q1 Result Conflicts','Core Lists Through NBA Date','Common Q1 Games Scored',
-    'Q1 Gate Status')
+    'Q1 Input Issues','Q1 Inputs With Stale Forecasts','Settled Q1 Lines','Q1 Result Conflicts',
+    'Core Lists Through NBA Date','Team Box Score Freshness','Common Q1 Games Scored','Q1 Gate Status')
 
 function New-Q1PDemoControlStatus {
     $values = @('Evaluate Q1 Models','Success','2 common Q1 games scored. Gate: Insufficient games (N 300, M 0.05)','B0',
-        $q1pDemoModel.q1_model_version,$q1pDemoChallenger,'Ready','2','0','2','4','0','2','1','2026-01-14','2',
-        'Insufficient games')
+        $q1pDemoModel.q1_model_version,$q1pDemoChallenger,'Ready','2','0','2','4','0','0','2','1','2026-01-14','Fresh',
+        '2','Insufficient games')
     for ($i = 0; $i -lt $q1pStatusItems.Count; $i++) { @{item=$q1pStatusItems[$i]; value=$values[$i]} }
 }
 
@@ -623,6 +701,41 @@ function Get-Q1PQuery($View, [string]$ExportsPath) {
             ('Raw = if Path = "" then ' + (Get-V40DemoExpression $View $rows) + ' else'))
     }
     return $formula
+}
+
+function Get-Q1PLayout($Book, [string]$ExportsPath) {
+    # Current when every saved query matches, Legacy when every one matches the layout before robust pricing.
+    $current = $true
+    $legacy = $true
+    foreach ($view in $q1pViews) {
+        $saved = Get-V32FormulaHash $Book.Queries.Item($view.Name).Formula
+        if ($saved -cne (Get-V32FormulaHash (Get-Q1PQuery $view $ExportsPath))) { $current = $false }
+        if ($saved -cne (Get-V32FormulaHash (Get-Q1PQuery (Get-V41LegacyView $view) $ExportsPath))) { $legacy = $false }
+    }
+    if ($current) { return 'Current' }
+    if ($legacy) { return 'Legacy' }
+    return 'Changed'
+}
+
+function Read-Q1PSavedInputs($Book) {
+    # The saved settings and every Q1 Inputs row of this workbook, as values for Write-Q1PCarriedInputs.
+    $table = $Book.Worksheets.Item('Q1 Inputs').ListObjects.Item('Q1PInputs')
+    Assert-Q1PTable $table
+    $names = @($Book.Names | ForEach-Object { $_.Name })
+    $settings = [ordered]@{}
+    foreach ($name in $q1pSettingNames) {
+        if ($name -cin $names) { $settings[$name] = $Book.Names.Item($name).RefersToRange.Value2 }
+    }
+    $rows = New-Object Collections.ArrayList
+    if ([string]$table.DataBodyRange.Cells.Item(1,1).Value2) {
+        for ($index = 1; $index -le $table.ListRows.Count; $index++) {
+            $values = $table.ListRows.Item($index).Range.Value2
+            $row = New-Object object[] $q1pInputHeaders.Count
+            for ($column = 1; $column -le $q1pInputHeaders.Count; $column++) { $row[$column - 1] = $values[1,$column] }
+            $null = $rows.Add($row)
+        }
+    }
+    return @{Settings=$settings; Rows=$rows}
 }
 
 function Refresh-Q1PWorkbook($Book, [string]$ExportsPath) {
