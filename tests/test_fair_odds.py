@@ -59,8 +59,10 @@ def test_new_columns_follow_every_column_the_workbooks_read():
     assert not set(FAIR_ODDS_COLUMNS) & set(FORECAST_COLUMNS) and FORECAST_COLUMNS[-1] == "prior_scoring_total"
     assert SLATE_COLUMNS[-4] == "forecast_id" and JOURNAL_COLUMNS[-4] == "source_id"
     tail = DAILY_ENSEMBLE_COLUMNS[DAILY_ENSEMBLE_COLUMNS.index(MARKET_COLUMNS[-1]) + 1:]
-    assert tail == ("ensemble_fair_odds_home", "ensemble_fair_odds_away", "champion_fair_odds_home",
-                    "champion_fair_odds_away", "fair_odds_note")
+    assert tail[:5] == ("ensemble_fair_odds_home", "ensemble_fair_odds_away", "champion_fair_odds_home",
+                        "champion_fair_odds_away", "fair_odds_note")
+    # The v4.5 range and data-status columns follow the fair odds.
+    assert tail[5:7] == ("range_min_home", "range_max_home") and tail[-1] == "forecast_data_status"
 
 
 def test_fair_odds_reach_the_journal_and_every_forecast_export(tmp_path):
@@ -105,9 +107,18 @@ def _settle(tmp_path, *, stale):
                   season=2027, shadow_forecasts=shadows)
     final = GameObservation(observation.fixture, FINAL, TIP, TIP + timedelta(hours=3), "e" * 64, 120, 110)
     settle_results(journal, observations=[final], now=final.observed_at)
-    write_comparison_view(tmp_path, read_snapshot(journal, now=final.observed_at), champion="v3",
-                          research=tmp_path / "absent.csv")
+    snapshot = read_snapshot(journal, now=final.observed_at)
+    write_comparison_view(tmp_path, snapshot, champion="v3", research=tmp_path / "absent.csv")
+    write_daily_ensemble_view(tmp_path, snapshot)
     return {(row["cohort"], row["variant"], row["row_type"]): row for row in _read(tmp_path / WIN_CALIBRATION_FILE)}
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_daily_view_shows_the_data_status_of_the_ensemble_forecast(tmp_path, stale):
+    _settle(tmp_path, stale=stale)
+    fixture = next(row for row in _read(tmp_path / DAILY_ENSEMBLE_FILE) if row["row_type"] == "game")
+    assert fixture["forecast_data_status"] == ("Stale" if stale else "Fresh")
+    assert fixture["range_inputs"] == "Complete" and fixture["range_wide_total"] == "0"
 
 
 def test_win_probability_calibration_scores_the_issued_probability_of_prospective_games(tmp_path):

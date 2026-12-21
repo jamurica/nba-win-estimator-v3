@@ -4,7 +4,6 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 from zoneinfo import ZoneInfo
@@ -13,7 +12,7 @@ import pytest
 from test_v32_excel_com import SAVE_MANUAL, _exports, _ps, _sheet_script
 
 from nba_win_estimator.daily_forecast import FORECAST_COLUMNS
-from nba_win_estimator.forecast_ledger import write_csv
+from nba_win_estimator.forecast_ledger import LedgerSnapshot, write_csv
 from nba_win_estimator.journal_views import JOURNAL_COLUMNS, RESULT_VIEW_COLUMNS
 from nba_win_estimator.v40_daily_view import write_daily_ensemble_view
 from nba_win_estimator.v40_live import COMPARISON_COLUMNS, SLATE_COLUMNS
@@ -106,7 +105,7 @@ def _slate(exports: Path, *, available: bool, expired: bool = False) -> None:
              "source_observed_at_utc": (generated - timedelta(days=1)).isoformat(),
              "forecast_id": "first-archived", "actual_home_score": 115, "actual_away_score": 102, "result_status": "api_confirmed"}
     write_csv(exports / "ensemble_forecasts.csv", SLATE_COLUMNS, [*rows, *other])
-    write_daily_ensemble_view(exports, SimpleNamespace(forecasts=[prior]))
+    write_daily_ensemble_view(exports, LedgerSnapshot([prior], [], [], []))
     write_csv(exports / "forecast_journal.csv", JOURNAL_COLUMNS, [
         prior,
         {**prior, "forecast_id": "later-archived", "projected_home_points": 127,

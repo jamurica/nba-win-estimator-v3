@@ -3,7 +3,7 @@
 import argparse
 import csv
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,6 +16,7 @@ from .forecast_ledger import (
     read_snapshot,
     write_csv,
 )
+from .freshness import FRESH_DATA, STALE_DATA, FreshnessIndex
 from .v41_market import MARKET_COLUMNS, daily_market_fields
 
 SLATE_FILE = "ensemble_forecasts.csv"
@@ -32,6 +33,9 @@ METRICS = {
     "home_win": "p_selected_home",
     "version": "model_version",
 }
+# A spread between the lowest and highest M1-M4 value at or above these widths is flagged, as the V40 sheet did.
+RANGE_THRESHOLDS = {"home": 10.0, "away": 10.0, "total": 15.0, "margin": 10.0, "home_win": 0.15}
+RANGE_METRICS = tuple(RANGE_THRESHOLDS)
 DAILY_ENSEMBLE_COLUMNS = (
     "row_type", "game_date", "tipoff_pl", "away_team_id", "home_team_id", "state",
     *(f"ensemble_{metric}" for metric in METRICS),
@@ -42,6 +46,11 @@ DAILY_ENSEMBLE_COLUMNS = (
     # Fair odds stay after every v4.1 column; the workbooks select their columns by name.
     *(f"{model}_fair_odds_{side}" for model in ("ensemble", "champion") for side in ("home", "away")),
     "fair_odds_note",
+    # The M1-M4 ranges and the ensemble data status stay after every v4.4 column (v4.5, the local app).
+    *(f"range_{bound}_{metric}" for metric in RANGE_METRICS for bound in ("min", "max")),
+    "range_inputs",
+    *(f"range_wide_{metric}" for metric in RANGE_METRICS),
+    "forecast_data_status",
 )
 
 
@@ -95,6 +104,41 @@ def _weights(ensemble: dict, components: dict, kind: str) -> str:
     return ", ".join(f"{model} {float(weights[model]):.1%}" for model in COMPONENTS)
 
 
+def _number(value: object) -> float | None:
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def model_ranges(row: Mapping) -> dict:
+    """The lowest and highest M1-M4 value of each metric, their coverage and the wide-spread flags.
+
+    These are the rules of the V40 Daily Ensemble Forecasts sheet: a model counts towards ``Complete`` only when it
+    has every metric, and a range is wide when its rounded width reaches the metric's threshold.
+    """
+    output: dict = {}
+    complete = sum(
+        all(_number(row.get(f"{model.lower()}_{metric}")) is not None for metric in RANGE_METRICS)
+        for model in COMPONENTS
+    )
+    for metric, threshold in RANGE_THRESHOLDS.items():
+        scores = [value for model in COMPONENTS
+                  if (value := _number(row.get(f"{model.lower()}_{metric}"))) is not None]
+        low, high = (min(scores), max(scores)) if scores else (None, None)
+        output[f"range_min_{metric}"], output[f"range_max_{metric}"] = low, high
+        output[f"range_wide_{metric}"] = None if low is None else int(round(high - low, 10) >= threshold)
+    if complete == len(COMPONENTS):
+        output["range_inputs"] = "Complete"
+    elif all(output[f"range_min_{metric}"] is None for metric in RANGE_METRICS):
+        output["range_inputs"] = "Unavailable"
+    else:
+        output["range_inputs"] = f"Partial ({complete}/{len(COMPONENTS)})"
+    return output
+
+
 def _fixture_row(champion: dict, components: dict, *, current: bool) -> dict:
     ensemble = components.get("ensemble", {})
     recent = max(components.values(), key=_issue_order, default=champion)
@@ -116,10 +160,24 @@ def _fixture_row(champion: dict, components: dict, *, current: bool) -> dict:
         output.update({f"{model}_fair_odds_{side}": odds[f"fair_odds_{side}"] for side in ("home", "away")})
     if any(output[f"{model}_fair_odds_home"] is not None for model in ("ensemble", "champion")):
         output["fair_odds_note"] = FAIR_ODDS_NOTE
+    output.update(model_ranges(output))
     return output
 
 
-def _fixtures(rows: Iterable[dict], *, current: bool) -> dict:
+def _data_status(ensemble: Mapping | None, stored: Mapping[str, dict], freshness: FreshnessIndex) -> str | None:
+    """Fresh or Stale for the team box scores behind the ensemble forecast; blank without an ensemble forecast.
+
+    Only the M1-M4 models and the ensemble read team box scores; a Champion fallback row has no status.
+    The forecast is looked up in the journal by its ID, because the slate CSV does not carry the freshness fields.
+    A forecast that is not in the journal has no status.
+    """
+    row = stored.get((ensemble or {}).get("forecast_id") or "")
+    if row is None:
+        return None
+    return STALE_DATA if freshness.is_stale(row) else FRESH_DATA
+
+
+def _fixtures(rows: Iterable[dict], *, current: bool, status: Callable[[dict | None], str | None]) -> dict:
     buckets = defaultdict(list)
     for row in rows:
         if _eligible(row):
@@ -134,6 +192,7 @@ def _fixtures(rows: Iterable[dict], *, current: bool) -> dict:
         if champion is not None:
             components = _matched_components(issued, champion, current=current)
             fixtures[fixture_id] = _fixture_row(champion, components, current=current)
+            fixtures[fixture_id]["forecast_data_status"] = status(components.get("ensemble"))
     return fixtures
 
 
@@ -148,9 +207,15 @@ def write_daily_ensemble_view(output: Path, snapshot: LedgerSnapshot) -> None:
     """Use the updater's selected slate rows and retain earlier issued fixture bundles."""
     rows = _read_csv(output / SLATE_FILE)
     status = next((row for row in rows if row["row_type"] == "status"), {})
-    fixtures = _fixtures(snapshot.forecasts, current=False)
+    freshness = FreshnessIndex(snapshot)
+    stored = {row["forecast_id"]: row for row in snapshot.forecasts if row.get("variant") == "ensemble"}
+
+    def data_status(ensemble: dict | None) -> str | None:
+        return _data_status(ensemble, stored, freshness)
+
+    fixtures = _fixtures(snapshot.forecasts, current=False, status=data_status)
     if status.get("state", "").lower() in {"ready", "fallback"}:
-        fixtures.update(_fixtures(rows, current=True))
+        fixtures.update(_fixtures(rows, current=True, status=data_status))
     for fixture_id, market in daily_market_fields(snapshot).items():
         if fixture_id in fixtures:
             fixtures[fixture_id].update(market)

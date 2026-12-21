@@ -1,13 +1,14 @@
 import csv
 from copy import deepcopy
 from datetime import date
-from types import SimpleNamespace
 
-from nba_win_estimator.forecast_ledger import write_csv
+from nba_win_estimator.forecast_ledger import LedgerSnapshot, write_csv
 from nba_win_estimator.v40_daily_view import (
     DAILY_ENSEMBLE_FILE,
+    RANGE_THRESHOLDS,
     SLATE_FILE,
     mark_daily_ensemble_stale,
+    model_ranges,
     write_daily_ensemble_view,
 )
 from nba_win_estimator.v40_live import SLATE_COLUMNS
@@ -57,7 +58,7 @@ def test_daily_view_uses_current_slate_and_retains_coherent_saved_bundles(tmp_pa
         {"row_type": "status", "game_date": day, "state": "Fallback", "message": "Test slate"}, *current,
     ])
     original = deepcopy(history)
-    write_daily_ensemble_view(tmp_path, SimpleNamespace(forecasts=history))
+    write_daily_ensemble_view(tmp_path, LedgerSnapshot(history, [], [], []))
     status, *rows = _csv(tmp_path / DAILY_ENSEMBLE_FILE)
     by_id = {row["fixture_id"]: row for row in rows}
 
@@ -72,6 +73,11 @@ def test_daily_view_uses_current_slate_and_retains_coherent_saved_bundles(tmp_pa
     assert by_id["saved"]["tipoff_pl"] == "2026-12-04T01:30:00"
     assert by_id["saved"]["state"] == "Issued history" and by_id["saved"]["m2_version"] == "v4-b-m2"
     assert by_id["saved"]["m3_home"] == by_id["saved"]["ensemble_home"] == by_id["saved"]["m1_home"] == ""
+    assert (by_id["one"]["range_inputs"], by_id["one"]["range_min_total"], by_id["one"]["range_wide_total"]) == (
+        "Complete", "226.0", "0")
+    assert by_id["saved"]["range_inputs"] == "Partial (1/4)" and by_id["two"]["range_inputs"] == "Unavailable"
+    # Without these forecasts in the journal there is no data status; a Champion fallback never has one.
+    assert by_id["one"]["forecast_data_status"] == by_id["two"]["forecast_data_status"] == ""
 
 
 def test_stale_slate_labels_saved_forecasts_and_excludes_late_issuance(tmp_path):
@@ -84,7 +90,7 @@ def test_stale_slate_labels_saved_forecasts_and_excludes_late_issuance(tmp_path)
     write_csv(tmp_path / SLATE_FILE, SLATE_COLUMNS, [
         {"row_type": "status", "game_date": "2026-12-03", "state": "Stale", "message": "Update failed"},
     ])
-    write_daily_ensemble_view(tmp_path, SimpleNamespace(forecasts=history))
+    write_daily_ensemble_view(tmp_path, LedgerSnapshot(history, [], [], []))
     status, fixture = _csv(tmp_path / DAILY_ENSEMBLE_FILE)
     assert status["state"] == "Stale"
     assert fixture["fixture_id"] == "ok" and fixture["state"] == "Issued history"
@@ -92,3 +98,23 @@ def test_stale_slate_labels_saved_forecasts_and_excludes_late_issuance(tmp_path)
     status, preserved = _csv(tmp_path / DAILY_ENSEMBLE_FILE)
     assert status["game_date"] == "2026-12-04" and status["message"] == "No connection"
     assert preserved == fixture
+
+
+def test_model_ranges_follow_the_v40_sheet_rules():
+    full = {f"{model}_{metric}": value for model, base in (("m1", 100.0), ("m2", 104.0), ("m3", 110.0), ("m4", 101.0))
+            for metric, value in (("home", base), ("away", base - 5), ("total", 2 * base - 5),
+                                  ("margin", 5.0), ("home_win", 0.5))}
+    ranges = model_ranges(full)
+    assert (ranges["range_min_home"], ranges["range_max_home"], ranges["range_inputs"]) == (100.0, 110.0, "Complete")
+    # A width equal to the threshold is wide, as the sheet's rounded comparison was; a smaller one is not.
+    assert ranges["range_wide_home"] == ranges["range_wide_away"] == 1
+    assert ranges["range_wide_total"] == 1 and ranges["range_wide_margin"] == ranges["range_wide_home_win"] == 0
+    assert RANGE_THRESHOLDS == {"home": 10.0, "away": 10.0, "total": 15.0, "margin": 10.0, "home_win": 0.15}
+    nearly = model_ranges({**full, "m3_home_win": 0.65 - 1e-12})
+    assert nearly["range_wide_home_win"] == 1  # Rounded to ten places, as in the sheet.
+    # A model counts towards Complete only with every metric; CSV text values are parsed.
+    partial = model_ranges({**{key: str(value) for key, value in full.items()}, "m4_margin": ""})
+    assert partial["range_inputs"] == "Partial (3/4)" and partial["range_max_home"] == 110.0
+    empty = model_ranges({})
+    assert empty["range_inputs"] == "Unavailable" and empty["range_min_total"] is None
+    assert empty["range_wide_total"] is None
