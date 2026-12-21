@@ -81,6 +81,16 @@ Tier A needs EV robust of at least 5% and a five-model range of at most 15 point
 
 The bias combines the long-run drift of the forecast error between seasons with the median error of the last 30 NBA dates. Two settings in the same block control it. **Bias minimum games** (default 30) is the number of settled games needed before the recent errors count. **Bias credible level** (default 90%) is the width of the bias interval behind EV robust. The [methodology](METHODOLOGY.md#line-pricing-under-an-uncertain-bias) gives the formulas. An unchanged line that was priced before robust pricing is priced again at the next import, before tipoff, as a revision with reason `repriced`.
 
+### How to read one priced line
+
+Take a line of 221.5 with odds of 1.85 on both sides.
+
+1. **P(over)** is the chance that the final total ends above 221.5. It starts from the ensemble total plus **Bias used**, the points by which recent and past finals have tended to differ from the forecast. It then spreads the outcome as wide as past forecast errors, and averages over the uncertainty in the bias, shown as **Bias SD**. P(under) is the rest, apart from a push on a whole-number line.
+2. **Fair line** is the total at which over and under are equally likely under this pricing. **Edge vs fair** is how far your line is from it: a line 3 points below the fair line favours OVER.
+3. **Min odds** is the lowest price at which the chosen side breaks even: 1 / P on a .5 line, for example 1 / 0.56 = 1.79. At recorded odds above it, EV is positive.
+4. **EV** is the average profit per unit stake at the recorded odds, for example 0.56 × 1.85 − 1 = +3.6%. **EV robust** repeats it with the bias fixed at the less favourable end of its interval. A line reaches a tier only when EV robust clears the threshold, so a price that depends on a lucky bias stays PASS.
+5. The model has no injury, rest or lineup information, while the market does. A large edge often means the market knows something the model does not. Check the news before you read it as value.
+
 **Ensemble Forecast** shows the same signal for the selected game from row 31, including P(under), P(push), the recording and paired forecast times in Poland time, EV robust, the bias, the tier reason, and each component's P(over). The ladder below prices lines from 6 points under to 6 points over the rounded fair line. Ladder lines are for reference and are never graded.
 
 ## Read Market Journal and Market Evaluation

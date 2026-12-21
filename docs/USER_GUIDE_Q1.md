@@ -88,6 +88,16 @@ Tier A needs EV robust of at least 5% and tier B at least 2%. While B0 is active
 
 P(over), EV and the fair line average over the uncertain bias of the pricing model, actual minus forecast. **Bias used** is its estimate and **Bias SD** its uncertainty. The estimate combines the drift of the error between seasons with the median error of the last 30 NBA dates. **EV robust** is the lower EV of the chosen side at the two ends of the bias interval, so a line reaches a tier only if it holds for every plausible bias. Two settings under **Pricing settings** control the bias. **Q1 bias minimum games** (default 30) is the number of settled games needed before the recent errors count. **Q1 bias credible level** (default 90%) is the width of the interval. The [methodology](METHODOLOGY.md#line-pricing-under-an-uncertain-bias) gives the formulas. An unchanged line priced before robust pricing is priced again at the next import, before tipoff, as a revision with reason `repriced`.
 
+### How to read one priced Q1 line
+
+Take a Q1 total line of 54.5 with odds of 1.85 on both sides.
+
+1. **P(over)** is the chance that the Q1 total ends above 54.5. It starts from the priced forecast plus **Bias used**, the points by which recent and past Q1 scores have tended to differ from that forecast. It then spreads the outcome as wide as past Q1 errors, and averages over the uncertainty in the bias, shown as **Bias SD**. P(under) is the rest, apart from a push on a whole-number line.
+2. **Fair line** is the Q1 total at which over and under are equally likely under this pricing. **Edge vs fair** is how far your line is from it.
+3. **Min odds** is the lowest price at which the chosen side breaks even: 1 / P on a .5 line, for example 1 / 0.57 = 1.75.
+4. **EV** is the average profit per unit stake at the recorded odds, for example 0.57 × 1.85 − 1 = +5.5%. **EV robust** repeats it with the bias fixed at the less favourable end of its interval, and sets the tier. A price that depends on a lucky bias stays PASS.
+5. The model knows only the missing-core flags you enter. It has no other injury, rest or lineup information, while the market does. A large edge often means the market knows something the model does not.
+
 **Q1 Scenarios** shows, for the fixture chosen in **Next fixture** and the model chosen in **Model**, the home, away and total forecasts for every combination of 0, 1 and 2+ missing core players. The stored flags are highlighted. Below are the ladder of lines from 3 points under to 3 points over the rounded fair line, for reference only, and the core players with their minutes.
 
 **Q1 Journal** lists every stored revision, newest first, with its frozen prices, the Q1 score, result and profit, and the evaluation note.

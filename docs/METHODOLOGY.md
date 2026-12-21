@@ -466,6 +466,8 @@ The box-score release can lag the verified final scores. A forecast built then m
 - **Pricing.** A line paired with a stale forecast gets the status `Stale team box scores`, no probabilities and PASS. The next Daily Update with fresh box scores issues a new forecast, and the `repaired` path prices the unchanged line.
 - **Older forecasts.** Forecasts stored before these fields existed are classified by their stored box-score date. A Q1 forecast takes the status of the ensemble forecast it was issued with.
 
+**A recorded case.** On 2026-12-04, ensemble `v40-ensemble-20250413-c28012ec9c852ead` issued forecasts from a team box-score snapshot that ended on 2026-12-01, so the games of 2 and 3 December were missing from their features. A replay on today's files differs from two of those journal forecasts by 0.78 and 0.30 points. A replay on the snapshot each forecast recorded reproduces them exactly, so the cause is late source data, not the code. The journal keeps these forecasts unchanged; the guard now classifies them as stale.
+
 Headline evaluation rows use fresh forecasts only. Stale ones are counted beside the headline and summarized in rows with data status `Stale`. This applies to the market evaluations, the Q1 point evaluation and the model comparisons. In a paired comparison, a game is stale when any compared forecast is stale. The Q1 promotion gate leaves stale games out and reports their number.
 
 ### Ensemble replay before a Q1 fit
