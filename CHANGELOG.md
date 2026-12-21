@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v4.4.0: market benchmark, fair odds and win-probability calibration
 
 - Added an offline market benchmark, `python -m nba_win_estimator.market_history ingest|benchmark`. It compares the frozen v4 ensemble, its components, the v3 Champion and Elo with historical market lines of unknown timing from Kaggle dataset A, and replays the v4.1 tiers on those lines at assumed prices. It writes only under `data/market_history/` and changes no forecast, journal, registry or workbook. [Protocol](docs/MARKET_BENCHMARK_PROTOCOL.md)
 - Benchmark result, now in the README and the v4.1 and Q1 guides:
