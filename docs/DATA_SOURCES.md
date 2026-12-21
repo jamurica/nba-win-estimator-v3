@@ -101,6 +101,27 @@ Stored snapshots are immutable. Only `--refresh-season`, and from v4.2 the onlin
 
 Market total lines are private user input. The project does not download odds or connect to a bookmaker. Each imported line is stored in the local SQLite journal with source `manual`, its revision number, its import time in UTC, the default odds and tier thresholds then in force, and any note typed with it. The import time is the recording time, not the time the bookmaker quoted the line. Market lines, signals and the private workbook stay local with the rest of `data/` and `outputs/`. The public v4.1 workbook contains only fictional lines for the synthetic Demo fixtures. Check the terms of the bookmaker or odds service before copying their prices.
 
+## Market history: Kaggle dataset A
+
+The market benchmark reads `nba_2008-2026.csv` from the Kaggle dataset `cviaxmiwnptr/nba-betting-data-october-2007-to-june-2024`, version 4. Its licence is CC0 1.0, a public domain dedication. The file has 24,440 games from 2007–08 to 2025–26; `season` is the year in which the season ends. Each row holds the date, the two teams, the final score, quarter and overtime scores, the favoured side, one absolute spread, one total, moneylines and outcome codes. [Dataset](https://www.kaggle.com/datasets/cviaxmiwnptr/nba-betting-data-october-2007-to-june-2024) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) · [Protocol](MARKET_BENCHMARK_PROTOCOL.md)
+
+The file used has SHA-256 `729eb2ead85c14affbb81ae9a4c611fee9790b8dd3d1d7824e1ddba14410a8c4` and was downloaded on 2026-12-15. `python -m nba_win_estimator.market_history ingest` copies it to `data/market_history/raw/` under that checksum. It also writes a manifest with the slug, version, file name, download date, checksum, licence, size and extraction time. The snapshot, manifest and exports stay local.
+
+Checks on this version:
+
+- All 30 team codes map to canonical IDs. Every row from 2018–19 to 2025–26 joins a canonical fixture by NBA date and both teams, and no row matches only with the teams swapped.
+- Three 2025–26 rows have a final score that differs from the verified final; they are excluded.
+- Three rows lack a spread: one in 2019–20 and two in 2021–22. Every other row has a spread and a total.
+- The recomputed cover and over/under codes agree with `id_spread` and `id_total` on every row. This confirms the home-margin convention `+spread` for a home favourite and `−spread` otherwise.
+- Moneylines end on 2023-01-16. They cover 664 of the 1,320 games of 2022–23 and no later game.
+- Dataset Q1 scores match the verified ESPN labels in 9,911 of 9,914 compared games from 2019–20 to 2025–26.
+
+Caveats:
+
+- The bookmaker and the time of each line are unknown, so the project calls them market lines of unknown timing. The dataset gives no prices for spreads and totals.
+- The `h2_*` columns are not used, because their meaning is unclear.
+- Play-in games are flagged neither regular season nor playoffs.
+
 ## v4.2 Q1 scores, player boxes and inputs
 
 From v4.2, the BALLDONTLIE Games allow-list also keeps the period scores `home_q1` to `home_q4`, `home_ot1` to `home_ot3` and the matching `visitor_*` fields. The names follow the provider's Games documentation and were confirmed on a cached live response (see the check below). The fields stay optional. A final contributes a Q1 score only when its periods are non-negative whole numbers that add up to each final score. New manifests record the allow-list under `allowed_game_fields`. Earlier snapshots lack the period fields and still load unchanged. [Games endpoint](https://docs.balldontlie.io/#get-all-games)

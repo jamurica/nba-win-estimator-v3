@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Added an offline market benchmark, `python -m nba_win_estimator.market_history ingest|benchmark`. It compares the frozen v4 ensemble, its components, the v3 Champion and Elo with historical market lines of unknown timing from Kaggle dataset A, and replays the v4.1 tiers on those lines at assumed prices. It writes only under `data/market_history/` and changes no forecast, journal, registry or workbook. [Protocol](docs/MARKET_BENCHMARK_PROTOCOL.md)
+
 ## v4.3.1: no Excel processes left running
 
 - The build and sync scripts no longer leave windowless Excel processes behind. When a script read `Workbook.Names`, the `ExternalData_*` names of the Power Query tables kept Excel running after it quit. It stayed with no workbook open until stopped by hand. The same happened when a build wrote its summary straight to the console while it still held a worksheet with such a table. A test run that was cut off midway left an Excel process that held its workbook open.
