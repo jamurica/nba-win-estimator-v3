@@ -14,6 +14,7 @@ from nba_win_estimator.data import Game
 from nba_win_estimator.modeling import PROBABILITY_MODELS
 
 WORKBOOK = Path(__file__).resolve().parents[1] / "excel" / "NBA_Win_Estimator_v3.xlsx"
+SESSION = WORKBOOK.parent / "excel_session.ps1"
 
 # These forecasts were computed independently in Python from the pinned parameters.
 EXPECTED_FULL = [0.6073453449651556, 0.3926546550348444, 3.7610178213782177,
@@ -26,8 +27,11 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if (Get-Process -Name EXCEL -ErrorAction SilentlyContinue) { 'EXCEL_IN_USE'; exit 0 }
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+. ([string]$request.session)
 $excel = $null
 $book = $null
+$process = $null
+$label = 'test_excel_com.py EXCEL_CHECK'
 function SetMatch([string]$dateFormula, [string]$homeId, [string]$awayId) {
     $inputs.Range('B5').Formula2 = $dateFormula
     $inputs.Range('B6').Value2 = $homeId
@@ -50,6 +54,9 @@ function ReadOutput {
 }
 try {
     $excel = New-Object -ComObject Excel.Application
+    # No Excel was running before, so this is the process the test started.
+    $process = Get-ExcelSessionProcess $excel
+    Register-ExcelSession $process $label
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $excel.EnableEvents = $false
@@ -88,13 +95,19 @@ try {
     @{ full = $full; missing = $missing; unmatched = $unmatched; local_csv = $loaded; pending = $pending } |
         ConvertTo-Json -Compress -Depth 6
 } finally {
-    try { if ($null -ne $book) { $book.Close($false) } } finally {
-        if ($null -ne $excel) {
-            try { $excel.Quit() } finally {
-                [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
-            }
-        }
+    # Release the sheets and tables before the workbook closes; see excel/excel_session.ps1.
+    $dashboard = $calculation = $inputs = $data = $archive = $null
+    Clear-ExcelComReferences
+    if ($null -ne $book) {
+        try { $book.Close($false) } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($book) }
+        $book = $null
     }
+    if ($null -ne $excel) {
+        try { $excel.Quit() } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel) }
+        $excel = $null
+    }
+    Clear-ExcelComReferences
+    Close-ExcelSession $process $label
 }
 """
 
@@ -118,7 +131,7 @@ def test_desktop_excel_recalculates_and_refreshes_local_csv(tmp_path):
     encoded = base64.b64encode(EXCEL_CHECK.encode("utf-16le")).decode("ascii")
     execution = subprocess.run(
         [powershell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
-        input=json.dumps({"workbook": str(WORKBOOK), "archive": str(archive)}),
+        input=json.dumps({"workbook": str(WORKBOOK), "archive": str(archive), "session": str(SESSION)}),
         capture_output=True,
         encoding="utf-8",
         errors="replace",

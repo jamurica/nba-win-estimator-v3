@@ -2,6 +2,8 @@
     Justification='Shared colour, read by the view scripts that dot-source this file.')]
 param()
 
+. (Join-Path $PSScriptRoot 'excel_session.ps1')
+
 $v32Navy = 0x39251B
 $v32Teal = 0x73650B
 $v32Pale = 0xF5EFE8
@@ -45,34 +47,28 @@ function New-V32Stage([string]$Workbook) {
 }
 
 function Invoke-V32Native([string]$Path, [scriptblock]$Action) {
-    if (!('NbaWinEstimatorV32.WindowProcess' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-namespace NbaWinEstimatorV32 {
-    public static class WindowProcess {
-        [DllImport("user32.dll")]
-        public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-    }
-}
-'@
-    }
+    $caller = [IO.Path]::GetFileName([string](Get-PSCallStack)[1].ScriptName)
+    $label = ('{0} {1}' -f $(if ($caller) { $caller } else { 'command' }), [IO.Path]::GetFileName($Path))
     $existing = @(Get-Process -Name EXCEL -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
     $started = [datetime]::UtcNow
     $excel = $null
     $book = $null
     $guard = $null
+    $process = $null
     $owned = $false
+    $failure = $null
+    $cleanupError = $null
+    $result = @()
     try {
         $excel = New-Object -ComObject Excel.Application
-        $excelProcessId = [uint32]0
-        $threadId = [NbaWinEstimatorV32.WindowProcess]::GetWindowThreadProcessId(
-            [IntPtr][long]$excel.Hwnd, [ref]$excelProcessId)
-        if (!$threadId -or !$excelProcessId) { throw 'Unable to verify Excel process ownership.' }
-        $process = Get-Process -Id $excelProcessId
-        $owned = ($existing -notcontains $excelProcessId) -and $process.ProcessName -ieq 'EXCEL' -and
-            $process.StartTime.ToUniversalTime().AddSeconds(2) -ge $started -and
-            $process.SessionId -eq (Get-Process -Id $PID).SessionId
+        $candidate = Get-ExcelSessionProcess $excel
+        $owned = ($existing -notcontains $candidate.Id) -and $candidate.ProcessName -ieq 'EXCEL' -and
+            $candidate.StartTime.ToUniversalTime().AddSeconds(2) -ge $started -and
+            $candidate.SessionId -eq (Get-Process -Id $PID).SessionId
+        if ($owned) {
+            $process = $candidate
+            Register-ExcelSession $process $label
+        }
         if (!$owned -or $excel.Workbooks.Count -ne 0) { throw 'An isolated Excel process is required.' }
         $excel.Visible = $false
         $excel.DisplayAlerts = $false
@@ -86,25 +82,41 @@ namespace NbaWinEstimatorV32 {
         $guard.Close($false)
         $guard = $null
         if ($book.ReadOnly) { throw 'Excel opened the staged workbook read-only.' }
-        & $Action $book $excel
+        # The output is written after the session has ended; see excel_session.ps1.
+        $result = @(& $Action $book $excel)
         $excel.Calculation = -4105
         $excel.Calculate()
         $book.Save()
     }
-    finally {
-        try {
-            if ($null -ne $book) { $book.Close($false) }
-            if ($null -ne $guard) { $guard.Close($false) }
-        }
-        finally {
-            if ($null -ne $excel) {
-                if ($owned) { $excel.Quit() }
-                $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
-            }
-            [GC]::Collect()
-            [GC]::WaitForPendingFinalizers()
-        }
+    catch {
+        $failure = $_
+        throw
     }
+    finally {
+        # The objects that the action no longer references must be released before the workbooks close; see
+        # excel_session.ps1. Every step below runs even when an earlier one fails.
+        Clear-ExcelComReferences
+        foreach ($workbook in @($book, $guard)) {
+            if ($null -eq $workbook) { continue }
+            try { $workbook.Close($false) } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+            try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($workbook) } catch { }
+        }
+        $workbook = $null
+        $book = $null
+        $guard = $null
+        if ($null -ne $excel) {
+            if ($owned) {
+                try { $excel.Quit() } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+            }
+            try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel) } catch { }
+            $excel = $null
+        }
+        Clear-ExcelComReferences
+        Close-ExcelSession $process $label
+    }
+    # A failed close or quit is reported unless the action's own error is already on its way.
+    if ($null -ne $cleanupError -and $null -eq $failure) { throw $cleanupError }
+    $result
 }
 
 function Set-V32Values($Range, [object[]]$Values, [switch]$Across) {

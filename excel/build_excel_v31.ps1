@@ -12,6 +12,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'excel_session.ps1')
 if (-not $TemplatePath) { $TemplatePath = Join-Path $PSScriptRoot 'NBA_Win_Estimator_v3.xlsx' }
 $culture = [Globalization.CultureInfo]::InvariantCulture
 $navy = 0x39251B
@@ -579,8 +580,10 @@ $templateHash = (Get-FileHash -LiteralPath $template -Algorithm SHA256).Hash
 $stageFolder = Join-Path (Split-Path -Parent $output) ('.excel-v31-' + [guid]::NewGuid().ToString('N'))
 $stage = Join-Path $stageFolder ([IO.Path]::GetFileName($output))
 $null = [IO.Directory]::CreateDirectory($stageFolder)
-$excel = $book = $guard = $priorUserName = $null
+$excel = $book = $guard = $priorUserName = $excelProcess = $failure = $cleanupError = $null
+$inputs = $data = $dailySheet = $historySheet = $liveSheet = $rawSheet = $calc = $dashboard = $tables = $table = $view = $sheet = $null
 $ownsExcel = $false
+$sessionLabel = 'build_excel_v31.ps1 ' + [IO.Path]::GetFileName($output)
 try {
     [IO.File]::Copy($template, $stage)
     if (Get-Process -Name EXCEL -ErrorAction SilentlyContinue) { throw 'Excel started before the build could acquire its isolated session.' }
@@ -591,6 +594,7 @@ try {
         $excelProcess.StartTime.ToUniversalTime() -ge $startedAt -and
         $excelProcess.SessionId -eq (Get-Process -Id $PID).SessionId
     if (!$ownsExcel) { throw 'COM did not connect to a new Excel process in this session.' }
+    Register-ExcelSession $excelProcess $sessionLabel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $excel.AskToUpdateLinks = $false
@@ -691,18 +695,32 @@ try {
     [pscustomobject]@{Path=$output; Mode=$initialMode; SelectedMatchup=$selected; Queries=5; PrivateSources=$configured.Count}
 }
 catch {
+    $failure = $_
     throw ('Excel build failed at line {0}. {1}' -f $_.InvocationInfo.ScriptLineNumber, $_.Exception.Message)
 }
 finally {
-    if ($null -ne $book) { $book.Close($false) }
-    if ($null -ne $guard) { $guard.Close($false) }
+    # Release the sheets and tables before the workbooks close (see excel_session.ps1); each step runs even if one fails.
+    $inputs = $data = $dailySheet = $historySheet = $liveSheet = $rawSheet = $calc = $dashboard = $tables = $table = $view = $sheet = $null
+    Clear-ExcelComReferences
+    foreach ($workbook in @($book, $guard)) {
+        if ($null -eq $workbook) { continue }
+        try { $workbook.Close($false) } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+        try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($workbook) } catch { }
+    }
+    $workbook = $book = $guard = $null
     if ($null -ne $excel) {
         if ($ownsExcel) {
-            if ($null -ne $priorUserName) { $excel.UserName = $priorUserName }
-            $excel.Quit()
+            try {
+                if ($null -ne $priorUserName) { $excel.UserName = $priorUserName }
+            } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+            try { $excel.Quit() } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
         }
-        $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
+        try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel) } catch { }
+        $excel = $null
     }
+    Clear-ExcelComReferences
+    if ($ownsExcel) { Close-ExcelSession $excelProcess $sessionLabel }
     if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
     if ([IO.Directory]::Exists($stageFolder)) { [IO.Directory]::Delete($stageFolder) }
 }
+if ($null -ne $cleanupError -and $null -eq $failure) { throw $cleanupError }

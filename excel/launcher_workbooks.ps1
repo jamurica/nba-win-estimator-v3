@@ -6,6 +6,8 @@
 # published Demo workbooks there are rebuilt only by the build scripts.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'launcherEnsembleOperations',
     Justification='Read by update_forecasts.ps1, which dot-sources this file.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '',
+    Justification='The sync scripts run in this process and record here the Excel sessions they had to stop.')]
 param()
 
 Add-Type -AssemblyName System.IO.Compression
@@ -289,6 +291,8 @@ function Invoke-LauncherRefresh($Plan, [string]$Operation, [string]$Root, [strin
             continue
         }
         $timer = [Diagnostics.Stopwatch]::StartNew()
+        # Excel sessions that the sync had to stop because they did not exit (excel_session.ps1).
+        $global:NbaExcelStoppedSessions = New-Object Collections.ArrayList
         try {
             $receipt = @(& (Join-Path $Root ('excel\' + $entry.Sync)) -WorkbookPath $entry.Path -ExportsPath $Exports)
             $entry.Seconds = $timer.Elapsed.TotalSeconds
@@ -302,7 +306,13 @@ function Invoke-LauncherRefresh($Plan, [string]$Operation, [string]$Root, [strin
             [void]$failed.Add($entry)
             $lines.Add((Format-LauncherLine 'Failed' $entry ($entry.Sync + ': ' + $_.Exception.Message)))
         }
+        $book = [pscustomobject]@{File=$entry.File; Layout=$entry.Layout; Seconds=$null}
+        foreach ($stop in $global:NbaExcelStoppedSessions) {
+            $lines.Add((Format-LauncherLine 'Excel stopped' $book ('step ' + $stop.Step + ': Excel process ' + $stop.Pid +
+                ' did not exit after Quit; the sync stopped it. Other Excel processes were not touched.')))
+        }
     }
+    $global:NbaExcelStoppedSessions = $null
     foreach ($entry in $Plan.Entries | Where-Object { $_ -notin $refresh }) {
         $detail = if ($entry.Status -eq 'Skipped') { $entry.Reason } else { "not in the refresh scope of $Operation" }
         $lines.Add((Format-LauncherLine 'Skipped' $entry $detail))

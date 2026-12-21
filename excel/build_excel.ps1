@@ -8,6 +8,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'excel_session.ps1')
 $repository = Split-Path -Parent $PSScriptRoot
 $legacyDigest = '5046d06fda0fbe4ca81b5787847642c05877087f78bbc723dff07201112d4722'
 $invariant = [Globalization.CultureInfo]::InvariantCulture
@@ -645,8 +646,10 @@ $stage = Join-Path $stageFolder ([IO.Path]::GetFileName($output))
 Assert-NoRunningExcel
 Initialize-ExcelProcessLookup
 $null = [IO.Directory]::CreateDirectory($stageFolder)
-$excel = $book = $guard = $priorUserName = $null
+$excel = $book = $guard = $priorUserName = $excelProcess = $failure = $cleanupError = $null
+$tabs = $sheet = $first = $null
 $ownsExcel = $false
+$sessionLabel = 'build_excel.ps1 ' + [IO.Path]::GetFileName($output)
 $legacyRefreshAll = @{Disabled=0; Unsupported=0}
 try {
     if ($integrated) {
@@ -663,6 +666,7 @@ try {
         $excelProcess.StartTime.ToUniversalTime() -ge $startedAt -and
         $excelProcess.SessionId -eq (Get-Process -Id $PID).SessionId
     if (!$ownsExcel) { throw 'COM did not connect to a new Excel process in this session.' }
+    Register-ExcelSession $excelProcess $sessionLabel
     $excel.Visible = $false
     $excel.DisplayAlerts = $false
     $excel.AskToUpdateLinks = $false
@@ -764,16 +768,33 @@ try {
         SelectionSha256 = $parameters.selection_sha256
     }
 }
+catch {
+    $failure = $_
+    throw
+}
 finally {
-    if ($null -ne $book) { $book.Close($false) }
-    if ($null -ne $guard) { $guard.Close($false) }
+    # Release the sheets before the workbooks close (see excel_session.ps1); each step runs even if one fails.
+    $tabs = $sheet = $first = $null
+    Clear-ExcelComReferences
+    foreach ($workbook in @($book, $guard)) {
+        if ($null -eq $workbook) { continue }
+        try { $workbook.Close($false) } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+        try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($workbook) } catch { }
+    }
+    $workbook = $book = $guard = $null
     if ($null -ne $excel) {
         if ($ownsExcel) {
-            if ($null -ne $priorUserName) { $excel.UserName = $priorUserName }
-            $excel.Quit()
+            try {
+                if ($null -ne $priorUserName) { $excel.UserName = $priorUserName }
+            } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
+            try { $excel.Quit() } catch { if ($null -eq $cleanupError) { $cleanupError = $_ } }
         }
-        $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel)
+        try { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($excel) } catch { }
+        $excel = $null
     }
+    Clear-ExcelComReferences
+    if ($ownsExcel) { Close-ExcelSession $excelProcess $sessionLabel }
     if ([IO.File]::Exists($stage)) { [IO.File]::Delete($stage) }
     if ([IO.Directory]::Exists($stageFolder)) { [IO.Directory]::Delete($stageFolder) }
 }
+if ($null -ne $cleanupError -and $null -eq $failure) { throw $cleanupError }

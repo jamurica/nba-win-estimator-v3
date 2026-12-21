@@ -86,7 +86,7 @@ python -m pytest -m "not excel_com"
 
 The first import downloads the versioned archive. Subsequent runs verify the local cache against its manifest. The model commands require the exact snapshot checksum listed in the data documentation. If the publisher changes the exported bytes, use a verified local copy with `--input PATH` on the importer and `--snapshot PATH` on both backtest commands. Development saves the selected configuration before the holdout command reads the final season. Predictions, metrics and fitted parameters are written to `data/exports/modeling/holdout/`. To reproduce the run in a fresh directory, pass `--output-dir` to `develop` and point `holdout --selection` to its `selection.json`. Use the resulting `holdout/games.csv` as `--predictions` for `diagnostics` and as the CSV path in Excel. [Pinned snapshot and usage terms](docs/DATA_SOURCES.md#historical-game-results)
 
-The GitHub Actions workflow runs lint and the offline Python and workbook-package tests. Run `python -m pytest -m excel_com` in a Windows session with desktop Excel installed and closed to check formula recalculation and the local Power Query refresh.
+The GitHub Actions workflow runs lint and the offline Python and workbook-package tests. Run `python -m pytest -m excel_com` in a Windows session with desktop Excel installed and closed to check formula recalculation and the local Power Query refresh. Each Excel session records its own Excel process in the file named by `NBA_EXCEL_PID_FILE`. An `excel_com` test fails, and only that process is stopped, if it is still running after the test.
 
 ### Rebuild the workbook on Windows
 

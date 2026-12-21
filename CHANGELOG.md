@@ -1,5 +1,12 @@
 # Changelog
 
+## v4.3.1: no Excel processes left running
+
+- The build and sync scripts no longer leave windowless Excel processes behind. When a script read `Workbook.Names`, the `ExternalData_*` names of the Power Query tables kept Excel running after it quit. It stayed with no workbook open until stopped by hand. The same happened when a build wrote its summary straight to the console while it still held a worksheet with such a table. A test run that was cut off midway left an Excel process that held its workbook open.
+- Every Excel session now releases its COM objects before the workbook closes, and writes its output only after Excel has exited. It then waits for its own Excel process to exit. As a last resort it stops that process, never any other Excel. Daily Update lists such a stop in its workbook summary, with the workbook, the step and the process ID.
+- The `excel_com` tests fail if a test leaves an Excel process of its own running. A new test covers sessions that read the names of a query table, fail midway, write output to the console, or run one after another in one process.
+- Workbook layout, queries and outputs are unchanged.
+
 ## v4.3.0: line pricing under an uncertain bias
 
 - Full-game total lines and Q1 lines are priced with method **Robust bias v1**. It treats the forecast's bias as uncertain instead of taking the calibration median as exact. [Methodology](docs/METHODOLOGY.md#line-pricing-under-an-uncertain-bias) has the formulas.
