@@ -1,3 +1,9 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Scope='Function',
+    Target='Refresh-V40Workbook', Justification='Public name used by the builders, sync scripts and tests; kept stable.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'v40DailyDetails',
+    Justification='Read by views_v40.ps1, which is dot-sourced after this file.')]
+param()
+
 $slateColumns = @(
     'row_type|Row type','game_date|NBA date|date','fixture_id|Fixture ID','matchup|Matchup',
     'home_team_id|Home','away_team_id|Away','tipoff_utc|Tipoff UTC','variant|Variant','state|Status',

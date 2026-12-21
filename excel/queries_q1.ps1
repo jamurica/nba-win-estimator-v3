@@ -1,6 +1,11 @@
 # Q1 Points Estimator v1.0: Power Query definitions, fictional demo rows and the Q1 Inputs synchronization.
 # Dot-source after workbook_v32.ps1, queries_v32.ps1, queries_v40.ps1 and queries_v41.ps1, whose shared helpers
 # (staging, Power Query, demo expressions, Poland time) this workbook reuses. Every workbook object is named Q1P*.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Scope='Function',
+    Target='Refresh-Q1PWorkbook', Justification='Public name used by the builder, sync script and tests; kept stable.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'q1pSheets',
+    Justification='Read by views_q1.ps1 and the Q1 builder and sync, which dot-source this file.')]
+param()
 
 $q1pMarkets = [ordered]@{total='Total'; home='Home'; away='Away'}
 $q1pMarketLabels = @{total='Q1 total'; home='Home Q1'; away='Away Q1'}

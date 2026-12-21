@@ -4,6 +4,10 @@
 # package's xl/workbook.xml, which it reads without Excel and without locking the file. The first layout that
 # matches wins. A future product adds one entry to $launcherLayouts. The launcher never writes to excel/: the
 # published Demo workbooks there are rebuilt only by the build scripts.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'launcherEnsembleOperations',
+    Justification='Read by update_forecasts.ps1, which dot-sources this file.')]
+param()
+
 Add-Type -AssemblyName System.IO.Compression
 
 $launcherArchivedV3 = 'archived v3/v3.1 workflow; refresh in Excel with Data > Refresh All'

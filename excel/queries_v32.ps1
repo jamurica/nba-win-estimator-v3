@@ -1,3 +1,7 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Scope='Function',
+    Target='Refresh-V32Workbook', Justification='Public name used by the builders, sync scripts and tests; kept stable.')]
+param()
+
 $v32Views = @(
     @{
         Name='V32Journal'; Sheet='Forecast Journal'; Anchor='A5'; File='forecast_journal.csv'; Columns=@(

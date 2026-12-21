@@ -1,5 +1,10 @@
 # v4.1 market totals: Power Query definitions, fictional demo rows and the Market Lines synchronization.
 # Dot-source after workbook_v32.ps1, queries_v32.ps1 and queries_v40.ps1.
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseApprovedVerbs', '', Scope='Function',
+    Target='Refresh-V41Workbook', Justification='Public name used by the builders, sync scripts and tests; kept stable.')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'v41QuerySheets',
+    Justification='Read by views_v41.ps1, which is dot-sourced after this file.')]
+param()
 
 $v41DailyColumns = @(
     'row_type|Row type','game_date|NBA Eastern date|date','fixture_id|Fixture ID',

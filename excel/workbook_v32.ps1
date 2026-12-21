@@ -1,3 +1,7 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'v32Red',
+    Justification='Shared colour, read by the view scripts that dot-source this file.')]
+param()
+
 $v32Navy = 0x39251B
 $v32Teal = 0x73650B
 $v32Pale = 0xF5EFE8
