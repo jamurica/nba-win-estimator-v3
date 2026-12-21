@@ -60,26 +60,34 @@ Enter lines before tipoff. A line recorded at or after tipoff is stored as late 
 | --- | --- |
 | **Line** | The evaluated stored line, or the newest stored line when none qualifies. |
 | **Edge** | Ensemble total minus the line, in points. |
-| **P(over)** | Probability that the final total is above the line. |
+| **Edge vs fair** | Fair line minus the line, in points. |
+| **P(over)** | Probability that the final total is above the line, averaged over the uncertain bias. |
 | **Side** | OVER or UNDER, the side with the higher expected value. |
-| **EV** | Expected profit per unit stake at the recorded odds. A push returns the stake. |
+| **EV** | Expected profit per unit stake at the recorded odds, averaged over the uncertain bias. A push returns the stake. |
+| **EV robust** | The lower EV of the chosen side at the two ends of the bias interval. It sets the tier. |
 | **Min odds** | Break-even decimal odds for the chosen side. |
-| **Fair line** | Ensemble total plus the median calibration residual. |
+| **Fair line** | The median final total the pricing expects: ensemble total plus the bias and the spread of the calibration errors. |
+| **Bias used** | The estimated bias of the ensemble total, actual minus forecast, in points. |
+| **Bias SD** | The uncertainty of that estimate, in points. |
 | **Range (5 models)** | Largest minus smallest total of the Champion and M1–M4. |
-| **Agree (n/5)** | How many of the five models are on the chosen side of the line. |
+| **Agree (n/5)** | How many of the five models are on the chosen side of the line. Shown only. |
 | **Tier** | A (green), B (amber) or PASS (grey). |
 | **Result** | WIN (green), LOSS (red) or PUSH after the final score. |
-| **Signal status** | `Priced`, `Late line`, `No eligible ensemble forecast`, `Ensemble artifact unavailable` or `Retrain candidate for O/U`. |
+| **Signal status** | `Priced`, `Late line`, `Stale team box scores` (amber), `No eligible ensemble forecast`, `Ensemble artifact unavailable` or `Retrain candidate for O/U`. |
+| **Pricing method** | `Robust bias v1`, or `Calibration median` for a line priced before robust pricing. |
+| **Bias note** | Shown when fewer settled games than **Bias minimum games** were available, so the season prior was used alone. |
 
-Tier A needs EV of at least 5% and a five-model range of at most 15 points. Tier B needs EV of at least 2%, which includes A-level EV with a wider or unknown range. Every other line is PASS. Model disagreement can only lower a tier. Change the default odds and thresholds in **Control Panel** under **Market totals (O/U)**. Changes apply to lines imported afterwards, and earlier revisions keep the values recorded with them.
+Tier A needs EV robust of at least 5% and a five-model range of at most 15 points. Tier B needs EV robust of at least 2%, which includes A-level EV robust with a wider or unknown range. Every other line is PASS. Model disagreement can only lower a tier. Change the default odds and thresholds in **Control Panel** under **Market totals (O/U)**. Changes apply to lines imported afterwards, and earlier revisions keep the values recorded with them.
 
-**Ensemble Forecast** shows the same signal for the selected game from row 31, including P(under), P(push), the recording and paired forecast times in Poland time, the tier reason, and each component's P(over). The ladder below prices lines from 6 points under to 6 points over the rounded fair line. Ladder lines are for reference and are never graded.
+The bias combines the long-run drift of the forecast error between seasons with the median error of the last 30 NBA dates. Two settings in the same block control it. **Bias minimum games** (default 30) is the number of settled games needed before the recent errors count. **Bias credible level** (default 90%) is the width of the bias interval behind EV robust. The [methodology](METHODOLOGY.md#line-pricing-under-an-uncertain-bias) gives the formulas. An unchanged line that was priced before robust pricing is priced again at the next import, before tipoff, as a revision with reason `repriced`.
+
+**Ensemble Forecast** shows the same signal for the selected game from row 31, including P(under), P(push), the recording and paired forecast times in Poland time, EV robust, the bias, the tier reason, and each component's P(over). The ladder below prices lines from 6 points under to 6 points over the rounded fair line. Ladder lines are for reference and are never graded.
 
 ## Read Market Journal and Market Evaluation
 
 **Market Journal** lists every stored revision, newest first, with its frozen signal, final total, result and profit. **Used in evaluation** and **Evaluation note** explain which revision counts for a fixture, for example `Superseded by revision 2` or `Recorded at or after tipoff`.
 
-**Market Evaluation** has one row per window and segment. **Window** is `all` for every settled line, or `last_30`, `last_100` or `last_300` for the most recent settled lines by tipoff. **Segment** is `All lines`, `A`, `B`, `A+B` or `PASS`. Read **Settled** first. **Sample note** marks rows with fewer than 30 settled lines and rolling windows that are not yet full, and the hit rate's Wilson 95% interval shows how wide the uncertainty remains. ROI divides profit by wins plus losses. The point columns compare the ensemble and the line with the final total on the same games. Brier score and log loss compare P(over) with a 50% baseline. The calibration table appears from 100 settled lines. The retrospective total PIT on the right shows how well the stored residuals fitted earlier seasons; it is a report, not a selection rule.
+**Market Evaluation** has one row per data status, method, window and segment. Read the rows with **Data** `Fresh` and **Method** `As recorded`: they grade each line as it was priced. Rows with **Data** `Stale` summarize lines paired with a forecast built on stale team box scores, which **Stale excluded** counts beside the headline. Rows with **Method** `Robust bias v1` and `Calibration median` grade both pricing methods on the same lines. **Window** is `all` for every settled line, or `last_30`, `last_100` or `last_300` for the most recent settled lines by tipoff. **Segment** is `All lines`, `A`, `B`, `A+B` or `PASS`. Read **Settled** first. **Sample note** marks rows with fewer than 30 settled lines and rolling windows that are not yet full, and the hit rate's Wilson 95% interval shows how wide the uncertainty remains. ROI divides profit by wins plus losses. The point columns compare the ensemble and the line with the final total on the same games. Brier score and log loss compare P(over) with a 50% baseline. The calibration table appears from 100 settled lines. The retrospective total PIT on the right shows how well the stored residuals fitted earlier seasons; it is a report, not a selection rule.
 
 The model has no injury or lineup information, while the line usually does. Treat a large edge as a prompt to check the news, not as evidence on its own.
 
@@ -93,8 +101,11 @@ The model has no injury or lineup information, while the line usually does. Trea
 | `data/exports/current/market_*.csv` | Market journal, evaluation, calibration, fixtures, issues and ladder exports. |
 | `data/exports/current/ensemble_total_calibration.csv` | Retrospective total PIT of registered ensemble versions. |
 | `data/backups/` | Verified backups, including the `pre_v41` journal copy. |
+| `outputs/backups/` | The copy of a workbook kept when a refresh added the robust pricing layout. |
 
 - **Retrain candidate for O/U**: the paired forecast came from a schema-1 artifact. Run `12` **Train Ensemble Candidate**, then **Daily Update**. A later import re-pairs unchanged lines that still lack probabilities, if a new forecast arrives before tipoff.
+- **Stale team box scores**: the box-score release had not reached the latest completed NBA date when the paired forecast was issued. **Team Box Score Freshness** in **Control Panel** names the missing date. The line stays in PASS until a later **Daily Update** has the box scores and the next import prices it.
+- **Robust pricing layout added**: the first refresh of a workbook saved before robust pricing rebuilds its market query sheets and adds the two bias settings. Typed lines and settings carry over. The previous file is kept in a `backups` folder beside the workbook, for example `outputs\backups\NBA_Win_Estimator_V41_DAILY_before_robust_pricing_20261221T090000Z.xlsx`. Delete it once the new layout works for you.
 - **No eligible ensemble forecast**: no ensemble forecast for that game was issued before the line was recorded, for example during a fallback. Run **Daily Update** before tipoff and import again.
 - **Ensemble artifact unavailable**: the registered artifact failed its checksum or is missing. Restore it from a backup.
 - **Import Market Lines needs the v4.1 workbook**: the launcher found only a v4.0 workbook. Build the v4.1 workbook first.

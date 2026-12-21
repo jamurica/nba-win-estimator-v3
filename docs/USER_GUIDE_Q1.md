@@ -12,8 +12,8 @@ Use the [public Q1 workbook](../excel/NBA_Q1_Estimator_v1.0.xlsx) to explore the
 
 ## Try the Demo
 
-1. Open `excel/NBA_Q1_Estimator_v1.0.xlsx`. **Guide** summarises the daily routine. Open **Q1 Forecasts**: it opens on **2026-01-15**. SYNTH-01 has flags 1 and 0, a Q1 total line in tier A that won and a home line in PASS that lost. SYNTH-04 has no flags, so its whole-number total line stays in PASS even though its EV reaches tier A. Scroll right past **Actual Q1** to the **Challenger (shadow)** columns.
-2. Choose **2026-01-16** in **NBA date** for an input recorded after tipoff, and **2026-01-17** for a tier B away line whose Q1 score is held back by a disagreement between the two sources.
+1. Open `excel/NBA_Q1_Estimator_v1.0.xlsx`. **Guide** summarises the daily routine. Open **Q1 Forecasts**: it opens on **2026-01-15**. SYNTH-01 has flags 1 and 0, a Q1 total line in tier B that won and a home line in PASS that lost. The total line was tier A under the previous pricing method; its EV robust is lower. SYNTH-04 has no flags, so its whole-number total line stays in PASS even though its EV robust reaches tier A. Scroll right past **Actual Q1** to the **Challenger (shadow)** columns.
+2. Choose **2026-01-16** in **NBA date** for an input recorded after tipoff, and **2026-01-17** for an away line in PASS, tier B under the previous method, whose Q1 score is held back by a disagreement between the two sources.
 3. Open **Q1 Scenarios**. Choose **B0+offsets** or **Challenger** in **Model** to see each model's 3×3 grid of every flag pair. Below are the ladder and the core players of the selected game.
 4. Open **Q1 Model Comparison**. The gate table shows `Insufficient games`: two shared games are far from the 300 required. Every flag, line, player, model and result in the Demo is fictional.
 
@@ -82,9 +82,11 @@ Enter flags and lines before tipoff. Each change to a flag or line is a new revi
 
 ## Read the Q1 sheets
 
-**Q1 Forecasts** shows one row per game for the date chosen in **NBA date**. The bands are the flags, **B0**, **B0 + offsets**, one block for each line (line, edge, P(over), P(push), side, EV, min odds, fair line, tier and result), the actual Q1 score, the **Challenger (shadow)** forecast with its edge against each typed line, and the sources and versions. **Active Q1 model** names the model that priced the lines. Edge is the priced forecast minus the line. **Flags** is amber when it is `partial` or `unconfirmed`. **Source** is `fallback_v3` when the ensemble was unavailable and B0 scaled the Champion's points.
+**Q1 Forecasts** shows one row per game for the date chosen in **NBA date**. The bands are the flags, **B0**, **B0 + offsets**, one block for each line (line, edge, edge vs fair, P(over), P(push), side, EV, EV robust, min odds, fair line, bias used, bias SD, tier and result), the actual Q1 score, the **Challenger (shadow)** forecast with its edge against each typed line, and the sources and versions. **Active Q1 model** names the model that priced the lines. Edge is the priced forecast minus the line, and edge vs fair the fair line minus the line. **Signal status** is amber for `Stale team box scores`. **Pricing method** is `Robust bias v1`, or `Calibration median` for a line priced before robust pricing. **Bias note** appears when the season prior was used alone. **Flags** is amber when it is `partial` or `unconfirmed`. **Source** is `fallback_v3` when the ensemble was unavailable and B0 scaled the Champion's points.
 
-Tier A needs EV of at least 5% and tier B at least 2%. While B0 is active, a line with both flags entered is priced from B0 + offsets, and otherwise from B0. Change the default odds, thresholds and the confirmed-flag rule in **Q1 Control Panel** under **Pricing settings**. Changes apply to inputs imported afterwards.
+Tier A needs EV robust of at least 5% and tier B at least 2%. While B0 is active, a line with both flags entered is priced from B0 + offsets, and otherwise from B0. Change the default odds, thresholds and the confirmed-flag rule in **Q1 Control Panel** under **Pricing settings**. Changes apply to inputs imported afterwards.
+
+P(over), EV and the fair line average over the uncertain bias of the pricing model, actual minus forecast. **Bias used** is its estimate and **Bias SD** its uncertainty. The estimate combines the drift of the error between seasons with the median error of the last 30 NBA dates. **EV robust** is the lower EV of the chosen side at the two ends of the bias interval, so a line reaches a tier only if it holds for every plausible bias. Two settings under **Pricing settings** control the bias. **Q1 bias minimum games** (default 30) is the number of settled games needed before the recent errors count. **Q1 bias credible level** (default 90%) is the width of the interval. The [methodology](METHODOLOGY.md#line-pricing-under-an-uncertain-bias) gives the formulas. An unchanged line priced before robust pricing is priced again at the next import, before tipoff, as a revision with reason `repriced`.
 
 **Q1 Scenarios** shows, for the fixture chosen in **Next fixture** and the model chosen in **Model**, the home, away and total forecasts for every combination of 0, 1 and 2+ missing core players. The stored flags are highlighted. Below are the ladder of lines from 3 points under to 3 points over the rounded fair line, for reference only, and the core players with their minutes.
 
@@ -93,7 +95,9 @@ Tier A needs EV of at least 5% and tier B at least 2%. While B0 is active, a lin
 **Q1 Evaluation** has three tables, linked from row 4:
 
 - **Point errors** compare B0 and B0 + offsets with the Q1 score: MAE, RMSE, MSE and mean signed error (actual minus forecast) for the total, the team scores pooled, home and away. The flag groups are `All`, `0/0`, `Any absence` and `Unconfirmed`, where unconfirmed means not both flags entered.
-- **Typed lines** give hit rate with a Wilson 95% interval, profit, ROI, Brier score and log loss by window, market, flag group and tier.
+- **Typed lines** give hit rate with a Wilson 95% interval, profit, ROI, Brier score and log loss by window, market, flag group and tier. Read the rows with **Method** `As recorded`, which grade each line as it was priced. The `Robust bias v1` and `Calibration median` rows grade both pricing methods on the same lines.
+
+In both tables, rows with **Data** `Fresh` are the headline. Forecasts built on stale team box scores are left out of them, counted beside them and summarized in rows with **Data** `Stale`. The model comparison and the gate leave such games out as well and report how many.
 - **Q1 finals and conflicts** list each game's Q1 score by source and its status: `Confirmed` when BALLDONTLIE and ESPN agree, `BALLDONTLIE only` or `ESPN only`, `Resolved (…)` after a decision, `Open conflict` or `Final score pending`.
 
 Read the sample counts first. Amber counts mark fewer than 30 games, and the **Sample note** marks rolling windows that are not yet full.
@@ -145,10 +149,13 @@ To leave a workbook out, copy `launcher_workbooks.example.json` to `launcher_wor
 | `data/models/v32/artifacts/q1-b0-*.json`, `q1-ridge-*.json` | Registered B0 models and Challengers, listed under `q1_models` in `registry.json`. |
 | `data/q1/` | ESPN player-box snapshots used for the core players and both fits. |
 | `data/backups/` | Verified backups, including the `pre_q1v1` journal copy. |
+| `outputs/backups/` | The copy of a workbook kept when a refresh added the robust pricing layout. |
 
 - **No Q1 forecasts yet**: run `16` **Fit Q1 Model** and `17` **Train Q1 Challenger** once, then Daily Update. A model applies from the day after its training cutoff.
 - **Import Q1 Inputs needs the Q1 Points Estimator workbook**: build `outputs/NBA_Q1_Estimator_DAILY.xlsx` as described above, or pass `-Q1WorkbookPath`.
 - **Refit the Q1 model for &lt;version&gt;**: the forecast's base model differs from the one the B0 residuals were measured on. Run `16` **Fit Q1 Model**, then Daily Update before tipoff.
+- **Stale team box scores**: the box-score release had not reached the latest completed NBA date when the forecast was issued. **Team Box Score Freshness** in **Q1 Control Panel** names the missing date, and **Q1 Inputs With Stale Forecasts** counts the affected games. Their lines stay in PASS until a later Daily Update has the box scores and the next import prices them.
+- **Robust pricing layout added**: the first refresh of a Q1 workbook saved before robust pricing builds it again in the new layout. Settings, flags, lines and notes carry over. The previous file is kept in a `backups` folder beside the workbook, for example `outputs\backups\NBA_Q1_Estimator_DAILY_before_robust_pricing_20261221T090000Z.xlsx`. Delete it once the new layout works for you.
 - **No eligible Q1 forecast**: no Q1 forecast was issued before the input was recorded. Run Daily Update before tipoff and import again.
 - **Q1 forecasts cover regular-season games at a home venue only**: play-in, playoff, NBA Cup championship and neutral-site games have no Q1 forecast.
 - **Q1 settings** errors: correct the values under **Pricing settings** in **Q1 Control Panel**. Blank cells use the defaults. A settings error stops the Q1 import but not the rest of Daily Update.

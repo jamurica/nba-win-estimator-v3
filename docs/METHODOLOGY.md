@@ -163,6 +163,8 @@ The signal pairs a revision with the latest ensemble forecast for the same fixtu
 
 When probabilities are unavailable, the side follows the sign of the edge. The line then belongs to the PASS hypothesis.
 
+Since robust pricing, the probabilities, the fair line and the tier treat the bias as uncertain. See [Line pricing under an uncertain bias](#line-pricing-under-an-uncertain-bias).
+
 ### Settlement and evaluation
 
 For each fixture, the evaluation uses the latest revision that is not late and was recorded before both the recorded and the final tipoff. Its date and teams must also match the accepted final. Earlier revisions are listed as superseded. A fixture with only late revisions, or whose identity changed, is counted but not graded. A settled line returns WIN, LOSS or PUSH for the chosen side, with profit `odds - 1`, `-1` or `0` at the recorded odds.
@@ -302,6 +304,8 @@ Revisions follow the v4.1 rules. A change to any flag or line adds the next revi
 - The ladder prices the fair line, rounded to 0.5, at offsets of 0, ±1, ±2 and ±3 points for each market with a typed line. It is never graded.
 - **Q1 Scenarios** shows the home, away and total forecasts for every combination of the two flags.
 
+Since robust pricing, the probabilities, the fair line and the tier treat the bias as uncertain. See [Line pricing under an uncertain bias](#line-pricing-under-an-uncertain-bias).
+
 ### Results and settlement
 
 Q1 scores come from two sources: BALLDONTLIE period fields that sum to the final score, and ESPN linescores verified as in Phase A. Each source counts only when its final score matches the journal's accepted final. Agreeing sources give `Confirmed`. A single source is used alone. A disagreement stays open and keeps the fixture pending until operation `10` **Resolve Result Conflict** records which source to use, with a reason.
@@ -371,3 +375,106 @@ The gate only reports evidence. Operation `19` **Change Active Q1 Model** recomp
 - The Challenger's residuals and offsets were measured with target-game absence buckets, a best case for manual flags.
 - The comparison starts with the first Daily Update that issues Challenger forecasts. Earlier games have no Challenger forecast and are not back-filled.
 - The journal migration is additive. To return to v4.2 code, restore the `pre_q1v1` backup, because v4.2 does not open a schema-4 journal.
+
+## Line pricing under an uncertain bias
+
+From method `robust-bias-v1`, shown as **Robust bias v1**, full-game total lines and Q1 lines are priced as described here. The sections above describe the previous method, **Calibration median**. Lines priced earlier keep their stored method.
+
+### Why the bias is uncertain
+
+The previous method used the calibration residuals as they were, so the fair line was the forecast plus their median. That median acted as an exact and permanent bias. A calibration window is short and can sit inside one phase of a season. After the retrain of 2026-12-15, every full-game fair line sat 2.59 points below its forecast, and every Q1 total fair line about 1.5 points below. That shift alone created many UNDER signals. Season-ahead refits show that the median error moves from season to season: for the ensemble total, by a standard deviation of 0.88 points. The new method therefore treats the bias as an unknown quantity with its own uncertainty.
+
+### Rule
+
+The rule applies separately to each model family and target. Families:
+
+- the ensemble total;
+- Q1 B0 and B0 + offsets, each for its full-game base source (`ensemble` or `fallback_v3`);
+- the Q1 Challenger.
+
+The Q1 targets are the total, home and away. Errors are actual minus forecast, so a positive bias means more points than forecast.
+
+1. **Shape.** `r0 = r − median(r)`, where `r` are the calibration residuals of the matching cohort, as before. The calibration window supplies the shape only, never the location.
+2. **Prior.** Refits on strictly earlier NBA dates, with frozen settings, predict each season from 2020-21. For each season `k` this gives a median error `m_k` and its standard error `e_k`. `e_k` is the larger of `1.2533 · sd / √n` and a bootstrap of the median. With `K` seasons:
+   - prior mean: `μ0 = mean(m_k)`;
+   - sampling variance: `σ² = mean(e_k²)`;
+   - drift between seasons, by the method of moments and never negative: `τ² = max(0, var(m_k) − σ²)`;
+   - standard error of the mean: `SE(μ0)² = (τ² + σ²) / K`;
+   - prior variance: `v0 = τ² + SE(μ0)²`.
+
+   The table is `src/nba_win_estimator/season_bias.json`. `python -m nba_win_estimator.bias_drift` recomputes it from local data, read-only, and compares the result with the committed table; `--output` writes a new table to review. The ensemble and Challenger families have 7 seasons. The `fallback_v3` families have 5, because the frozen v3 model is out of sample only from 2022-23.
+3. **Current bias.** `b_cur` is the median error over the games of the last 30 NBA dates whose result is recorded at pricing time.
+   - Each game contributes the newest forecast that is fresh and was issued before tipoff.
+   - Games inside the calibration window count, because that window supplies only the shape.
+   - A game with only stale forecasts does not count; the number of such games is stored.
+   - `b_cur` needs at least **N_min** games, the **bias minimum games** setting (default 30, a whole number from 10 to 1000). With fewer, the prior is used alone and the line carries the note *Current bias missing*.
+4. **Standard error of `b_cur`.** `SE_cur` is the bootstrap standard error of the median over NBA-date blocks: games of one NBA date are resampled together, with 2,000 resamples and seed 2027. It never falls below the standard error for independent games, the larger of `1.2533 · sd / √n` and a bootstrap over single games. A bootstrap alone understates the error when many errors lie close to the median.
+5. **Posterior.** The prior and the current bias are combined as a normal, inverse-variance average:
+   - `1 / s² = 1 / v0 + 1 / SE_cur²`;
+   - `b̂ = s² · (μ0 / v0 + b_cur / SE_cur²)`.
+
+   Without `b_cur`, `b̂ = μ0` and `s² = v0`.
+6. **Probabilities and fair line.** The bias takes 21 equally likely values, `b_j = b̂ + s · Φ⁻¹((j − 0.5) / 21)` for `j = 1 … 21`.
+   - P(over), P(under) and P(push) are the averages of the v4.1 empirical line probabilities of `forecast + b_j + r0` over these values. The push band and smoothing are unchanged, and the result is deterministic.
+   - The fair line is the forecast plus the median of all `b_j + r0_i`.
+   - EV, side and minimum odds follow the v4.1 formulas on these averaged probabilities.
+   - **Edge** stays the forecast minus the line. **Edge vs fair** is the fair line minus the line.
+7. **Robust EV and tiers.** The credible interval of the bias is `b̂ ± z · s`, with `z = Φ⁻¹((1 + L) / 2)`. `L` is the **bias credible level** setting (default 90%, from 50% to 99%).
+   - **EV robust** is the lower of the chosen side's two EVs, one with the bias fixed at each end of the interval.
+   - Tiers use EV robust with the unchanged thresholds: A at least 5%, B at least 2%.
+   - The model-range criterion for full-game totals and the confirmed-flag rule for Q1 still apply.
+   - **Agree** is shown only and never changes a tier.
+
+With `s = 0` and the bias set to the calibration median, the rule reproduces the previous prices exactly.
+
+### Rationale
+
+Averaging the probabilities over the posterior of the bias is Bayesian model averaging: each plausible bias contributes in proportion to its posterior weight, so P(over) and EV reflect the uncertainty about the location. The tier is a max-min decision: a line must have enough EV for its side at both ends of the credible interval, the least favourable plausible bias. A shift of the forecast's location alone can no longer produce tier A or B. The prior supplies the long-run behaviour of each family. Recent settled games move the estimate only as far as their own precision allows.
+
+### Two properties
+
+- **The 14-day blocks cannot be used.** The block bootstrap switches from NBA dates to 14-day blocks from 8 such blocks. The 30-date window spans about a month, at most about 4 blocks, so `SE_cur` always resamples NBA dates. The switch is implemented as decided but does not trigger.
+- **The current season is used twice.** The 2026-27 season, through the table's date, is one of the 7 prior seasons, and its latest games also form `b_cur`. All 7 seasons are kept: without 2026-27, the Q1 total drift estimate falls to 0 and its interval becomes implausibly narrow, [−0.15, +0.25] points.
+
+### Records, re-pricing and evaluation
+
+Each priced line stores in its signal payload:
+
+- the method;
+- `b̂`, `s`, the credible level and interval;
+- the prior mean, `τ` and `SE(μ0)`;
+- `b_cur` with its standard error, games, block unit, dates and stale games removed;
+- EV robust;
+- the full price of the previous method, as a shadow.
+
+The journal schema is unchanged.
+
+An unchanged line before tipoff whose latest revision used an earlier method gets a new revision with reason `repriced` at the next import (Daily Update, operation `14` or `15`). Settlement still grades the latest valid revision.
+
+The market evaluations of both products add a method column:
+
+- **As recorded** grades each line as it was priced: the record that counts.
+- **Robust bias v1** and **Calibration median** grade both methods on the same settled lines: the fresh lines whose signal stores both prices.
+
+### Data freshness
+
+The box-score release can lag the verified final scores. A forecast built then misses the newest games in its features.
+
+- **Expected date.** For each slate, it is the latest earlier NBA date with a completed game in the score history.
+- **Fresh or stale.** The team box-score snapshot is fresh when every completed game on that date has a verified team-box match. Otherwise the snapshot is stale.
+- **Issuing.** Stale forecasts are still issued and journaled, with the expected date and the missing games. Daily Update and the Control Panels warn.
+- **Pricing.** A line paired with a stale forecast gets the status `Stale team box scores`, no probabilities and PASS. The next Daily Update with fresh box scores issues a new forecast, and the `repaired` path prices the unchanged line.
+- **Older forecasts.** Forecasts stored before these fields existed are classified by their stored box-score date. A Q1 forecast takes the status of the ensemble forecast it was issued with.
+
+Headline evaluation rows use fresh forecasts only. Stale ones are counted beside the headline and summarized in rows with data status `Stale`. This applies to the market evaluations, the Q1 point evaluation and the model comparisons. In a paired comparison, a game is stale when any compared forecast is stale. The Q1 promotion gate leaves stale games out and reports their number.
+
+### Ensemble replay before a Q1 fit
+
+Operation `16` **Fit Q1 Model** first replays the active ensemble's calibration block and stops unless the stored residuals are reproduced within 1e-6 points. The box-score release revises old games, so the replay uses the box-score snapshots recorded in the ensemble artifact. The Q1 fit itself uses the current files, and the report shows how far they move the ensemble totals of the same games. On 2026-12-20, the recorded replay matched 291 games exactly, and later revisions moved 11 totals by at most 0.0043 points. An artifact without recorded snapshots is checked on the current files.
+
+### Limitations
+
+- The prior assumes that the drift between seasons is normal and that its size stays the same. Seven seasons estimate it only roughly.
+- The current bias is a short-window median. Within a season the bias can change faster than 30 NBA dates show.
+- Normal approximations are used for the posterior and the credible interval. The bootstrap and the floor reduce, but do not remove, the risk of understating `SE_cur`.
+- The model still has no injury, rest or lineup information, while the market does.

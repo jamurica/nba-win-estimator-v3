@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased: line pricing under an uncertain bias
+
+- Full-game total lines and Q1 lines are priced with method **Robust bias v1**. It treats the forecast's bias as uncertain instead of taking the calibration median as exact. [Methodology](docs/METHODOLOGY.md#line-pricing-under-an-uncertain-bias) has the formulas.
+  - The bias combines a prior from season-ahead refits with the median error of the last 30 NBA dates. The prior is the committed table `season_bias.json`, which `python -m nba_win_estimator.bias_drift` checks read-only.
+  - Probabilities and the fair line average over 21 values of the bias.
+  - **EV robust**, the lower EV at the two ends of the credible interval, sets the tier. Thresholds, the range criterion and the confirmed-flag rule are unchanged.
+  - New settings in both Control Panels: **bias minimum games** (default 30) and **bias credible level** (default 90%).
+  - Each signal also stores the previous method's price. Market Evaluation and Q1 Evaluation grade both methods on the same lines, beside the rows as recorded.
+  - An unchanged line before tipoff that was priced with the previous method is priced again at the next import, as a revision with reason `repriced`.
+- Added a freshness check of the team box scores behind each ensemble forecast.
+  - When the latest completed NBA date is missing games, Daily Update warns and the forecasts are journaled as stale.
+  - Lines paired with a stale forecast get **Stale team box scores** and PASS until a later Daily Update has the box scores.
+  - Evaluations and the Q1 promotion gate leave stale forecasts out of their headline rows and show them separately, with counts.
+- Operation `16` **Fit Q1 Model** replays the ensemble on the box-score snapshots recorded in its artifact. Later revisions of old box scores no longer stop the fit, and the report shows their size.
+- Workbooks:
+  - New columns: bias used and its SD, edge vs fair line, EV robust, the pricing method and a note when the current bias is missing.
+  - The status cells show stale counts and the box-score freshness.
+  - The next sync of a workbook saved before this change rebuilds its market query sheets (v4.1) or the whole workbook (Q1). Typed lines, inputs and settings carry over, and the previous file is moved to a `backups` folder beside the workbook.
+  - Both Demos are rebuilt with fictional examples of the new columns.
+
 ## Q1 Points Estimator v1.0
 
 - First-quarter points moved to their own workbook. `excel/NBA_Q1_Estimator_v1.0.xlsx` is the fictional Demo. `excel/build_excel_q1.ps1` builds the private workbook and `excel/sync_excel_q1.ps1` refreshes it.
