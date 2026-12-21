@@ -30,6 +30,8 @@ JOURNAL_COLUMNS = (
     "imputed_predictors", "missing_predictors", "actual_total", "result_id", "projected_total", "source_id",
     *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
 )
+# One Champion row per fixture for the local app; the workbooks build the same view in Power Query.
+SUMMARY_FILE = "forecast_journal_summary.csv"
 RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source")
 CONFLICT_COLUMNS = (
     "conflict_id", "fixture_id", "game_date", "home_team_id", "away_team_id",
@@ -114,6 +116,28 @@ def journal_rows(snapshot: LedgerSnapshot, now: datetime) -> list[dict]:
     return records
 
 
+def _summary_priority(row: dict) -> int:
+    if row.get("actual_home_score") is not None and row.get("actual_away_score") is not None:
+        return 0
+    return 2 if row.get("result_status") == "fixture_revised" else 1
+
+
+def journal_summary(records: list[dict]) -> list[dict]:
+    """One Champion forecast per fixture, as the V40 Forecast Journal sheet chose it.
+
+    A settled forecast comes first, then one whose fixture was not revised, then the earliest issued, then the
+    lowest forecast ID. The rows are ordered by NBA date, newest first, then by fixture ID.
+    """
+    chosen: dict[str, dict] = {}
+    champions = (row for row in records if row.get("fixture_id") and row.get("forecast_role") in ("champion", None))
+    for row in sorted(champions, key=lambda row: (
+        _summary_priority(row), utc_datetime(row["generated_at_utc"]), row["forecast_id"],
+    )):
+        chosen.setdefault(row["fixture_id"], row)
+    by_fixture = sorted(chosen.values(), key=lambda row: row["fixture_id"])
+    return sorted(by_fixture, key=lambda row: row["game_date"], reverse=True)
+
+
 def write_journal_views(
     output: Path, snapshot: LedgerSnapshot, now: datetime, manual_issues: list[dict],
 ) -> dict:
@@ -130,6 +154,7 @@ def write_journal_views(
         "actual_away_score": row["away_score"],
     } for row in snapshot.results]
     write_csv(output / "forecast_journal.csv", JOURNAL_COLUMNS, records)
+    write_csv(output / SUMMARY_FILE, JOURNAL_COLUMNS, journal_summary(records))
     write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, recent)
     write_csv(output / "result_conflicts.csv", CONFLICT_COLUMNS, snapshot.conflicts)
     write_csv(output / "manual_result_issues.csv", MANUAL_ISSUE_COLUMNS, manual_issues)

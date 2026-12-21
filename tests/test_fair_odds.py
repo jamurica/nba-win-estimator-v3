@@ -19,7 +19,11 @@ from nba_win_estimator.forecast_ledger import (
     settle_results,
 )
 from nba_win_estimator.freshness import assess
-from nba_win_estimator.journal_views import JOURNAL_COLUMNS, write_journal_views
+from nba_win_estimator.journal_views import (
+    JOURNAL_COLUMNS,
+    SUMMARY_FILE,
+    write_journal_views,
+)
 from nba_win_estimator.v40_daily_view import (
     DAILY_ENSEMBLE_COLUMNS,
     DAILY_ENSEMBLE_FILE,
@@ -94,6 +98,8 @@ def test_fair_odds_reach_the_journal_and_every_forecast_export(tmp_path):
     rows = {row["model_version"]: row for row in _read(tmp_path / "forecast_journal.csv")}
     assert float(rows["v3"]["fair_odds_home"]) == pytest.approx(1 / 0.55)
     assert rows["v3"]["fair_odds_note"] == FAIR_ODDS_NOTE
+    summary = _read(tmp_path / SUMMARY_FILE)
+    assert [row["model_version"] for row in summary] == ["v3"] and summary[0]["forecast_role"] == "champion"
 
 
 def _settle(tmp_path, *, stale):
