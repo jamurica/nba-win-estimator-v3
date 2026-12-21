@@ -17,7 +17,7 @@ The lines come from Kaggle dataset A. Its bookmaker and the time of each line ar
 ## Data and conventions
 
 - Dataset team codes map to the canonical IDs: `gs`, `no`, `ny`, `sa`, `utah` and `wsh` become `GSW`, `NOP`, `NYK`, `SAS`, `UTA` and `WAS`, and the other 24 codes are upper-cased. An unknown code stops the ingest.
-- Rows join the canonical fixtures from 2018–19 by NBA date, home team and away team. Earlier seasons are outside canonical coverage. A row that matches only with home and away swapped is reported and not joined. A season with more than 0.5% of its canonical regular-season games unmatched stops the ingest.
+- Rows join the canonical fixtures from 2018–19 by NBA date, home team and away team. Earlier seasons are outside canonical coverage. A row that matches only with home and away swapped is reported and not joined. A season with more than 0.5% of its canonical regular-season games unmatched stops the ingest, and so does a joined season with more than 0.5% of its rows disagreeing with `id_spread` or `id_total`.
 - The line's home margin is `+spread` when the home team is favoured and `−spread` otherwise. The dataset's cover code (`id_spread`) and over/under code (`id_total`) are recomputed from the final scores to check the sign.
 - Errors are actual minus forecast. The line is scored as a forecast of the same quantity.
 - The `h2_*` columns are never read, because their meaning is unclear.
@@ -33,7 +33,7 @@ All forecasts are replayed from frozen parameters, without any refit.
 
 ## Cohorts
 
-All cohorts are regular-season games at a home venue, joined to a line, with agreeing scores.
+All cohorts are regular-season games at a home venue, joined to a dataset row, with agreeing scores. C4, C4-ref and C3 also need a spread and a total; CML and ELO-ML need only both moneylines.
 
 | Cohort | Models | Seasons | Role |
 | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ Each segment reports:
 - the encompassing slope, inside and outside the segment;
 - the hit rate of A and B lines under the robust rule at 1.91 (ensemble only).
 
-The tested quantities are the segment-minus-complement differences of the MAE difference and of the slope. Each gets a block interval and a two-sided p-value: twice the smaller share of resamples on either side of zero, floored at one resample. The p-values are Holm-adjusted across the segments within each model, target and statistic. Hit rates get Wilson intervals only.
+The tested quantities are the segment-minus-complement differences of the MAE difference and of the slope. Each gets a block interval and a two-sided p-value: twice the smaller share of resamples on either side of zero, floored at one resample. A segment is tested only when at least 8 calendar blocks hold segment games and at least 8 hold complement games, the minimum of every block interval here. Otherwise its gaps are reported without an interval or p-value and it stays out of the Holm family. Resamples that draw no segment or no complement game are dropped and counted. The p-values are Holm-adjusted across the tested segments within each model, target and statistic. Hit rates get Wilson intervals only.
 
 ## Q1 cross-check
 

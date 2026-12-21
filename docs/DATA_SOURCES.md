@@ -114,7 +114,7 @@ Checks on this version:
 - Three rows lack a spread: one in 2019–20 and two in 2021–22. Every other row has a spread and a total.
 - The recomputed cover and over/under codes agree with `id_spread` and `id_total` on every row. This confirms the home-margin convention `+spread` for a home favourite and `−spread` otherwise.
 - Moneylines end on 2023-01-16. They cover 664 of the 1,320 games of 2022–23 and no later game.
-- Dataset Q1 scores match the verified ESPN labels in 9,911 of 9,914 compared games from 2019–20 to 2025–26.
+- Dataset Q1 scores match the verified ESPN labels in 8,911 of 8,914 compared games from 2019–20 to 2025–26.
 
 Caveats:
 

@@ -188,7 +188,11 @@ def no_push_over_metrics(p_over: np.ndarray, p_under: np.ndarray, over: np.ndarr
 
 def segment_test(dates: Sequence[date], inside: np.ndarray, deltas: np.ndarray, actual: np.ndarray,
                  model: np.ndarray, line: np.ndarray) -> dict:
-    """Segment minus complement for the per-game MAE difference and for the encompassing slope."""
+    """Segment minus complement for the per-game MAE difference and for the encompassing slope.
+
+    Tested only when at least 8 calendar blocks hold segment games and at least 8 hold complement games; otherwise
+    the gaps are given without an interval or p-value and the row stays out of the Holm family.
+    """
     inside = np.asarray(inside, dtype=bool)
 
     def mae_gap(index: np.ndarray) -> float | None:
@@ -207,7 +211,18 @@ def segment_test(dates: Sequence[date], inside: np.ndarray, deltas: np.ndarray, 
         return None if first is None or second is None else first - second
 
     everything = np.arange(len(deltas))
-    mae_draws, slope_draws = block_bootstrap(dates, mae_gap), block_bootstrap(dates, slope_gap)
-    return {"mae_gap": mae_gap(everything), "mae_gap_ci": interval(mae_draws), "mae_gap_p": two_sided_p(mae_draws),
+    groups = blocks(dates)
+    segment_blocks = sum(bool(inside[group].any()) for group in groups)
+    complement_blocks = sum(bool((~inside[group]).any()) for group in groups)
+    tested = min(segment_blocks, complement_blocks) >= MIN_BLOCKS
+    mae_draws = block_bootstrap(dates, mae_gap) if tested else None
+    slope_draws = block_bootstrap(dates, slope_gap) if tested else None
+
+    def dropped(draws: np.ndarray | None) -> int | None:
+        return None if draws is None else int((~np.isfinite(draws)).sum())
+
+    return {"segment_blocks": segment_blocks, "complement_blocks": complement_blocks, "tested": tested,
+            "mae_gap": mae_gap(everything), "mae_gap_ci": interval(mae_draws), "mae_gap_p": two_sided_p(mae_draws),
+            "mae_gap_dropped_draws": dropped(mae_draws),
             "beta_gap": slope_gap(everything), "beta_gap_ci": interval(slope_draws),
-            "beta_gap_p": two_sided_p(slope_draws)}
+            "beta_gap_p": two_sided_p(slope_draws), "beta_gap_dropped_draws": dropped(slope_draws)}

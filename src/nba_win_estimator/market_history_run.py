@@ -6,6 +6,7 @@ a labelled in-sample reference in the point and encompassing tables.
 """
 
 import json
+import math
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
@@ -107,14 +108,15 @@ def build_games(replayed, joined: Sequence[Mapping], numbers: Mapping) -> tuple[
         if not line["score_agrees"]:
             excluded[(season, "dataset score disagrees")] += 1
             continue
-        if line["spread"] is None or line["market_total"] is None:
-            excluded[(season, "line missing")] += 1
-            continue
-        try:
-            market_line(line["market_total"])
-        except ValueError:
-            excluded[(season, "total line outside the v4.1 range")] += 1
-            continue
+        has_lines = line["spread"] is not None and line["market_total"] is not None
+        if not has_lines:
+            excluded[(season, "line missing (point cohorts only; moneyline cohorts keep the game)")] += 1
+        else:
+            try:
+                market_line(line["market_total"])
+            except ValueError:
+                excluded[(season, "total line outside the v4.1 range")] += 1
+                continue
         points = {name: replayed.points[name][position] for name in MODELS}
         features = row.features
         rest = [features.get(f"{side}_days_since_last_game") for side in ("home", "away")]
@@ -125,7 +127,9 @@ def build_games(replayed, joined: Sequence[Mapping], numbers: Mapping) -> tuple[
             "home_team_id": game.home_team_id, "away_team_id": game.away_team_id,
             "actual_margin": float(game.home_score - game.away_score),
             "actual_total": float(game.home_score + game.away_score), "home_win": int(game.home_score > game.away_score),
-            "line_total": float(line["market_total"]), "line_margin": float(line["market_home_margin"]),
+            "has_lines": has_lines,
+            "line_total": float(line["market_total"]) if has_lines else math.nan,
+            "line_margin": float(line["market_home_margin"]) if has_lines else math.nan,
             "p_market": line["p_home_devig"],
             **{f"{name}_margin": float(value[0] - value[1]) for name, value in points.items()},
             **{f"{name}_total": float(value[0] + value[1]) for name, value in points.items()},
@@ -143,12 +147,13 @@ def _available(game: Mapping, name: str) -> bool:
 
 
 def cohorts(games: Sequence[Mapping]) -> dict[str, list[dict]]:
-    report = [game for game in games if game["season"] == REPORT_SEASON]
-    reference = [game for game in games if game["season"] == REFERENCE_SEASON]
+    priced = [game for game in games if game["has_lines"]]
+    report = [game for game in priced if game["season"] == REPORT_SEASON]
+    reference = [game for game in priced if game["season"] == REFERENCE_SEASON]
     return {
         "C4": [game for game in report if all(_available(game, name) for name in MODELS)],
         "C4-ref": [game for game in reference if all(_available(game, name) for name in (*MODEL_NAMES, "ensemble"))],
-        "C3": [game for game in games if game["season"] in V3_SEASONS],
+        "C3": [game for game in priced if game["season"] in V3_SEASONS],
         "CML": [game for game in games if game["season"] == V3_SEASONS[0] and game["p_market"] is not None],
         "ELO-ML": [game for game in games if game["season"] in ELO_SEASONS and game["p_market"] is not None],
     }
@@ -239,11 +244,12 @@ def backtest(chosen: Sequence[Mapping], replayed, posteriors: Mapping[str, Mappi
                         "odds": odds, "fixture_id": game["fixture_id"], "date": game["date"],
                         "month": game["date"].strftime("%Y-%m"), "line": line, "forecast": forecast,
                         "actual": game[f"actual_{target}"], "edge": forecast - line,
-                        "edge_bucket": edge_bucket(forecast - line), "model_range": model_range,
-                        "bias_source": bias_source(posterior), "b_hat": posterior.b_hat, "bias_sd": posterior.s,
-                        "current_games": posterior.evidence.games if posterior.evidence else 0}
+                        "edge_bucket": edge_bucket(forecast - line), "model_range": model_range}
+                robust = {"bias_source": bias_source(posterior), "b_hat": posterior.b_hat, "bias_sd": posterior.s,
+                          "current_games": posterior.evidence.games if posterior.evidence else 0}
+                blank = dict.fromkeys(robust)
                 for method, values in priced.items():
-                    lines.append({**base, "method": method, **values})
+                    lines.append({**base, "method": method, **(robust if method == ROBUST else blank), **values})
     return lines
 
 

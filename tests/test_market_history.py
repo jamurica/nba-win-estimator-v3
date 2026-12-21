@@ -50,6 +50,7 @@ from nba_win_estimator.market_history_metrics import (
     interval,
     ols,
     paired_interval,
+    segment_test,
     two_sided_p,
 )
 from nba_win_estimator.teams import TEAM_IDS
@@ -145,6 +146,10 @@ def test_read_and_validate_lists_every_exception(tmp_path):
     facts = validate(games)
     assert facts["issue_counts"] == {"id_total_disagrees": 1, "missing_spread": 1}
     assert facts["per_season"][2026]["with_spread"] == 1
+    assert facts["per_season"][2026]["id_disagreements"] == 1
+    assert facts["checks"]["id_disagreement_stop"]
+    rows[0]["id_total"] = 0
+    assert not validate(read_dataset(_write(tmp_path / "b.csv", rows)))["checks"]["id_disagreement_stop"]
 
 
 def test_read_rejects_other_columns(tmp_path):
@@ -230,6 +235,24 @@ def test_block_bootstrap_draws_the_blocks_of_the_paired_interval():
     draws = block_bootstrap(dates, lambda index: float(deltas[index].mean()))
     assert interval(draws) == pytest.approx(reference["confidence_interval_95"])
     assert block_bootstrap(_dates(100, days=30), lambda index: 0.0) is None
+
+
+def test_segment_test_needs_eight_blocks_on_each_side():
+    generator = np.random.default_rng(3)
+    dates = _dates(400)
+    line = generator.normal(225, 8, 400)
+    model = line + generator.normal(0, 4, 400)
+    actual = line + generator.normal(0, 10, 400)
+    deltas = np.abs(actual - model) - np.abs(actual - line)
+    spread_out = np.arange(400) % 3 == 0
+    tested = segment_test(dates, spread_out, deltas, actual, model, line)
+    assert tested["tested"] and tested["segment_blocks"] >= 8 and tested["complement_blocks"] >= 8
+    assert tested["mae_gap_p"] is not None and tested["mae_gap_dropped_draws"] == 0
+    at_the_end = np.arange(400) >= 360
+    late = segment_test(dates, at_the_end, deltas, actual, model, line)
+    assert not late["tested"] and late["segment_blocks"] < 8
+    assert late["mae_gap"] is not None and late["mae_gap_p"] is None and late["beta_gap_ci"] is None
+    assert holm([late["mae_gap_p"], tested["mae_gap_p"]])[0] is None
 
 
 def test_two_sided_p_and_holm():

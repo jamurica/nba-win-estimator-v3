@@ -186,7 +186,9 @@ def validate(games: Sequence[MarketGame]) -> dict:
         if per_season[season]["last_moneyline_date"] is not None:
             per_season[season]["last_moneyline_date"] = per_season[season]["last_moneyline_date"].isoformat()
     issues: dict[str, list[dict]] = defaultdict(list)
+    disagreeing: Counter = Counter()
     for game in games:
+        before = len(issues.get("id_spread_disagrees", ())) + len(issues.get("id_total_disagrees", ()))
         where = {"row": game.row, "date": game.game_date.isoformat(), "home": game.home_team_id,
                  "away": game.away_team_id}
         if sum(game.home_periods) != game.home_score or sum(game.away_periods) != game.away_score:
@@ -205,13 +207,20 @@ def validate(games: Sequence[MarketGame]) -> dict:
             issues["missing_id_total"].append(where)
         elif total_outcome(game.home_score + game.away_score, game.total) != game.id_total:
             issues["id_total_disagrees"].append({**where, "id_total": game.id_total, "total": game.total})
+        if len(issues.get("id_spread_disagrees", ())) + len(issues.get("id_total_disagrees", ())) > before:
+            disagreeing[game.season_end_year] += 1
         if game.regular and game.playoffs:
             issues["both_regular_and_playoffs"].append(where)
+    for season, item in per_season.items():
+        item["id_disagreements"] = disagreeing[season]
+        item["id_disagreement_share"] = disagreeing[season] / item["games"]
     checks = {
         "rows": len(games), "rows_expected": EXPECTED_ROWS, "rows_ok": len(games) == EXPECTED_ROWS,
         "seasons": sorted(seasons), "seasons_ok": tuple(sorted(seasons)) == EXPECTED_SEASONS,
         "team_codes": len({game.home_team_id for game in games} | {game.away_team_id for game in games}),
         "favoured_values": dict(Counter(game.whos_favored for game in games)),
+        "id_disagreement_stop": any(item["id_disagreement_share"] > STOP_SHARE for season, item in per_season.items()
+                                    if FIRST_CANONICAL_SEASON <= season <= LAST_DATASET_SEASON),
     }
     return {"checks": checks, "per_season": per_season,
             "issue_counts": {name: len(rows) for name, rows in issues.items()}, "issues": dict(issues)}

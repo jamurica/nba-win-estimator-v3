@@ -126,10 +126,14 @@ def ingest(args: argparse.Namespace) -> int:
     print(f"Dataset rows unmatched {len(audit['dataset_rows_unmatched'])}, swapped only "
           f"{len(audit['dataset_rows_swapped_only'])}; Q1 match rate {q1_summary['match_rate']}")
     print(f"Written to {destination}")
+    stop = False
     if audit["stop"]:
         print("STOP: a season has more than 0.5% of its canonical regular-season games unmatched.")
-        return 2
-    return 0
+        stop = True
+    if facts["checks"]["id_disagreement_stop"]:
+        print("STOP: a joined season has more than 0.5% of its rows disagreeing with id_spread or id_total.")
+        stop = True
+    return 2 if stop else 0
 
 
 def benchmark(args: argparse.Namespace) -> int:
