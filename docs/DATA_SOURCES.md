@@ -103,13 +103,26 @@ Market total lines are private user input. The project does not download odds or
 
 ## v4.2 Q1 scores, player boxes and inputs
 
-From v4.2, the BALLDONTLIE Games allow-list also keeps the period scores `home_q1` to `home_q4`, `home_ot1` to `home_ot3` and the matching `visitor_*` fields. The names follow the provider's Games documentation and have not yet been checked against a live response. The fields are optional. A final contributes a Q1 score only when its periods are non-negative whole numbers that add up to each final score. New manifests record the allow-list under `allowed_game_fields`. Earlier snapshots lack the period fields and still load unchanged. [Games endpoint](https://docs.balldontlie.io/#get-all-games)
+From v4.2, the BALLDONTLIE Games allow-list also keeps the period scores `home_q1` to `home_q4`, `home_ot1` to `home_ot3` and the matching `visitor_*` fields. The names follow the provider's Games documentation and were confirmed on a cached live response (see the check below). The fields stay optional. A final contributes a Q1 score only when its periods are non-negative whole numbers that add up to each final score. New manifests record the allow-list under `allowed_game_fields`. Earlier snapshots lack the period fields and still load unchanged. [Games endpoint](https://docs.balldontlie.io/#get-all-games)
 
 Each Daily Update stores a Q1 score from each source in the journal, with its observation time and evidence. BALLDONTLIE evidence is the snapshot SHA-256. ESPN evidence is the linescore of the verified `data/v40` schedule snapshot, its SHA-256, the ESPN game ID and the join, accepted under the rules in [Q1 labels and player box scores](#q1-labels-and-player-box-scores). A source is used only when its final score matches the journal's accepted final. Agreeing sources confirm each other, a single source is used alone and a disagreement waits for the user's decision. The `data/v40` snapshots are read and never changed.
 
 When online, Daily Update and Fit Q1 Model recheck the current season's `player_box_<season>.parquet` asset and store a changed release as a new content-addressed snapshot under `data/q1/`, with the same receipt and manifest fields as above. Earlier seasons are not downloaded again. If the refresh fails, the core-player lists use the last snapshot and show its latest box-score date. The core players of a fixture come only from box scores on earlier NBA dates.
 
-**Live check of the BALLDONTLIE quarter fields: pending.** The field names and their agreement with ESPN are to be confirmed on the snapshot cached by a Daily Update. The read-only check prints the snapshot's UTC time and SHA-256, the quarter and overtime fields present, whether each final's periods sum to both final scores, the non-finals with a null `home_q1`, and BALLDONTLIE against the verified ESPN Q1 on overlapping finals. It writes nothing. Its Markdown output is meant to replace this paragraph.
+**Live check of the BALLDONTLIE quarter fields, 2026-12-21.** The read-only check below ran on the Games snapshot cached by the Daily Update of 2026-12-20. It reads the cached files only, needs no API key or network and writes nothing. All period fields are present under the documented names, every final's periods add up to both final scores, and the Q1 scores agree with the verified ESPN labels on every overlapping final. The sample is one week of games; the check can be repeated on any later snapshot.
+
+#### BALLDONTLIE quarter-field check
+
+- Snapshot: SHA-256 `a893719227fbb81d400f85c11e7c49aa0e3839818af807edb33aa8c2a27abf46`, extracted 2026-12-20T13:33:09+00:00, game dates 2026-12-14 to 2026-12-20, 55 games.
+- Quarter and overtime fields present: `home_q1`, `home_q2`, `home_q3`, `home_q4`, `visitor_q1`, `visitor_q2`, `visitor_q3`, `visitor_q4`, `home_ot1`, `home_ot2`, `home_ot3`, `visitor_ot1`, `visitor_ot2`, `visitor_ot3`.
+- Fields missing: none.
+- Final games: 45. Periods sum to both final scores in 45; not reconciled: none.
+- Games not yet final: 10, of which 10 have a null `home_q1`.
+- Finals not normalised to a canonical fixture: none.
+- BALLDONTLIE against verified ESPN Q1 on overlapping finals: 45 overlapping, 45 match, 0 differ.
+- Reconciled finals without a verified ESPN Q1 label yet: none.
+
+To repeat it, optionally on an older snapshot with `--snapshot <SHA-256 prefix>`:
 
 ```powershell
 $env:PYTHONPATH = 'src'

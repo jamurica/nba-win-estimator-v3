@@ -323,7 +323,7 @@ The market evaluation reports each window, market (all, total, team) and flag gr
 - The flags are the user's judgment before tipoff. The offsets were fitted on the target game's actual minutes, an idealized version of the flag, so late scratches and minutes limits weaken them in practice.
 - B0 inherits the level error of the full-game forecast. That error has changed sign between seasons and is not corrected.
 - The ensemble residual set rests on the games since the ensemble's out-of-sample start, a few hundred at first.
-- The BALLDONTLIE period fields are optional. Their names follow the provider's documentation and have not yet been checked against a live response, so ESPN can be the only source.
+- The BALLDONTLIE period fields are optional, so ESPN can be the only source. Their names were confirmed on a cached live response of 2026-12-20, where all 45 overlapping finals matched ESPN. [Data sources](DATA_SOURCES.md#v42-q1-scores-player-boxes-and-inputs)
 - Recorded times are import times, and the default odds are assumed for both sides. Q1 markets often carry a larger margin than full-game totals.
 - Tiers and thresholds are hypotheses. Many segments, markets and windows are compared, so some differences will be due to chance.
 - The journal migration is additive. To return to v4.1 code, restore the `pre_v42` backup, because v4.1 does not open a schema-3 journal.
