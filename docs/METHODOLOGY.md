@@ -107,6 +107,8 @@ The periodic trainer rebuilds valid pregame features and fits the existing Ridge
 
 Promotion requires at least 100 shared prospectively settled games after candidate training, with both outcome classes. Log Loss must improve by 0.001 over the champion and match or improve on Elo. The allowed increases are 0.001 for Brier Score, 0.02 for ECE and 0.5 points for each point MAE. Applying a change additionally requires explicit confirmation. The previous approved champion can be restored.
 
+`promotion_gate.csv` (v4.5) reports this evidence for each eligible candidate against the active model: the common games, both models' metrics, the Elo log loss, and whether the gate passes and why not. Daily Update and the model operations write it beside `model_registry.csv`. It only reports; activation applies the gate itself.
+
 ### Team strength research
 
 E0 is the original Elo. E1 tunes the update step, home advantage and seasonal carryover on the 2022–23 through 2024–25 development seasons. E2 adjusts E1 updates by a bounded log-margin multiplier and evaluates a correction for the winner's pregame rating. E3 learns a separate matchup probability from Elo, recent form, season record, mean margin and strength of schedule. It compares windows of 5, 10 and 15 games, an exponential mean and selected feature omissions. E3 inputs for Ridge are generated with weights fitted on earlier seasons.
@@ -131,6 +133,15 @@ The fusion compares a selected single model, equal weights and constrained commo
 The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the four-model fusion unavailable and the workbook displays the production fallback.
 
 Use the retrospective and prospective comparison cohorts separately. The latter uses actual issued forecasts, joins finalized results by identity, and evaluates the earliest valid entries per version on common games. The published v3 and v3.1 experiments remain available alongside the v4 reports. A new periodic candidate uses a separate version and an earlier-date fitting, fusion and calibration sequence. The first operational release uses the frozen v3 Champion and allows v4 artifacts for shadow evaluation.
+
+From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 workbook computed in Power Query, so other readers such as the local app need no formula of their own. The new columns follow every earlier column:
+
+- `range_min_*` and `range_max_*`: the lowest and highest M1–M4 value of the home, away, total and margin points and the home win probability.
+- `range_inputs`: `Complete` when all four models have every metric, otherwise `Partial (n/4)` or `Unavailable`.
+- `range_wide_*`: 1 when the range, rounded to ten decimals, is at least 10 points for a team score or the margin, 15 for the total or 0.15 for the probability.
+- `forecast_data_status`: `Fresh` or `Stale` for the team box scores behind the ensemble forecast, from the journal; blank for a Champion fallback row.
+
+`forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
 
 ## v4.1 market totals evaluation
 

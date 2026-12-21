@@ -1,5 +1,18 @@
 # Changelog
 
+## v4.5.0: local app, read-only
+
+- Added a local app: `python -m nba_win_estimator.app` or `start_app.cmd`, with the optional `app` extra (Streamlit). Its six pages are Today, Journal, Evaluation, Models, Teams and Data status. They show the forecasts with fair odds, the priced total lines, Q1, evaluation and calibration, both registries and data status.
+  - The app reads the exports and the journal (read-only) and never writes them. Every value comes from an export.
+  - It serves on 127.0.0.1 with usage statistics off. `--demo` shows a fictional data set and never reads private data.
+  - Tier columns read *Tier (model assessment)* beside the market benchmark result. Fair odds carry the over-confidence note, and stale forecasts are flagged.
+  - [App guide](docs/USER_GUIDE_APP.md)
+- Values that only the workbooks computed are now exported:
+  - `daily_ensemble_forecasts.csv` adds the M1–M4 ranges, their coverage, wide-range flags with the V40 sheet thresholds, and the ensemble forecast's data status (Fresh or Stale). The new columns follow every earlier column.
+  - New `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the V40 Forecast Journal rule.
+  - New `promotion_gate.csv` reports the full-game promotion gate evidence for each eligible candidate. The gate itself is unchanged.
+- Workbook layout and queries are unchanged, and the workbooks remain the place for inputs and operations.
+
 ## v4.4.0: market benchmark, fair odds and win-probability calibration
 
 - Added an offline market benchmark, `python -m nba_win_estimator.market_history ingest|benchmark`. It compares the frozen v4 ensemble, its components, the v3 Champion and Elo with historical market lines of unknown timing from Kaggle dataset A, and replays the v4.1 tiers on those lines at assumed prices. It writes only under `data/market_history/` and changes no forecast, journal, registry or workbook. [Protocol](docs/MARKET_BENCHMARK_PROTOCOL.md)

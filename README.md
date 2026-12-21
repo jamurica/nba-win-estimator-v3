@@ -39,6 +39,10 @@ In 2025–26 the issued ensemble probability was over-confident at the extremes.
 
 `win_probability_calibration.csv` scores the issued probabilities of prospective games with Brier score, log loss and a ten-bin reliability table. Stale forecasts are scored separately. [Fair odds and calibration](docs/USER_GUIDE_V41.md#fair-odds-and-win-probability-calibration)
 
+## Local app
+
+The local app shows today's forecasts with fair odds, the priced total lines, Q1, evaluation and calibration, the model registries and data status in a browser, beside the workbooks. It reads the exports and the journal and never writes them. Install it with `pip install -e ".[app]"`, then double-click `start_app.cmd`, or run `python -m nba_win_estimator.app`. Add `--demo` to see fictional data. It serves on 127.0.0.1 only. Inputs and operations stay in the workbooks and `update_forecasts.cmd` for now. [App guide](docs/USER_GUIDE_APP.md)
+
 ## Workbook refresh
 
 `update_forecasts.cmd` reads inputs from two workbooks in `outputs/`: the newest full-game workbook (V41, then V40, then v3.2) and the Q1 workbook. Daily Update and the other data operations refresh every recognised workbook at the top level of `outputs/`, the two input workbooks first and the rest for viewing only. The Q1 operations refresh the Q1 workbook, and the other full-game operations the full-game input workbook. The launcher never writes to `excel/` and skips archived and v4.2-layout workbooks with a reason. Run `.\update_forecasts.ps1 -ListWorkbooks` to see the plan without running anything. To leave a workbook out, list it with `"enabled": false` in a private `launcher_workbooks.json`; see `launcher_workbooks.example.json`. [Which workbooks the launcher refreshes](docs/USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
