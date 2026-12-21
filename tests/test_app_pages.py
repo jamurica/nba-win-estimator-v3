@@ -1,0 +1,82 @@
+"""Every app page renders on the Demo data and on an empty data directory, without writing anything."""
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+from nba_win_estimator.app import notes  # noqa: E402
+from nba_win_estimator.app.demo import write_demo  # noqa: E402
+from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
+
+MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
+PAGES = ("today", "journal", "evaluation", "models", "teams", "status")
+
+
+def _tree(root: Path) -> dict:
+    return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _texts(app: AppTest) -> str:
+    elements = [*app.markdown, *app.caption, *app.info, *app.warning, *app.error, *app.success]
+    return "\n".join(str(element.value) for element in elements)
+
+
+def _render(page: str) -> AppTest:
+    app = AppTest.from_file(str(MAIN), default_timeout=60)
+    app.run()
+    if page != "today":
+        app.switch_page(f"pages/{page}.py").run()
+    assert not app.exception, [error.value for error in app.exception]
+    return app
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch):
+    folder = tmp_path / "demo"
+    write_demo(folder)
+    monkeypatch.setenv(DATA_DIR_ENV, str(folder))
+    monkeypatch.setenv(DEMO_ENV, "1")
+    return folder
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_every_page_renders_on_demo_data_and_writes_nothing(demo, page):
+    before = _tree(demo)
+    app = _render(page)
+    assert notes.DEMO_TEXT in _texts(app)
+    assert _tree(demo) == before
+
+
+def test_today_shows_the_honesty_notes_tier_label_and_stale_flag(demo):
+    app = _render("today")
+    texts = _texts(app)
+    assert notes.TIER_NOTE in texts and notes.FAIR_ODDS_TEXT in texts
+    # The slate is fresh; the stale saved forecast is on an earlier date.
+    assert notes.STALE_TEXT not in texts
+    lines = next(frame.value for frame in app.dataframe if notes.TIER_LABEL in frame.value.columns)
+    assert set(lines[notes.TIER_LABEL].dropna()) <= {"A", "B", "PASS"}
+    app.selectbox[0].select("2026-01-15").run()
+    assert notes.STALE_TEXT in _texts(app)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_every_page_renders_without_exports(tmp_path, monkeypatch, page):
+    (tmp_path / "exports" / "current").mkdir(parents=True)
+    monkeypatch.setenv(DATA_DIR_ENV, str(tmp_path))
+    monkeypatch.setenv(DEMO_ENV, "0")
+    _render(page)
+
+
+def test_start_command_listens_locally_without_telemetry(tmp_path):
+    from nba_win_estimator.app.__main__ import main, server_arguments
+
+    arguments = server_arguments(8501)
+    assert arguments[arguments.index("--server.address") + 1] == "127.0.0.1"
+    assert arguments[arguments.index("--browser.gatherUsageStats") + 1] == "false"
+    # Without exports the command stops before starting a server.
+    assert main(["--data-dir", str(tmp_path)]) == 2

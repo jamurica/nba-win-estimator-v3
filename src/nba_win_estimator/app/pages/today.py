@@ -1,0 +1,178 @@
+"""Today: the forecasts of one NBA date, their fair odds, the priced total lines and Q1, one row per game."""
+
+import pandas as pd
+import streamlit as st
+
+from nba_win_estimator.app import notes, ui
+from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
+
+RANGE_LABELS = {"home": "home", "away": "away", "total": "total", "margin": "margin", "home_win": "home win"}
+MODELS = ("Champion", *COMPONENTS, "ensemble")
+INTERVALS = {"home_points": "Home points", "away_points": "Away points", "margin": "Home margin", "total": "Total"}
+
+ui.page_header("Today", "Forecasts issued before tipoff, one row per game. NBA dates are US Eastern; tipoff is "
+                        "Poland time.")
+daily = ui.table("daily_ensemble")
+if not ui.available(daily):
+    st.stop()
+status = next((row for row in daily.rows if row.get("row_type") == "status"), None)
+games = [row for row in daily.rows if row.get("row_type") == "game"]
+dates = sorted({row["game_date"] for row in games if row.get("game_date")}, reverse=True)
+if status and status.get("game_date") and status["game_date"] not in dates:
+    dates.insert(0, status["game_date"])
+if not dates:
+    st.info("No forecast has been issued yet. Run Daily Update.")
+    st.stop()
+day = st.selectbox("NBA date", dates, index=0)
+if status and status.get("game_date") == day:
+    ui.status_box((status.get("state") or "").capitalize(), status.get("message") or "")
+    if status.get("box_scores_through"):
+        st.caption(f"Team box scores through {status['box_scores_through']}.")
+slate = sorted((row for row in games if row.get("game_date") == day), key=lambda row: row.get("tipoff_pl") or "")
+if not slate:
+    st.info("No forecast issued for this date.")
+    st.stop()
+if any(row.get("forecast_data_status") == "Stale" for row in slate) or (status or {}).get("state") == "Stale":
+    ui.stale_note()
+
+for row in slate:
+    row["matchup"] = f"{row.get('away_team_id')} @ {row.get('home_team_id')}"
+    row["wide_ranges"] = ", ".join(label for metric, label in RANGE_LABELS.items()
+                                   if row.get(f"range_wide_{metric}") == "1")
+
+forecasts, lines, q1_tab, detail = st.tabs(["Forecasts", "Total lines", "Q1", "Game detail"])
+
+with forecasts:
+    ui.show(slate, {
+        "tipoff_pl": "Tipoff", "matchup": "Game", "state": "State", "forecast_data_status": "Data status",
+        "ensemble_home": "Home pts", "ensemble_away": "Away pts", "ensemble_total": "Total",
+        "ensemble_margin": "Home margin", "ensemble_home_win": "Home win", "ensemble_fair_odds_home": "Fair odds home",
+        "ensemble_fair_odds_away": "Fair odds away", "champion_home_win": "Champion home win",
+        "champion_fair_odds_home": "Champion fair odds home", "champion_fair_odds_away": "Champion fair odds away",
+        "range_inputs": "M1–M4 inputs", "wide_ranges": "Wide M1–M4 range",
+    }, formats={
+        "ensemble_home": ui.POINTS, "ensemble_away": ui.POINTS, "ensemble_total": ui.POINTS,
+        "ensemble_margin": ui.SIGNED, "ensemble_home_win": ui.PROBABILITY, "ensemble_fair_odds_home": ui.ODDS,
+        "ensemble_fair_odds_away": ui.ODDS, "champion_home_win": ui.PROBABILITY,
+        "champion_fair_odds_home": ui.ODDS, "champion_fair_odds_away": ui.ODDS,
+    }, key="today_forecasts")
+    st.caption("The ensemble columns are empty in a Fallback row, where only the Champion forecast was issued. A wide "
+               "range means the M1–M4 models disagree by at least 10 points (team, margin), 15 points (total) or "
+               "0.15 (home win).")
+    ui.fair_odds_note()
+
+with lines:
+    priced = [row for row in slate if row.get("market_line")]
+    if priced:
+        ui.show(priced, {
+            "matchup": "Game", "market_line": "Total line", "market_odds": "Odds", "market_side": "Side",
+            "market_p_over": "P(over)", "market_p_under": "P(under)", "market_ev": "EV",
+            "market_ev_robust": "EV robust", "market_tier": notes.TIER_LABEL, "market_status": "Line status",
+            "market_result": "Result", "market_recorded_pl": "Recorded",
+        }, formats={"market_line": ui.POINTS, "market_odds": ui.ODDS, "market_p_over": ui.PROBABILITY,
+                    "market_p_under": ui.PROBABILITY, "market_ev": "%+.3f", "market_ev_robust": "%+.3f"},
+            key="today_lines")
+    else:
+        st.info("No total line is stored for this date. Lines are entered in the workbook's Market Lines sheet.")
+    ui.tier_note()
+
+with q1_tab:
+    q1 = ui.table("q1_forecasts")
+    q1_rows = [row for row in q1.rows if row.get("row_type") == "game" and row.get("game_date") == day] \
+        if ui.available(q1, quiet=True) else []
+    if q1_rows:
+        ui.show(q1_rows, {
+            "tipoff_pl": "Tipoff", "matchup": "Game", "source": "Base", "home_missing": "Home missing",
+            "away_missing": "Away missing", "flag_status": "Flags", "offsets_home": "Home Q1",
+            "offsets_away": "Away Q1", "offsets_total": "Total Q1", "total_line": "Total line",
+            "total_tier": f"Total {notes.TIER_LABEL.lower()}", "home_line": "Home line", "home_tier": "Home tier",
+            "away_line": "Away line", "away_tier": "Away tier", "signal_status": "Status",
+        }, formats={"offsets_home": ui.POINTS, "offsets_away": ui.POINTS, "offsets_total": ui.POINTS,
+                    "total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS}, key="today_q1")
+        st.caption("Q1 points are the B0+offsets forecast for the stored missing-core flags (0, 1 or 2+).")
+        ui.tier_note()
+    else:
+        st.info("No Q1 forecast for this date.")
+
+with detail:
+    choice = st.selectbox("Game", [row["matchup"] for row in slate], key="today_game")
+    game = next(row for row in slate if row["matchup"] == choice)
+    fixture = game.get("fixture_id")
+    st.subheader("Models")
+    models = [{"model": model, **{metric: game.get(f"{model.lower()}_{metric}")
+                                  for metric in ("home", "away", "total", "margin", "home_win", "version")}}
+              for model in MODELS if game.get(f"{model.lower()}_home") is not None]
+    ui.show(models, {"model": "Model", "home": "Home pts", "away": "Away pts", "total": "Total",
+                     "margin": "Home margin", "home_win": "Home win", "version": "Version"},
+            formats={"home": ui.POINTS, "away": ui.POINTS, "total": ui.POINTS, "margin": ui.SIGNED,
+                     "home_win": ui.PROBABILITY}, key="detail_models")
+    ranges = [{"metric": RANGE_LABELS[metric], "low": game.get(f"range_min_{metric}"),
+               "high": game.get(f"range_max_{metric}"), "wide": "Wide" if game.get(f"range_wide_{metric}") == "1"
+               else ""} for metric in RANGE_METRICS]
+    if any(row["low"] is not None for row in ranges):
+        st.caption(f"M1–M4 range ({game.get('range_inputs') or 'inputs unknown'})")
+        ui.show(ranges, {"metric": "Metric", "low": "Lowest", "high": "Highest", "wide": "Spread"},
+                formats={"low": "%.2f", "high": "%.2f"}, key="detail_ranges")
+    slate_rows = ui.table("slate")
+    ensemble = next((row for row in slate_rows.rows if row.get("fixture_id") == fixture
+                     and row.get("variant") == "ensemble"), None) if ui.available(slate_rows, quiet=True) else None
+    if ensemble:
+        st.caption("Ensemble prediction intervals")
+        ui.show([{"target": label, **{f"{level}_{bound}": ensemble.get(f"{target}_{level}_{bound}")
+                                      for level in ("80", "95") for bound in ("low", "high")}}
+                 for target, label in INTERVALS.items()],
+                {"target": "Target", "80_low": "80% low", "80_high": "80% high", "95_low": "95% low",
+                 "95_high": "95% high"},
+                formats={f"{level}_{bound}": ui.POINTS for level in ("80", "95") for bound in ("low", "high")},
+                key="detail_intervals")
+    st.caption(f"Issued {game.get('issued_pl') or '–'} · schedule read {game.get('schedule_read_pl') or '–'} · "
+               f"box scores through {game.get('box_scores_through') or '–'} · fusion {game.get('fusion') or '–'} · "
+               f"fixture {fixture}")
+
+    st.subheader("Total line")
+    ladder = ui.table("market_ladder")
+    steps = [row for row in ladder.rows if row.get("fixture_id") == fixture] if ui.available(ladder, quiet=True) else []
+    if game.get("market_line"):
+        st.write(f"Line {game['market_line']} · side {game.get('market_side') or '–'} · "
+                 f"{notes.TIER_LABEL}: **{game.get('market_tier') or '–'}** · {game.get('market_tier_reason') or ''}")
+    if steps:
+        ui.show(steps, {"offset": "Offset", "line": "Line", "p_over": "P(over)", "p_under": "P(under)",
+                        "p_push": "P(push)", "min_odds_over": "Min odds over", "min_odds_under": "Min odds under"},
+                formats={"offset": "%+.0f", "line": ui.POINTS, "p_over": ui.PROBABILITY, "p_under": ui.PROBABILITY,
+                         "p_push": ui.PROBABILITY, "min_odds_over": ui.ODDS, "min_odds_under": ui.ODDS},
+                key="detail_ladder")
+    elif not game.get("market_line"):
+        st.caption("No line and no ladder for this game.")
+
+    st.subheader("Q1")
+    scenarios = ui.table("q1_scenarios")
+    grid = [row for row in scenarios.rows if row.get("fixture_id") == fixture] \
+        if ui.available(scenarios, quiet=True) else []
+    if grid:
+        model = st.radio("Q1 model", sorted({row.get("model") or "" for row in grid}), horizontal=True,
+                         key="detail_q1_model")
+        cells = pd.DataFrame([row for row in grid if row.get("model") == model])
+        cells["total_q1"] = pd.to_numeric(cells["total_q1"], errors="coerce")
+        pivot = cells.pivot_table(index="home_missing", columns="away_missing", values="total_q1", aggfunc="first")
+        pivot.index.name, pivot.columns.name = "Home missing", "Away missing"
+        st.caption("Q1 total by missing-core flags (home rows, away columns)")
+        st.dataframe(pivot.round(1), width="content")
+    q1_ladder = ui.table("q1_ladder")
+    q1_steps = [row for row in q1_ladder.rows if row.get("fixture_id") == fixture] \
+        if ui.available(q1_ladder, quiet=True) else []
+    if q1_steps:
+        ui.show(q1_steps, {"market": "Market", "offset": "Offset", "line": "Line", "p_over": "P(over)",
+                           "p_under": "P(under)", "min_odds_over": "Min odds over",
+                           "min_odds_under": "Min odds under", "entered_line": "Entered line"},
+                formats={"offset": "%+.0f", "line": ui.POINTS, "p_over": ui.PROBABILITY, "p_under": ui.PROBABILITY,
+                         "min_odds_over": ui.ODDS, "min_odds_under": ui.ODDS, "entered_line": ui.POINTS},
+                key="detail_q1_ladder")
+    core = ui.table("q1_core_players")
+    players = [row for row in core.rows if row.get("fixture_id") == fixture] if ui.available(core, quiet=True) else []
+    if players:
+        st.caption("Core players behind the missing-core flags")
+        ui.show(players, {"side": "Side", "team_id": "Team", "rank": "Rank", "athlete_name": "Player",
+                          "window_minutes": "Minutes", "window_games": "Games", "boxes_through": "Box scores through"},
+                formats={"rank": ui.COUNT, "window_minutes": "%.0f", "window_games": ui.COUNT}, key="detail_core")
+    if not (grid or q1_steps or players):
+        st.caption("No Q1 forecast for this game.")
