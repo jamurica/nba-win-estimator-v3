@@ -300,6 +300,13 @@ def _read_only(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", timeout=30, uri=True)
 
 
+def read_only_connection(path: Path) -> sqlite3.Connection:
+    """A connection that cannot write, create or migrate the journal; readers outside this module use it."""
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return _read_only(path)
+
+
 def _sqlite_backup(source: Path, destination: Path, *, label: str = "pre_v32",
                    tables: Iterable[str] = tuple(_V31_COLUMNS)) -> Path:
     destination.mkdir(parents=True, exist_ok=True)
