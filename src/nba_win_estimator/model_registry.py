@@ -15,7 +15,7 @@ from .current_model import FrozenV3Forecast, FrozenV3Model
 from .data import Game, _atomic_write
 from .features import EloConfig, FeatureRow, Fixture, build_features
 from .forecast_ledger import canonical_json, fingerprint, score_quality, utc_text
-from .learning_monitor import promotion_evidence
+from .learning_monitor import PROMOTION_MINIMUM, promotion_evidence
 from .modeling import PREDICTOR_NAMES, ModelSuite
 from .v31_experiment import HISTORY_STAGES, _eligible, _input_fingerprint
 
@@ -44,6 +44,13 @@ REGISTRY_COLUMNS = (
     "training_end", "training_cutoff", "start_season", "end_season", "observations",
     "features", "elo_variant", "validation_log_loss", "validation_brier",
     "parameters_sha256", "reason",
+)
+PROMOTION_GATE_FILE = "promotion_gate.csv"
+GATE_METRICS = ("log_loss", "brier", "ece_10", "margin_mae", "total_mae")
+PROMOTION_GATE_COLUMNS = (
+    "model_version", "champion_version", "evaluated_at_utc", "paired_games", "minimum_games", "first_game_date",
+    "last_game_date", "observed_classes", "passed", "reasons", "elo_log_loss",
+    *(f"{role}_{metric}" for role in ("champion", "candidate") for metric in GATE_METRICS),
 )
 
 
@@ -765,6 +772,46 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
                 validation_log_loss=validation.get("log_loss"), validation_brier=validation.get("brier_score"),
                 parameters_sha256=candidate.parameters_sha256,
             )
+        rows.append(row)
+    return rows
+
+
+def promotion_gate_rows(
+    data_dir: Path, *, forecasts: Iterable[dict], results: Iterable[dict], as_of: datetime,
+) -> list[dict]:
+    """The activation gate of each eligible candidate against the active model, as Change Active Model applies it.
+
+    This only reports ``promotion_evidence``; the gate and its limits are unchanged and activation still checks them.
+    """
+    folder = data_dir / REGISTRY_DIR
+    manifest = _read_manifest(folder)
+    active, rejected = _registry_state(manifest)
+    forecasts, results = list(forecasts), list(results)
+    rows = []
+    for version in sorted(manifest["artifacts"]):
+        if version in {active, BENCHMARK} or version in rejected or ENSEMBLE_VERSION.fullmatch(version):
+            continue
+        row = {"model_version": version, "champion_version": active, "evaluated_at_utc": utc_text(as_of),
+               "minimum_games": PROMOTION_MINIMUM}
+        try:
+            _, model = _read_artifact(folder, manifest, version)
+        except (OSError, ValueError):
+            rows.append({**row, "reasons": "The candidate artifact could not be verified"})
+            continue
+        evidence = promotion_evidence(
+            forecasts, results, champion_version=active, challenger_version=version,
+            as_of=as_of, training_cutoff=model.training_cutoff, trained_at=model.trained_at_utc,
+        )
+        models = evidence["models"]
+        row.update({
+            "paired_games": evidence["paired_games"], "first_game_date": evidence.get("first_game_date"),
+            "last_game_date": evidence.get("last_game_date"), "observed_classes": evidence["observed_classes"],
+            "passed": int(evidence["passed"]), "reasons": ". ".join(evidence["reasons"]),
+            "elo_log_loss": models.get("elo_baseline", {}).get("log_loss"),
+        })
+        for role, key in (("champion", active), ("candidate", version)):
+            for metric in GATE_METRICS:
+                row[f"{role}_{metric}"] = models.get(key, {}).get(metric)
         rows.append(row)
     return rows
 

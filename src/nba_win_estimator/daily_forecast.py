@@ -61,9 +61,12 @@ from .forecast_ledger import (
 from .journal_views import write_journal_views
 from .learning_monitor import write_learning_exports
 from .model_registry import (
+    PROMOTION_GATE_COLUMNS,
+    PROMOTION_GATE_FILE,
     REGISTRY_COLUMNS,
     load_models,
     model_input_audit,
+    promotion_gate_rows,
     registry_rows,
     train_challenger,
 )
@@ -565,6 +568,8 @@ def run_pipeline(
     )
     registry = registry_rows(data_dir, frozen_v3=frozen)
     write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+    write_csv(output / PROMOTION_GATE_FILE, PROMOTION_GATE_COLUMNS, promotion_gate_rows(
+        data_dir, forecasts=snapshot.forecasts, results=snapshot.results, as_of=datetime.now(UTC)))
     if ensemble_slate is not None:
         if fresh is not None:
             ensemble_games = sum(row["variant"] == "ensemble" for row in ensemble_shadows)

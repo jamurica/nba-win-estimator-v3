@@ -7,10 +7,12 @@ from nba_win_estimator.data import Game
 from nba_win_estimator.features import Fixture, build_fixture_features
 from nba_win_estimator.forecast_ledger import utc_text
 from nba_win_estimator.model_registry import (
+    PROMOTION_GATE_COLUMNS,
     REGISTRY_DIR,
     activate_model,
     load_models,
     model_input_audit,
+    promotion_gate_rows,
     registry_rows,
     reject_model,
     rollback_model,
@@ -146,3 +148,22 @@ def test_rejected_candidate_is_kept_for_audit_and_removed_from_shadow_selection(
     assert registry_rows(tmp_path)[1]["status"] == "Rejected"
     with pytest.raises(ValueError, match="eligible candidate"):
         activate_model(tmp_path, version, forecasts=[], results=[], approved=True, reason="Synthetic reject")
+
+
+def test_promotion_gate_export_reports_the_activation_evidence_without_applying_it(tmp_path, candidate):
+    artifact, benchmark = candidate
+    version = artifact["model_version"]
+    now = TRAINED + timedelta(days=101)
+    forecasts, results = _prospective_data(version)
+    row, = promotion_gate_rows(tmp_path, forecasts=forecasts, results=results, as_of=now)
+    assert set(row) <= set(PROMOTION_GATE_COLUMNS)
+    assert (row["model_version"], row["champion_version"], row["paired_games"]) == (version, "v3", 100)
+    assert row["passed"] == 1 and row["reasons"] == "" and row["minimum_games"] == 100
+    assert row["candidate_log_loss"] < row["champion_log_loss"] and row["elo_log_loss"] is not None
+    short, = promotion_gate_rows(tmp_path, forecasts=forecasts, results=results[:-1], as_of=now)
+    assert short["passed"] == 0 and "100 common" in short["reasons"]
+    # Reporting the gate never changes the active model; an activated or rejected model has no gate row.
+    assert load_models(tmp_path, benchmark).champion is benchmark
+    activate_model(tmp_path, version, forecasts=forecasts, results=results, approved=True,
+                   reason="Synthetic test", as_of=now)
+    assert promotion_gate_rows(tmp_path, forecasts=forecasts, results=results, as_of=now) == []

@@ -34,9 +34,12 @@ from .forecast_ledger import (
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
 from .model_registry import (
+    PROMOTION_GATE_COLUMNS,
+    PROMOTION_GATE_FILE,
     REGISTRY_COLUMNS,
     REGISTRY_DIR,
     activate_model,
+    promotion_gate_rows,
     registry_rows,
     rollback_ensemble,
     rollback_model,
@@ -541,6 +544,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             notice = "Chronological model comparison saved under data/exports/v32"
     registry = registry_rows(data_dir, frozen_v3=frozen)
     write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+    journal = read_snapshot(ledger)
+    write_csv(output / PROMOTION_GATE_FILE, PROMOTION_GATE_COLUMNS, promotion_gate_rows(
+        data_dir, forecasts=journal.forecasts, results=journal.results, as_of=datetime.now(UTC)))
     return notice, {
         **details, "model": next(row for row in registry if row["is_active"]),
         "latest_training": max(registry, key=lambda row: row.get("trained_at_utc") or ""),
