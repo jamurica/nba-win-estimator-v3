@@ -49,6 +49,7 @@ from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
 from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
+    fair_odds_fields,
     fingerprint,
     forecast_envelope,
     read_snapshot,
@@ -105,7 +106,7 @@ FORECAST_COLUMNS = (
     "p_selected_home", "p_selected_away", "baseline_margin", "baseline_total", "projected_margin",
     "projected_total", "projected_home_points", "projected_away_points", "elo_diff",
     "form_margin_diff", "rest_diff", "prior_scoring_total",
-)
+)  # Fixed: the v3.1 workbook query requires exactly these columns. Fair odds are in the journal and v4 views.
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +384,7 @@ def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: dat
             "raw_predictors": prediction.predictors,
             **model_input_audit(model, prediction.predictors),
             **prediction.excel_fields(),
+            **fair_odds_fields(prediction.excel_fields()),
         })
     return scheduled
 

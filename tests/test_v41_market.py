@@ -373,7 +373,9 @@ def test_ladder_daily_columns_and_exports(tmp_path):
         fixture, = csv.DictReader(stream)
     assert fixture["stored_line"] == "218.5" and fixture["status"] == "Stored r1: A"
 
-    assert DAILY_ENSEMBLE_COLUMNS[-len(MARKET_COLUMNS) - 2:-len(MARKET_COLUMNS)] == ("fixture_id", "message")
+    start = DAILY_ENSEMBLE_COLUMNS.index(MARKET_COLUMNS[0])
+    assert DAILY_ENSEMBLE_COLUMNS[start - 2:start] == ("fixture_id", "message")
+    assert DAILY_ENSEMBLE_COLUMNS[start:start + len(MARKET_COLUMNS)] == MARKET_COLUMNS
     write_daily_ensemble_view(tmp_path, snapshot)
     with (tmp_path / DAILY_ENSEMBLE_FILE).open(encoding="utf-8", newline="") as stream:
         row, = csv.DictReader(stream)

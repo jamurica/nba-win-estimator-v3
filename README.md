@@ -16,6 +16,29 @@ Open the [v4.1 Demo workbook](excel/NBA_Win_Estimator_v4.1.xlsx) to see the over
 
 To upgrade, build `outputs/NBA_Win_Estimator_V41_DAILY.xlsx` from the saved v4.0 workbook with `excel/build_excel_v41.ps1`. The launcher prefers it to the v4.0 file. Market lines stay in the private local journal. Probabilities need an ensemble candidate trained with v4.1 code.
 
+## Against historical market lines
+
+A research benchmark compared the models with historical bookmaker lines of unknown timing, one spread and one total per game from Kaggle dataset A. The line was more accurate than every model.
+
+- In the 2025–26 regular season (1,222 games), the ensemble's mean absolute error was 15.09 points on the total, against 14.58 for the line, and 11.45 points on the home margin, against 10.83.
+- The frozen v3 Champion was behind the line in every season from 2022–23 to 2025–26.
+- No model added information that the line did not already contain.
+
+The v4.1 tiers showed no edge on the same 2025–26 total lines, at an assumed price of 1.91 (−110):
+
+- With the robust bias rule, the 625 tier A and B lines won 48.3% of settled bets, for a return of −7.7% of stakes. Breaking even at 1.91 needs 52.4%.
+- The earlier calibration-median rule gave the same hit rate and return on 963 lines.
+
+**Tiers are model assessments, not betting signals.** The tested ensemble was the fixed-protocol research artifact, not the current production fit, so the results describe the method. [Benchmark protocol](docs/MARKET_BENCHMARK_PROTOCOL.md) · [What the result means for the tiers](docs/USER_GUIDE_V41.md#against-historical-market-lines)
+
+## Fair odds and win-probability calibration
+
+The forecast journal and the v4 forecast exports show fair decimal odds for the home and away teams: 1 / P of the issued Champion and ensemble win probability, with no bookmaker margin.
+
+In 2025–26 the issued ensemble probability was over-confident at the extremes. Where it gave the home team 0.90 to 1.00, it predicted 0.93 on average, and the home team won 0.82 of those games. So **fair odds for big favourites are too short**. They are not recalibrated now; that is a later phase.
+
+`win_probability_calibration.csv` scores the issued probabilities of prospective games with Brier score, log loss and a ten-bin reliability table. Stale forecasts are scored separately. [Fair odds and calibration](docs/USER_GUIDE_V41.md#fair-odds-and-win-probability-calibration)
+
 ## Workbook refresh
 
 `update_forecasts.cmd` reads inputs from two workbooks in `outputs/`: the newest full-game workbook (V41, then V40, then v3.2) and the Q1 workbook. Daily Update and the other data operations refresh every recognised workbook at the top level of `outputs/`, the two input workbooks first and the rest for viewing only. The Q1 operations refresh the Q1 workbook, and the other full-game operations the full-game input workbook. The launcher never writes to `excel/` and skips archived and v4.2-layout workbooks with a reason. Run `.\update_forecasts.ps1 -ListWorkbooks` to see the plan without running anything. To leave a workbook out, list it with `"enabled": false` in a private `launcher_workbooks.json`; see `launcher_workbooks.example.json`. [Which workbooks the launcher refreshes](docs/USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)

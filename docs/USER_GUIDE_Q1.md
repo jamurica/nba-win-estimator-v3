@@ -112,6 +112,17 @@ In both tables, rows with **Data** `Fresh` are the headline. Forecasts built on 
 
 Read the sample counts first. Amber counts mark fewer than 30 games, and the **Sample note** marks rolling windows that are not yet full.
 
+## Against historical market lines
+
+Q1 lines have not been tested against historical market lines: the historical dataset has Q1 scores but no Q1 lines. B0 scales the full-game ensemble, so the full-game result matters here.
+
+A research benchmark compared the models with historical bookmaker lines of unknown timing from Kaggle dataset A. The [benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md) gives the method.
+
+- **Accuracy.** In the 2025–26 regular season (1,222 games), the ensemble was less accurate than the line: its mean absolute error was 15.09 points on the full-game total, against 14.58 for the line, and 11.45 points on the home margin, against 10.83.
+- **Tiers.** The full-game v4.1 tiers showed no edge. At an assumed price of 1.91, the 625 tier A and B total lines under the robust bias rule won 48.3% of settled bets, for a return of −7.7% of stakes. Breaking even needs 52.4%.
+
+**Tiers are model assessments, not betting signals**, for Q1 lines as for full-game lines. Read a Q1 tier as the model's view of a line, which **Q1 Evaluation** keeps measuring, not as a reason to bet. The [v4.1 guide](USER_GUIDE_V41.md#against-historical-market-lines) gives the full result.
+
 ## Compare the models and change the active model
 
 **Q1 Model Comparison** scores B0, B0 + offsets, the Challenger and your typed lines on common prospective games: a Q1 score has been accepted and all three forecasts were issued before tipoff. Run `18` **Evaluate Q1 Models** to refresh it. Daily Update refreshes it too.

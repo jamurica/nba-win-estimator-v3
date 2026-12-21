@@ -7,10 +7,12 @@ from sys import float_info
 
 from .current_data import utc_datetime
 from .forecast_ledger import (
+    FAIR_ODDS_COLUMNS,
     QUEUE_COLUMNS,
     LedgerSnapshot,
     canonical_json,
     earliest_forecasts,
+    fair_odds_fields,
     results_queue,
     write_csv,
 )
@@ -26,6 +28,7 @@ JOURNAL_COLUMNS = (
     "model_parameters_sha256", "p_elo", "p_home_rate", "p_logistic_elo", "p_logistic_full",
     "p_margin_normal", "feature_origin", "pregame_features", "raw_predictors",
     "imputed_predictors", "missing_predictors", "actual_total", "result_id", "projected_total", "source_id",
+    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
 )
 RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source")
 CONFLICT_COLUMNS = (
@@ -93,6 +96,7 @@ def journal_rows(snapshot: LedgerSnapshot, now: datetime) -> list[dict]:
         )}
         record = {
             **row,
+            **fair_odds_fields(row),
             "forecast_role": row.get("forecast_role", "champion"),
             "source_id": row.get("source_id", "balldontlie-nba-v1-games") if identifier.startswith("bdl:") else None,
             "predicted_winner": row["home_team_id"] if row["p_selected_home"] >= 0.5 else row["away_team_id"],

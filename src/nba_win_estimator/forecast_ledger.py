@@ -254,6 +254,40 @@ def forecast_envelope(
     }
 
 
+FAIR_ODDS_COLUMNS = ("fair_odds_home", "fair_odds_away", "fair_odds_note")
+FAIR_ODDS_NOTE = (
+    "Fair odds = 1 / P of the issued win probability, with no bookmaker margin and no recalibration. "
+    "A model assessment, not a betting price."
+)
+
+
+def _probability(value: object) -> float | None:
+    """A probability from a journal payload or an exported CSV cell; None when missing or invalid."""
+    if isinstance(value, bool) or value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if 0 < number <= 1 else None
+
+
+def fair_odds(probability: object) -> float | None:
+    """Decimal odds 1 / P of a probability in (0, 1]; None for a missing or invalid value."""
+    number = _probability(probability)
+    return None if number is None else 1 / number
+
+
+def fair_odds_fields(row: Mapping) -> dict:
+    """Fair odds of the issued home and away probabilities of one forecast row."""
+    home = _probability(row.get("p_selected_home"))
+    away = row.get("p_selected_away")
+    if away in (None, "") and home is not None:
+        away = 1 - home
+    values = {"fair_odds_home": fair_odds(home), "fair_odds_away": fair_odds(away)}
+    return {**values, "fair_odds_note": FAIR_ODDS_NOTE if any(values.values()) else None}
+
+
 def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> None:
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")

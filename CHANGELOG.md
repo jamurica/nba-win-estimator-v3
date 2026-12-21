@@ -3,6 +3,20 @@
 ## Unreleased
 
 - Added an offline market benchmark, `python -m nba_win_estimator.market_history ingest|benchmark`. It compares the frozen v4 ensemble, its components, the v3 Champion and Elo with historical market lines of unknown timing from Kaggle dataset A, and replays the v4.1 tiers on those lines at assumed prices. It writes only under `data/market_history/` and changes no forecast, journal, registry or workbook. [Protocol](docs/MARKET_BENCHMARK_PROTOCOL.md)
+- Benchmark result, now in the README and the v4.1 and Q1 guides:
+  - Against historical lines of unknown timing, the models were less accurate than the line. In 2025–26 the ensemble's total MAE was 15.09 against the line's 14.58, and its margin MAE 11.45 against 10.83.
+  - The v4.1 tiers showed no edge. At an assumed 1.91, the 625 tier A and B total lines won 48.3% of settled bets, for a return of −7.7%.
+  - Tiers are model assessments, not betting signals.
+- Fair odds, 1 / P of the issued win probability for the home and away teams, with the note `fair_odds_note`. They come from the Champion and ensemble probabilities as issued, with no robust bias rule and no recalibration.
+  - New forecasts store them in the journal.
+  - `forecast_journal.csv` and `ensemble_forecasts.csv` add `fair_odds_home`, `fair_odds_away` and `fair_odds_note`.
+  - `daily_ensemble_forecasts.csv` adds the ensemble and Champion pairs.
+  - The new columns follow every earlier column. `daily_forecasts.csv` is unchanged, because the v3.1 query needs exactly its columns.
+  - The guides warn that fair odds for big favourites are too short. In 2025–26 games rated 0.9–1.0 averaged a predicted 0.93 against an observed 0.82.
+- Added `win_probability_calibration.csv`.
+  - It gives the Brier score, log loss, mean probability and home win rate of the issued win probabilities of prospective games, by model. From 100 games it adds ECE and ten reliability bins.
+  - Its cohorts match Model Comparison, so stale forecasts are scored separately.
+- Workbook layout and queries are unchanged.
 
 ## v4.3.1: no Excel processes left running
 

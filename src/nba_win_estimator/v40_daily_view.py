@@ -9,7 +9,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .current_data import utc_datetime
-from .forecast_ledger import LedgerSnapshot, read_snapshot, write_csv
+from .forecast_ledger import (
+    FAIR_ODDS_NOTE,
+    LedgerSnapshot,
+    fair_odds_fields,
+    read_snapshot,
+    write_csv,
+)
 from .v41_market import MARKET_COLUMNS, daily_market_fields
 
 SLATE_FILE = "ensemble_forecasts.csv"
@@ -33,6 +39,9 @@ DAILY_ENSEMBLE_COLUMNS = (
     "box_scores_through", "box_scores_read_pl", "schedule_read_pl", "issued_pl", "fusion",
     "margin_weights", "total_weights", "fixture_id", "message",
     *MARKET_COLUMNS,  # v4.1 market signal columns stay after every v4.0 column.
+    # Fair odds stay after every v4.1 column; the workbooks select their columns by name.
+    *(f"{model}_fair_odds_{side}" for model in ("ensemble", "champion") for side in ("home", "away")),
+    "fair_odds_note",
 )
 
 
@@ -102,6 +111,11 @@ def _fixture_row(champion: dict, components: dict, *, current: bool) -> dict:
     }
     for model, row in {"Champion": champion, **components}.items():
         output.update({f"{model.lower()}_{metric}": row.get(field) for metric, field in METRICS.items()})
+    for model, row in (("ensemble", ensemble), ("champion", champion)):
+        odds = fair_odds_fields(row)
+        output.update({f"{model}_fair_odds_{side}": odds[f"fair_odds_{side}"] for side in ("home", "away")})
+    if any(output[f"{model}_fair_odds_home"] is not None for model in ("ensemble", "champion")):
+        output["fair_odds_note"] = FAIR_ODDS_NOTE
     return output
 
 

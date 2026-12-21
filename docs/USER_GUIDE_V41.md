@@ -101,6 +101,54 @@ Take a line of 221.5 with odds of 1.85 on both sides.
 
 The model has no injury or lineup information, while the line usually does. Treat a large edge as a prompt to check the news, not as evidence on its own.
 
+## Against historical market lines
+
+A research benchmark replayed the forecasts and the tiers against historical bookmaker lines of unknown timing: one spread and one total per game from Kaggle dataset A. The lines may be opening or closing lines, and the bookmaker is not named. The [benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md) gives the method.
+
+**The models were less accurate than the line.** In the 2025–26 regular season (1,222 games):
+
+- The ensemble's mean absolute error was 15.09 points on the total, against 14.58 for the line.
+- On the home margin it was 11.45 points, against 10.83.
+- None of the components M1–M4 or the frozen v3 Champion came closer to the line.
+
+The Champion was also behind the line in each season from 2022–23 to 2025–26. No model added information that the line did not already contain.
+
+**The tiers showed no edge.** The 2025–26 total lines were priced as v4.1 would have priced them, at an assumed 1.91 (−110):
+
+| Pricing method | Tier A and B lines | Won (Wilson 95%) | Return on stakes |
+| --- | --- | --- | --- |
+| Robust bias v1 | 625 | 48.3% (44.4% to 52.2%) | −7.7% |
+| Calibration median | 963 | 48.3% (45.2% to 51.5%) | −7.7% |
+
+Breaking even at 1.91 needs 52.4%. The hit rate did not rise with the size of the edge, and every tier lost money at both assumed prices, 1.91 and 1.85.
+
+**Tiers are model assessments, not betting signals.** A tier says how far the model's price is from the line under the model's own assumptions. Market Evaluation keeps measuring that prospectively.
+
+The benchmark has three limits:
+
+- The tested ensemble was the fixed-protocol research artifact, not the current production fit.
+- The prices were assumed, not quoted.
+- The features use box scores as they were later revised, which flatters the models.
+
+## Fair odds and win-probability calibration
+
+Fair odds are decimal odds of 1 / P, where P is the issued win probability. For example, a home probability of 0.62 gives 1.61 for the home team and 2.63 for the away team. They contain no bookmaker margin. Each row also carries **fair_odds_note**, which says this in one sentence. Fair odds appear in these places:
+
+- **The journal:** each new Champion and ensemble forecast stores `fair_odds_home` and `fair_odds_away`. `forecast_journal.csv` derives them from the stored probability for every forecast, including those issued before fair odds existed.
+- **`ensemble_forecasts.csv`:** for each model, in the same `fair_odds_home` and `fair_odds_away` columns.
+- **`daily_ensemble_forecasts.csv`:** as `ensemble_fair_odds_home`, `ensemble_fair_odds_away`, `champion_fair_odds_home` and `champion_fair_odds_away`.
+
+The new columns come after every earlier column. The workbooks keep their layout and do not show them. `daily_forecasts.csv` is unchanged, because the archived v3.1 query needs exactly its columns.
+
+**Fair odds for big favourites are too short.** In 2025–26 the issued ensemble probability was over-confident at the extremes. Where it gave the home team 0.90 to 1.00, it predicted 0.93 on average, and the home team won 0.82 of those 66 games. A fair price of 1.08 (1 / 0.93) would have been about 1.22 (1 / 0.82) at the observed win rate. The low end shows the same pattern: games rated 0.00 to 0.10 for the home team averaged 0.07, and the home team won 0.14. The probability is not recalibrated now; that is a later phase. Compare fair odds with a bookmaker's price only with this in mind, and remember that the market was more accurate than the models.
+
+`win_probability_calibration.csv` measures the issued win probabilities of prospective games only. It covers the Champion, M1–M4, the ensemble and the Elo baseline. Its cohorts match **Model Comparison**:
+
+- **Prospective common games** have a forecast from every model, none of them built on stale team box scores.
+- **Prospective stale games** are scored separately.
+
+Each model has a **summary** row with games, Brier score, log loss, mean probability and home win rate. From 100 games it also has ECE and ten **reliability** rows: the mean predicted probability against the observed home win rate in each tenth. **Learning Monitor** and `learning_calibration.csv` keep scoring every prospective Champion forecast as before.
+
 ## Files and troubleshooting
 
 | File or directory | Purpose |
@@ -110,6 +158,8 @@ The model has no injury or lineup information, while the line usually does. Trea
 | `data/exports/current/forecast_ledger.sqlite3` | Journal, now with append-only `market_lines` and `market_signals` tables. |
 | `data/exports/current/market_*.csv` | Market journal, evaluation, calibration, fixtures, issues and ladder exports. |
 | `data/exports/current/ensemble_total_calibration.csv` | Retrospective total PIT of registered ensemble versions. |
+| `data/exports/current/win_probability_calibration.csv` | Brier score, log loss and reliability of the issued win probabilities of prospective games, stale games apart. |
+| `data/exports/current/forecast_journal.csv`, `ensemble_forecasts.csv`, `daily_ensemble_forecasts.csv` | Forecast exports, with fair odds after every earlier column. |
 | `data/backups/` | Verified backups, including the `pre_v41` journal copy. |
 | `outputs/backups/` | The copy of a workbook kept when a refresh added the robust pricing layout. |
 

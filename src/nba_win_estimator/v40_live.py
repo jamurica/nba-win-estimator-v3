@@ -13,8 +13,10 @@ from .current_data import SUPPORTED_SEASON, GameObservation, utc_datetime
 from .data import Game
 from .features import FeatureRow, Fixture
 from .forecast_ledger import (
+    FAIR_ODDS_COLUMNS,
     LedgerSnapshot,
     earliest_forecasts,
+    fair_odds_fields,
     fingerprint,
     forecast_envelope,
     score_quality,
@@ -40,6 +42,7 @@ SLATE_COLUMNS = (
     "advanced_through_nba_date", "advanced_observed_at_utc", "strategy", "margin_weight", "total_weight",
     "p_selected_home", "p_selected_away", "projected_home_points", "projected_away_points",
     "projected_margin", "projected_total", *INTERVAL_COLUMNS, "forecast_id",
+    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
 )
 COMPARISON_COLUMNS = (
     "cohort", "variant", "model_version", "season_end_year", "phase", "games", "eligible_games", "available_games",
@@ -50,6 +53,12 @@ COMPARISON_COLUMNS = (
     *(f"coverage_{target}_{level}" for target in INTERVAL_TARGETS for level in INTERVAL_LEVELS),
 )
 COMPARISON_FILE = "ensemble_comparison.csv"
+WIN_CALIBRATION_FILE = "win_probability_calibration.csv"
+WIN_CALIBRATION_COLUMNS = (
+    "cohort", "phase", "variant", "model_version", "probability", "row_type", "games", "brier_score", "log_loss",
+    "ece", "mean_probability", "home_win_rate", "bin_low", "bin_high", "count", "mean_prediction", "observed_rate",
+)
+RELIABILITY_MINIMUM = 100  # Reliability bins and ECE need at least 100 games, as in the learning exports.
 TOTAL_CALIBRATION_COLUMNS = (
     "cohort", "model_version", "games", "bin", "bin_low", "bin_high", "count", "share", "expected_share",
     "mean_signed_error", "coverage_80", "coverage_95",
@@ -182,6 +191,8 @@ def issue_shadow_rows(
                 "missing_predictors": [name for name, result in raw.items() if result is None],
                 "model_input_values": {**raw, **imputed},
                 "p_selected_home": prediction.home_win_probability, "p_selected_away": prediction.away_win_probability,
+                **fair_odds_fields({"p_selected_home": prediction.home_win_probability,
+                                    "p_selected_away": prediction.away_win_probability}),
                 "projected_home_points": prediction.projected_home_points,
                 "projected_away_points": prediction.projected_away_points,
                 "projected_margin": prediction.projected_margin, "projected_total": prediction.projected_total,
@@ -193,7 +204,7 @@ def issue_shadow_rows(
 
 
 def _view_row(forecast: dict) -> dict:
-    row = {**forecast}
+    row = {**forecast, **fair_odds_fields(forecast)}
     for target, levels in forecast.get("prediction_intervals", {}).items():
         for level, (lower, upper) in levels.items():
             row.update({f"{target}_{level}_low": lower, f"{target}_{level}_high": upper})
@@ -220,7 +231,8 @@ def write_slate_view(
         bundle = slate.forecasts.get(fixture_id)
         unavailable = bundle[1].unavailable if bundle else {}
         has_ensemble = (fixture_id, "ensemble") in stored
-        values.append({**primary, "variant": "Champion", "state": "Production" if has_ensemble else "Fallback",
+        values.append({**primary, **fair_odds_fields(primary), "variant": "Champion",
+                       "state": "Production" if has_ensemble else "Fallback",
                        "message": "" if has_ensemble else slate.message or unavailable.get("ensemble", "Ensemble unavailable")})
         for variant in VARIANTS:
             issued = stored.get((fixture_id, variant))
@@ -269,14 +281,34 @@ def _paired_comparison(pairs: list[tuple[dict, dict]]) -> dict:
     return metrics
 
 
+def _calibration_rows(label: dict, probabilities: list[float], outcomes: list[bool]) -> list[dict]:
+    """Brier, log loss, mean P and home win rate; ECE and ten reliability bins from 100 games."""
+    probability = np.asarray(probabilities, dtype=np.float64)
+    observed = np.asarray(outcomes, dtype=bool)
+    score = _binary_metrics(observed, probability)
+    enough = len(probability) >= RELIABILITY_MINIMUM
+    label = {**label, "probability": "issued", "games": len(probability)}
+    rows = [{**label, "row_type": "summary", "brier_score": score["brier"], "log_loss": score["log_loss"],
+             "ece": score["ece_10"] if enough else None, "mean_probability": float(probability.mean()),
+             "home_win_rate": float(observed.mean())}]
+    if enough:
+        rows.extend({**label, "row_type": "reliability", "bin_low": bucket["bin_lower"], "bin_high": bucket["bin_upper"],
+                     "count": bucket["count"], "mean_prediction": bucket["mean_prediction"],
+                     "observed_rate": bucket["observed_rate"]} for bucket in score["reliability_bins"])
+    return rows
+
+
 def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: str, research: Path) -> None:
     """Display versioned prospective scores on a common sample and separate retrospective results.
 
     A game counts as stale when any compared forecast was built on stale team box scores. Stale games leave the
     common sample, are counted beside it and are scored in their own cohort.
+
+    The win-probability calibration of the issued probabilities uses the same prospective cohorts: never the
+    retrospective research rows, and stale games always apart from the common sample.
     """
     freshness = FreshnessIndex(snapshot)
-    rows = []
+    rows, calibration = [], []
     for artifact in sorted(research.glob("*.csv")) if research.is_dir() else ():
         with artifact.open(encoding="utf-8", newline="") as stream:
             rows.extend(csv.DictReader(stream))
@@ -316,6 +348,21 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
                          "coverage": len(elo_pairs) / eligible, "accuracy": score["accuracy"],
                          "brier_score": score["brier"], "log_loss": score["log_loss"], "roc_auc": score["roc_auc"],
                          "ece": score["ece_10"] if len(elo_pairs) >= 100 else None})
+        for name, keys in (("Prospective common games", sorted(common)), ("Prospective stale games", sorted(stale))):
+            if not keys:
+                continue
+            for variant, (model_id, paired) in variants.items():
+                chosen = [paired[key] for key in keys]
+                calibration.extend(_calibration_rows(
+                    {"cohort": name, "phase": version, "variant": variant, "model_version": model_id},
+                    [row["p_selected_home"] for row, _ in chosen],
+                    [result["home_score"] > result["away_score"] for _, result in chosen]))
+            baseline = [primary[key] for key in keys]
+            if all(row.get("p_elo") is not None for row, _ in baseline):
+                calibration.extend(_calibration_rows(
+                    {"cohort": name, "phase": version, "variant": "Elo", "model_version": "E0"},
+                    [row["p_elo"] for row, _ in baseline],
+                    [result["home_score"] > result["away_score"] for _, result in baseline]))
         if stale:
             rows.extend({"cohort": "Prospective stale games", "phase": version, "games": len(stale),
                          "eligible_games": eligible, "common_coverage": len(stale) / eligible, "stale_games": len(stale),
@@ -323,6 +370,7 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
                          **_paired_comparison([paired[key] for key in sorted(stale)])}
                         for variant, (model_id, paired) in variants.items())
     write_csv(output / COMPARISON_FILE, COMPARISON_COLUMNS, rows)
+    write_csv(output / WIN_CALIBRATION_FILE, WIN_CALIBRATION_COLUMNS, calibration)
 
 
 def write_total_calibration_view(output: Path, research: Path) -> None:
