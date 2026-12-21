@@ -115,6 +115,7 @@ def test_v41_demo_market_lines_read_as_launcher_inputs():
     assert read_market_inputs(V40_DEMO) is None
 
 
+@pytest.mark.skipif(shutil.which("powershell.exe") is None, reason="Windows PowerShell is required")
 def test_v41_queries_select_the_market_export_columns_and_mark_the_robust_pricing_additions():
     script = r"""
 $ErrorActionPreference = 'Stop'

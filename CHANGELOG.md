@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased: line pricing under an uncertain bias
+## v4.3.0: line pricing under an uncertain bias
 
 - Full-game total lines and Q1 lines are priced with method **Robust bias v1**. It treats the forecast's bias as uncertain instead of taking the calibration median as exact. [Methodology](docs/METHODOLOGY.md#line-pricing-under-an-uncertain-bias) has the formulas.
   - The bias combines a prior from season-ahead refits with the median error of the last 30 NBA dates. The prior is the committed table `season_bias.json`, which `python -m nba_win_estimator.bias_drift` checks read-only.
