@@ -1,5 +1,16 @@
 # Changelog
 
+## v4.7.0: input wizard and closing line value
+
+- **Journal schema 5.** The first import after the upgrade adds the append-only table `closing_lines` and nothing else, after a verified backup labelled `pre_clv` in `data/backups`. Every earlier table and row is unchanged. Older versions refuse a schema 5 journal; to go back, restore the `pre_clv` backup.
+- **Game-by-game input.** Each date on the Inputs page opens one game at a time, in tipoff order, with a progress line. A step shows the matchup, the tipoff, the forecast totals, what the journal holds and a link to the NBA injury report. It also has both teams' five core players as *out* checkboxes, the line fields and the read-only default odds. Back, Save and next and Skip move between games; a summary of the date ends with one Import now. The table stays available and saves to the same file with the same checks.
+- **Absences checked.** A team's missing-core flag is set in this mode only when its absences are checked: it is then the number of ticked players (0, 1 or 2+), by the same rule as a typed flag. Ticking a player checks the team. Without the check the flag stays blank (unconfirmed), so an untouched step stores no flag. The ticked names stay in `data/inputs`, never in the journal.
+- **Closing lines.** The closing line of each priced market (total, Q1 total, Q1 home, Q1 away) is the last pregame line, not a live line. It is entered in either mode from tipoff until 7 days after it, refused outside that window, and listed in the new `closing_fixtures.csv`. Import Market Lines, and Daily Update with it, records it with source `manual` and its time; a correction adds a revision. Lines typed after tipoff keep their rules: stored late, PASS, left out.
+- **Closing line value.** New exports `clv_lines.csv` and `clv_evaluation.csv`, and a Closing line value tab on the Evaluation page. CLV is closing minus line for OVER and line minus closing for UNDER, in points; lines without a closing line are counted, not scored. The evaluation is per data status, market, tier rule and segment. It gives the mean CLV with a 95% interval over 14-day blocks (from 8) or NBA dates (from 20), and the positive, zero and negative shares with a Wilson interval. Only the pre-registered row (Total, As recorded, Fresh, A+B) reads, from 100 lines with a closing line; every other row is descriptive. [Closing line value](docs/METHODOLOGY.md#closing-line-value)
+- Settings gains a **Links** block with the injury report address. It is an app-only setting, never compared with or copied from the workbooks.
+- Fixed: runs started from the app opened an empty console window. The launcher steps now start without one.
+- [App guide](docs/USER_GUIDE_APP.md)
+
 ## v4.6.0: inputs and operations in the local app
 
 - The launcher reads its inputs from one source at a time, chosen by `data/inputs/input_source.json`: the workbooks (the default, and a missing file) or the app. An invalid file stops the launcher with a message. The two sources are never mixed.
