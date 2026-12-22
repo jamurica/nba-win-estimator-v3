@@ -81,7 +81,7 @@ else:
     unsaved = bool((st.session_state.get(key) or {}).get("edited_rows"))
     with st.container(horizontal=True):
         save = st.button("Save", type="primary", icon=":material/save:", disabled=not state.writable or not unsaved)
-        start = st.button("Import manual results", icon=":material/upload:", disabled=not state.writable or unsaved,
+        start = st.button("Import Manual Results", icon=":material/upload:", disabled=not state.writable or unsaved,
                           help="Save the changes first." if unsaved else "Runs Import Manual Results now.")
     if save:
         rows = [{**{name: queued.get(name) for name in app_inputs.RESULT_IDENTITY}, "fixture_key": queued["fixture_key"],
@@ -93,7 +93,7 @@ else:
             ui.errors_box("Nothing was saved", error.errors)
         else:
             st.session_state["results_version"] = version + 1
-            st.session_state["results_notice"] = (f"Saved {len(record['results'])} scores. Import manual results "
+            st.session_state["results_notice"] = (f"Saved {len(record['results'])} scores. Import Manual Results "
                                                   "records them; Daily Update reads them as well.")
             st.rerun()
     if start:

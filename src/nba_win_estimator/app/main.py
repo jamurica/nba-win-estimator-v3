@@ -8,7 +8,7 @@ from nba_win_estimator import app_inputs
 from nba_win_estimator.app import notes, runs, ui
 from nba_win_estimator.app.paths import AppPaths
 
-PAGES = Path(__file__).resolve().parent / "pages"
+PAGES = Path(__file__).resolve().parent / "app_pages"
 POLL_SECONDS = 2
 
 

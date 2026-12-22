@@ -5,7 +5,8 @@ import streamlit as st
 from nba_win_estimator.app import data, ui
 
 current = ui.page_header("Models", "The Champion issues the production forecast; Challengers and the ensemble are "
-                                   "evaluated in the shadow. Changing the active model stays operation 8 or 19.")
+                                   "evaluated in the shadow. Change Active Model and Change Active Q1 Model change "
+                                   "the active model.")
 full, q1 = st.tabs(["Full game", "Q1"])
 
 with full:

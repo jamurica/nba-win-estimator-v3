@@ -29,7 +29,7 @@ def _texts(app: AppTest) -> str:
 def _open(page: str) -> AppTest:
     app = AppTest.from_file(str(MAIN), default_timeout=60)
     app.run()
-    app.switch_page(f"pages/{page}.py").run()
+    app.switch_page(f"app_pages/{page}.py").run()
     assert not app.exception, [error.value for error in app.exception]
     return app
 
@@ -189,10 +189,15 @@ def test_model_change_needs_a_reason_and_confirm(app_dir, monkeypatch):
                        "values": {"model_id": "demo-ridge-candidate", "reason": "Passed the gate"}}
 
 
-def test_switching_back_to_workbooks_shows_the_settings_that_change(app_dir):
+def test_switching_back_to_workbooks_shows_the_settings_that_change(app_dir, monkeypatch):
+    workbook = app_dir.parent / "outputs" / "Book.xlsx"
+    monkeypatch.setattr(app_inputs, "workbook_candidates", lambda outputs: {"full": [workbook], "q1": []})
+    monkeypatch.setattr(app_inputs, "copy_workbook_settings", lambda full, q1: app_inputs.empty_settings())
+    st.cache_data.clear()
     app = _open("status")
     shown = next(frame.value for frame in app.dataframe if "Workbook (after)" in frame.value.columns)
     assert "review_after" in set(shown["Setting"])
+    assert "Book.xlsx" in _texts(app)
     assert _button(app, "switch_to_workbooks").disabled
     app.checkbox(key="switch_checked").check().run()
     _button(app, "switch_to_workbooks").click().run()
@@ -218,3 +223,9 @@ def test_switching_to_the_app_copies_the_workbook_settings_once(tmp_path, monkey
     record = json.loads((app_inputs.inputs_dir(folder) / app_inputs.SOURCE_FILE).read_text(encoding="utf-8"))
     assert record["input_source"] == "app"
     assert app_inputs.load_settings(folder)["market"]["odds"] == 1.9
+
+
+def test_switching_back_without_any_workbook_says_so(app_dir):
+    app = _open("status")
+    assert any("No input workbook" in str(warning.proto.title) for warning in app.warning) or \
+        "No input workbook was found" in _texts(app)

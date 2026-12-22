@@ -75,22 +75,26 @@ def _switch_to_workbooks(current, allowed: bool) -> None:
     q1 = candidates["q1"][0] if candidates["q1"] else None
     st.write("After the switch the launcher reads the workbook input sheets and control panels again. Values "
              "saved in the app stay in `data/inputs` but are not read.")
-    try:
-        workbook = _workbook_settings(full, q1)
-        differences = app_inputs.settings_differences(app_inputs.load_settings(current.data_dir), workbook)
-    except (OSError, ValueError, KeyError, BadZipFile) as error:
-        st.error(f"The settings could not be compared: {error}")
-        differences = None
-    if differences is not None:
-        st.caption(f"Compared with `{_name(full)}` and `{_name(q1)}`, the workbooks the launcher reads.")
-        if differences:
-            st.warning(f"{len(differences)} settings differ. The workbook values apply again after the switch.",
-                       title="Settings that change")
-            ui.show([{**row, "block": BLOCK_TITLES[row["block"]]} for row in differences],
-                    {"block": "Block", "setting": "Setting", "app": "App (now)", "workbook": "Workbook (after)"},
-                    key="switch_differences")
+    if full is None and q1 is None:
+        st.warning("No input workbook was found in `outputs`. After the switch the launcher has no workbook to read "
+                   "inputs and settings from. Build or restore the workbooks first.", title="No input workbook")
+    else:
+        try:
+            differences = app_inputs.settings_differences(app_inputs.load_settings(current.data_dir),
+                                                          _workbook_settings(full, q1))
+        except (OSError, ValueError, KeyError, BadZipFile) as error:
+            st.error(f"The settings could not be compared: {error}")
         else:
-            st.caption("The app and the workbooks hold the same settings.")
+            st.caption(f"Compared with `{_name(full)}` and `{_name(q1)}`, the workbooks the launcher reads. A blank "
+                       "workbook value means its cell is empty and the default applies.")
+            if differences:
+                st.warning(f"{len(differences)} settings differ. The workbook values apply again after the switch.",
+                           title="Settings that change")
+                ui.show([{**row, "block": BLOCK_TITLES[row["block"]]} for row in differences],
+                        {"block": "Block", "setting": "Setting", "app": "App (now)", "workbook": "Workbook (after)"},
+                        key="switch_differences")
+            else:
+                st.caption("The app and the workbooks hold the same settings.")
     checked = st.checkbox("I have checked the settings that change", key="switch_checked", disabled=not allowed)
     if st.button("Switch to the workbooks", icon=":material/swap_horiz:", disabled=not (allowed and checked),
                  key="switch_to_workbooks"):

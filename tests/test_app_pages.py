@@ -31,7 +31,7 @@ def _render(page: str) -> AppTest:
     app = AppTest.from_file(str(MAIN), default_timeout=60)
     app.run()
     if page != "today":
-        app.switch_page(f"pages/{page}.py").run()
+        app.switch_page(f"app_pages/{page}.py").run()
     assert not app.exception, [error.value for error in app.exception]
     return app
 

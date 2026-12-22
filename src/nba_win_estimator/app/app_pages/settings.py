@@ -56,6 +56,8 @@ FIELDS = {
     ),
 }
 TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1 pricing and promotion gate"}
+# The titles inside a sentence.
+LOWER = {"training": "training", "market": "total-line pricing", "q1": "Q1 pricing and promotion gate"}
 
 
 def _number(value: object, kind: str) -> int | float | None:
@@ -130,7 +132,7 @@ for block, fields in FIELDS.items():
         for index, field in enumerate(fields):
             with columns[index % 3]:
                 values[field[0]] = _field(block, field, settings[block], disabled=not state.writable)
-        submitted = st.form_submit_button(f"Save {TITLES[block].lower()}", type="primary", icon=":material/save:",
+        submitted = st.form_submit_button(f"Save {LOWER[block]}", type="primary", icon=":material/save:",
                                           disabled=not state.writable)
     if submitted:
         try:
@@ -139,7 +141,7 @@ for block, fields in FIELDS.items():
             ui.errors_box("Nothing was saved", error.errors)
         else:
             st.session_state["settings_version"] = version + 1
-            st.session_state["settings_notice"] = (f"Saved the {TITLES[block].lower()} settings. They apply from the "
+            st.session_state["settings_notice"] = (f"Saved the {LOWER[block]} settings. They apply from the "
                                                    "next operation.")
             st.rerun()
 st.caption("New total and Q1 line revisions store the default odds and tier thresholds in force when they are "
