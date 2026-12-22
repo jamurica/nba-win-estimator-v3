@@ -94,6 +94,26 @@ def test_historical_replay_labels_actual_scores_apart_from_forecasts(demo):
     assert notes.REPLAY_TEXT in _texts(app)
 
 
+def test_closing_line_value_reads_only_the_pre_registered_row(demo):
+    from nba_win_estimator.app import data
+    from nba_win_estimator.app.paths import AppPaths
+
+    app = _render("evaluation")
+    exported = data.read_table(AppPaths(demo, True), "clv_evaluation").rows
+    primary, = [row for row in exported if row["primary"] == "Yes"]
+    assert (primary["market"], primary["method"], primary["data_status"], primary["segment"]) == (
+        "Total", "As recorded", "Fresh", "A+B")
+    assert primary["reading"] == "Too early"  # Fewer than 100 lines with a closing line.
+    info = "\n".join(str(element.value) for element in app.info)
+    assert "**Too early**" in info and "pre-registered" in info and "NBA dates" in info
+    shown = next(frame.value for frame in app.dataframe if "Mean CLV (points)" in frame.value.columns)
+    assert list(shown["Segment"]) == ["A", "B", "A+B", "PASS"]
+    assert set(shown.loc[shown["Segment"] != "A+B", "Reading"].fillna("")) == {""}
+    assert shown["Resampled by"].iloc[2] == "NBA dates"
+    lines = next(frame.value for frame in app.dataframe if "CLV, robust bias" in frame.value.columns)
+    assert (lines["Game"] == "GSW @ LAL").any()
+
+
 @pytest.mark.parametrize("page", PAGES)
 def test_every_page_renders_without_exports(tmp_path, monkeypatch, page):
     (tmp_path / "exports" / "current").mkdir(parents=True)

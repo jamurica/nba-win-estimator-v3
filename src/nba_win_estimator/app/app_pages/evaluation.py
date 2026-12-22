@@ -1,14 +1,17 @@
-"""Evaluation: settled lines, Q1, win-probability calibration, model comparison and history, as exported."""
+"""Evaluation: settled lines, Q1, closing line value, win-probability calibration, model comparison and history, as
+exported."""
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
+from nba_win_estimator import closing_lines
 from nba_win_estimator.app import notes, ui
+from nba_win_estimator.app.input_wizard import number
 
 ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, win, comparison, history = st.tabs(
-    ["Total lines", "Q1", "Win probability", "Model comparison", "History"])
+market, q1, clv, win, comparison, history = st.tabs(
+    ["Total lines", "Q1", "Closing line value", "Win probability", "Model comparison", "History"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -114,6 +117,64 @@ with q1:
             or ui.rows_where(priced, **selected)
         ui.show(_preliminary(rows, "settled"), {"flag_group": "Flag group", **EVALUATION_COLUMNS},
                 formats=EVALUATION_FORMATS, key="q1_market")
+
+CLV_COLUMNS = {
+    "segment": "Segment", "lines": "Lines", "with_close": "With closing line", "without_close": "No closing line",
+    "mean_clv": "Mean CLV (points)", "mean_clv_low95": "95% low", "mean_clv_high95": "95% high",
+    "interval_unit": "Resampled by", "interval_groups": "Groups", "positive_share": "Positive",
+    "positive_low95": "Positive 95% low", "positive_high95": "Positive 95% high", "zero_share": "At zero",
+    "negative_share": "Negative", "reading": "Reading", "sample_note": "Note",
+}
+CLV_FORMATS = {"mean_clv": "%+.2f", "mean_clv_low95": "%+.2f", "mean_clv_high95": "%+.2f", "positive_share": ui.PROBABILITY,
+               "positive_low95": ui.PROBABILITY, "positive_high95": ui.PROBABILITY, "zero_share": ui.PROBABILITY,
+               "negative_share": ui.PROBABILITY}
+
+
+def _primary_text(row: dict | None) -> str:
+    """The pre-registered reading in one sentence, from the export's primary row."""
+    rule = (f"The one pre-registered reading is Total, As recorded, Fresh, A+B: it reads Edge indicated when the "
+            f"95% interval of the mean CLV is above zero, from {closing_lines.PRIMARY_MIN_LINES} lines with a closing "
+            "line. Every other row describes; reading many rows would find edges by chance.")
+    if not row:
+        return rule + " No primary row is exported yet."
+    low, high, mean = (number(row.get(name)) for name in ("mean_clv_low95", "mean_clv_high95", "mean_clv"))
+    interval = (f", 95% {low:+.2f} to {high:+.2f} by {row.get('interval_unit')}" if low is not None and high is not None
+                else ", no interval yet")
+    mean_text = f"mean CLV {mean:+.2f} points{interval}" if mean is not None else "no CLV yet"
+    return (f"**{row.get('reading') or '–'}**: {number(row.get('with_close')) or 0:.0f} lines with a closing line, "
+            f"{mean_text}. " + rule)
+
+
+with clv:
+    st.caption("CLV compares our line with the closing line, the last line before tipoff: closing minus our line "
+               "for OVER, our line minus closing for UNDER, in points. Lines with no closing line are counted, "
+               "not scored. It does not depend on the result, so it settles faster than the return.")
+    evaluation = ui.table("clv_evaluation")
+    if ui.available(evaluation):
+        primary = next((row for row in evaluation.rows if row.get("primary") == "Yes"), None)
+        st.info(_primary_text(primary), icon=":material/flag:")
+        left, middle, right = st.columns(3)
+        with left:
+            status = _choice("Data status", evaluation.rows, "data_status", "Fresh", key="clv_status")
+        with middle:
+            method = _choice("Tier rule", evaluation.rows, "method", "As recorded", key="clv_method")
+        with right:
+            market_name = _choice("Market", evaluation.rows, "market", "Total", key="clv_market")
+        rows = ui.rows_where(evaluation, data_status=status, method=method, market=market_name)
+        ui.show(rows, CLV_COLUMNS, formats=CLV_FORMATS, key="clv_eval")
+        st.caption("The mean CLV interval resamples whole 14-day blocks once there are 8 of them, otherwise whole "
+                   "NBA dates from 20 dates; below that there is no interval. Positive, at zero and negative "
+                   "share the same count: every line with a closing line.")
+    lines = ui.table("clv_lines")
+    if ui.available(lines, quiet=True):
+        with st.expander(f"Closing line value by line ({len(lines.rows)} priced lines)"):
+            ui.show(lines.rows, {
+                "game_date": "NBA date", "matchup": "Game", "market": "Market", "data_status": "Data", "line": "Line",
+                "side": "Side", "tier": "Tier", "closing_line": "Closing line", "closing_revision": "Revision",
+                "closing_recorded_pl": "Closing entered (Poland)", "clv": "CLV", "robust_clv": "CLV, robust bias",
+                "previous_clv": "CLV, calibration median",
+            }, formats={"line": ui.POINTS, "closing_line": ui.POINTS, "clv": "%+.1f", "robust_clv": "%+.1f",
+                        "previous_clv": "%+.1f"}, key="clv_lines")
 
 with win:
     ui.fair_odds_note()

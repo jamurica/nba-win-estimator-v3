@@ -271,9 +271,9 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
                         "open_until_pl": (until + timedelta(hours=1)).isoformat()[:19],
                         "status": f"Closing lines stored: Total {CLOSING_LINE:g} (r1)" if closed else
                         "No closing line stored"})
-    # Fictional earlier lines on 24 NBA dates, so the evaluation shows an interval.
+    # Fictional earlier lines on 40 NBA dates, so the evaluation shows an interval over NBA dates.
     for index in range(40):
-        day = date(2025, 11, 20) + timedelta(days=index * 3 // 5)
+        day = date(2025, 11, 20) + timedelta(days=index)
         tipoff = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1, minutes=30)
         side, tier = ("UNDER" if index % 3 == 0 else "OVER"), ("A", "B", "PASS", "B")[index % 4]
         line = 218.5 + index % 7
