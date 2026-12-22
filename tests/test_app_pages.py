@@ -13,7 +13,8 @@ from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
-PAGES = ("today", "journal", "evaluation", "models", "teams", "status")
+PAGES = ("today", "journal", "evaluation", "models", "teams", "status", "inputs", "results", "settings",
+         "operations")
 
 
 def _tree(root: Path) -> dict:

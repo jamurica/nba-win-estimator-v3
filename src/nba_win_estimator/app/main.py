@@ -4,24 +4,114 @@ from pathlib import Path
 
 import streamlit as st
 
-from nba_win_estimator.app import data, notes
-from nba_win_estimator.app.ui import paths
+from nba_win_estimator import app_inputs
+from nba_win_estimator.app import notes, runs, ui
+from nba_win_estimator.app.paths import AppPaths
 
 PAGES = Path(__file__).resolve().parent / "pages"
+POLL_SECONDS = 2
 
+
+def _page(name: str, title: str, icon: str, help_text: str, **options) -> st.Page:
+    return st.Page(PAGES / f"{name}.py", title=title, icon=icon, help=help_text, **options)
+
+
+def _minutes(run: dict) -> str:
+    seconds = runs.elapsed_seconds(run)
+    return "–" if seconds is None else f"{int(seconds // 60)} min {int(seconds % 60):02d} s"
+
+
+def _last_run(current: AppPaths) -> None:
+    recent = runs.recent_runs(current.data_dir, limit=1)
+    if not recent:
+        return
+    run = recent[0]
+    status = run.get("status") or "Unknown"
+    result = runs.outcome(current.data_dir, run)
+    text = f"**{run.get('label')}**: {status}" + (f", exit code {run['exit_code']}" if run.get("exit_code") else "")
+    if status == runs.SUCCESS:
+        st.success(text, icon=":material/check_circle:")
+    else:
+        st.error(text, icon=":material/error:")
+    with st.expander("Last run", expanded=status != runs.SUCCESS):
+        st.caption(f"Started {run.get('started_at_utc')} · {_minutes(run)}")
+        for line in [*result["status_lines"], *result["error_lines"]]:
+            st.caption(line)
+        for line in result["workbook_lines"]:
+            st.caption(f"Workbook: {line}")
+        log = ui.table("operation_log")
+        if log.rows:
+            newest = max(log.rows, key=lambda row: row.get("completed_at_utc") or "")
+            st.caption(f"Operation log: {newest.get('operation')} · {newest.get('status')} · {newest.get('message')}")
+
+
+def run_panel(current: AppPaths) -> None:
+    """Follow the running operation; when it ends, show its outcome and read the exports again."""
+    run = runs.current_run(current.data_dir)
+    outside = app_inputs.launcher_running(current.data_dir)
+
+    @st.fragment(run_every=POLL_SECONDS if run or outside else None)
+    def panel() -> None:
+        run = runs.current_run(current.data_dir)
+        outside = app_inputs.launcher_running(current.data_dir)
+        if run is not None:
+            st.session_state["watched_run"] = run.get("run_id") or True
+            steps = run.get("steps") or []
+            started = [step for step in steps if step.get("started_at_utc")]
+            step = started[-1]["operation"] if started else None
+            st.info(f"**{run.get('label') or 'An operation'}** is running · {_minutes(run)}"
+                    + (f" · step {len(started)} of {len(steps)}: {step}" if step else ""),
+                    icon=":material/hourglass_top:")
+            tail = runs.log_tail(current.data_dir, run, 12)
+            if tail:
+                st.code(tail, language=None, wrap_lines=True)
+            return
+        if outside:
+            st.session_state["watched_run"] = True
+            st.warning("A launcher operation started outside the app is running. The pages show the exports as "
+                       "they are now.", icon=":material/hourglass_top:")
+            return
+        if st.session_state.pop("watched_run", None):
+            st.cache_data.clear()
+            st.rerun()  # The whole app reads the new exports, and the panel stops polling.
+        _last_run(current)
+
+    panel()
+
+
+current = ui.paths()
 st.set_page_config(page_title="NBA Win Estimator", layout="wide")
-navigation = st.navigation([
-    st.Page(PAGES / "today.py", title="Today", default=True),
-    st.Page(PAGES / "journal.py", title="Journal"),
-    st.Page(PAGES / "evaluation.py", title="Evaluation"),
-    st.Page(PAGES / "models.py", title="Models"),
-    st.Page(PAGES / "teams.py", title="Teams"),
-    st.Page(PAGES / "status.py", title="Data status"),
-])
-current = paths()
+navigation = st.navigation({
+    "View": [
+        _page("today", "Today", ":material/today:", "Forecasts, fair odds, total lines and Q1 of one NBA date.",
+              default=True),
+        _page("journal", "Journal", ":material/menu_book:", "Every issued forecast and its result."),
+        _page("evaluation", "Evaluation", ":material/analytics:",
+              "Live quality, calibration, market benchmarks and the historical replay."),
+        _page("models", "Models", ":material/model_training:", "The model registry and the promotion gates."),
+        _page("teams", "Teams", ":material/groups:", "Elo ratings by date."),
+        _page("status", "Data status", ":material/monitor_heart:",
+              "The last operations, freshness, exports, journal, backups and the input source switch."),
+    ],
+    "Enter": [
+        _page("inputs", "Inputs", ":material/edit_note:",
+              "Total lines, missing-core flags and Q1 lines for today and tomorrow."),
+        _page("results", "Results", ":material/scoreboard:", "Manual final scores and open result conflicts."),
+        _page("settings", "Settings", ":material/tune:", "Training, pricing and Q1 gate settings."),
+    ],
+    "Run": [
+        _page("operations", "Operations", ":material/play_circle:", "Start launcher operations and follow runs."),
+    ],
+})
 with st.sidebar:
     st.caption("Demo data" if current.demo else f"Data directory: `{current.data_dir}`")
-    if data.launcher_running(current):
-        st.warning("A launcher operation is running. The pages show the exports as they are now.")
-    st.caption(notes.READ_ONLY_TEXT)
+    if run_started := st.session_state.pop("run_started", None):
+        st.toast(f"Started {run_started}. The sidebar follows the run.", icon=":material/play_circle:")
+    if not current.demo:
+        run_panel(current)
+    state = ui.input_state(current)
+    if state.source is None:
+        st.error(state.error, icon=":material/error:")
+    else:
+        st.caption(notes.APP_SOURCE_TEXT if state.source == app_inputs.APP else notes.READ_ONLY_TEXT)
 navigation.run()

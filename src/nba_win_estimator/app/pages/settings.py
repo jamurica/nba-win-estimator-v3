@@ -1,0 +1,146 @@
+"""Settings: the training, total-line pricing, Q1 pricing and Q1 gate settings the workbook control panels held.
+
+Each block is saved on its own with the validators the control panel applies; a blank field uses the default, as a
+blank workbook cell did. The values are copied once from the workbooks when the input source is switched to the app.
+"""
+
+import math
+from collections.abc import Mapping
+
+import streamlit as st
+
+from nba_win_estimator import app_inputs
+from nba_win_estimator.app import ui
+from nba_win_estimator.bias_pricing import CREDIBLE_LEVEL, MIN_GAMES
+from nba_win_estimator.current_data import SUPPORTED_SEASON
+from nba_win_estimator.q1_comparison import GateSettings
+from nba_win_estimator.q1_market import Q1Settings
+from nba_win_estimator.v41_market import MarketSettings
+
+INTEGER, DECIMAL, CHOICE = "integer", "decimal", "choice"
+MARKET, Q1, GATE = MarketSettings(), Q1Settings(), GateSettings()
+# Block, key, label, kind, default shown, choices or (step, format), help.
+FIELDS = {
+    "training": (
+        ("start_season", "Training start season", INTEGER, "earliest", (1, "%d"),
+         f"Season end year, 2019 to {SUPPORTED_SEASON}."),
+        ("end_season", "Training end season", INTEGER, "latest", (1, "%d"), "Season end year."),
+        ("window", "Training window", CHOICE, "Expanding", ("Expanding", "Rolling"), ""),
+        ("rolling_seasons", "Rolling seasons", INTEGER, 4, (1, "%d"), "Used with the rolling window, 1 to 9."),
+        ("elo_variant", "Elo variant", CHOICE, "E0", ("E0",), "E0 is the verified option."),
+        ("model_family", "Model family", CHOICE, "Ridge", ("Ridge",), "Ridge is the verified option."),
+        ("review_after", "Review after settled games", INTEGER, 100, (1, "%d"), "1 to 10000."),
+        ("train_after", "Train after settled games", INTEGER, 400, (1, "%d"), "1 to 10000, not below review."),
+        ("auto_train", "Auto train", CHOICE, "Off", ("On", "Off"), ""),
+    ),
+    "market": (
+        ("odds", "Default odds of a total line", DECIMAL, MARKET.odds, (0.01, "%.2f"), "1.01 to 10."),
+        ("a_ev", "Tier A minimum EV", DECIMAL, MARKET.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("b_ev", "Tier B minimum EV", DECIMAL, MARKET.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("max_range", "Tier A maximum model range", DECIMAL, MARKET.max_range, (0.5, "%.1f"), "0 to 60 points."),
+        ("bias_min_games", "Minimum games for the current bias", INTEGER, MIN_GAMES, (1, "%d"), ""),
+        ("credible_level", "Credible level", DECIMAL, CREDIBLE_LEVEL, (0.01, "%.2f"), ""),
+    ),
+    "q1": (
+        ("odds", "Default odds of a Q1 line", DECIMAL, Q1.odds, (0.01, "%.2f"), "1.01 to 10."),
+        ("a_ev", "Q1 tier A minimum EV", DECIMAL, Q1.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("b_ev", "Q1 tier B minimum EV", DECIMAL, Q1.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("require_confirmed", "Price only confirmed flags", CHOICE, "On" if Q1.require_confirmed else "Off",
+         ("On", "Off"), "On: a game with a blank flag is not priced."),
+        ("bias_min_games", "Q1 minimum games for the current bias", INTEGER, MIN_GAMES, (1, "%d"), ""),
+        ("credible_level", "Q1 credible level", DECIMAL, CREDIBLE_LEVEL, (0.01, "%.2f"), ""),
+        ("min_games", "Q1 promotion minimum games", INTEGER, GATE.min_games, (1, "%d"),
+         "Gate: 100 to 5000. Used by Evaluate Q1 Models and Change Active Q1 Model."),
+        ("margin", "Q1 non-inferiority margin (points)", DECIMAL, GATE.margin, (0.01, "%.2f"),
+         "Gate: 0.01 to 0.50 points."),
+    ),
+}
+TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1 pricing and promotion gate"}
+
+
+def _number(value: object, kind: str) -> int | float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(number):
+        return None
+    return int(number) if kind == INTEGER and number.is_integer() else number
+
+
+def _choice(value: object) -> str:
+    if value is True:
+        return "On"
+    if value is False:
+        return "Off"
+    return "" if value is None else str(value).strip()
+
+
+def _field(block: str, field: tuple, saved: Mapping, *, disabled: bool) -> object:
+    key, label, kind, default, extra, help_text = field
+    widget_key = f"setting_{block}_{key}_{version}"
+    hint = f"Blank uses the default: {default}." + (f" {help_text}" if help_text else "")
+    if kind == CHOICE:
+        value = _choice(saved.get(key))
+        options = ["", *extra] + ([value] if value and value not in extra else [])
+        return st.selectbox(label, options, index=options.index(value), key=widget_key, disabled=disabled,
+                            format_func=lambda option: option or f"Default ({default})", help=hint) or None
+    step, number_format = extra
+    value = _number(saved.get(key), kind)
+    if saved.get(key) is not None and value is None:
+        st.caption(f"{label}: the saved value {saved.get(key)!r} is not a number.")
+    if kind == INTEGER:
+        return st.number_input(label, value=value, step=step, format=number_format, key=widget_key,
+                               disabled=disabled, placeholder=f"Default {default}", help=hint)
+    return st.number_input(label, value=None if value is None else float(value), step=step, format=number_format,
+                           key=widget_key, disabled=disabled, placeholder=f"Default {default}", help=hint)
+
+
+current = ui.page_header("Settings", "Training, pricing and Q1 gate settings. The control panels of the workbooks "
+                                     "held them before the switch.")
+state = ui.input_state(current)
+ui.input_banner(state)
+if notice := st.session_state.pop("settings_notice", None):
+    st.success(notice, icon=":material/check_circle:")
+try:
+    settings = app_inputs.load_settings(current.data_dir)
+    stored = (app_inputs.inputs_dir(current.data_dir) / app_inputs.SETTINGS_FILE).is_file()
+except ValueError as error:
+    st.error(f"The saved settings could not be read: {error}")
+    st.stop()
+try:
+    record = app_inputs.source_record(current.data_dir)
+except ValueError:
+    record = {}
+copied = record.get("settings_copied_from") or {}
+if copied.get("workbooks"):
+    st.caption("Copied once from " + ", ".join(f"`{name}`" for name in copied["workbooks"] if name)
+               + f" when the input source was switched ({record.get('changed_at_utc') or 'time unknown'}).")
+elif not stored:
+    st.caption("No settings are saved in the app yet: every value uses its default.")
+
+version = st.session_state.setdefault("settings_version", 0)
+for block, fields in FIELDS.items():
+    with st.form(f"settings_form_{block}", border=True):
+        st.subheader(TITLES[block])
+        values = {}
+        columns = st.columns(3)
+        for index, field in enumerate(fields):
+            with columns[index % 3]:
+                values[field[0]] = _field(block, field, settings[block], disabled=not state.writable)
+        submitted = st.form_submit_button(f"Save {TITLES[block].lower()}", type="primary", icon=":material/save:",
+                                          disabled=not state.writable)
+    if submitted:
+        try:
+            app_inputs.save_settings(current.data_dir, {**settings, block: values})
+        except app_inputs.InputError as error:
+            ui.errors_box("Nothing was saved", error.errors)
+        else:
+            st.session_state["settings_version"] = version + 1
+            st.session_state["settings_notice"] = (f"Saved the {TITLES[block].lower()} settings. They apply from the "
+                                                   "next operation.")
+            st.rerun()
+st.caption("New total and Q1 line revisions store the default odds and tier thresholds in force when they are "
+           "imported; earlier revisions keep theirs. Training settings apply to Train New Model and Daily Update.")

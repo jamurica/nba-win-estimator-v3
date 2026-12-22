@@ -35,3 +35,15 @@ READ_ONLY_TEXT = (
     "The app reads the exports and the journal and never writes them. Enter inputs and run operations in the "
     "workbooks and `update_forecasts.cmd` until the input source is switched to the app."
 )
+
+APP_SOURCE_TEXT = (
+    "Input source: **app**. Inputs are saved under `data/inputs` and operations run from the Operations page. The "
+    "workbooks refresh as view-only copies. The app never writes the exports or the journal itself."
+)
+
+WORKBOOK_SOURCE_TEXT = (
+    "Input source: **workbooks**. The Inputs, Results, Settings and Operations pages are view-only. Switch the "
+    "input source on the Data status page to enter inputs and run operations here."
+)
+
+DEMO_INPUTS_TEXT = "Demo data is read-only: nothing can be saved or run."

@@ -5,13 +5,17 @@ exports.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
+from .. import app_inputs
+from ..current_data import LEAGUE_ZONE
 from ..v41_market import SMALL_SAMPLE
-from . import data, notes
+from . import data, notes, runs
 from .paths import AppPaths, from_environment
 
 POINTS, PROBABILITY, ODDS, SIGNED, COUNT = "%.1f", "percent", "%.2f", "%+.1f", "%d"
@@ -119,3 +123,72 @@ def status_box(state: str | None, message: str) -> None:
 
 def rows_where(table: data.Table, **conditions: str | None) -> list[dict]:
     return [row for row in table.rows if all(row.get(name) == value for name, value in conditions.items())]
+
+
+@dataclass(frozen=True, slots=True)
+class InputState:
+    """Whether the input pages may save and start runs, and why not."""
+
+    source: str | None  # "workbook", "app", or None when input_source.json is invalid
+    error: str = ""
+    blocked: str = ""  # Why nothing can be saved or started now; empty when it can.
+
+    @property
+    def writable(self) -> bool:
+        return not self.blocked
+
+
+def input_state(current: AppPaths) -> InputState:
+    """The input source and whether saving is allowed: never on the Demo, only from the app, never during a run."""
+    try:
+        source = app_inputs.input_source(current.data_dir)
+    except ValueError as error:
+        return InputState(None, str(error), f"{error}. Switch the input source again on the Data status page.")
+    if current.demo:
+        return InputState(source, blocked=notes.DEMO_INPUTS_TEXT)
+    if source != app_inputs.APP:
+        return InputState(source, blocked=notes.WORKBOOK_SOURCE_TEXT)
+    reason = runs.busy_reason(current.data_dir)
+    return InputState(source, blocked=reason or "")
+
+
+def input_banner(state: InputState) -> None:
+    """Say why a page is view-only: the Demo, the workbook source, an invalid source file or a running operation."""
+    if state.source is None:
+        st.error(state.blocked, title="Input source file is not valid")
+    elif state.blocked and state.source == app_inputs.APP and not paths().demo:
+        st.warning(state.blocked, icon=":material/hourglass_top:")
+    elif state.blocked:
+        st.info(state.blocked, icon=":material/visibility:")
+
+
+def errors_box(title: str, errors: Sequence[str]) -> None:
+    st.error("\n".join(f"- {error}" for error in errors), title=title)
+
+
+def league_today() -> date:
+    return datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
+
+
+SKIP_REFRESH_KEY = "skip_workbook_refresh"
+
+
+def skip_refresh_option(*, disabled: bool) -> None:
+    """The one shared option of every run; workbook refresh stays on unless it is ticked (decision 6)."""
+    st.checkbox("Skip workbook refresh", key=SKIP_REFRESH_KEY, disabled=disabled, persist_state="session",
+                help="The launcher refreshes the workbooks as view-only copies after each operation. Tick this to "
+                     "skip that refresh for the runs you start now, for example while Excel is open.")
+
+
+def start_job(current: AppPaths, steps: Sequence[runs.Step], label: str) -> list[str]:
+    """Start a run; an empty list on success, otherwise every reason it was refused."""
+    try:
+        runs.start_run(current.data_dir, steps, label=label,
+                       skip_refresh=bool(st.session_state.get(SKIP_REFRESH_KEY)))
+    except runs.RunRefused as error:
+        return error.errors
+    except OSError as error:
+        return [f"The run could not start: {error}"]
+    st.session_state["run_started"] = label
+    st.cache_data.clear()
+    return []

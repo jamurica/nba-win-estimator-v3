@@ -9,13 +9,22 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from .. import q1_comparison, q1_live, q1_market, v40_daily_view, v40_live, v41_market
+from .. import (
+    app_inputs,
+    q1_comparison,
+    q1_live,
+    q1_market,
+    v40_daily_view,
+    v40_live,
+    v41_market,
+)
 from ..daily_forecast import FORECAST_COLUMNS as DAILY_FORECAST_COLUMNS
 from ..elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS
 from ..forecast_ledger import (
     FAIR_ODDS_NOTE,
     QUALITY_COLUMNS,
     fair_odds,
+    fixture_key,
     migrate_ledger,
     write_csv,
 )
@@ -283,7 +292,8 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / SUMMARY_FILE, JOURNAL_COLUMNS, sorted(journal, key=lambda row: row["game_date"], reverse=True))
     write_csv(out / "results_queue.csv", RESULT_VIEW_COLUMNS, [
         {"fixture_id": row["fixture_id"], "game_date": row["game_date"], "home_team_id": row["home_team_id"],
-         "away_team_id": row["away_team_id"], "fixture_state": "final" if row.get("actual_home_score") else "scheduled",
+         "away_team_id": row["away_team_id"], "tipoff_utc": row["tipoff_utc"], "fixture_key": fixture_key(row),
+         "fixture_state": "final" if row.get("actual_home_score") else "scheduled",
          "result_status": row["result_status"], "can_report": False, "actual_home_score": row.get("actual_home_score"),
          "actual_away_score": row.get("actual_away_score"), "result_source": row.get("result_source")}
         for row in journal])
@@ -408,5 +418,35 @@ def write_demo(data_dir: Path) -> AppPaths:
          "matchup": f"{journal[index]['away_team_id']} @ {journal[index]['home_team_id']}",
          "p_selected_home": journal[index]["p_selected_home"], "projected_margin": journal[index]["projected_margin"],
          "projected_total": journal[index]["projected_total"], "model_version": "v3"} for index in range(2)])
+    _write_inputs(data_dir, journal, current)
     migrate_ledger(paths.journal)
     return paths
+
+
+def _write_inputs(data_dir: Path, journal: list[dict], current: list[dict]) -> None:
+    """Fictional saved inputs: the app is the input source, and two saved values are not imported yet."""
+    folder = app_inputs.inputs_dir(data_dir)
+    app_inputs.write_json(folder / app_inputs.SOURCE_FILE, {
+        "format": app_inputs.FORMAT, "input_source": app_inputs.APP, "changed_at_utc": AS_OF,
+        "settings_copied_from": {"workbooks": ["Demo_Workbook.xlsx", "Demo_Q1_Workbook.xlsx"]}})
+    settings = app_inputs.empty_settings()
+    settings["training"].update(window="Expanding", review_after=100, train_after=400, auto_train="Off")
+    settings["market"].update(odds=1.85, a_ev=0.05, b_ev=0.02, max_range=15)
+    settings["q1"].update(odds=1.85, require_confirmed="On", min_games=300, margin=0.05)
+    app_inputs.write_json(folder / app_inputs.SETTINGS_FILE, {"format": app_inputs.FORMAT, "saved_at_utc": AS_OF,
+                                                              **settings})
+    games = []
+    for game in current:
+        row = {key: game[key] for key in app_inputs.IDENTITY}
+        changed = game["fixture_id"] == "SYNTH-03"
+        row.update(line=LINES[game["fixture_id"]] + (1.0 if changed else 0.0), notes="Demo line" if changed else None,
+                   home_missing="1", away_missing="1" if game["fixture_id"] == "SYNTH-04" else "0",
+                   total_line=None, home_line=None, away_line=None, q1_notes=None, saved_at_utc=AS_OF)
+        games.append(row)
+    app_inputs.write_json(folder / app_inputs.GAMES / f"{SLATE_DAY}.json", {
+        "format": app_inputs.FORMAT, "game_date": SLATE_DAY, "saved_at_utc": AS_OF, "games": games})
+    settled = next(row for row in journal if row["fixture_id"] == "SYNTH-01")
+    app_inputs.write_json(folder / app_inputs.RESULTS_FILE, {"format": app_inputs.FORMAT, "saved_at_utc": AS_OF, "results": [{
+        **{key: settled[key] for key in app_inputs.RESULT_IDENTITY}, "fixture_key": fixture_key(settled),
+        "home_score": settled["actual_home_score"], "away_score": settled["actual_away_score"],
+        "saved_at_utc": AS_OF}]})
