@@ -85,10 +85,15 @@ with q1_tab:
             "tipoff_pl": "Tipoff", "matchup": "Game", "source": "Base", "home_missing": "Home missing",
             "away_missing": "Away missing", "flag_status": "Flags", "offsets_home": "Home Q1",
             "offsets_away": "Away Q1", "offsets_total": "Total Q1", "total_line": "Total line",
-            "total_tier": f"Total {notes.TIER_LABEL.lower()}", "home_line": "Home line", "home_tier": "Home tier",
-            "away_line": "Away line", "away_tier": "Away tier", "signal_status": "Status",
+            "total_ev": "Total EV", "total_ev_robust": "Total EV robust",
+            "total_tier": f"Total {notes.TIER_LABEL.lower()}", "home_line": "Home line", "home_ev": "Home EV",
+            "home_ev_robust": "Home EV robust", "home_tier": "Home tier", "away_line": "Away line",
+            "away_ev": "Away EV", "away_ev_robust": "Away EV robust", "away_tier": "Away tier",
+            "signal_status": "Status",
         }, formats={"offsets_home": ui.POINTS, "offsets_away": ui.POINTS, "offsets_total": ui.POINTS,
-                    "total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS}, key="today_q1")
+                    "total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS,
+                    **{f"{market}_{ev}": "%+.3f" for market in ("total", "home", "away")
+                       for ev in ("ev", "ev_robust")}}, key="today_q1")
         st.caption("Q1 points are the B0+offsets forecast for the stored missing-core flags (0, 1 or 2+).")
         ui.tier_note()
     else:

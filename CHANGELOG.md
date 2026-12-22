@@ -6,6 +6,7 @@
   - The app reads the exports and the journal (read-only) and never writes them. Every value comes from an export.
   - It serves on 127.0.0.1 with usage statistics off. `--demo` shows a fictional data set and never reads private data.
   - Tier columns read *Tier (model assessment)* beside the market benchmark result. Fair odds carry the over-confidence note, and stale forecasts are flagged.
+  - The Today page's Q1 tab shows the EV and EV robust of the Q1 total, home and away lines, as the Q1 Forecasts sheet does.
   - [App guide](docs/USER_GUIDE_APP.md)
 - Values that only the workbooks computed are now exported:
   - `daily_ensemble_forecasts.csv` adds the M1–M4 ranges, their coverage, wide-range flags with the V40 sheet thresholds, and the ensemble forecast's data status (Fresh or Stale). The new columns follow every earlier column.

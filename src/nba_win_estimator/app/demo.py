@@ -199,7 +199,7 @@ def _q1_rows() -> dict[str, list[dict]]:
                 "signal_status": "Priced", "active_q1_model": "B0", "challenger_model_version": Q1_RIDGE}
         for market, line in lines.items():
             game.update({f"{market}_line": line, f"{market}_side": "UNDER", f"{market}_tier": "PASS",
-                         f"{market}_p_over": 0.47, f"{market}_ev": -0.13})
+                         f"{market}_p_over": 0.47, f"{market}_ev": -0.13, f"{market}_ev_robust": -0.18})
         forecasts.append(game)
         for model, shift in (("B0+offsets", 0.0), ("Challenger", 0.4)):
             for home_missing in ("0", "1", "2+"):

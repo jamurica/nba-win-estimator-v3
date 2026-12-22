@@ -64,6 +64,23 @@ def test_today_shows_the_honesty_notes_tier_label_and_stale_flag(demo):
     assert notes.STALE_TEXT in _texts(app)
 
 
+def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo):
+    from nba_win_estimator.app import data
+    from nba_win_estimator.app.paths import AppPaths
+
+    app = _render("today")
+    shown = next(frame.value for frame in app.dataframe if "Total EV robust" in frame.value.columns)
+    day = app.selectbox[0].value
+    exported = {row["matchup"]: row for row in data.read_table(AppPaths(demo, True), "q1_forecasts").rows
+                if row.get("row_type") == "game" and row.get("game_date") == day}
+    assert sorted(shown["Game"]) == sorted(exported)
+    for market in ("total", "home", "away"):
+        for column, label in ((f"{market}_ev", f"{market.capitalize()} EV"),
+                              (f"{market}_ev_robust", f"{market.capitalize()} EV robust")):
+            for _, row in shown.iterrows():
+                assert row[label] == pytest.approx(float(exported[row["Game"]][column]))
+
+
 @pytest.mark.parametrize("page", PAGES)
 def test_every_page_renders_without_exports(tmp_path, monkeypatch, page):
     (tmp_path / "exports" / "current").mkdir(parents=True)

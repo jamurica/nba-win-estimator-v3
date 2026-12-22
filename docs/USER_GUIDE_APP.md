@@ -44,8 +44,10 @@ The app listens only on 127.0.0.1, so other computers cannot reach it, and Strea
   - the data status of the forecast.
 
   In a Fallback row only the Champion issued a forecast.
-- **Total lines.** The stored main total line, the probability of over and under, the expected value at the stored odds, and the tier.
-- **Q1.** The B0 + offsets forecast for the stored missing-core flags, with the Q1 lines and tiers.
+- **Total lines.** The stored main total line, the probability of over and under, the EV and EV robust at the stored odds, and the tier.
+- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the EV, the EV robust and the tier.
+
+  EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the tier.
 - **Game detail.** For one game:
   - each model's projection, the M1–M4 range and the ensemble's 80% and 95% intervals;
   - the line ladder;
