@@ -18,6 +18,7 @@ from nba_win_estimator import app_inputs
 from nba_win_estimator.app import runs, ui
 from nba_win_estimator.app.paths import AppPaths
 from nba_win_estimator.closing_lines import MARKET_LABELS
+from nba_win_estimator.q1_absence import CORE_WINDOW
 from nba_win_estimator.q1_market import q1_settings
 from nba_win_estimator.v41_market import market_settings
 
@@ -212,13 +213,14 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
                 on_change=_uncheck, args=(checked_key, player_keys),
                 help="Tick when you have read the injury report for this team, even when nobody is out. Without "
                      "it the flag stays blank (unconfirmed).")
+    st.caption(f"Tick the players who are out. Minutes over the team's last {CORE_WINDOW} games.")
     names = []
     for key, player in zip(player_keys, players, strict=True):
         minutes, games = number(player.get("window_minutes")), number(player.get("window_games"))
-        detail = ", ".join(part for part in (f"{minutes:.0f} min" if minutes is not None else "",
-                                             f"{games:.0f} games" if games is not None else "") if part)
-        if st.checkbox(f"{player['athlete_name']} out", key=key, disabled=not enabled,
-                       on_change=_tick, args=(checked_key, key), help=f"Last 7 days: {detail}" if detail else None):
+        label = player["athlete_name"] + (f" · {minutes:.0f} min" if minutes is not None else "")
+        if st.checkbox(label, key=key, disabled=not enabled, on_change=_tick, args=(checked_key, key),
+                       help=f"Played {games:.0f} of the team's last {CORE_WINDOW} games" if games is not None
+                       else None):
             names.append(player["athlete_name"])
     checked = bool(st.session_state.get(checked_key)) or bool(names)
     if checked:
@@ -253,8 +255,8 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     q1_label, q1_total = q1_totals.get(identifier, ("Q1", None))
     with st.container(horizontal=True):
         st.metric("Tipoff (Poland)", tipoff or "–")
-        st.metric(f"Forecast total ({label})", show(total))
-        st.metric(f"Q1 total ({q1_label})", show(q1_total))
+        st.metric(f"Forecast total ({label})", "–" if total is None else f"{total:.1f}")
+        st.metric(f"Q1 total ({q1_label})", "–" if q1_total is None else f"{q1_total:.1f}")
     stored = []
     if market:
         stored.append(f"Line {show(market.get('stored_line'))}, tier {market.get('tier') or '–'}: "
