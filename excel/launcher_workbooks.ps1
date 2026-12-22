@@ -40,6 +40,28 @@ $launcherNoOperations = @('key')
 # These operations need the v4 ensemble workflow, so a v3.2 workbook is never their primary workbook.
 $launcherEnsembleOperations = @('train-ensemble', 'evaluate-ensemble', 'market') + $launcherQ1Operations
 
+function Get-LauncherInputSource([string]$DataDirectory) {
+    # data\inputs\input_source.json chooses where inputs come from: the workbooks (also when the file is missing) or
+    # the local app. An unreadable file stops the launcher rather than falling back silently.
+    $path = Join-Path $DataDirectory 'inputs\input_source.json'
+    if (!(Test-Path -LiteralPath $path -PathType Leaf)) { return 'workbook' }
+    $message = "$path is not valid. Switch the input source again on the app's Data status page."
+    try {
+        $record = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+    } catch {
+        throw $message
+    }
+    if ($record -isnot [Management.Automation.PSCustomObject] -or $record.format -ne 1 -or
+        [string]$record.input_source -cnotin @('workbook', 'app')) {
+        throw $message
+    }
+    [string]$record.input_source
+}
+
+function Get-LauncherAppNotice([string]$DataDirectory) {
+    'Input source: app (' + (Join-Path $DataDirectory 'inputs') + '). Workbook input sheets were not read.'
+}
+
 function Get-LauncherScope([string]$Operation, [bool]$SkipSync) {
     if ($SkipSync -or $Operation -in $launcherNoOperations) { return 'none' }
     if ($Operation -in $launcherAllOperations) { return 'all' }
@@ -222,7 +244,8 @@ function Get-LauncherPlan {
         if ($book) { $book.Role = $role }
         $books[$role] = $book
     }
-    [pscustomobject]@{ Entries = $entries; Primary = $books['primary']; Q1 = $books['q1'] }
+    # AppMode: inputs come from the app, so every workbook, the primary and Q1 ones too, is a view-only refresh.
+    [pscustomobject]@{ Entries = $entries; Primary = $books['primary']; Q1 = $books['q1']; AppMode = $false }
 }
 
 function Get-LauncherRefreshList($Plan, [string]$Scope) {
@@ -254,7 +277,8 @@ function Format-LauncherLine([string]$Status, $Entry, [string]$Detail) {
     '  {0,-13} {1}  {2}  {3}{4}' -f $Status, $Entry.File, $layout, $Detail, $seconds
 }
 
-function Get-LauncherRoleText($Entry) {
+function Get-LauncherRoleText($Entry, [bool]$AppMode = $false) {
+    if ($AppMode) { return ' (view-only refresh)' }
     switch ($Entry.Role) {
         'primary' { ' (primary input workbook)' }
         'q1' { ' (Q1 input workbook)' }
@@ -271,7 +295,7 @@ function Write-LauncherPlan($Plan, [string]$Operation, [string]$Scope, [bool]$En
     Write-Host "Q1 workbook: $q1."
     $refresh = @(Get-LauncherRefreshList $Plan $Scope)
     foreach ($entry in $refresh) {
-        Write-Host (Format-LauncherLine 'Will refresh' $entry ($entry.Sync + (Get-LauncherRoleText $entry)))
+        Write-Host (Format-LauncherLine 'Will refresh' $entry ($entry.Sync + (Get-LauncherRoleText $entry $Plan.AppMode)))
     }
     foreach ($entry in $Plan.Entries | Where-Object { $_ -notin $refresh }) {
         $detail = if ($entry.Status -eq 'Skipped') { $entry.Reason } else { "$($entry.Sync); not in the refresh scope of $Operation" }
@@ -286,7 +310,7 @@ function Invoke-LauncherRefresh($Plan, [string]$Operation, [string]$Root, [strin
     $failed = New-Object Collections.ArrayList
     $lines = New-Object Collections.Generic.List[string]
     foreach ($entry in $refresh) {
-        if (!$entry.Role -and (Test-LauncherWorkbookOpen $entry.Path)) {
+        if ((!$entry.Role -or $Plan.AppMode) -and (Test-LauncherWorkbookOpen $entry.Path)) {
             $lines.Add((Format-LauncherLine 'Skipped' $entry 'open in Excel; close it and run Daily Update again'))
             continue
         }
@@ -296,7 +320,7 @@ function Invoke-LauncherRefresh($Plan, [string]$Operation, [string]$Root, [strin
         try {
             $receipt = @(& (Join-Path $Root ('excel\' + $entry.Sync)) -WorkbookPath $entry.Path -ExportsPath $Exports)
             $entry.Seconds = $timer.Elapsed.TotalSeconds
-            $detail = $entry.Sync + (Get-LauncherRoleText $entry)
+            $detail = $entry.Sync + (Get-LauncherRoleText $entry $Plan.AppMode)
             # A sync that adds the robust pricing layout keeps the previous workbook under backups.
             $kept = @($receipt | Where-Object { $_ -and $_.PSObject.Properties['Backup'] -and $_.Backup })
             if ($kept) { $detail += '; robust pricing layout added, previous copy kept as ' + $kept[0].Backup }

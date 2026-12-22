@@ -12,12 +12,17 @@ param(
     [string]$Operation = 'daily',
     [switch]$Offline,
     [switch]$SkipWorkbookSync,
-    [switch]$ListWorkbooks
+    [switch]$ListWorkbooks,
+    [string]$Request,
+    [switch]$Confirm
 )
 
 # Runs one Control Panel operation and then refreshes the workbooks in outputs/ that the operation affects.
 # excel/launcher_workbooks.ps1 recognises the workbooks and sets the refresh scope of each operation.
 # -ListWorkbooks prints that plan and exits without running Python, an operation or a refresh.
+# data\inputs\input_source.json chooses the input source. With the app as the source, no workbook is opened or read
+# for inputs, every workbook is a view-only refresh, and -Request (a per-run request file the app writes) and
+# -Confirm (only for full, model and model-q1) are passed on to Python, which checks them again.
 $ErrorActionPreference = 'Stop'
 # Print a stopped launcher's reason as one plain line; cleanup in the finally blocks below has already run.
 trap {
@@ -33,14 +38,27 @@ if (!$ListWorkbooks -and -not (Test-Path -LiteralPath $PythonPath -PathType Leaf
 $DataDirectory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)
 # Workbooks are discovered only for the default data directory; another data directory uses only explicit paths.
 $discover = $DataDirectory -eq (Join-Path $PSScriptRoot 'data')
+$appMode = (Get-LauncherInputSource $DataDirectory) -eq 'app'
+$appNotice = Get-LauncherAppNotice $DataDirectory
+if ($Request -and !$appMode) {
+    throw '-Request is used only when the input source is the app (data\inputs\input_source.json).'
+}
+if ($Confirm -and (!$appMode -or !$Request -or $Menu -or $Operation -notin @('full', 'model', 'model-q1'))) {
+    throw '-Confirm applies only to full, model and model-q1 started from the app with -Request.'
+}
+if ($Request -and !$ListWorkbooks -and !(Test-Path -LiteralPath $Request -PathType Leaf)) {
+    throw "-Request must name an existing request file: $Request"
+}
 $ensembleOperation = !$Menu -and $Operation -in $launcherEnsembleOperations
 $plan = Get-LauncherPlan -Root $PSScriptRoot -Discover $discover -WorkbookPath $WorkbookPath `
-    -Q1WorkbookPath $Q1WorkbookPath -EnsembleOnly ($Ensemble -or $ensembleOperation)
+    -Q1WorkbookPath $Q1WorkbookPath -EnsembleOnly ($Ensemble -or $ensembleOperation -or $appMode)
+$plan.AppMode = $appMode
 $primary = $plan.Primary
 $q1Book = $plan.Q1
-# Ensemble mode follows the primary workbook's layout, not its file name.
-$runEnsemble = $Ensemble -or $ensembleOperation -or ($primary -and $primary.Ensemble)
+# Ensemble mode follows the primary workbook's layout, not its file name. App inputs always use ensemble mode.
+$runEnsemble = $Ensemble -or $ensembleOperation -or $appMode -or ($primary -and $primary.Ensemble)
 if ($ListWorkbooks) {
+    if ($appMode) { Write-Host $appNotice }
     Write-LauncherPlan $plan $Operation (Get-LauncherScope $Operation $SkipWorkbookSync) $runEnsemble
     return
 }
@@ -62,7 +80,9 @@ try {
     } catch [System.IO.IOException] {
         throw 'A workbook operation is already running. Wait for it to finish.'
     }
-    $inputs = @($primary, $q1Book | Where-Object { $_ })
+    if ($appMode) { Write-Host $appNotice }
+    # With the app as the input source, no workbook is an input, so none is held open during the operation.
+    $inputs = if ($appMode) { @() } else { @($primary, $q1Book | Where-Object { $_ }) }
     if ($Menu -or $Operation -ne 'key') {
         # The input workbooks stay readable but cannot be saved while the operation reads them.
         foreach ($book in $inputs) {
@@ -87,6 +107,8 @@ try {
         if ($q1Book) { $arguments += @('--q1-workbook', $q1Book.Path) }
     }
     if ($Offline) { $arguments += '--offline' }
+    if ($Request) { $arguments += @('--request', $Request) }
+    if ($Confirm) { $arguments += '--confirm' }
     $refreshable = @($plan.Entries | Where-Object { $_.Status -eq 'Candidate' -or $_.Role })
     if ($refreshable.Count -and -not $SkipWorkbookSync) { $arguments += @('--sync-flag', $syncFlag) }
     if ($GameDate) {
@@ -102,6 +124,7 @@ try {
         if (!$ran) { $ran = $Operation }
         $failed = @(Invoke-LauncherRefresh $plan $ran $PSScriptRoot $exports)
     }
+    if ($appMode) { Write-Host $appNotice }
     if ($operationResult -ne 0) {
         throw 'Operation failed. See the status above.'
     }

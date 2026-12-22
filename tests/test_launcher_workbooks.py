@@ -316,6 +316,102 @@ def test_ensemble_mode_follows_the_layout_and_workbooks_outside_outputs_are_refu
     assert code != 0 and "v4.2 layout with Q1 sheets" in output
 
 
+def _input_source(data: Path, text: str) -> None:
+    (data / "inputs").mkdir(parents=True, exist_ok=True)
+    (data / "inputs" / "input_source.json").write_text(text, encoding="utf-8")
+
+
+def _app_notice(data: Path) -> str:
+    return f"Input source: app ({data / 'inputs'}). Workbook input sheets were not read."
+
+
+def test_app_input_source_opens_no_workbook_forces_ensemble_and_states_the_source(root):
+    _standard(root)
+    data = root / "data"
+    _input_source(data, json.dumps({"format": 1, "input_source": "app"}))
+    notice = _app_notice(data)
+
+    code, output = _launch(root, "-ListWorkbooks")
+    assert code == 0, output
+    assert output.splitlines()[0] == notice
+    assert "Mode: ensemble (v4)." in output
+    for name in ("NBA_Win_Estimator_V41_DAILY.xlsx", "NBA_Q1_Estimator_DAILY.xlsx", "NBA_Win_Estimator_V40_DAILY.xlsx"):
+        assert "(view-only refresh)" in _line(output, name)
+    assert "input workbook)" not in output
+
+    code, output = _launch(root, "-Operation", "daily")
+    assert code == 0, output
+    argv = _calls(root)[-1]
+    assert "--workbook" not in argv and "--q1-workbook" not in argv and "--ensemble" in argv
+    assert "--request" not in argv and "--confirm" not in argv
+    lines = [line for line in output.splitlines() if line.strip()]
+    assert lines[0] == notice and lines[-1] == notice and output.count(notice) == 2
+    assert _synced(root) == ["full-game|NBA_Win_Estimator_V41_DAILY.xlsx", "q1|NBA_Q1_Estimator_DAILY.xlsx",
+                             "full-game|NBA_Win_Estimator_DAILY.xlsx", "full-game|NBA_Win_Estimator_V40_DAILY.xlsx"]
+
+    # A v3.2 workbook alone does not turn ensemble mode off: app inputs always use the v4 workflow.
+    for name in ("NBA_Win_Estimator_V41_DAILY.xlsx", "NBA_Win_Estimator_V40_DAILY.xlsx"):
+        (root / "outputs" / name).unlink()
+    code, output = _launch(root, "-Operation", "rebuild")
+    assert code == 0 and "--ensemble" in _calls(root)[-1]
+
+
+def test_app_mode_skips_a_workbook_open_in_excel_even_the_primary_one(root):
+    _standard(root)
+    (root / "outputs" / "~$NBA_Win_Estimator_V41_DAILY.xlsx").write_bytes(b"lock")
+    code, output = _launch(root, "-Operation", "market")
+    assert code == 0 and _synced(root) == ["full-game|NBA_Win_Estimator_V41_DAILY.xlsx"], output  # Workbook mode.
+
+    (root / "sync.log").unlink()
+    _input_source(root / "data", json.dumps({"format": 1, "input_source": "app"}))
+    code, output = _launch(root, "-Operation", "market")
+    assert code == 0, output
+    assert not _synced(root)
+    assert "open in Excel; close it" in _line(output, "NBA_Win_Estimator_V41_DAILY.xlsx")
+
+
+def test_request_and_confirm_are_passed_only_in_app_mode_and_only_where_they_apply(root):
+    _standard(root)
+    data = root / "data"
+    request = root / "request.json"
+    request.write_text('{"format": 1, "operation": "model"}', encoding="utf-8")
+
+    code, output = _launch(root, "-Operation", "model", "-Request", str(request))
+    assert code != 0 and "-Request is used only when the input source is the app" in output
+    code, output = _launch(root, "-Operation", "full", "-Confirm")
+    assert code != 0 and "-Confirm applies only to full, model and model-q1" in output
+    assert not _calls(root)
+
+    _input_source(data, json.dumps({"format": 1, "input_source": "app"}))
+    code, output = _launch(root, "-Operation", "model", "-Request", str(request), "-Confirm")
+    assert code == 0, output
+    argv = _calls(root)[-1]
+    assert argv[0] == "model" and argv[argv.index("--request") + 1] == str(request) and "--confirm" in argv
+
+    calls = len(_calls(root))
+    for arguments, message in (
+        (("-Operation", "daily", "-Request", str(request), "-Confirm"), "-Confirm applies only"),
+        (("-Operation", "model", "-Confirm"), "-Confirm applies only"),
+        (("-Menu", "-Request", str(request), "-Confirm"), "-Confirm applies only"),
+        (("-Operation", "model", "-Request", str(root / "missing.json")), "-Request must name an existing request"),
+    ):
+        code, output = _launch(root, *arguments)
+        assert code != 0 and message in output, (arguments, output)
+    assert len(_calls(root)) == calls
+
+
+def test_an_invalid_input_source_file_stops_the_launcher_before_python(root):
+    _standard(root)
+    for text in ("{broken", '{"format": 1, "input_source": "excel"}', '{"input_source": "app"}', "[1]"):
+        _input_source(root / "data", text)
+        code, output = _launch(root, "-Operation", "daily")
+        assert code != 0 and "input_source.json is not valid" in output, (text, output)
+    assert not _calls(root) and not _synced(root)
+    _input_source(root / "data", json.dumps({"format": 1, "input_source": "workbook"}))
+    code, output = _launch(root, "-Operation", "daily")
+    assert code == 0 and "--workbook" in _calls(root)[-1] and "Input source: app" not in output
+
+
 def test_another_data_directory_uses_only_explicit_workbooks(root, tmp_path):
     _standard(root)
     data = tmp_path / "elsewhere"
