@@ -1,5 +1,29 @@
 # Changelog
 
+## v4.6.0: inputs and operations in the local app
+
+- The launcher reads its inputs from one source at a time, chosen by `data/inputs/input_source.json`: the workbooks (the default, and a missing file) or the app. An invalid file stops the launcher with a message. The two sources are never mixed.
+- With the app as the input source:
+  - the launcher opens no workbook input sheet, runs in ensemble mode and prints the input source at the start, in `-ListWorkbooks` and after the workbook summary;
+  - the workbooks refresh as view-only copies, and an open workbook is skipped;
+  - the console refuses Change Active Model, Change Active Q1 Model, Force API Refresh and Resolve Result Conflict, which take their values from the app. Full Data Refresh still asks for FULL typed.
+- New app pages:
+  - **Inputs**, one tab per NBA date, one row per game: the total line, both missing-core flags, the Q1 lines and notes. Beside each row it shows what the journal holds, the statuses and issues, the core players and the saved values not imported yet. Save checks every row with the import validators and writes the date whole or not at all. Import now runs Import Market Lines and Import Q1 Inputs as one run.
+  - **Results**: manual final scores, checked as the manual import checks them.
+  - **Settings**: the training, total-line pricing and Q1 pricing and gate settings, checked with the control panel validators.
+  - **Operations**: every launcher operation as a background run with its log under `data/app/runs`.
+    - Training, fitting, a forced refresh and a conflict resolution open a step for their values.
+    - Full Data Refresh needs FULL typed, after the request estimate. The model changes need CONFIRM, beside the promotion gate evidence. Python checks the word again.
+    - Every value is validated before a run starts.
+    - One run at a time: the app claims the run exclusively, and the launcher lock still applies.
+    - Workbook refresh stays on unless skipped.
+  - A sidebar run panel follows the running operation and shows its result.
+- Data status switches the input source. Switching to the app copies the workbook settings once (never lines, flags or scores). Switching back shows the settings that will change first.
+- The import pipeline, the validators and the workbook mode of the launcher are unchanged. The app writes only `data/inputs` and `data/app/runs`.
+- Historical replay: actual scores and forecasts are labelled apart. The page opens on the latest season, newest games first. Rows whose v3 total input was imputed (a season's first games, about 223 to 224 points every time) are marked and explained.
+- Fixed: an app page opened by its URL or reloaded ran without the entry script, so without the sidebar. The pages folder is now `app_pages`.
+- [App guide](docs/USER_GUIDE_APP.md)
+
 ## v4.5.0: local app, read-only
 
 - Added a local app: `python -m nba_win_estimator.app` or `start_app.cmd`, with the optional `app` extra (Streamlit). Its six pages are Today, Journal, Evaluation, Models, Teams and Data status. They show the forecasts with fair odds, the priced total lines, Q1, evaluation and calibration, both registries and data status.
