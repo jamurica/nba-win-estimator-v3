@@ -21,7 +21,7 @@ dev = [
 ]
 plots = ["matplotlib>=3.10,<4"]
 ensemble = ["duckdb>=1.4,<2", "scipy>=1.14.1,<2"]
-app = ["streamlit>=1.50,<2"]
+app = ["streamlit>=1.68,<2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

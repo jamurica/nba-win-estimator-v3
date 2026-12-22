@@ -9,7 +9,7 @@ Python computes every value. The app never writes the exports in `data/exports/c
 
 ## Install
 
-The app needs the optional `app` dependencies (Streamlit). Install them once into the project environment:
+The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install them once into the project environment, and again after an upgrade that raises the version:
 
 ```powershell
 .venv\Scripts\python -m pip install -e ".[app]"

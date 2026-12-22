@@ -9,6 +9,7 @@
 - **Closing line value.** New exports `clv_lines.csv` and `clv_evaluation.csv`, and a Closing line value tab on the Evaluation page. CLV is closing minus line for OVER and line minus closing for UNDER, in points; lines without a closing line are counted, not scored. The evaluation is per data status, market, tier rule and segment. It gives the mean CLV with a 95% interval over 14-day blocks (from 8) or NBA dates (from 20), and the positive, zero and negative shares with a Wilson interval. Only the pre-registered row (Total, As recorded, Fresh, A+B) reads, from 100 lines with a closing line; every other row is descriptive. [Closing line value](docs/METHODOLOGY.md#closing-line-value)
 - Settings gains a **Links** block with the injury report address. It is an app-only setting, never compared with or copied from the workbooks.
 - Fixed: runs started from the app opened an empty console window. The launcher steps now start without one.
+- The `app` extra now requires Streamlit 1.68 or later, up from 1.50. The app uses alert titles, page help, a session-persisted option and chart widths that older releases lack; 1.68.0 is the oldest release on which the app tests pass. Run `pip install -e ".[app]"` to upgrade.
 - [App guide](docs/USER_GUIDE_APP.md)
 
 ## v4.6.0: inputs and operations in the local app
