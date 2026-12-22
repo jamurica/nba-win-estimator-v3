@@ -70,7 +70,7 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
   In a Fallback row only the Champion issued a forecast.
 - **Total lines.** The stored main total line, the probability of over and under, the EV and EV robust at the stored odds, and the tier.
-- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the EV, the EV robust and the tier.
+- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the side (OVER or UNDER) that the EV and tier refer to, P(over), the EV, the EV robust and the tier. The Game column stays in view while you scroll the table sideways.
 
   EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the tier.
 - **Game detail.** For one game:

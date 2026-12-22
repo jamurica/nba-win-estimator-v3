@@ -1,6 +1,7 @@
 """Every app page renders on the Demo data and on an empty data directory, without writing anything."""
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -77,9 +78,20 @@ def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo)
     assert sorted(shown["Game"]) == sorted(exported)
     for market in ("total", "home", "away"):
         for column, label in ((f"{market}_ev", f"{market.capitalize()} EV"),
-                              (f"{market}_ev_robust", f"{market.capitalize()} EV robust")):
+                              (f"{market}_ev_robust", f"{market.capitalize()} EV robust"),
+                              (f"{market}_p_over", f"{market.capitalize()} P(over)")):
             for _, row in shown.iterrows():
                 assert row[label] == pytest.approx(float(exported[row["Game"]][column]))
+        # The side the EV and tier refer to, as exported, beside them.
+        labels = list(shown.columns)
+        side = f"{market.capitalize()} side"
+        assert labels.index(f"{market.capitalize()} line") < labels.index(side) < labels.index(
+            f"{market.capitalize()} EV")
+        for _, row in shown.iterrows():
+            assert row[side] == exported[row["Game"]][f"{market}_side"] and row[side] in ("OVER", "UNDER")
+    # Game stays visible while the wide table scrolls.
+    table = next(frame for frame in app.dataframe if "Total EV robust" in frame.value.columns)
+    assert json.loads(table.proto.columns)["Game"]["pinned"] is True
 
 
 def test_historical_replay_labels_actual_scores_apart_from_forecasts(demo):

@@ -71,11 +71,13 @@ def frame(rows: Iterable[Mapping], columns: Mapping[str, str], numeric: Iterable
 
 
 def show(rows: Sequence[Mapping], columns: Mapping[str, str], *, formats: Mapping[str, str] | None = None,
-         height: int | None = None, key: str | None = None) -> None:
-    """Show rows as a table. ``formats`` maps a source column to a number format and makes it numeric."""
+         height: int | None = None, key: str | None = None, pinned: Iterable[str] = ()) -> None:
+    """Show rows as a table. ``formats`` maps a source column to a number format and makes it numeric; ``pinned``
+    source columns stay visible while the table scrolls sideways."""
     formats = dict(formats or {})
     output = frame(rows, columns, numeric=formats)
     config = {columns[source]: st.column_config.NumberColumn(format=fmt) for source, fmt in formats.items()}
+    config.update({columns[source]: st.column_config.Column(pinned=True) for source in pinned})
     st.dataframe(output, hide_index=True, column_config=config, width="stretch", key=key,
                  **({"height": height} if height else {}))
 

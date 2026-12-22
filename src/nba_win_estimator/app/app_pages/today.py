@@ -83,18 +83,22 @@ with q1_tab:
         if ui.available(q1, quiet=True) else []
     if q1_rows:
         ui.show(q1_rows, {
-            "tipoff_pl": "Tipoff", "matchup": "Game", "source": "Base", "home_missing": "Home missing",
+            "matchup": "Game", "tipoff_pl": "Tipoff", "source": "Base", "home_missing": "Home missing",
             "away_missing": "Away missing", "flag_status": "Flags", "offsets_home": "Home Q1",
-            "offsets_away": "Away Q1", "offsets_total": "Total Q1", "total_line": "Total line",
-            "total_ev": "Total EV", "total_ev_robust": "Total EV robust",
-            "total_tier": f"Total {notes.TIER_LABEL.lower()}", "home_line": "Home line", "home_ev": "Home EV",
-            "home_ev_robust": "Home EV robust", "home_tier": "Home tier", "away_line": "Away line",
-            "away_ev": "Away EV", "away_ev_robust": "Away EV robust", "away_tier": "Away tier",
+            "offsets_away": "Away Q1", "offsets_total": "Total Q1",
+            # Each Q1 line with the side its EV and tier refer to, and P(over), as exported.
+            **{column: label for market in ("total", "home", "away") for column, label in (
+                (f"{market}_line", f"{market.capitalize()} line"), (f"{market}_side", f"{market.capitalize()} side"),
+                (f"{market}_p_over", f"{market.capitalize()} P(over)"), (f"{market}_ev", f"{market.capitalize()} EV"),
+                (f"{market}_ev_robust", f"{market.capitalize()} EV robust"),
+                (f"{market}_tier", f"Total {notes.TIER_LABEL.lower()}" if market == "total"
+                 else f"{market.capitalize()} tier"))},
             "signal_status": "Status",
         }, formats={"offsets_home": ui.POINTS, "offsets_away": ui.POINTS, "offsets_total": ui.POINTS,
-                    "total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS,
+                    **{f"{market}_line": ui.POINTS for market in ("total", "home", "away")},
+                    **{f"{market}_p_over": ui.PROBABILITY for market in ("total", "home", "away")},
                     **{f"{market}_{ev}": "%+.3f" for market in ("total", "home", "away")
-                       for ev in ("ev", "ev_robust")}}, key="today_q1")
+                       for ev in ("ev", "ev_robust")}}, key="today_q1", pinned=("matchup",))
         st.caption("Q1 points are the B0+offsets forecast for the stored missing-core flags (0, 1 or 2+).")
         ui.tier_note()
     else:
