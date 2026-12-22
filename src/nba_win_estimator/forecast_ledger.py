@@ -537,6 +537,14 @@ def _scores(row: Mapping) -> tuple[int, int]:
     return points[0], points[1]
 
 
+def manual_scores(row: Mapping) -> tuple[int, int]:
+    """Validate a typed final score as the manual import does, before it is saved for import."""
+    scores = _scores(row)
+    if max(scores) > MANUAL_MAX_SCORE:
+        raise ValueError(f"Manual scores above {MANUAL_MAX_SCORE} points require an official result")
+    return scores
+
+
 def _append_result(
     connection: sqlite3.Connection,
     latest: dict[_OutcomeSourceKey, dict],

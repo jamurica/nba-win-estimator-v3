@@ -7,7 +7,6 @@ import Streamlit, so the tests and any later published demo can use it directly.
 
 import csv
 import json
-import os
 import sqlite3
 from collections.abc import Iterable, Iterator
 from contextlib import closing
@@ -15,7 +14,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .. import q1_comparison, q1_live, q1_market, v40_daily_view, v40_live, v41_market
+from .. import (
+    app_inputs,
+    q1_comparison,
+    q1_live,
+    q1_market,
+    v40_daily_view,
+    v40_live,
+    v41_market,
+)
 from ..daily_forecast import FORECAST_COLUMNS as DAILY_FORECAST_COLUMNS
 from ..elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS
 from ..forecast_ledger import QUALITY_COLUMNS, SCHEMA_VERSION, read_only_connection
@@ -248,16 +255,7 @@ def journal_health(path: Path) -> dict:
 
 def launcher_running(paths: AppPaths) -> bool:
     """True while a launcher holds its lock file open; it opens the file with no sharing, so a reader fails."""
-    lock = paths.launcher_lock
-    if os.name != "nt" or not lock.is_file():
-        return False
-    try:
-        with lock.open("rb"):
-            return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
+    return app_inputs.launcher_running(paths.data_dir)
 
 
 def backups(paths: AppPaths) -> list[dict]:
