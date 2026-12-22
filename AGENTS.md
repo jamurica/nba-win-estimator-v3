@@ -28,6 +28,7 @@ Never do these without asking: delete or overwrite anything in `data/` or `outpu
 - When a screen changed, refresh its screenshots in the guide, taken on the Demo data (`--demo`), never on private data.
 - Update the local Polish translation `reports_local/USER_GUIDE_APP_PL.md` (git-ignored) to match.
 - A change with no visible effect needs no guide update.
+- Keep `docs/MAINTENANCE_GUIDE.md` current in the same branch when operations, thresholds, settings, defaults, file locations or pages change, and update the local Polish translation `reports_local/MAINTENANCE_GUIDE_PL.md` (git-ignored) to match.
 
 ## Data and models
 

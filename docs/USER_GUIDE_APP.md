@@ -7,6 +7,8 @@ Python computes every value. The app never writes the exports in `data/exports/c
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/app/runs`: one folder per run started from the app, with its log.
 
+For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
+
 ## Install
 
 The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install them once into the project environment, and again after an upgrade that raises the version:

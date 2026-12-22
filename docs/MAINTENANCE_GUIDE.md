@@ -1,0 +1,445 @@
+# Maintenance guide
+
+This guide says what to check and run to keep the estimator healthy: daily, weekly, monthly and through the season. It is written for the local app with the app as the input source. Where the workbooks are the input source, the differences are marked **Workbook mode**.
+
+- How to use each page: [App guide](USER_GUIDE_APP.md).
+- Why the rules are what they are: [Methodology](METHODOLOGY.md).
+
+Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data status page uses them too, for example "Operation 9 Backup Database". Every operation is started on the **Operations** page.
+
+## 1. Overview
+
+### Daily
+
+| ✓ | Task | Page | Operation |
+|---|---|---|---|
+| ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
+| ☐ | Check the slate banner and that no row says *Stale* | Today | – |
+| ☐ | Enter the total lines, Q1 lines and missing-core flags, then import | Inputs | Import now (14 + 15) |
+| ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs | Import now |
+| ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
+
+### Weekly
+
+| ✓ | Task | Page | Operation |
+|---|---|---|---|
+| ☐ | Read the operation log: errors, HTTP 429, API requests | Data status | – |
+| ☐ | Check freshness, completeness and open conflicts | Data status | – |
+| ☐ | Read the settled lines, Q1 lines, CLV and calibration | Evaluation | – |
+| ☐ | Read Training Readiness and the promotion gates | Data status, Models | – |
+| ☐ | Make a backup | Operations | 9 Backup Database |
+
+### Monthly
+
+| ✓ | Task | Page | Operation |
+|---|---|---|---|
+| ☐ | Refresh the Q1 comparison and read the Q1 gate | Operations, Models | 18 Evaluate Q1 Models |
+| ☐ | Refresh the ensemble comparison | Operations, Evaluation → Model comparison | 13 Evaluate Ensemble Models |
+| ☐ | Decide on training if a readiness threshold is reached (section 4) | Models | 6, 12, 16 |
+| ☐ | Copy `data/backups` and `data/inputs` to another drive | – | – |
+| ☐ | Check the journal schema version and the export ages | Data status | – |
+
+### Per season
+
+| ✓ | Task | When | Operation |
+|---|---|---|---|
+| ☐ | Make sure the code knows the new season's calendar | Before opening night | Code update (section 5) |
+| ☐ | Back up, then check the API key | Preseason | 9, 11 |
+| ☐ | Expect wide intervals and *Preliminary* rows | Opening weeks | – |
+| ☐ | Expect no Q1 forecasts for play-in and playoff games | From the play-in | – |
+| ☐ | Refit and archive (a methodology decision) | Offseason | 6, 12, 13, 16, 17 |
+
+## 2. Daily routine
+
+The full routine, with screenshots, is in the app guide: [The daily routine](USER_GUIDE_APP.md#the-daily-routine). In short:
+
+1. Start the app with `start_app.cmd` and open <http://127.0.0.1:8501>.
+2. **Operations → Daily Update** for today. The run panel ends with a status line such as `Success | 8 upcoming, …`.
+3. **Inputs**, game by game: tick who is out and **Absences checked** for each team, enter the total line and Q1 lines, **Save and next**.
+4. **Import now**. *Not imported yet* should be empty afterwards.
+5. **Today**: read the priced lines.
+6. After tipoff, enter the closing lines and **Import now** again. You have 7 days.
+7. Next day, Daily Update settles yesterday's games. Anything without a result appears on **Results**.
+
+What the status of a run means:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `Success` | Everything ran and nothing needs attention | Nothing |
+| `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, or stale team box scores | Read the message, then section 6 |
+| `Error` | The operation stopped. Data refreshes keep the last verified journal, and `daily_forecasts_last_good.csv` keeps the last good slate | Read the message, then section 6 |
+
+**Workbook mode.** Enter lines and flags in **Market Lines** and **Q1 Inputs**, save and close Excel, then run the operations from `update_forecasts.cmd`.
+
+## 3. Weekly checks
+
+### Data status
+
+| Item | Normal | Not normal |
+|---|---|---|
+| **Operation Status** (Full game and Q1) | `Success`, sometimes `Review` with a clear reason | `Error`, or the same `Review` reason day after day |
+| **Data Completeness** | `Verified through <yesterday's NBA date>` | `Stale`, or `Check conflicts or pending earlier results` |
+| **Result Conflicts**, **Q1 Result Conflicts** | 0 | Any open conflict. A full-game conflict stops new forecasts |
+| **Team Box Score Freshness** | `Fresh` | A *Stale team box scores* note that is still there a day later |
+| **Fallback Games On Slate** | 0 | Ensemble forecasts missing for several days |
+| **Training Readiness**, **Ensemble Training Readiness** | `Collecting eligible games` or `Review due` | `Candidate training threshold reached` means a decision is due (section 4) |
+| **Q1 Status** | `Ready` | `Refit the Q1 model for <version>` |
+| Operation log: **HTTP 429** | 0 | Non-zero on several runs |
+| Operation log: **API requests** | About 1 for a Daily Update | Dozens on an ordinary day |
+| Journal: **Schema version** | 5, the version the code expects | Any other number (the page says so in red) |
+| Exports: **Modified UTC** | Today, after Daily Update | Days old although Daily Update ran |
+| Backups | A folder from the last week | No backup since the last training or model change |
+
+### Evaluation
+
+The Evaluation page reports results that are mostly chance in the short run. Read them with these rules:
+
+- **Small samples.** A row with fewer than 30 settled games or lines is marked *Preliminary*. Calibration bins and ECE appear only from 100. The CLV reading needs 100 lines with a closing line.
+- **95% intervals.** The hit rate carries a Wilson 95% interval. Its width at a 50% hit rate is roughly:
+
+  | Settled lines | Hit rate interval |
+  |---:|---|
+  | 30 | ±17 points |
+  | 100 | ±10 points |
+  | 300 | ±6 points |
+  | 1,000 | ±3 points |
+
+  Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
+- **Many rows.** Tier segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
+- **CLV.** Read only **Total, As recorded, Fresh, A+B**. Below 100 lines with a closing line it says *Too early*. [Closing line value](METHODOLOGY.md#closing-line-value)
+- **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
+
+| Tab | Normal | Worth a closer look |
+|---|---|---|
+| Total lines, Q1 | Hit rates near 50% with wide intervals; ensemble MAE above the line's MAE | Many `late` or `identity` counts: lines typed after tipoff, or fixtures that moved |
+| Closing line value | *Too early*, then a mean near zero | Many priced lines without a closing line |
+| Win probability | Reliability points near the diagonal, over-confident at the extremes | A large gap in the middle bins once there are hundreds of games |
+| Model comparison | Small differences between versions | A large unexplained jump between versions: report it before acting |
+
+### Backups
+
+Run **9 Backup Database** once a week, and always before training, a model change, a Full Data Refresh or a code upgrade. See section 7 for what it saves and what it does not.
+
+## 4. Model lifecycle
+
+### Roles
+
+- The **Champion** issues the production full-game forecast. By default it is the frozen v3 fit (`v3`, status `Benchmark`). Only a v3.2 Ridge candidate that passes the promotion gate can replace it.
+- The **ensemble** is always a shadow. Its forecasts are on Today and price the total lines and B0, but it never becomes the Champion. The newest registered ensemble that has not been rolled back is used.
+- A full-game **candidate** runs in shadow beside the Champion. Only the newest candidate issues shadow forecasts.
+- The **Q1 Champion** prices the Q1 lines: B0 (B0 + offsets with confirmed flags) unless a Q1 Challenger was activated. The newest Q1 Challenger runs in shadow.
+
+No model becomes active by itself. Every change needs a passing gate, a reason and a typed CONFIRM.
+
+### Decision table
+
+| Signal | Action | Operation | Confirmation |
+|---|---|---|---|
+| **Training Readiness: Review due** (Data status) | Read Evaluation → Win probability → Learning monitor. Optionally run the offline study | 7 Evaluate Models | One click |
+| **Training Readiness: Candidate training threshold reached** | Train a full-game candidate, unless a candidate is still collecting gate evidence | 6 Train New Model | Step, optional reason |
+| **Promotion gate: Passes** (Models) | Change the Champion, then refit Q1 and run Daily Update | 8 Change Active Model → 16 → 1 | Reason and CONFIRM |
+| New Champion worse in the Learning monitor | Restore the previous Champion | 8 with `ROLLBACK` | Reason and CONFIRM |
+| **Ensemble Training Readiness: Candidate training threshold reached**, or lines show *Retrain candidate for O/U* | Train an ensemble candidate, then compare | 12 Train Ensemble Candidate → 13 | Step, optional reason |
+| A new ensemble is registered, or the Champion changed | Refit the Q1 model, then Daily Update | 16 Fit Q1 Model → 1 | Step, optional reason |
+| Q1 Status says `Refit the Q1 model for <version>` | Same as above | 16 → 1 | Step |
+| The new ensemble behaves worse | Return the shadow to the previous ensemble | 8 with `ROLLBACK SHADOW` | Reason and CONFIRM |
+| No Q1 Challenger registered | Train one | 17 Train Q1 Challenger | Step, optional reason |
+| **Q1 promotion gate: Pass** (Models → Q1) | Activate the Challenger, then Daily Update | 19 Change Active Q1 Model → 1 | Reason and CONFIRM |
+| Active Q1 Challenger worse in the Q1 comparison | Return to the previous Q1 model | 19 with `ROLLBACK` | Reason and CONFIRM |
+
+When and whether to retrain is a methodology decision for the maintainer. The thresholds tell you when a decision is due, not what to decide.
+
+### Full game: v3.2 Ridge candidates
+
+**Readiness.** Two thresholds on the Settings page, counted from the latest training cutoff:
+
+- **Review after settled games** (default 100);
+- **Train after settled games** (default 400, never below the review threshold).
+
+Two places show readiness, and they count differently:
+
+| Where | Counts | Says |
+|---|---|---|
+| Data status → **Training Readiness** | New eligible games (regular season, home venue) after the cutoff, and settled Champion forecasts for the review | `Review due` from 100; `Candidate training threshold reached` from 400 eligible games |
+| Models → **Training readiness** | Settled Champion forecasts after the cutoff only (**New settled forecasts**) | *A review is due* from 100; *Training is due* from 400 |
+
+The Models figure grows only with forecasts actually issued and settled, so it can lag behind the Data status figure.
+
+**Auto train** (Settings, default Off). With On, Daily Update trains a candidate by itself once 400 new eligible games have accumulated. It still never activates one.
+
+**The promotion gate.** Models → **Promotion gate** shows, for each candidate against the Champion, the evidence that Change Active Model applies again before it acts. A candidate passes only when all of these hold on the common settled games after its training cutoff:
+
+| Rule | Limit |
+|---|---|
+| Common prospective games | At least 100, both outcomes (home and away wins) present |
+| Log loss | At least 0.001 below the Champion's, and no worse than Elo's |
+| Brier score | At most 0.001 above the Champion's |
+| ECE (10 bins) | At most 0.02 above the Champion's |
+| Margin MAE and total MAE | Each at most 0.5 points above the Champion's |
+
+**Passes** is 1 or 0, and **Why not** lists every failed rule. **Common games** against **Required** shows how far the candidate is.
+
+**Train one candidate at a time.** Only the newest candidate issues shadow forecasts, and the gate counts only its forecasts issued after it was trained. Training another candidate stops the previous one from collecting evidence.
+
+### Ensemble
+
+1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
+2. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It also refreshes the comparison. The Training block on Settings applies: a rolling window needs 2 to 8 seasons.
+3. **Evaluate.** **13 Evaluate Ensemble Models**, then Evaluation → **Model comparison**.
+4. **Refit Q1.** **16 Fit Q1 Model**. B0's residuals were measured on one ensemble version. Until Q1 is refitted, a Q1 forecast on another base version is issued without probabilities, status `Refit the Q1 model for <version>`. The fit first replays the active ensemble's calibration block and stops unless it reproduces the stored residuals.
+5. **Daily Update.** The new ensemble issues forecasts from the next slate after its training cutoff.
+
+A new ensemble changes the base of every priced total and Q1 line. To go back, run **8 Change Active Model** with `ROLLBACK SHADOW`. The shadow returns to the previous ensemble, or pauses if there is none.
+
+### Q1 Challenger
+
+The Challenger keeps Q1 forecasts independent of the full-game ensemble. It was not more accurate in research.
+
+**The non-inferiority gate** (Models → Q1 → **Q1 promotion gate**) compares the Challenger with the active Q1 model on shared settled games after the Challenger's training cutoff, flags pooled, stale games left out:
+
+| Rule | Default | Setting |
+|---|---|---|
+| At least **N** shared games | 300 | Q1 promotion minimum games, 100 to 5000 |
+| At least 8 calendar blocks of 14 days | 8 | Fixed |
+| Mean team Q1 MAE: upper end of the 95% interval of the difference below **+M** | M = 0.05 points | Q1 non-inferiority margin, 0.01 to 0.50 |
+| Q1 total MAE: the same rule with the same M | – | – |
+
+The status is `Pass`, `Fail`, `Insufficient games` or `Insufficient blocks`. Eight blocks take about 16 weeks. A pass means *not materially worse*, not *better*.
+
+- **Refresh:** **18 Evaluate Q1 Models**. Daily Update refreshes it too.
+- **Activate:** **19 Change Active Q1 Model**: choose the Challenger, give a reason, type CONFIRM. The operation recomputes the gate and refuses a Challenger that fails. Then run Daily Update to price lines with it.
+- **Roll back:** 19 with `ROLLBACK`.
+- **Train one Challenger and leave it.** Only the newest Challenger issues forecasts, and its gate counts games after its own training cutoff. Retraining restarts the 16 weeks.
+
+### Registry statuses
+
+Models → **Full game**:
+
+| Status | Meaning |
+|---|---|
+| `Benchmark` | The frozen v3 fit. **Active** = 1 while it is the Champion, the default |
+| `Active` | A v3.2 Ridge candidate that passed the gate and was activated: the Champion |
+| `Candidate` | A Ridge candidate in shadow, or a registered ensemble. Ensembles always show `Candidate`; the newest one is the shadow |
+| `Rejected` | An ensemble retired with `ROLLBACK SHADOW` |
+| `Unavailable` | The artifact failed its checksum or is missing. Restore it from a backup |
+
+Models → **Q1**:
+
+| Status | Meaning |
+|---|---|
+| `Q1 Champion` | The model that prices Q1 lines |
+| `B0 (not active)` | The newest B0 while a Challenger is the Q1 Champion |
+| `Q1 challenger (shadow)` | The newest Challenger, forecasting in shadow |
+| `Superseded` | An older B0 or Challenger, replaced by a newer fit |
+| `Unavailable` | The artifact failed its checksum |
+
+## 5. Season calendar
+
+The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 2026-12-11, last regular-season day 2027-04-11, play-in from 2027-04-13, playoffs from 2027-04-17. Daily Update accepts today or tomorrow from opening night through 2027-07-01 and refuses other dates with *Select today or tomorrow on the verified NBA Eastern calendar*.
+
+| Phase | What happens | What to do |
+|---|---|---|
+| **Preseason** | Preseason games are not forecast. A new season needs its calendar in the code (`SUPPORTED_SEASON` and `CALENDARS` in `current_data.py`, with its neutral-site games) | Get the code update before opening night. Then **9 Backup Database**, **11 Check API Key** and a first Daily Update on opening day |
+| **Opening weeks** | Few games per team. The v3 Champion's total input is imputed with the training median until a team has a scoring history, so many totals sit at about 223–224. The current bias needs 30 settled games in the last 30 NBA dates; until then lines are priced from the season prior alone and note *Current bias missing*. Core players are filled from the previous season | Expect *Preliminary* rows and wide intervals. Do not train or change models on these weeks |
+| **NBA Cup final** | A neutral site: no home advantage, no Q1 forecast, outside the evaluation cohort | Nothing |
+| **Trade deadline** | The models see teams, not players. Ratings and form follow a traded roster only as games are played. Core players come from each team's last 10 games, so they catch up after a few games | Check the core players on Inputs before flagging. No model change for the deadline alone |
+| **All-Star break** | Several days without games. Daily Update succeeds with no forecasts | Nothing. A good moment for a backup and a look at Evaluation |
+| **Neutral-site games** | Known ones are listed in the code. An unknown one stops Daily Update with a neutral-site message | Report it; the calendar needs a code update |
+| **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
+| **Play-in and playoffs** | Full-game forecasts and total lines continue. **No Q1 forecasts or Q1 lines**: Q1 covers regular-season games at a home venue only. Model comparisons, readiness and gates count regular-season games at a home venue only | Keep running Daily Update. Expect the gates and readiness to stand still |
+| **Offseason** | No games. The current code stops after 2027-07-01 | See the list below |
+
+**Offseason checklist:**
+
+1. **9 Backup Database**, then copy `data/backups` and `data/inputs` to another drive.
+2. Decide on refits. Training, windows and Champion changes are methodology decisions. If you refit: **6** and/or **12**, then **13**, then **16 Fit Q1 Model**; train a new Q1 Challenger with **17** only if you accept restarting its gate.
+3. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
+4. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
+5. Archive old workbooks by renaming them with `_before_` in the name; the launcher skips such names.
+6. Get the code update with the next season's calendar.
+
+## 6. If … then …
+
+| If | Why | Then |
+|---|---|---|
+| **Stale team box scores** on Today, Data status or a line | The box-score release had not reached the latest completed NBA date when the forecast was issued | Wait a few hours and run Daily Update again. A fresh forecast before tipoff lets the next import price the unchanged line (`repaired`). Stale forecasts stay in the journal and are evaluated apart |
+| Status **Review** | Something needs a look; the operation ran | Read the message in the run panel and on Data status, then the matching row below |
+| Status **Error** | The operation stopped. A data refresh keeps the last verified journal | Read the message and the run log (Operations → Recent runs). Fix the cause and run the operation again |
+| *N earlier NBA results are pending (date)* | An earlier game has no accepted final, so no new forecasts are issued | Wait for the API, or enter the score on Results and **2 Import Manual Results**, or **3 Force API Refresh** for that date |
+| *Resolve the earlier score conflict before issuing forecasts* | An open full-game result conflict | Results shows it. **10 Resolve Result Conflict**: choose the conflict, the source to keep (API or manual) and a reason |
+| Q1 result conflict | BALLDONTLIE and ESPN Q1 scores disagree. The game's Q1 lines stay pending; forecasts are not blocked | **10 Resolve Result Conflict**: choose the Q1 conflict, BALLDONTLIE or ESPN, and a reason |
+| A start is refused: *… is running* or *A launcher operation started outside the app is running* | One operation at a time | Wait; the sidebar follows the run. A console run of `update_forecasts.cmd` blocks the app too |
+| *A workbook operation is already running* (console) | The launcher lock is held by another run | Wait for it to finish |
+| *Timed out waiting for a BALLDONTLIE cache lock* | Another operation held the update lock for 20 minutes | Wait for that operation, then retry |
+| **Workbook mode:** *Save and close … in Excel, then retry the operation* | An input workbook is open | Save, close Excel, run again |
+| A workbook line says *Skipped … open in Excel* | A view-only workbook was open during the refresh | Close it; the next operation refreshes it. Or tick **Skip workbook refresh** while you work in Excel |
+| *BALLDONTLIE key is missing* or *Set a valid BALLDONTLIE_API_KEY* | The Windows user variable `BALLDONTLIE_API_KEY` is not set | Set it, restart the app, run **11 Check API Key**. Operation 11 checks only that the key is set, with no request |
+| HTTP 401 | The key is wrong or expired | Check the key at the provider |
+| HTTP 429, or *cooldown exceeds the automatic retry limit* | Too many requests. Requests are spaced at least 15 seconds apart and retried up to 3 times, waiting at most 120 seconds | Wait a few minutes. Close other programs that use the same key. Check **HTTP 429** in the operation log |
+| A game was **postponed** or canceled | Postponed, canceled and abandoned games do not block other forecasts. New lines for them are refused (*Fixture is postponed or canceled*) | Nothing. Forecasts and lines for the original date are not graded against a result on another date; the game gets new forecasts on its new date |
+| A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again; for the last two run 12 or 16 first |
+| A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
+| A line is **late** | It was recorded at or after tipoff | Nothing; it is stored as PASS and left out of evaluation |
+| A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
+| **The app shows old data** | Pages read the exports of the last run | Data status → Exports: check **Modified UTC**. After an Error, run Daily Update again. *Lacks newer columns* goes away after the next Daily Update |
+| Leftover **Excel processes** | A refresh stops only an Excel process it started that did not exit (log line *Excel stopped*). It never touches other Excel processes | With no operation running and no workbook of yours open, end the leftover `EXCEL.EXE` in Task Manager |
+| **PC crash or shutdown during an operation** | The run never finished | See below |
+| **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
+
+**After a crash or shutdown during an operation:**
+
+1. Start the app. The interrupted run shows *Ended unexpectedly* and its claim is released by itself. Read its log under `data/app/runs/<run ID>/output.log`.
+2. Leave `launcher.lock` and `update.lock` in `data/exports/current`. They are operating-system locks that end with the process; the files themselves are harmless.
+3. **Never delete `forecast_ledger.sqlite3-journal`** if one is beside the journal. SQLite uses it to roll back the interrupted write the next time the journal opens.
+4. With nothing running, these leftovers are not read and may be removed:
+   - `data/exports/current/<random ID>.tmp`, the launcher's refresh flag;
+   - `*.tmp` files from an interrupted file write;
+   - `data/cache/balldontlie-nba-v1/v32-refresh-*` from an interrupted Force or Full Data Refresh; the live cache is changed only after the download validates.
+5. A folder `outputs/.excel-v32-<ID>` is a refresh staging folder. **If it holds `previous.xlsx`, that is your workbook as it was before the refresh**: open the workbook in `outputs` first, and keep `previous.xlsx` if that one does not open. Otherwise the folder can be removed.
+6. Run the operation again. Daily Update verifies the sources and journal again; the journal is append-only, so a repeated issuance with the same inputs reuses the saved forecast.
+
+## 7. Backups and recovery
+
+### What is saved
+
+| Backup | When | Where | Contains |
+|---|---|---|---|
+| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal (`forecast_ledger_pre_v32_<time>.sqlite3`, checked for integrity and row counts), `exports/modeling/holdout/model_parameters.json`, `models/v32/registry.json` and every artifact under it, and `receipt.json` with SHA-256 checksums |
+| Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code |
+| Workbook layout upgrade | Automatically, when a refresh rebuilt an older workbook layout | `outputs/backups/<name>_before_robust_pricing_<UTC time>.xlsx` | The workbook before the change |
+| Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
+
+Data status → **Backups** lists the folders in `data/backups`. The journal copies of migrations are files, not folders, so they are not in that list.
+
+**Not in any backup:** `data/inputs` (your app settings, lines, flags, scores), the API cache, the box-score and player-box snapshots, the exports and the workbooks. Copy `data/inputs` yourself with the backups.
+
+### Restoring safely
+
+There is no restore operation; restoring is done by hand.
+
+1. Stop the app and make sure no operation runs.
+2. Run **9 Backup Database** first, or copy the current files aside under a new name. Never overwrite the only copy.
+3. Copy, do not move, the files back:
+   - the journal: the backup's `.sqlite3` file to `data/exports/current/forecast_ledger.sqlite3`;
+   - the registry: `models/v32/registry.json` and the artifacts back to `data/models/v32/`;
+   - the frozen Champion: `model_parameters.json` to `data/exports/modeling/holdout/`.
+4. Check every file against `receipt.json`.
+5. Start the app, check Data status → Journal, then run Daily Update.
+
+Everything recorded after the backup is lost: forecasts issued since then cannot be issued again, because their tipoffs have passed. Restore only to repair damage or to return to older code.
+
+### Never delete
+
+- `data/exports/current/forecast_ledger.sqlite3`, and a `forecast_ledger.sqlite3-journal` beside it;
+- `data/models/v32/` (`registry.json` and `artifacts/`): a missing artifact makes its model `Unavailable`;
+- `data/exports/modeling/holdout/model_parameters.json`: the frozen v3 Champion;
+- `data/cache/balldontlie-nba-v1/`: the verified API snapshots; rebuilding them takes a Full Data Refresh;
+- `data/v40/` and `data/q1/`: the box-score and player-box snapshots recorded in the models;
+- `data/inputs/`: what you entered;
+- `data/backups/`, above all the `pre_*` journal copies.
+
+## 8. Reference
+
+### Operations
+
+Durations are from the operation log on the maintainer's PC in December 2026. They cover the Python step; the workbook refresh comes on top: about 2 minutes for a V41 workbook and 30 seconds for the Q1 workbook in a logged run.
+
+| # | Operation | Code | What it does | API | Typical duration | Start | When |
+|---:|---|---|---|---|---|---|---|
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, closing lines and scores | About 1 request | 10–25 s + every workbook | One click, today or tomorrow | Every day |
+| 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
+| 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
+| 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
+| 5 | Rebuild Team Ratings | `rebuild` | Replays accepted results into Elo | None | Not logged | One click | Offline, after corrections |
+| 6 | Train New Model | `train` | Trains a v3.2 Ridge candidate | None | Not logged | Step: optional reason | Training threshold reached |
+| 7 | Evaluate Models | `evaluate` | Offline comparison of rating variants and refit policies under `data/exports/v32` | None | Not logged | One click | Review due |
+| 8 | Change Active Model | `model` | Activates a candidate that passes the gate; `ROLLBACK`; `ROLLBACK SHADOW` | None | Not logged | Model, reason, CONFIRM | Gate passes |
+| 9 | Backup Database | `backup` | Verified copy of the journal and models | None | Under 1 s | One click | Weekly and before changes |
+| 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
+| 11 | Check API Key | `key` | Says whether the key is set; no request, no refresh | None | Instant | One click | Key problems, new season |
+| 12 | Train Ensemble Candidate | `train-ensemble` | Trains and registers an ensemble, then evaluates | None | About 6 min | Step: optional reason | Ensemble threshold reached |
+| 13 | Evaluate Ensemble Models | `evaluate-ensemble` | Refreshes the ensemble comparison | None | Not logged | One click | Monthly, after 12 |
+| 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s + full-game workbook | One click (part of Import now) | After entering lines |
+| 15 | Import Q1 Inputs | `q1` | Records flags and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s + Q1 workbook | One click (part of Import now) | After entering flags |
+| 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals; registers a B0 model | Player boxes unless *Offline* | 13–16 s | Step: reason, *Offline* | New ensemble or Champion |
+| 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
+| 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
+| 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
+
+"Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd` while the app is the input source; Full Data Refresh still asks for FULL in the console.
+
+**Workbook refresh after each operation:** 1–5 and 10 refresh every enabled workbook; 15–19 the Q1 workbook; 11 none; the others the primary full-game workbook. [Which workbooks the launcher refreshes](USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
+
+### Key files and folders
+
+| Path | Content |
+|---|---|
+| `data/exports/current/forecast_ledger.sqlite3` | The journal: forecasts, results, lines, Q1, closing lines. Append-only, schema 5 |
+| `data/exports/current/*.csv`, `*.json` | Exports the app and workbooks read, including `control_status.csv`, `q1_control_status.csv`, `operations_log.json` (last 50 operations), `learning_status.json`, `model_registry.csv`, `promotion_gate.csv`, `q1_model_registry.csv`, `q1_promotion.csv` |
+| `data/exports/current/launcher.lock`, `update.lock` | Operation locks |
+| `data/exports/modeling/holdout/model_parameters.json` | The frozen v3 Champion |
+| `data/models/v32/` | `registry.json` (models and decisions) and `artifacts/` (`v32-ridge-*`, `v40-ensemble-*`, `q1-b0-*`, `q1-ridge-*`) |
+| `data/cache/balldontlie-nba-v1/` | Verified API snapshots |
+| `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
+| `data/inputs/` | App input source, settings, lines and flags per date, manual scores |
+| `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
+| `data/backups/` | Backups (section 7) |
+| `outputs/` | Workbooks; `outputs/backups/` keeps pre-upgrade copies |
+| `launcher_workbooks.json` | Optional list of workbooks to leave out |
+| `src/nba_win_estimator/season_bias.json` | The committed season bias prior |
+| `%TEMP%\nba-win-estimator-balldontlie-free-v1` | The shared request timer for the 15-second spacing |
+
+### Settings and defaults
+
+A blank field uses the default. The Settings page checks every value with the same rules.
+
+| Block | Setting | Default | Allowed |
+|---|---|---|---|
+| Training | Training start season, end season | Earliest, latest | Season end years 2019–2027, start ≤ end |
+| Training | Training window | Expanding | Expanding, Rolling |
+| Training | Rolling seasons | 4 | 1–9; an ensemble fit needs 2–8 |
+| Training | Elo variant, model family | E0, Ridge | Only these |
+| Training | Review after settled games | 100 | 1–10000 |
+| Training | Train after settled games | 400 | 1–10000, not below review |
+| Training | Auto train | Off | On, Off |
+| Total-line pricing | Default odds | 1.85 | 1.01–10 |
+| Total-line pricing | Tier A minimum EV, tier B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
+| Total-line pricing | Tier A maximum model range | 15 points | 0–60 |
+| Total-line pricing | Minimum games for the current bias | 30 | 10–1000 |
+| Total-line pricing | Credible level | 0.90 | 0.50–0.99 |
+| Q1 | Default odds | 1.85 | 1.01–10 |
+| Q1 | Tier A minimum EV, tier B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
+| Q1 | Price only confirmed flags | On | On, Off |
+| Q1 | Minimum games for the current bias, credible level | 30, 0.90 | 10–1000, 0.50–0.99 |
+| Q1 | Q1 promotion minimum games (N) | 300 | 100–5000 |
+| Q1 | Q1 non-inferiority margin (M) | 0.05 points | 0.01–0.50 |
+| Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
+
+New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
+
+### Fixed thresholds
+
+| Threshold | Value |
+|---|---|
+| Full-game promotion gate | 100 common games; log loss −0.001 and ≤ Elo; Brier +0.001; ECE +0.02; MAE +0.5 points |
+| Q1 gate calendar blocks | 8 blocks of 14 days |
+| *Preliminary* mark | Fewer than 30 settled games or lines |
+| Calibration bins and ECE | From 100 |
+| CLV reading | From 100 lines with a closing line |
+| Current bias window | Last 30 NBA dates |
+| Closing line entry | From tipoff to 7 days after |
+| Rolling windows | Last 30, 100 and 300 |
+| API request spacing | At least 15 s; up to 3 attempts; Retry-After up to 120 s |
+| Update lock wait | 20 minutes |
+
+## 9. What the notes in the app mean
+
+- **Tier (model assessment).** A, B or PASS is the model's own reading of a line, not a betting signal. Tier A needs an EV robust of at least 5% and, for totals, a model range of at most 15 points; tier B at least 2%. In a research benchmark the bookmaker line was more accurate than every model, and the 2025–26 tier A and B total lines won 48.3% at an assumed 1.91, a return of −7.7%. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
+- **EV robust** is the lower EV of the chosen side at the two ends of the bias interval. A line has to be good at both ends to reach a tier. [Line pricing under an uncertain bias](METHODOLOGY.md#line-pricing-under-an-uncertain-bias)
+- **Current bias missing** means fewer than 30 settled games in the last 30 NBA dates; the season prior prices the line alone. Normal in the opening weeks.
+- **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
+- **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)
+- **Fallback**: only the Champion issued a forecast for the game; the ensemble was unavailable.
+- **Preliminary**: fewer than 30 settled games; treat the rates as preliminary.
+- **Late**: a line or input recorded at or after tipoff. It is stored, priced as PASS and left out of evaluation.
+- **Imputed** (historical replay, *Total input*): a team had no scoring history yet, so the v3 total input used the training median.
