@@ -491,3 +491,52 @@ Operation `16` **Fit Q1 Model** first replays the active ensemble's calibration 
 - The current bias is a short-window median. Within a season the bias can change faster than 30 NBA dates show.
 - Normal approximations are used for the posterior and the credible interval. The bootstrap and the floor reduce, but do not remove, the risk of understating `SE_cur`.
 - The model still has no injury, rest or lineup information, while the market does.
+
+## Closing line value
+
+Closing line value (CLV) measures whether the market moved toward our side after we priced a line. It is a check of the priced lines, not a model and not a source of tiers.
+
+### Definition
+
+The closing line is the last pregame line of the same market, offered just before tipoff, not a live line. For a priced line `L` with side OVER or UNDER and closing line `C`:
+
+- OVER: `CLV = C − L`;
+- UNDER: `CLV = L − C`.
+
+CLV is in points. It is positive when the closing line moved our way. It does not depend on the result: a pushed or unsettled game has the same CLV as a graded one.
+
+CLV covers the line revision that enters evaluation, for the full-game total and the Q1 total, home and away lines. A line counts only when it has a side. Late revisions, revisions replaced by a later one and revisions whose fixture identity changed are left out, as in the market evaluations. A line without a closing line is counted but not scored.
+
+### Why CLV
+
+A line's return depends on the result of each game, which is mostly noise. Several hundred settled bets are needed before the return separates an edge of a few percent from zero. CLV is far less noisy: lines that beat the close tend to beat the market in the long run, and a few points of movement show up within weeks. CLV therefore gives an earlier, outcome-free check of whether the sides the model picks agree with where the market goes.
+
+### Records
+
+Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A typed value equal to the latest revision is unchanged; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
+
+### Evaluation
+
+The export `clv_evaluation.csv` reports, for each data status (Fresh, Stale), market (Total, Q1 total, Q1 home, Q1 away), tier rule (As recorded, Robust bias v1, Calibration median) and segment (A, B, A+B, PASS):
+
+- the lines, the lines with a closing line and the lines without;
+- the mean CLV with a 95% interval;
+- the share of positive CLV with a 95% Wilson interval, and the shares at zero and negative. All three share one denominator: the lines with a closing line.
+
+The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
+
+### Pre-registered reading
+
+Only one row is read: **market Total, tier rule As recorded, Fresh, segment A+B**. It was chosen before any closing line was recorded.
+
+- Below 100 lines with a closing line it reads *Too early*.
+- From 100, it reads *Edge indicated* when the lower end of the 95% interval of the mean CLV is above zero, and *No edge indicated* otherwise, including when no interval can be computed.
+
+Every other row is descriptive. With 4 markets, 3 rules, 4 segments and 2 data statuses there are close to 100 rows, so some would show an apparent edge by chance alone.
+
+### Limitations
+
+- The closing lines are typed by hand from one bookmaker, so they carry entry errors and that bookmaker's own margin and timing. The recording time is stored but not modelled, and nothing checks that a value is the true last pregame line.
+- Lines are stored at the default odds, and no odds are recorded for the closing line. CLV is therefore in points, not in probability or price; a move across a frequent total, such as from 219.5 to 220.5, counts the same as any other one-point move.
+- Q1 lines are fewer and their markets thinner, so their CLV is noisier.
+- A positive CLV shows agreement with later market movement, not profit. A line that beats the close still loses money if the bookmaker's margin is larger than the edge.

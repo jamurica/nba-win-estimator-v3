@@ -92,6 +92,16 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 Rows with fewer than 30 settled games are marked *Preliminary*.
 
+The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the tier rule and the market; the table has one row per tier segment (A, B, A+B, PASS) with:
+
+- the lines, those with a closing line and those without;
+- the mean CLV with a 95% interval, and what the interval resampled: whole 14-day blocks once there are 8 of them, otherwise whole NBA dates from 20 dates on, otherwise no interval;
+- the shares of positive (with a 95% interval), zero and negative CLV, all out of the lines with a closing line.
+
+Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. Below 100 lines with a closing line it reads *Too early*; from 100 it reads *Edge indicated* when the whole interval is above zero, otherwise *No edge indicated*. The blue box states it. Every other row is descriptive, because reading many rows would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
+
+![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
+
 In the **historical replay** (History tab), the columns marked *actual* are the final scores, and the columns marked *forecast* are what the model forecast from the information before the game. The page opens on the latest season, newest games first.
 
 The v3 total forecast has one input, the teams' prior scoring total. In a season's first games no team has a scoring history yet, so that input is filled with the training median. Every such game gets the same forecast total, about 223 to 224 points, and *Total input* marks those rows as imputed.
@@ -114,7 +124,36 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 ### Enter
 
-**Inputs** has one tab per NBA date that the last Daily Update listed: today and tomorrow. Each game is one row. You enter:
+**Inputs** has one tab per NBA date that the last Daily Update listed: today and tomorrow, plus the earlier dates with a priced game whose closing lines can still be entered. Each tab opens **Game by game**; the switch above it changes to **Table**. Both save the same values to the same file, `data/inputs/games/<date>.json`, with the same checks, so you can mix them.
+
+**Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
+
+- the matchup, the tipoff in Poland time, the forecast total (the ensemble, or the Champion in a Fallback row) and the Q1 total of the priced Q1 model;
+- what the journal holds: the line, its tier and status, the flags, the Q1 lines, the closing lines, the issues of the last import and the saved values not imported yet;
+- **NBA injury report**, a link to the official report (the address is a setting);
+- the five core players of each team, with their minutes over the team's last 10 games, as *out* checkboxes, and an **Absences checked** box per team;
+- the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
+- the default odds the lines are stored at, read-only.
+
+The missing-core flag of a team comes from its boxes:
+
+- **Absences checked** not ticked: the flag stays blank (unconfirmed), as an empty cell did. A flag saved earlier in the table is kept and shown under the team.
+- **Absences checked** ticked: the flag is the number of players ticked *out*: 0, 1 or 2+ for two or more. Tick it with nobody out to confirm 0.
+- Ticking a player ticks **Absences checked** too. Unticking **Absences checked** clears the players.
+
+The buttons:
+
+- **Save and next** saves the game and opens the next one. If a value is invalid, nothing is saved and every problem is listed. A step you did not touch stores no flag.
+- **Skip** opens the next game without saving.
+- **Back** opens the previous game. Unsaved changes on a step are dropped when you leave it.
+
+After the last game a summary lists every game of the date: the saved line, flags, Q1 lines and closing lines, and what is not imported yet. **Import now** there records them in the journal, as it does under the table.
+
+![Inputs, one game of the date, on the Demo data](user-guide-assets/app-inputs-wizard.png)
+
+![Inputs, the summary of the date, on the Demo data](user-guide-assets/app-inputs-summary.png)
+
+**Table** shows each game as one row. You enter:
 
 | Column | What to enter |
 |---|---|
@@ -123,10 +162,13 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 | Home missing, Away missing | Missing core players: 0, 1 or 2+ |
 | Q1 total, Q1 home, Q1 away | The first-quarter lines, multiples of 0.5 |
 | Q1 notes | Optional, up to 500 characters |
+| Closing total, Closing Q1 total, Closing Q1 home, Closing Q1 away | The closing lines, from tipoff (see [Closing lines](#closing-lines)) |
+
+A flag typed in the table replaces the players ticked for that team in the game-by-game mode.
 
 The read-only columns beside each row show:
 
-- what the journal holds: the stored line, its odds and tier, the stored flags and Q1 lines;
+- what the journal holds: the stored line, its odds and tier, the stored flags, Q1 lines and closing lines;
 - the line status and the Q1 status;
 - the issues the last import reported;
 - the core players behind the flags;
@@ -134,9 +176,19 @@ The read-only columns beside each row show:
 
 Odds are not entered per game. A new line is stored at the default odds on the Settings page, shown in the Odds and Q1 odds columns.
 
-A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none.
+A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
+
+#### Closing lines
+
+The closing line is **the last pregame line, the one offered just before tipoff, not a live (in-game) line**. Enter it for the games you priced, in the closing fields of the game-by-game mode or the closing columns of the table: the closing total and, for Q1, the closing Q1 total, home and away.
+
+- They are accepted **from tipoff until 7 days after it**. Before tipoff the fields are locked; after 7 days the game leaves the list.
+- Saving keeps them in `data/inputs`; **Import now** records them in the journal with the time and the source *manual*. A corrected value is recorded as a new revision; the earlier one stays.
+- The lines themselves keep their rules: a total or Q1 line typed after tipoff is still stored as late, PASS, and left out of evaluation.
+
+The Evaluation page turns them into [closing line value](#view).
 
 **Results** lists the games the results queue can take a manual score for, games with an open result conflict, and games you saved a score for. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
@@ -144,7 +196,8 @@ A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 va
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, tier A and B minimum EV, tier A maximum model range, the minimum games for the current bias and the credible level;
-- **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin.
+- **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
+- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted. This setting belongs to the app: it is never compared with or copied from the workbooks.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and tier thresholds in force when they are imported; earlier revisions keep theirs.
 
@@ -160,17 +213,18 @@ With the app as the input source:
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
-3. **Enter the lines and flags.** On Inputs, open today's tab:
-   1. Enter the total line of each game you follow.
-   2. Enter both missing-core flags and the Q1 lines.
-   3. Press **Save**. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
+3. **Enter the lines and flags.** On Inputs, open today's tab. It opens game by game:
+   1. Open the injury report with the link. For each team, tick the players who are out and tick **Absences checked**, also when nobody is out.
+   2. Enter the total line and the Q1 lines of the game.
+   3. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
 
-   The amber box then lists the saved values that are not imported yet.
+   The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
 4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
 5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show the priced lines with their EV, EV robust and tier.
-6. **Before tipoff, when something changes** (a new line or an injury), correct the row, Save and press Import now again. Each import records a new revision.
-7. **Next day.** Daily Update settles yesterday's games. If a game has no result after its tipoff, or the API and a saved score disagree, it appears on Results. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
-8. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
+6. **Before tipoff, when something changes** (a new line or an injury), correct the game, save and press Import now again. Each import records a new revision.
+7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now. You have 7 days; Daily Update also imports saved closing lines.
+8. **Next day.** Daily Update settles yesterday's games. If a game has no result after its tipoff, or the API and a saved score disagree, it appears on Results. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
+9. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 
 ## Operations and confirmations
 
@@ -270,6 +324,10 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | "The listed games are not today's or tomorrow's" | No Daily Update has run today | Run Daily Update |
 | "Nothing was saved" with a list | A value failed a check, such as a line not on the 0.5 grid, or Q1 values for a game without Q1 inputs | Correct the listed rows and save again; nothing else changed |
 | Import now is disabled with "Save the changes first" | The table has unsaved edits | Press Save first |
+| A flag stays blank after Save and next | **Absences checked** was not ticked for that team | Tick it (with nobody out it confirms 0), then save again |
+| The closing fields are locked, "A closing line can be entered from tipoff" | The game has not started | Enter the closing line after tipoff |
+| "A closing line can be entered up to 7 days after tipoff" | The game tipped off more than 7 days ago | It can no longer be entered; CLV counts the line as having no closing line |
+| "Closing lines are taken for games with a priced line" | The game has no priced line with a side | Nothing to do: CLV covers priced lines only |
 | *Not imported yet* stays after Import now | The import reported an issue for that game | Read the Issues column and the run log, correct the row, Save, Import now |
 | A model change step offers no model, or its start is refused | Only registered models that are not active can be chosen, and the gate must pass | Run the evaluation first and read the gate evidence on Models |
 | Console says "start it from the app" | The app is the input source and the operation needs values from the app | Start it on Operations |
