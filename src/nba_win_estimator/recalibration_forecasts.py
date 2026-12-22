@@ -38,6 +38,7 @@ F_SETTINGS = {"M2": 160, "M3": 100}
 FIRST_SEASON = 2021
 LAST_SEASON = 2026
 GATE_TOLERANCE = 1e-9
+BENCHMARK_GAMES = 1222  # cohort C4 of the market benchmark
 PRIOR_TOLERANCE = 0.01
 CODE_FILES = ("recalibration_forecasts.py", "v40_experiment.py", "v40_model.py", "modeling.py")
 
@@ -297,6 +298,8 @@ def gate_r1(g2026: Season, ensemble, games_csv: Path) -> dict:
         "residual_total": float(np.max(np.abs(mine.residual_total - stored.residual_total))),
     }
     benchmark = {row["fixture_id"]: row for row in _read_csv(games_csv) if row["season"] == "2026"}
+    if len(benchmark) != BENCHMARK_GAMES:
+        raise ReproductionError(f"R1: the benchmark export holds {len(benchmark)} 2025-26 games, not {BENCHMARK_GAMES}")
     index = {game_id: position for position, game_id in enumerate(g2026.game_ids)}
     probability = mine.probabilities(g2026.points["ensemble"][:, 0] - g2026.points["ensemble"][:, 1])
     forecast_diff = 0.0

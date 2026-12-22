@@ -25,7 +25,6 @@ from .bias_pricing import (
     expected_value,
     read_table,
     robust_price,
-    season_priors,
 )
 from .market_history_backtest import RollingBias, settle, tier_summary
 from .market_history_metrics import (
@@ -60,6 +59,7 @@ HOLDOUT = 2026
 LAST_DEVELOPMENT = 2025
 BENCHMARK = Path("market_history/exports/benchmark-20261221T203343Z")
 LIVE_VERSION = "v40-ensemble-20261214-bc9417aa897115b5"
+JOURNAL_SEASON = 2027
 LOGLOSS_THRESHOLD = 0.002
 BRIER_TOLERANCE = 0.0005
 TIE = 0.0005
@@ -516,7 +516,7 @@ def a2(g, frames, lines, result_dates) -> dict:
                 "w_unconstrained_interval": w_interval(final_wide, final_dates, W_WIDE),
                 "loglik_profile": {f"{w:.2f}": float(final_matrix[:, k].mean()) for k, w in enumerate(W_GRID)
                                    if k % 10 == 0}}
-    lo = w_report["w_interval"]
+    lo = w_report["w_unconstrained_interval"]
     w_report["reading"] = ("w ≈ 0: the model adds nothing to the line" if lo is not None and lo[0] <= 0 else
                            "w interval excludes 0")
     summaries, comparisons = [], []
@@ -606,8 +606,8 @@ def a3(result: Mapping) -> dict:
             summary = tier_summary([row for row in lines if row["tier"] in ("A", "B")])
             strict.append({"odds": ODDS[1], "credible_level": STRICT_LEVEL, "variant": name, "season": season,
                            "role": role(season), "a_lines": sum(r["tier"] == "A" for r in lines),
-                           "b_lines": sum(r["tier"] == "B" for r in lines), "ab_hit_rate": summary["hit_rate"],
-                           "ab_hit_ci": [summary["hit_ci_low"], summary["hit_ci_high"]]})
+                           "b_lines": sum(r["tier"] == "B" for r in lines), "ab_hit_rate_descriptive": summary["hit_rate"],
+                           "ab_hit_ci_descriptive": [summary["hit_ci_low"], summary["hit_ci_high"]]})
     overlap = []
     for odds in ODDS:
         for season in sorted(result["priced"][odds]):
@@ -615,7 +615,7 @@ def a3(result: Mapping) -> dict:
             for name in T_NAMES[1:]:
                 both = sum(base[r["fixture_id"]]["tier"] in ("A", "B") and r["tier"] in ("A", "B")
                            and base[r["fixture_id"]]["side"] == r["side"] for r in result["priced"][odds][season][name])
-                overlap.append({"odds": odds, "season": season, "variant": name,
+                overlap.append({"status": "supplementary", "odds": odds, "season": season, "variant": name,
                                 "ab_lines_shared_with_T0_same_side": both})
     return {"tiers": rows, "clv_ab_counts": clv, "stricter": strict, "overlap_with_t0": overlap}
 
@@ -629,6 +629,7 @@ def a4(g: Mapping[int, Season], f: Mapping[int, Season], journal: Path, as_of: d
     for games in SIZING_GAMES:
         widths = {"total_mae": [], "log_loss": []}
         units = Counter()
+        blocks: list[int] = []
         for season in development:
             gs, fs = g[season], f[season]
             index = {game_id: i for i, game_id in enumerate(fs.game_ids)}
@@ -647,6 +648,7 @@ def a4(g: Mapping[int, Season], f: Mapping[int, Season], journal: Path, as_of: d
                 d_ll = per_game_losses(y, pf)[1] - per_game_losses(y, pg)[1]
                 days = [gs.dates[i] for i in chosen]
                 fortnights = {day.toordinal() // 14 for day in days}
+                blocks.append(len(fortnights))
                 for key, delta in (("total_mae", d_mae), ("log_loss", d_ll)):
                     if len(fortnights) >= 8:
                         ci = paired_interval(days, delta)["confidence_interval_95"]
@@ -661,17 +663,22 @@ def a4(g: Mapping[int, Season], f: Mapping[int, Season], journal: Path, as_of: d
         sizing.append({"games": games, "windows": len(widths["total_mae"]),
                        "total_mae_half_width_median": float(np.median(widths["total_mae"])) if widths["total_mae"] else None,
                        "log_loss_half_width_median": float(np.median(widths["log_loss"])) if widths["log_loss"] else None,
-                       "units": dict(units)})
+                       "units": dict(units),
+                       "median_14_day_blocks": float(np.median(blocks)) if blocks else None})
     ensemble, settled, fresh = journal_rows(journal, as_of)
     by_fixture: dict[str, set] = {}
     for row in ensemble:
-        if row["generated_at_utc"] >= "2026-12-15" and not fresh.is_stale(row):
+        if (row["tipoff_utc"][:10] >= "2026-12-15" and _moment(row["generated_at_utc"]) < _moment(row["tipoff_utc"])
+                and not fresh.is_stale(row)):
             by_fixture.setdefault(row["fixture_id"], set()).add(row["model_version"])
     common = sum(LIVE_VERSION in versions and len(versions) > 1 for versions in by_fixture.values())
     return {"sizing": sizing, "sizing_note": "paired G_k minus F_k per-game differences in development seasons; "
             "windows of N consecutive games every 100 games; log loss uses the block normal of G_k for both",
-            "journal": {"fixtures_with_fresh_ensemble_forecasts_since_2026-12-15": len(by_fixture),
+            "journal": {"fixtures_with_fresh_ensemble_forecasts_tipoff_from_2026-12-15_utc": len(by_fixture),
                         "fixtures_with_bc9417_and_another_version": common,
+                        "settled_fixtures_with_bc9417_and_another_version": sum(
+                            final["fixture_id"] in by_fixture and LIVE_VERSION in by_fixture[final["fixture_id"]]
+                            and len(by_fixture[final["fixture_id"]]) > 1 for final, _ in settled),
                         "versions": dict(Counter(v for versions in by_fixture.values() for v in versions))}}
 
 
@@ -723,7 +730,7 @@ def a5(g, frames, a1_result, a2_choice: str, result_dates, journal: Path, as_of:
         prior = prior_before(season)
         rolling = RollingBias(result_dates, errors_of(frame))
         fires["total bias (T0 prior)"] = [bias_fires(rolling, d, prior) for d in days]
-        fires["total bias (zero-centred prior)"] = [bias_fires(rolling, d, None if prior is None else
+        fires["total bias (zero-centred prior, supplementary)"] = [bias_fires(rolling, d, None if prior is None else
                                                                replace(prior, mean=0.0)) for d in days]
         errors = sorted(zip(frame["dates"], np.abs(frame["actual_total"] - frame["total"])), key=lambda x: x[0])
         fires["total MAE (100 games)"] = [window_fires(errors, d, reference["total_mae"], reference["total_abs_sd"])
@@ -764,13 +771,13 @@ def a5(g, frames, a1_result, a2_choice: str, result_dates, journal: Path, as_of:
                                                                 - float(r["projected_total"]))) for f, r in settled]
         days = sorted({date.fromisoformat(f["game_date"]) for f, _ in settled})
         rolling = RollingBias(result_dates, errors)
-        production = season_priors()[("ensemble", "total")]
+        production = prior_before(JOURNAL_SEASON)  # rows before 2026-27 only
         values = sorted((date.fromisoformat(f["game_date"]), abs(e.value)) for (f, _), e in zip(settled, errors, strict=True))
         y = np.asarray([float(f["home_score"] > f["away_score"]) for f, _ in settled])
         p = np.asarray([float(r["p_selected_home"]) for _, r in settled])
         losses = sorted(zip([date.fromisoformat(f["game_date"]) for f, _ in settled], per_game_losses(y, p)[1]))
         fires = {"total bias (production prior)": [bias_fires(rolling, d, production) for d in days],
-                 "total bias (zero-centred prior)": [bias_fires(rolling, d, replace(production, mean=0.0)) for d in days],
+                 "total bias (zero-centred prior, supplementary)": [bias_fires(rolling, d, replace(production, mean=0.0)) for d in days],
                  "total MAE (100 games)": [window_fires(values, d, float(abs_errors.mean()), float(abs_errors.std(ddof=1)))
                                            for d in days],
                  "log loss (100 games, P0 Issued)": [window_fires(losses, d, float(issued.mean()),
@@ -780,6 +787,24 @@ def a5(g, frames, a1_result, a2_choice: str, result_dates, journal: Path, as_of:
 
 
 # --- Orchestration ---------------------------------------------------------------------------------------------
+
+
+def provenance() -> dict:
+    """The git commit and a hash of this study file, so the A1-A5 logic can be tied to a commit."""
+    import hashlib
+    import subprocess
+
+    here = Path(__file__).resolve()
+
+    def git(*args: str) -> str | None:
+        try:
+            return subprocess.run(["git", *args], cwd=here.parent, capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    return {"git_head": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain", "--", "src", "tests")),
+            "study_file_sha256": hashlib.sha256(here.read_bytes()).hexdigest()}
 
 
 def _csv(path: Path, rows: Sequence[Mapping]) -> None:
@@ -870,6 +895,7 @@ def run(data_dir: Path, output: Path, cache_root: Path | None, as_of: datetime) 
         _csv(pending / "a5_alarms.csv", fifth["rows"])
         _write_json(pending / "summary.json", _plain({
             "started_utc": started.isoformat(), "as_of_utc": as_of.isoformat(), "code_hash": code_hash(),
+            "provenance": provenance(),
             "input_hash": inputs.input_hash, "cache": None if cache.folder is None else str(cache.folder),
             "gates": gates, "dropped_seasons": dropped,
             "seasons": {s: {"games": len(v.game_ids), "available": int(v.available.sum()), **v.audit,
