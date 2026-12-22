@@ -389,7 +389,7 @@ def _pooled(frames, seasons, corrected, info, variant, target):
     return dates, actual, base, fixed
 
 
-def primary(frames, corrected, seasons: Sequence[int], label: str, role: str) -> list[dict]:
+def primary(frames, corrected, seasons: Sequence[int], label: str, role: str, decides: bool = True) -> list[dict]:
     rows = []
     for info in SETS:
         block = []
@@ -402,8 +402,11 @@ def primary(frames, corrected, seasons: Sequence[int], label: str, role: str) ->
                           "difference": result["difference"], "ci": result["ci"], "p": result["p"],
                           "blocks": result["blocks"]})
         for row, adjusted in zip(block, holm([row["p"] for row in block]), strict=True):
-            row["p_holm"] = adjusted
-            row["passes_rule"] = bool(row["difference"] <= RULE_DELTA and adjusted is not None and adjusted < RULE_P)
+            if decides:  # Holm and the rule are defined only for pooled development
+                row["p_holm"] = adjusted
+                row["passes_rule"] = bool(row["difference"] <= RULE_DELTA and adjusted is not None and adjusted < RULE_P)
+            else:
+                row["p_holm_descriptive"] = adjusted
         rows += block
     return rows
 
@@ -648,7 +651,7 @@ def run(data_dir: Path, forecast_cache: Path, output: Path, as_of: datetime) -> 
     descriptive_primary = []
     for season in scored:
         role = "reused holdout" if season == HOLDOUT else "development"
-        descriptive_primary += primary(frames, corrected, [season], period_label(season), role)
+        descriptive_primary += primary(frames, corrected, [season], period_label(season), role, decides=False)
     secondary_rows = secondary(frames, corrected, development, "development pooled", "development")
     for season in scored:
         secondary_rows += secondary(frames, corrected, [season], period_label(season),
@@ -677,17 +680,21 @@ def run(data_dir: Path, forecast_cache: Path, output: Path, as_of: datetime) -> 
     journal_report = {"settled": len(settled)}
     journal_rows_out = []
     picked = []
+    not_in_history_or_not_regular = without_both_boxes = 0
     for final, forecast in settled:
         game = games.get(final["fixture_id"])
         if game is None or game.stage != "regular" or game.neutral_site:
+            not_in_history_or_not_regular += 1
             continue
         found = game_features(index, game, boxes)
         if found is None:
+            without_both_boxes += 1
             continue
         features[game.game_id] = found
         picked.append((game, float(forecast["projected_margin"]), float(forecast["projected_total"])))
     journal_report |= {"with_both_boxes": len(picked),
-                       "fixtures_not_in_history_or_not_regular": len(settled) - len(picked)}
+                       "fixtures_not_in_history_or_not_regular": not_in_history_or_not_regular,
+                       "fixtures_without_both_boxes": without_both_boxes}
     if picked:
         picked.sort(key=lambda item: (item[0].game_date, item[0].game_id))
         frame = build_frame(JOURNAL_SEASON, [p[0].game_id for p in picked], [p[0].game_date for p in picked],

@@ -186,3 +186,24 @@ def test_game_score_and_reason_groups():
     assert reason_group("LEFT ANKLE SPRAIN") == "injury or illness"
     assert reason_group("SUSPENDED BY LEAGUE") == "suspension"
     assert reason_group(None) == "missing"
+
+
+def test_truncated_index_and_stripped_target_give_the_same_features():
+    """Only earlier boxes and target participation matter, also with a prior-season core fill."""
+    prior = [box(200 + i, "X", roster("x", {"p9": 33.0}), season=SEASON - 1, day=date(2022, 3, 1) + timedelta(days=i))
+             for i in range(12)]
+    current = [box(g, "X", roster("x") | {"x2": 0.0}) for g in range(3)]
+    target = box(3, "X", roster("x") | {"x3": 0.0, "dnp1": 0.0})
+    later = [box(g, "X", roster("x", {"x9": 40.0})) for g in range(4, 9)]
+    full = index_of(prior + current + [target] + later)
+    stripped_target = TeamPlayers(target.game_id, target.game_date, target.season_end_year, target.team_id, "home",
+                                  tuple(PlayerLine(line.athlete_id, line.athlete_id, 1.0, False, 0)
+                                        for line in target.lines if line.played))
+    truncated = index_of(prior + current + [stripped_target])
+    played = set(target.minutes())
+    first = team_features(full, SEASON, target.game_date, "X", played, {line.athlete_id for line in target.lines})
+    second = team_features(truncated, SEASON, target.game_date, "X", set(stripped_target.minutes()),
+                           set(stripped_target.minutes()))
+    assert full.core_index.core("X", SEASON, target.game_date).source == "mixed_prior"
+    assert first.values == second.values
+    assert first.missing_core == second.missing_core
