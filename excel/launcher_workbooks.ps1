@@ -277,8 +277,9 @@ function Format-LauncherLine([string]$Status, $Entry, [string]$Detail) {
     '  {0,-13} {1}  {2}  {3}{4}' -f $Status, $Entry.File, $layout, $Detail, $seconds
 }
 
-function Get-LauncherRoleText($Entry, [bool]$AppMode = $false) {
-    if ($AppMode) { return ' (view-only refresh)' }
+function Get-LauncherRoleText($Entry, $AppMode = $false) {
+    # A plan without AppMode (built before app mode existed) is workbook mode.
+    if ([bool]$AppMode) { return ' (view-only refresh)' }
     switch ($Entry.Role) {
         'primary' { ' (primary input workbook)' }
         'q1' { ' (Q1 input workbook)' }
