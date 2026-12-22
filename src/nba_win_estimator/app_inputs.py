@@ -236,9 +236,20 @@ def operation_running(data_dir: Path) -> str | None:
     if launcher_running(data_dir):
         return "A launcher operation is running. Wait for it to finish, then save."
     active = active_run(data_dir)
-    if active and pid_alive(active.get("pid")):
+    if active and (pid_alive(active.get("pid")) or claimed_recently(active)):
         return f'{active.get("label") or "An operation"} started from the app is running. Wait for it to finish.'
     return None
+
+
+def claimed_recently(active: Mapping, seconds: float = 60) -> bool:
+    """A run the app has just claimed, before its process ID is recorded."""
+    if active.get("pid") is not None:
+        return False
+    try:
+        claimed = datetime.fromisoformat(str(active.get("claimed_at_utc")))
+    except ValueError:
+        return False
+    return (datetime.now(UTC) - claimed).total_seconds() < seconds
 
 
 def _refuse_while_running(data_dir: Path) -> None:

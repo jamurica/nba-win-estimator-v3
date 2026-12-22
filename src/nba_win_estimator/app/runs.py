@@ -1,0 +1,384 @@
+"""Launcher runs started from the app: one detached process per job, its log and its record under data/app/runs.
+
+A job is one or more launcher operations run in order (Import now is ``market`` then ``q1``). ``start_run`` checks
+every value before anything starts:
+- operation codes come from a fixed whitelist;
+- per-run requests are validated against the registry and conflict exports;
+- the input source must be the app.
+
+It then claims ``active.json`` with an exclusive create and spawns ``python -m nba_win_estimator.app.runs <run
+folder>`` detached. That process runs ``update_forecasts.ps1`` once per step from an argument list (never through a
+shell), writes ``output.log`` and ``run.json`` and releases ``active.json`` at the end. The launcher keeps its own
+lock, and Python checks the typed confirmation words again.
+
+Windows calls are made only on Windows (the process checks live in ``app_inputs.pid_alive``). This module does not
+import Streamlit.
+"""
+
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from .. import app_inputs
+from ..forecast_ledger import utc_text
+
+# Every launcher operation code: the ValidateSet of update_forecasts.ps1 and control_panel.OPERATIONS.
+OPERATIONS = (
+    "daily", "manual", "force", "full", "rebuild", "train", "evaluate", "model", "backup", "resolve", "key",
+    "train-ensemble", "evaluate-ensemble", "market", "q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1",
+)
+OFFLINE_OPERATIONS = ("fit-q1", "train-q1")
+DATED_OPERATIONS = ("daily",)
+# Operations whose parameters come only from a request (app_inputs.REQUEST_FIELDS lists what each may carry).
+REQUEST_OPERATIONS = ("model", "model-q1", "force", "resolve", "full")
+LAUNCHER = "update_forecasts.ps1"
+ROOT_ENV = "NBA_APP_LAUNCHER_ROOT"
+STARTING_GRACE_SECONDS = 60
+RUNNING, SUCCESS, FAILED, UNEXPECTED = "running", "Success", "Failed", "Ended unexpectedly"
+_RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
+_STATUS_LINE = re.compile(r"^(Success|Review|Error) \| ")
+_WORKBOOK_LINE = re.compile(r"^\s*(Refreshed|Skipped|Failed|Excel stopped|Will refresh)\s")
+
+
+class RunRefused(ValueError):
+    """The run was not started; nothing was written or spawned."""
+
+    def __init__(self, errors: Sequence[str]):
+        self.errors = list(errors)
+        super().__init__("; ".join(self.errors))
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One launcher operation of a job and the values passed with it."""
+
+    operation: str
+    request: Mapping | None = None
+    game_date: str | None = None
+    offline: bool = False
+    values: dict = field(default_factory=dict)  # Display only: what the request carries.
+
+
+def launcher_root() -> Path:
+    """The project folder with update_forecasts.ps1: the variable NBA_APP_LAUNCHER_ROOT, or this checkout."""
+    configured = os.environ.get(ROOT_ENV)
+    return Path(configured).resolve() if configured else Path(__file__).resolve().parents[3]
+
+
+def _powershell() -> str:
+    return shutil.which("powershell.exe") or "powershell.exe"
+
+
+def _now_text(now: datetime | None = None) -> str:
+    return utc_text(now or datetime.now(UTC))
+
+
+def _write(path: Path, value: Mapping) -> None:
+    app_inputs.write_json(path, value)
+
+
+def _read(path: Path) -> dict | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+# --- Checks before a run ----------------------------------------------------------------------------------------
+
+
+def step_errors(data_dir: Path, step: Step, *, today: date | None = None) -> list[str]:
+    """Every reason a step cannot start: an unknown operation, a bad date or option, or an invalid request."""
+    if step.operation not in OPERATIONS:
+        return [f"Unknown operation {step.operation!r}"]
+    errors = []
+    if step.offline and step.operation not in OFFLINE_OPERATIONS:
+        errors.append(f"{step.operation} has no offline option")
+    if step.game_date is not None:
+        if step.operation not in DATED_OPERATIONS:
+            errors.append(f"{step.operation} takes no NBA date")
+        else:
+            try:
+                date.fromisoformat(step.game_date)
+            except (TypeError, ValueError):
+                errors.append("Select an NBA date")
+    if step.request is None:
+        if step.operation in REQUEST_OPERATIONS:
+            errors.append(f"{step.operation} needs its parameters from the app")
+        return errors
+    request = {"format": app_inputs.FORMAT, **step.request}
+    if request.get("operation") != step.operation:
+        errors.append("The request was written for another operation")
+    if step.operation in app_inputs.CONFIRMATION_WORDS and \
+            request.get("confirmation") != app_inputs.CONFIRMATION_WORDS[step.operation]:
+        errors.append(f"Type {app_inputs.CONFIRMATION_WORDS[step.operation]} to confirm")
+    errors.extend(app_inputs.request_errors(data_dir, request, today=today))
+    return errors
+
+
+def _arguments(root: Path, data_dir: Path, step: Step, *, request_path: Path | None, skip_refresh: bool,
+               python: str) -> list[str]:
+    """The launcher command of one step, as an argument list."""
+    arguments = [_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
+                 "-File", str(root / LAUNCHER), "-Operation", step.operation, "-PythonPath", python]
+    if Path(data_dir).resolve() != (root / "data").resolve():
+        arguments += ["-DataDirectory", str(Path(data_dir).resolve())]
+    if step.game_date:
+        arguments += ["-GameDate", step.game_date]
+    if step.offline:
+        arguments.append("-Offline")
+    if skip_refresh:
+        arguments.append("-SkipWorkbookSync")
+    if request_path is not None:
+        arguments += ["-Request", str(request_path)]
+        if step.operation in app_inputs.CONFIRMATION_WORDS:
+            arguments.append("-Confirm")
+    return arguments
+
+
+# --- The active run ---------------------------------------------------------------------------------------------
+
+
+def _active_path(data_dir: Path) -> Path:
+    return app_inputs.runs_dir(data_dir) / app_inputs.ACTIVE_FILE
+
+
+def _run_dir(data_dir: Path, run_id: str) -> Path:
+    if not _RUN_ID.fullmatch(run_id or ""):
+        raise ValueError("Invalid run ID")
+    return app_inputs.runs_dir(data_dir) / run_id
+
+
+def _finish_unexpected(data_dir: Path, active: Mapping) -> dict | None:
+    """Mark a run whose process is gone as ended unexpectedly and release active.json."""
+    record = None
+    run_id = active.get("run_id")
+    if run_id and _RUN_ID.fullmatch(run_id):
+        path = _run_dir(data_dir, run_id) / "run.json"
+        record = _read(path)
+        if record and record.get("status") in (RUNNING, "starting"):
+            record.update(status=UNEXPECTED, ended_at_utc=_now_text())
+            _write(path, record)
+    _active_path(data_dir).unlink(missing_ok=True)
+    return record
+
+
+def current_run(data_dir: Path) -> dict | None:
+    """The app's running job, or None. A run whose process ended without finishing is closed here."""
+    active = app_inputs.active_run(data_dir)
+    if active is None:
+        return None
+    run_id = active.get("run_id")
+    record = _read(_run_dir(data_dir, run_id) / "run.json") if run_id and _RUN_ID.fullmatch(run_id) else None
+    # The app records the runner's PID in active.json and the runner records it in run.json.
+    pids = (active.get("pid"), (record or {}).get("pid"))
+    if any(app_inputs.pid_alive(pid) for pid in pids) or app_inputs.claimed_recently(active, STARTING_GRACE_SECONDS):
+        return record or dict(active)
+    _finish_unexpected(data_dir, active)
+    return None
+
+
+def busy_reason(data_dir: Path) -> str | None:
+    """Why a run cannot start now, or None."""
+    run = current_run(data_dir)
+    if run is not None:
+        return f'{run.get("label") or "An operation"} is running. Wait for it to finish.'
+    if app_inputs.launcher_running(data_dir):
+        return "A launcher operation started outside the app is running. Wait for it to finish."
+    return None
+
+
+def _claim(data_dir: Path, run_id: str, label: str) -> None:
+    path = _active_path(data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for _ in range(2):
+        try:
+            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            reason = busy_reason(data_dir)  # Closes a run whose process has gone.
+            if reason:
+                raise RunRefused([reason]) from None
+            continue
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            json.dump({"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "pid": None,
+                       "claimed_at_utc": _now_text()}, stream)
+        return
+    raise RunRefused(["Another run is starting. Try again in a moment."])
+
+
+# --- Starting a run ---------------------------------------------------------------------------------------------
+
+
+def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, skip_refresh: bool = False,
+              root: Path | None = None, python: str | None = None, today: date | None = None,
+              spawn: bool = True) -> dict:
+    """Check every step, claim the active run and start the detached runner. Returns the run record."""
+    data_dir = Path(data_dir)
+    root = root or launcher_root()
+    errors = [] if steps else ["Select an operation"]
+    try:
+        if app_inputs.input_source(data_dir) != app_inputs.APP:
+            errors.append("The input source is the workbooks. Switch to the app on the Data status page first.")
+    except ValueError as error:
+        errors.append(str(error))
+    for step in steps:
+        errors.extend(step_errors(data_dir, step, today=today))
+    if not (root / LAUNCHER).is_file():
+        errors.append(f"{LAUNCHER} was not found in {root}")
+    if errors:
+        raise RunRefused(errors)
+    reason = busy_reason(data_dir)
+    if reason:
+        raise RunRefused([reason])
+
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(3)
+    _claim(data_dir, run_id, label)
+    folder = _run_dir(data_dir, run_id)
+    try:
+        folder.mkdir(parents=True)
+        planned = []
+        for index, step in enumerate(steps, start=1):
+            request_path = None
+            if step.request is not None:
+                request_path = folder / f"request_{index}.json"
+                _write(request_path, {"format": app_inputs.FORMAT, **step.request})
+            planned.append({
+                "operation": step.operation, "values": dict(step.values),
+                "arguments": _arguments(root, data_dir, step, request_path=request_path, skip_refresh=skip_refresh,
+                                        python=python or sys.executable),
+                "exit_code": None, "started_at_utc": None, "ended_at_utc": None,
+            })
+        record = {"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "status": "starting",
+                  "skip_refresh": skip_refresh, "root": str(root), "data_dir": str(data_dir.resolve()),
+                  "started_at_utc": _now_text(), "ended_at_utc": None, "pid": None, "steps": planned}
+        _write(folder / "run.json", record)
+        if spawn:
+            # The runner records its own PID in run.json; the app records it in active.json unless the run has
+            # already finished and released it.
+            record["pid"] = _spawn(folder, root)
+            active = _read(_active_path(data_dir))
+            if active and active.get("run_id") == run_id:
+                _write(_active_path(data_dir), {**active, "pid": record["pid"]})
+        return record
+    except BaseException:
+        _active_path(data_dir).unlink(missing_ok=True)
+        raise
+
+
+def _spawn(folder: Path, root: Path) -> int:
+    """Start the runner detached from the app, from an argument list, with no console and no input."""
+    options: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                     "close_fds": True, "cwd": str(root), "shell": False}
+    if os.name == "nt":
+        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+        options["creationflags"] = 0x00000008 | 0x00000200 | 0x08000000
+    else:
+        options["start_new_session"] = True
+    process = subprocess.Popen([sys.executable, "-m", "nba_win_estimator.app.runs", str(folder)], **options)
+    return process.pid
+
+
+# --- The detached runner ----------------------------------------------------------------------------------------
+
+
+def execute(folder: Path) -> int:
+    """Run every step of a recorded job in order, append the output to output.log and close the run."""
+    folder = Path(folder)
+    path = folder / "run.json"
+    record = _read(path)
+    if record is None:
+        return 2
+    data_dir = Path(record["data_dir"])
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    worst = 0
+    try:
+        record.update(status=RUNNING, pid=os.getpid())
+        _write(path, record)
+        with (folder / "output.log").open("ab") as log:
+            for index, step in enumerate(record["steps"], start=1):
+                log.write(f"=== Step {index} of {len(record['steps'])}: {step['operation']} ===\n".encode())
+                log.flush()
+                step["started_at_utc"] = _now_text()
+                _write(path, record)
+                try:
+                    completed = subprocess.run(step["arguments"], stdin=subprocess.DEVNULL, stdout=log,
+                                               stderr=subprocess.STDOUT, cwd=record["root"], env=environment,
+                                               check=False, shell=False)
+                    code = completed.returncode
+                except OSError as error:
+                    log.write(f"The launcher could not start: {error}\n".encode())
+                    code = 1
+                log.flush()
+                step.update(exit_code=code, ended_at_utc=_now_text())
+                worst = worst or code
+                _write(path, record)
+        record.update(status=SUCCESS if worst == 0 else FAILED, exit_code=worst, ended_at_utc=_now_text())
+        _write(path, record)
+    finally:
+        active = _read(_active_path(data_dir))
+        if active and active.get("run_id") == record.get("run_id"):
+            _active_path(data_dir).unlink(missing_ok=True)
+    return worst
+
+
+# --- Reading runs ------------------------------------------------------------------------------------------------
+
+
+def recent_runs(data_dir: Path, limit: int = 10) -> list[dict]:
+    folder = app_inputs.runs_dir(data_dir)
+    if not folder.is_dir():
+        return []
+    records = [record for path in folder.iterdir()
+               if path.is_dir() and _RUN_ID.fullmatch(path.name) and (record := _read(path / "run.json"))]
+    return sorted(records, key=lambda record: record.get("started_at_utc") or "", reverse=True)[:limit]
+
+
+def log_text(data_dir: Path, run: Mapping) -> str:
+    path = _run_dir(data_dir, str(run.get("run_id") or "")) / "output.log"
+    try:
+        return path.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def log_tail(data_dir: Path, run: Mapping, lines: int = 30) -> str:
+    return "\n".join(log_text(data_dir, run).splitlines()[-lines:])
+
+
+def outcome(data_dir: Path, run: Mapping) -> dict:
+    """What a finished run reported: the control panel status lines and the workbook refresh lines."""
+    text = log_text(data_dir, run).splitlines()
+    return {"status_lines": [line for line in text if _STATUS_LINE.match(line)],
+            "workbook_lines": [line.strip() for line in text if _WORKBOOK_LINE.match(line)],
+            "error_lines": [line.strip() for line in text if line.startswith("Control Panel error.")]}
+
+
+def elapsed_seconds(run: Mapping) -> float | None:
+    try:
+        started = datetime.fromisoformat(str(run.get("started_at_utc")))
+    except ValueError:
+        return None
+    ended = run.get("ended_at_utc")
+    end = datetime.fromisoformat(ended) if ended else datetime.now(UTC)
+    return max(0.0, (end - started).total_seconds())
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if len(arguments) != 1:
+        print("Usage: python -m nba_win_estimator.app.runs <run folder>", file=sys.stderr)
+        return 2
+    return execute(Path(arguments[0]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
