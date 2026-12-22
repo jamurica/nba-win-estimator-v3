@@ -8,8 +8,8 @@ every value before anything starts:
 
 It then claims ``active.json`` with an exclusive create and spawns ``python -m nba_win_estimator.app.runs <run
 folder>`` detached. That process runs ``update_forecasts.ps1`` once per step from an argument list (never through a
-shell), writes ``output.log`` and ``run.json`` and releases ``active.json`` at the end. The launcher keeps its own
-lock, and Python checks the typed confirmation words again.
+shell) and without a console window, writes ``output.log`` and ``run.json`` and releases ``active.json`` at the
+end. The launcher keeps its own lock, and Python checks the typed confirmation words again.
 
 Windows calls are made only on Windows (the process checks live in ``app_inputs.pid_alive``). This module does not
 import Streamlit.
@@ -289,6 +289,17 @@ def _spawn(folder: Path, root: Path) -> int:
 
 # --- The detached runner ----------------------------------------------------------------------------------------
 
+CREATE_NO_WINDOW = 0x08000000
+
+
+def _hidden() -> dict:
+    """Options that start a console child without a window.
+
+    The runner itself has no console (DETACHED_PROCESS), so Windows would give each PowerShell step a new console
+    with a window of its own. CREATE_NO_WINDOW gives it a console without one. Nothing changes on other systems.
+    """
+    return {"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}
+
 
 def execute(folder: Path) -> int:
     """Run every step of a recorded job in order, append the output to output.log and close the run."""
@@ -312,7 +323,7 @@ def execute(folder: Path) -> int:
                 try:
                     completed = subprocess.run(step["arguments"], stdin=subprocess.DEVNULL, stdout=log,
                                                stderr=subprocess.STDOUT, cwd=record["root"], env=environment,
-                                               check=False, shell=False)
+                                               check=False, shell=False, **_hidden())
                     code = completed.returncode
                 except OSError as error:
                     log.write(f"The launcher could not start: {error}\n".encode())

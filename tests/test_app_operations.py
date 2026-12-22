@@ -176,6 +176,26 @@ def test_the_runner_is_spawned_detached_from_an_argument_list_without_a_shell(ap
     assert record["pid"] == active["pid"] == 4321
 
 
+def test_launcher_steps_start_without_a_console_window(app_dir, root, monkeypatch):
+    seen = []
+
+    class Completed:
+        returncode = 0
+
+    def run(arguments, **options):
+        seen.append(options)
+        return Completed()
+
+    record = _start(app_dir, root, [runs.Step("market"), runs.Step("q1")])
+    monkeypatch.setattr(runs.subprocess, "run", run)
+    assert runs.execute(app_dir / "app" / "runs" / record["run_id"]) == 0
+    assert len(seen) == 2 and all(options["shell"] is False for options in seen)
+    if os.name == "nt":
+        assert all(options["creationflags"] & runs.CREATE_NO_WINDOW for options in seen)
+    else:
+        assert all("creationflags" not in options for options in seen)
+
+
 def test_process_checks_work_on_every_platform():
     assert app_inputs.pid_alive(os.getpid()) is True
     assert app_inputs.pid_alive(2 ** 30) is False
@@ -186,8 +206,12 @@ def test_process_checks_work_on_every_platform():
 def test_a_detached_run_executes_a_stub_launcher_and_releases_the_run_on_windows(app_dir, root):
     import time
 
+    # The stub reports its console window: 0 means PowerShell runs without one, so nothing pops up.
     (root / runs.LAUNCHER).write_text(
         "param([string]$Operation, [string]$PythonPath, [string]$DataDirectory, [switch]$SkipWorkbookSync)\n"
+        "Add-Type -Namespace Stub -Name Console -MemberDefinition "
+        "'[DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();'\n"
+        "Write-Host \"Console window: $([Stub.Console]::GetConsoleWindow())\"\n"
         "Write-Host \"Input source: app (stub). Workbook input sheets were not read.\"\n"
         "Write-Host \"Success | $Operation stub | API requests 0\"\n"
         "exit 0\n", encoding="utf-8")
@@ -201,6 +225,7 @@ def test_a_detached_run_executes_a_stub_launcher_and_releases_the_run_on_windows
     finished = runs.recent_runs(app_dir)[0]
     assert finished["run_id"] == record["run_id"] and finished["status"] == runs.SUCCESS, runs.log_text(app_dir, finished)
     assert runs.outcome(app_dir, finished)["status_lines"] == ["Success | evaluate stub | API requests 0"]
+    assert "Console window: 0" in runs.log_text(app_dir, finished), runs.log_text(app_dir, finished)
     assert not (app_dir / "app" / "runs" / "active.json").exists()
 
 
