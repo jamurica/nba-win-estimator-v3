@@ -130,7 +130,8 @@ def test_desktop_excel_recalculates_and_refreshes_local_csv(tmp_path):
 
     encoded = base64.b64encode(EXCEL_CHECK.encode("utf-16le")).decode("ascii")
     execution = subprocess.run(
-        [powershell, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
+        [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-WindowStyle", "Hidden",
+         "-EncodedCommand", encoded],
         input=json.dumps({"workbook": str(WORKBOOK), "archive": str(archive), "session": str(SESSION)}),
         capture_output=True,
         encoding="utf-8",
