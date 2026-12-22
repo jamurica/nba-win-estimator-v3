@@ -6,10 +6,13 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from nba_win_estimator.current_data import GameObservation
+from nba_win_estimator import closing_lines as cl
+from nba_win_estimator.bias_pricing import METHOD, PREVIOUS_METHOD
+from nba_win_estimator.current_data import GameObservation, utc_datetime
 from nba_win_estimator.features import Fixture
 from nba_win_estimator.forecast_ledger import (
     SCHEMA_VERSION,
+    LedgerSnapshot,
     append_closing_records,
     fingerprint,
     fixture_key,
@@ -18,6 +21,8 @@ from nba_win_estimator.forecast_ledger import (
     settle_results,
     utc_text,
 )
+from nba_win_estimator.freshness import STALE
+from nba_win_estimator.v41_market import MarketSettings, plan_import, wilson_interval
 
 DAY = date(2026, 12, 1)
 TIP = datetime(2026, 12, 2, 1, tzinfo=UTC)
@@ -103,3 +108,231 @@ def test_closing_lines_are_append_only_revisions_recorded_from_tipoff(tmp_path):
             with pytest.raises(sqlite3.IntegrityError, match="append-only"):
                 conn.execute(statement)
             conn.rollback()
+
+
+# --- Typed closing lines and their import --------------------------------------------------------------------------
+
+
+def _entry(market="total", line=221.5, **changes):
+    return {"fixture_id": FIXTURE.game_id, "game_date": DAY.isoformat(), "away_team_id": "PHI",
+            "home_team_id": "BOS", "market": market, "line": line, "row": 1, **changes}
+
+
+def test_closing_values_use_the_priced_line_validators_of_each_market():
+    assert cl.closing_value(221.5, "total") == 221.5 and cl.closing_value(54.5, "q1_total") == 54.5
+    assert cl.closing_value(27, "q1_home") == 27.0
+    for value, market, message in ((221.3, "total", "multiple of 0.5"), (90.5, "total", "between 100 and 350"),
+                                   (95.5, "q1_total", "between 30 and 90"), (55.5, "q1_away", "between 10 and 50"),
+                                   (None, "q1_home", "Enter the Q1 home closing line"),
+                                   (221.5, "spread", "Unknown closing-line market")):
+        with pytest.raises(ValueError, match=message):
+            cl.closing_value(value, market)
+
+
+def test_a_closing_line_is_taken_from_tipoff_for_seven_days_and_corrections_add_revisions(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    _journal(ledger)
+    for moment, message in ((TIP - timedelta(minutes=1), "from tipoff"),
+                            (TIP + timedelta(days=7, seconds=1), "up to 7 days after tipoff")):
+        snapshot, report = cl.import_closing_lines(ledger, [_entry()], now=moment)
+        assert report.recorded == 0 and snapshot.closing_lines == []
+        assert report.issues[0]["message"].startswith("Closing total line: ") and message in report.issues[0]["message"]
+
+    at_tip = TIP
+    snapshot, report = cl.import_closing_lines(ledger, [_entry(), _entry("q1_total", 54.5), _entry("q1_home", None)],
+                                               now=at_tip)
+    assert report.recorded == 2 and not report.issues
+    stored = {row["market"]: row for row in snapshot.closing_lines}
+    assert stored["total"]["source"] == "manual" and stored["total"]["recorded_at_utc"] == utc_text(at_tip)
+    assert stored["total"]["revision"] == 1 and stored["total"]["reason"] == "new"
+
+    later = TIP + timedelta(days=6)
+    snapshot, report = cl.import_closing_lines(ledger, [_entry(), _entry("q1_total", 55.0)], now=later)
+    assert report.recorded == 1 and report.unchanged == 1
+    latest = cl.latest_closing(snapshot.closing_lines)
+    assert latest[(FIXTURE.game_id, "q1_total")]["revision"] == 2 and latest[(FIXTURE.game_id, "q1_total")]["line"] == 55
+    assert latest[(FIXTURE.game_id, "q1_total")]["reason"] == "changed"
+
+    _, report = cl.import_closing_lines(ledger, [_entry(line=221.3), _entry("q1_total", home_team_id="NYK"),
+                                                 _entry("q1_home", fixture_id="bdl:missing"), _entry("q1_away"),
+                                                 _entry("q1_away", 26.5)], now=later)
+    messages = [issue["message"] for issue in report.issues]
+    assert "Closing total line: A market total line must be a positive multiple of 0.5" in messages
+    assert any("differ from the verified schedule" in message for message in messages)
+    assert any("not in the schedule" in message for message in messages)
+    assert messages.count("Closing Q1 away line: Several closing lines refer to this fixture and market") == 2
+
+
+def test_a_priced_line_typed_after_tipoff_is_still_stored_late_and_left_out_of_clv(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    _journal(ledger)
+    snapshot = read_snapshot(ledger, now=TIP + timedelta(minutes=5))
+    lines, signals, report = plan_import(snapshot, [{**_entry(), "line": 220.5}], MarketSettings(),
+                                         recorded_at=TIP + timedelta(minutes=5), load=lambda version: None)
+    assert report.recorded == 1 and lines[0]["late"] is True
+    assert signals[0]["tier"] == "PASS" and signals[0]["tier_reason"] == "Recorded at or after tipoff"
+    late = LedgerSnapshot([], [], snapshot.fixtures, [], lines, signals)
+    assert cl.clv_cases(late) == []
+
+
+# --- CLV ---------------------------------------------------------------------------------------------------------
+
+
+def _fixture(number: int, day: date) -> dict:
+    tip = datetime.combine(day + timedelta(days=1), datetime.min.time(), UTC) + timedelta(minutes=30)
+    return {"fixture_id": f"F{number}", "game_date": day.isoformat(), "home_team_id": "BOS", "away_team_id": "PHI",
+            "tipoff_utc": utc_text(tip), "fixture_state": "scheduled"}
+
+
+def _market(fixture, line, side, tier, *, shadow=None, status="Priced", revision=1):
+    row = {**{key: fixture[key] for key in KEYS}, "revision": revision, "late": False, "line": line,
+           "odds_over": 1.85, "odds_under": 1.85,
+           "recorded_at_utc": utc_text(utc_datetime(fixture["tipoff_utc"]) - timedelta(hours=3))}
+    row["line_id"] = fingerprint(row)
+    signal = {"line_id": row["line_id"], "status": status, "side": side, "tier": tier, "method": METHOD,
+              "shadow": {"method": PREVIOUS_METHOD, "side": shadow[0], "tier": shadow[1]} if shadow else None}
+    return row, signal
+
+
+def _close(fixture, market, line, revision=1):
+    row = {**{key: fixture[key] for key in KEYS}, "market": market, "line": line, "revision": revision,
+           "source": "manual", "recorded_at_utc": fixture["tipoff_utc"]}
+    return {**row, "closing_id": fingerprint(row)}
+
+
+def _snapshot(markets, closings=(), q1=(), results=()):
+    fixtures = {row["fixture_id"]: row for row in [*(item[0] for item in markets), *(item[0] for item in q1)]}
+    lines, signals = [], []
+    for fixture, line, side, tier, options in markets:
+        row, signal = _market(fixture, line, side, tier, **options)
+        lines.append(row)
+        signals.append(signal)
+    inputs, q1_signals = [], []
+    for fixture, priced in q1:
+        entry = {**{key: fixture[key] for key in KEYS}, "revision": 1, "late": False,
+                 "recorded_at_utc": utc_text(utc_datetime(fixture["tipoff_utc"]) - timedelta(hours=3))}
+        entry["input_id"] = fingerprint(entry)
+        inputs.append(entry)
+        q1_signals.append({"input_id": entry["input_id"], "status": "Priced", "markets": priced})
+    return LedgerSnapshot([], list(results), list(fixtures.values()), [], lines, signals, q1_inputs=inputs,
+                          q1_signals=q1_signals, closing_lines=list(closings))
+
+
+def test_clv_is_closing_minus_line_for_over_and_line_minus_closing_for_under():
+    assert cl.clv_points("OVER", 220.5, 222.5) == 2.0 and cl.clv_points("UNDER", 220.5, 222.5) == -2.0
+    assert cl.clv_points("UNDER", 220.5, 218.0) == 2.5 and cl.clv_points("OVER", 54.5, 54.5) == 0.0
+    with pytest.raises(ValueError):
+        cl.clv_points(None, 220.5, 222.5)
+
+
+def test_cases_score_lines_with_a_closing_line_and_count_the_others():
+    over, under, zero, open_line, pushed = (_fixture(n, DAY) for n in range(1, 6))
+    final = {**{key: pushed[key] for key in KEYS}, "home_score": 110, "away_score": 110}
+    snapshot = _snapshot(
+        [(over, 220.5, "OVER", "A", {}), (under, 220.5, "UNDER", "B", {}), (zero, 215.5, "OVER", "PASS", {}),
+         (open_line, 230.5, "UNDER", "A", {}), (pushed, 220.0, "OVER", "A", {})],
+        [_close(over, "total", 222.5), _close(under, "total", 219.0), _close(under, "total", 222.5, revision=2),
+         _close(zero, "total", 215.5), _close(pushed, "total", 221.0)],
+        results=[final])
+    cases = {case.fixture["fixture_id"]: case for case in cl.clv_cases(snapshot)}
+    assert cases["F1"].clv() == 2.0
+    assert cases["F2"].clv() == -2.0  # The latest revision counts.
+    assert cases["F3"].clv() == 0.0 and cases["F4"].clv() is None
+    assert cases["F5"].clv() == 1.0  # The game pushed on the line; CLV does not depend on the result.
+
+    rows = cl.evaluation_rows(list(cases.values()), as_of=TIP)
+    every = {(row["market"], row["method"], row["segment"]): row for row in rows if row["data_status"] == "Fresh"}
+    a = every[("Total", "As recorded", "A")]
+    assert (a["lines"], a["with_close"], a["without_close"]) == (3, 2, 1)
+    assert a["mean_clv"] == 1.5 and a["positive"] == 2 and a["positive_share"] == 1.0
+    both = every[("Total", "As recorded", "A+B")]
+    assert (both["lines"], both["with_close"], both["positive"], both["negative"]) == (4, 3, 2, 1)
+    passed = every[("Total", "As recorded", "PASS")]
+    assert passed["zero"] == 1 and passed["zero_share"] == 1.0 and passed["positive_share"] == 0.0
+    assert (passed["positive_low95"], passed["positive_high95"]) == wilson_interval(0, 1)
+    assert every[("Q1 total", "As recorded", "A")]["lines"] == 0
+
+
+def test_methods_tiers_markets_and_stale_lines_are_kept_apart():
+    first, second, third = (_fixture(n, DAY) for n in range(1, 4))
+    snapshot = _snapshot(
+        [(first, 220.5, "OVER", "A", {"shadow": ("UNDER", "B")}),
+         (second, 210.5, "UNDER", "PASS", {"status": STALE})],
+        [_close(first, "total", 223.5), _close(second, "total", 208.5), _close(third, "q1_total", 56.5),
+         _close(third, "q1_home", 29.0)],
+        q1=[(third, {"total": {"line": 55.5, "side": "OVER", "tier": "B", "method": METHOD,
+                               "shadow": {"method": PREVIOUS_METHOD, "side": "OVER", "tier": "PASS"}},
+                     "home": {"line": 28.5, "side": "UNDER", "tier": "PASS"}, "away": None})])
+    cases = cl.clv_cases(snapshot)
+    assert [(case.fixture["fixture_id"], case.market, case.stale) for case in cases] == [
+        ("F1", "total", False), ("F2", "total", True), ("F3", "q1_total", False), ("F3", "q1_home", False)]
+    first_case = cases[0]
+    assert first_case.clv("As recorded") == first_case.clv("Robust bias v1") == 3.0
+    assert first_case.clv("Calibration median") == -3.0
+    rows = {(row["data_status"], row["market"], row["method"], row["segment"]): row
+            for row in cl.evaluation_rows(cases, as_of=TIP)}
+    assert rows[("Fresh", "Total", "Calibration median", "B")]["mean_clv"] == -3.0
+    assert rows[("Fresh", "Total", "Calibration median", "A")]["lines"] == 0
+    assert rows[("Stale", "Total", "As recorded", "PASS")]["mean_clv"] == 2.0
+    assert rows[("Fresh", "Total", "As recorded", "PASS")]["lines"] == 0  # Stale lines stay out of Fresh rows.
+    assert ("Stale", "Total", "Robust bias v1", "A") not in rows
+    assert rows[("Fresh", "Q1 total", "As recorded", "B")]["mean_clv"] == 1.0
+    assert rows[("Fresh", "Q1 total", "Calibration median", "PASS")]["mean_clv"] == 1.0
+    assert rows[("Fresh", "Q1 home", "As recorded", "PASS")]["mean_clv"] == -0.5
+    lines = cl.line_rows(cases)
+    assert {row["market"] for row in lines} == {"Total", "Q1 total", "Q1 home"}
+    assert next(row for row in lines if row["fixture_id"] == "F1")["previous_clv"] == -3.0
+
+
+def _cases(values, days, *, tier="A", market="total"):
+    output = []
+    for index, (value, day) in enumerate(zip(values, days, strict=True)):
+        fixture = _fixture(index, day)
+        output.append(cl.Case(fixture, market, utc_datetime(fixture["tipoff_utc"]), 220.5, fixture["tipoff_utc"],
+                              False, {"As recorded": ("OVER", tier)}, {"line": 220.5 + value, "revision": 1}))
+    return output
+
+
+def _primary(rows):
+    return next(row for row in rows if row["primary"] == "Yes")
+
+
+def test_the_interval_resamples_blocks_or_nba_dates_and_needs_twenty_dates():
+    start = date(2026, 10, 21)
+    assert cl.mean_interval([1.0] * 19, [start + timedelta(days=day) for day in range(19)]) is None
+    dates = cl.mean_interval([1.0, 2.0] * 10, [start + timedelta(days=day) for day in range(20)])
+    assert dates["unit"] == "NBA dates" and dates["groups"] == 20 and dates["low"] <= 1.5 <= dates["high"]
+    blocks = cl.mean_interval([1.0] * 120, [start + timedelta(days=day) for day in range(120)])
+    assert blocks["unit"] == "14-day blocks" and blocks["groups"] >= 8 and blocks["low"] == blocks["high"] == 1.0
+
+
+def test_only_the_primary_row_reads_and_it_needs_one_hundred_lines():
+    start = date(2026, 10, 21)
+    days = [start + timedelta(days=index // 3) for index in range(99)]
+    early = cl.evaluation_rows(_cases([1.0] * 99, days), as_of=TIP)
+    assert _primary(early)["reading"] == "Too early"
+    assert (_primary(early)["market"], _primary(early)["method"], _primary(early)["segment"]) == (
+        "Total", "As recorded", "A+B")
+    assert "Preliminary: 99 lines" in _primary(early)["sample_note"]
+    assert [row for row in early if row["reading"] and row["primary"] != "Yes"] == []
+
+    days = [start + timedelta(days=index // 4) for index in range(120)]  # 30 NBA dates, under 8 blocks.
+    edge = _primary(cl.evaluation_rows(_cases([1.0, 2.0, 0.0, 1.5] * 30, days), as_of=TIP))
+    assert edge["reading"] == "Edge indicated" and edge["interval_unit"] == "NBA dates" and edge["mean_clv_low95"] > 0
+    flat = _primary(cl.evaluation_rows(_cases([1.0, -1.0, 0.5, -0.5, 0.25] * 24, days), as_of=TIP))
+    assert flat["reading"] == "No edge indicated" and flat["mean_clv_low95"] < 0 < flat["mean_clv_high95"]
+    few = _primary(cl.evaluation_rows(_cases([1.0] * 120, [start] * 120), as_of=TIP))
+    assert few["reading"] == "No edge indicated" and few["mean_clv_low95"] is None
+    assert "No interval below 20 NBA dates" in few["sample_note"]
+    q1 = cl.evaluation_rows(_cases([1.0, 2.0, 0.0, 1.5] * 30, days, market="q1_total"), as_of=TIP)
+    assert next(row for row in q1 if row["market"] == "Q1 total" and row["segment"] == "A+B")["reading"] == ""
+
+
+def test_the_closing_listing_keeps_priced_games_until_seven_days_after_tipoff():
+    old, recent, upcoming = _fixture(1, DAY - timedelta(days=9)), _fixture(2, DAY - timedelta(days=3)), _fixture(3, DAY)
+    snapshot = _snapshot([(old, 220.5, "OVER", "A", {}), (recent, 221.5, "UNDER", "PASS", {}),
+                          (upcoming, 222.5, "OVER", "B", {})], [_close(recent, "total", 220.0)])
+    rows = cl.fixture_rows(snapshot, cl.clv_cases(snapshot), now=datetime.combine(DAY, datetime.min.time(), UTC))
+    assert [row["fixture_id"] for row in rows] == ["F2", "F3"]
+    assert rows[0]["closing_total"] == 220.0 and rows[0]["total_side"] == "UNDER" and "Total 220 (r1)" in rows[0]["status"]
+    assert rows[1]["status"] == "No closing line stored" and rows[1]["open_until_utc"]

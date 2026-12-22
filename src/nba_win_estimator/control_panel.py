@@ -426,6 +426,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     settings = training_settings(controls)
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
     market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
+    if market is not None and controls.get("_closing"):
+        market["closing"] = list(controls["_closing"])  # Closing lines typed in the app; the workbooks have none.
     q1 = q1_payload(controls.get("_q1"))
     if market is not None and operation == "daily":
         settings["market"] = market
@@ -444,6 +446,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         write_daily_ensemble_view(output, read_snapshot(ledger))
         message = (f'{result["market_lines_recorded"]} market line revisions recorded, '
                    f'{result["market_line_issues"]} line issues, {result["settled_market_lines"]} settled lines')
+        if result.get("closing_lines_recorded") or result.get("closing_line_issues"):
+            message += (f'. {result.get("closing_lines_recorded", 0)} closing lines recorded, '
+                        f'{result.get("closing_line_issues", 0)} closing-line issues')
         return message, result
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
         q1_conflict = str(((controls.get("_q1") or {}).get("controls") or {}).get("conflict_id") or "").strip()
@@ -482,6 +487,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
             message += (f'. {result.get("market_lines_recorded", 0)} market line revisions recorded, '
                         f'{result.get("market_line_issues", 0)} line issues')
+        if result.get("closing_lines_recorded") or result.get("closing_line_issues"):
+            message += (f'. {result.get("closing_lines_recorded", 0)} closing lines recorded, '
+                        f'{result.get("closing_line_issues", 0)} closing-line issues')
         if result.get("q1_error"):
             message += ". " + result["q1_error"]
         elif result.get("q1_inputs_recorded") or result.get("q1_input_issues"):
@@ -600,7 +608,8 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
-                  "market_line_issues", "q1_input_issues", "q1_conflicts", "q1_error", "team_box_stale")
+                  "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
+                  "team_box_stale")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0
@@ -615,9 +624,10 @@ def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple
             raise ValueError("The operation request was written for another operation")
         app_inputs.validate_request(data_dir, request)
     controls, entries, market, q1 = app_inputs.read_app_inputs(data_dir, request)
-    controls.update(_ensemble=True, _market=market, _q1=q1)
+    closing = app_inputs.read_closing_entries(data_dir)
+    controls.update(_ensemble=True, _market=market, _q1=q1, _closing=closing)
     print(f"Input source: app ({app_inputs.inputs_dir(data_dir)}). Read {len(market['entries'])} total lines, "
-          f"{len(q1['entries'])} Q1 input rows and {len(entries)} final scores.")
+          f"{len(q1['entries'])} Q1 input rows, {len(closing)} closing lines and {len(entries)} final scores.")
     return controls, entries
 
 

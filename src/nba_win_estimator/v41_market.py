@@ -811,15 +811,18 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
 
 def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                        settings: MarketSettings = MarketSettings()) -> dict:
-    """Write the market exports and return the counts shown on the Control Panel."""
+    """Write the market exports, with the closing-line views, and return the counts shown on the Control Panel."""
+    from .closing_lines import write_clv_views
+
     settled = settle(snapshot)
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(settled, as_of=now))
     write_csv(output / CALIBRATION_FILE, CALIBRATION_COLUMNS, calibration_rows(settled, as_of=now))
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings))
+    clv = write_clv_views(output, snapshot, now=now)
     return {
-        "market_lines_stored": len(snapshot.market_lines),
+        **clv, "market_lines_stored": len(snapshot.market_lines),
         "settled_market_lines": sum(item.used for item in settled),
         "stale_market_lines": sum(item.stale for item in settled),
     }
@@ -827,12 +830,14 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
 
 def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: datetime | None = None,
                 backup_dir: Path | None = None) -> dict:
-    """Import typed lines when the saved settings are valid, then refresh every market export.
+    """Import typed closing lines and, when the saved settings are valid, typed lines; then refresh the exports.
 
-    ``market`` holds either ``settings`` and ``entries`` or an ``error`` from validating the Control Panel.
+    ``market`` holds either ``settings`` and ``entries`` or an ``error`` from validating the Control Panel, and may
+    hold ``closing``: the closing lines typed in the app, imported first and also when the settings are invalid.
     ``None`` means the workbook has no Market Lines sheet: nothing is imported and the issue list of the latest
     import is kept, but the exports derived from the journal are still rewritten, so they never go stale.
     """
+    from .closing_lines import ClosingImport, import_closing_lines
     from .forecast_ledger import read_snapshot
 
     moment = now or datetime.now(UTC)
@@ -843,6 +848,9 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
     if market is None:
         counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load)
         return {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0, **counts}
+    closing = ClosingImport()
+    if market.get("closing"):
+        _, closing = import_closing_lines(ledger, market["closing"], now=moment, backup_dir=backup_dir)
     if market.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": market["error"]})
         snapshot = read_snapshot(ledger, now=moment)
@@ -850,10 +858,11 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
         snapshot, report = import_market_lines(ledger, market.get("entries", ()), market["settings"], load=load,
                                                now=moment, backup_dir=backup_dir)
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
-              [{**row, "as_of_utc": utc_text(moment)} for row in report.issues])
+              [{**row, "as_of_utc": utc_text(moment)} for row in (*report.issues, *closing.issues)])
     counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings)
     return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
-            "market_lines_repriced": report.repriced, "market_line_issues": len(report.issues), **counts}
+            "market_lines_repriced": report.repriced, "market_line_issues": len(report.issues),
+            "closing_lines_recorded": closing.recorded, "closing_line_issues": len(closing.issues), **counts}
 
 
 def registry_loader(data_dir: Path) -> ModelLoader:

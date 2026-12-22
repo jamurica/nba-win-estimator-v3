@@ -1334,7 +1334,9 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
 def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                    core: Mapping[tuple[str, str], str] | None = None, message: str = "",
                    active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings()) -> dict:
-    """Write every Q1 export and return the counts shown on the Control Panel."""
+    """Write every Q1 export, with the closing-line views, and return the counts shown on the Control Panel."""
+    from .closing_lines import write_clv_views
+
     accepted, conflicts = q1_outcomes(snapshot)
     settled = settle_q1(snapshot, accepted)
     write_csv(output / FORECAST_FILE, FORECAST_COLUMNS, forecast_rows(snapshot, settled, accepted, now=now,
@@ -1348,6 +1350,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     write_csv(output / SCENARIO_FILE, SCENARIO_COLUMNS, scenario_rows(snapshot, now=now, load=load))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load,
                                                                 active=active, settings=settings))
+    write_clv_views(output, snapshot, now=now)
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
         "q1_challenger_forecasts_stored": len(snapshot.q1_model_forecasts),

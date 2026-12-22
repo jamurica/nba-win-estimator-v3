@@ -13,12 +13,13 @@ import math
 import os
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
-from .current_data import LEAGUE_ZONE
+from . import closing_lines
+from .current_data import LEAGUE_ZONE, utc_datetime
 from .data import _atomic_write
 from .forecast_ledger import fixture_key, manual_scores, utc_text
 from .q1_comparison import gate_settings
@@ -56,7 +57,10 @@ SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEY
 IDENTITY = ("fixture_id", "game_date", "away_team_id", "home_team_id")
 LINE_FIELDS = ("line", "notes")
 Q1_FIELDS = ("home_missing", "away_missing", "total_line", "home_line", "away_line")
-GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes")
+# The closing line of each market, typed from tipoff for seven days; the market each field records.
+CLOSING_FIELDS = tuple(closing_lines.ENTRY_FIELDS.values())
+CLOSING_MARKET_OF = {name: market for market, name in closing_lines.ENTRY_FIELDS.items()}
+GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)
 RESULT_IDENTITY = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
 NOTE_LIMIT = 500
 REASON_LIMIT = 500
@@ -97,6 +101,7 @@ class Fixtures:
     market: dict[str, dict]
     q1: dict[str, dict]
     results: dict[str, dict]  # by fixture key
+    closing: dict[str, dict] = field(default_factory=dict)  # priced fixtures open for closing lines
 
 
 # --- Paths and files ---------------------------------------------------------------------------------------------
@@ -270,18 +275,30 @@ def _csv_rows(path: Path) -> list[dict]:
 
 
 def read_fixtures(data_dir: Path) -> Fixtures:
-    """The fixtures listed for input by the last run: market lines, Q1 inputs and manual results."""
+    """The fixtures listed for input by the last run: market lines, Q1 inputs, closing lines and manual results."""
     out = exports_dir(data_dir)
     market = {row["fixture_id"]: row for row in _csv_rows(out / "market_fixtures.csv") if row.get("fixture_id")}
     q1 = {row["fixture_id"]: row for row in _csv_rows(out / "q1_fixtures.csv") if row.get("fixture_id")}
     results = {row["fixture_key"]: row for row in _csv_rows(out / "results_queue.csv") if row.get("fixture_key")}
-    return Fixtures(market, q1, results)
+    closing = {row["fixture_id"]: row for row in _csv_rows(out / closing_lines.FIXTURES_FILE)
+               if row.get("fixture_id")}
+    return Fixtures(market, q1, results, closing)
 
 
 def input_dates(fixtures: Fixtures) -> list[str]:
-    """The NBA dates the fixture exports list, oldest first: today and tomorrow at the last run."""
-    return sorted({row["game_date"] for row in (*fixtures.market.values(), *fixtures.q1.values())
-                   if row.get("game_date")})
+    """The NBA dates the fixture exports list, oldest first: today and tomorrow at the last run, and the dates of
+    priced games still open for closing lines."""
+    return sorted({row["game_date"] for row in (*fixtures.market.values(), *fixtures.q1.values(),
+                                                *fixtures.closing.values()) if row.get("game_date")})
+
+
+def closing_open(fixture: Mapping, moment: datetime) -> str | None:
+    """Why closing lines of a listed fixture cannot be typed at ``moment``, or None when they can."""
+    try:
+        tipoff = utc_datetime(str(fixture.get("tipoff_utc") or ""))
+    except ValueError:
+        return "Fixture has no verified tipoff"
+    return closing_lines.window_error(tipoff, moment)
 
 
 def _same(saved: Mapping, fixture: Mapping) -> bool:
@@ -387,24 +404,32 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
                now: datetime | None = None) -> dict:
     """Validate and save the typed values of one NBA date. Any invalid row means nothing is written.
 
-    A blank line or flag keeps the stored value, as in the workbook sheets. Rows with no value are not saved.
+    A blank line or flag keeps the stored value, as in the workbook sheets. Rows with no value are not saved. A
+    priced value equal to the saved one is kept when the listing no longer holds the game, so closing lines can be
+    added to a past date; the import submits listed games only.
     """
     _refuse_while_running(data_dir)
     path = _games_path(data_dir, day)
     fixtures = fixtures or read_fixtures(data_dir)
-    stamp = _now(now)
+    try:
+        previous = load_games(data_dir, day)
+    except ValueError:
+        previous = {}
+    moment = now or datetime.now(UTC)
+    stamp = _now(moment)
     errors, saved = [], []
     for row in rows:
         identifier = str(row.get("fixture_id") or "")
         label = f'{row.get("away_team_id") or "?"} @ {row.get("home_team_id") or "?"}'
         market_fixture, q1_fixture = fixtures.market.get(identifier), fixtures.q1.get(identifier)
+        closing_fixture = fixtures.closing.get(identifier)
         values = {key: row.get(key) for key in IDENTITY}
         try:
             if values["game_date"] != day:
                 raise ValueError("The row belongs to another NBA date")
-            if not market_fixture and not q1_fixture:
+            if not market_fixture and not q1_fixture and not closing_fixture:
                 raise ValueError("Fixture is not listed in the fixture exports; run Daily Update")
-            for fixture in (market_fixture, q1_fixture):
+            for fixture in (market_fixture, q1_fixture, closing_fixture):
                 if fixture and not _same(values, fixture):
                     raise ValueError("Fixture date or teams differ from the fixture export")
             line = _blank(row.get("line"))
@@ -415,14 +440,25 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
             for market in ("total", "home", "away"):
                 values[f"{market}_line"] = q1_line(_blank(row.get(f"{market}_line")), market)
             values["q1_notes"] = _note(row.get("q1_notes"))
-            if values["line"] is not None and not market_fixture:
+            kept = previous.get(identifier) or {}
+            kept = kept if _same(kept, values) else {}
+            if values["line"] not in (None, kept.get("line")) and not market_fixture:
                 raise ValueError("Fixture is not listed for market lines")
-            if any(values[name] is not None for name in Q1_FIELDS) and not q1_fixture:
+            if not q1_fixture and any(values[name] not in (None, kept.get(name)) for name in Q1_FIELDS):
                 raise ValueError("Q1 inputs cover regular-season games at a home venue only")
+            for name in CLOSING_FIELDS:
+                value = _blank(row.get(name))
+                values[name] = None if value is None else closing_lines.closing_value(value, CLOSING_MARKET_OF[name])
+            if any(values[name] is not None for name in CLOSING_FIELDS):
+                if not closing_fixture:
+                    raise ValueError("Closing lines are taken for games with a priced line, from tipoff for 7 days")
+                problem = closing_open(closing_fixture, moment)
+                if problem:
+                    raise ValueError(problem)
         except (ValueError, TypeError) as error:
             errors.append(f"{label}: {error}")
             continue
-        if any(values[name] is not None for name in (*LINE_FIELDS, *Q1_FIELDS, "q1_notes")):
+        if any(values[name] is not None for name in (*LINE_FIELDS, *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)):
             saved.append({**values, "saved_at_utc": stamp})
     if len({row["fixture_id"] for row in saved}) != len(saved):
         errors.append("Two rows refer to the same fixture")
@@ -544,6 +580,17 @@ def read_app_inputs(data_dir: Path, request: Mapping | None = None) -> tuple[dic
                         "fixture_key": key})
     return (controls, entries, {"controls": market_controls, "entries": market_entries},
             {"controls": q1_controls, "entries": q1_entries})
+
+
+def read_closing_entries(data_dir: Path) -> list[dict]:
+    """Saved closing lines of the fixtures the closing listing still holds, one entry per fixture and market."""
+    entries = []
+    for saved, _ in _game_rows(data_dir, read_fixtures(data_dir).closing):
+        for name in CLOSING_FIELDS:
+            if saved.get(name) is not None:
+                entries.append({**{key: saved[key] for key in IDENTITY}, "market": CLOSING_MARKET_OF[name],
+                                "line": _cell(saved[name]), "row": len(entries) + 1})
+    return entries
 
 
 def _apply_request(controls: dict, q1_controls: dict, request: Mapping) -> None:

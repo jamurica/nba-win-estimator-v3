@@ -1,0 +1,445 @@
+"""Manual closing lines and closing line value (CLV) of the priced total and Q1 lines.
+
+The closing line is the bookmaker's last pregame line of a market, not a live line. The user enters it at or after
+tipoff, up to seven days later. Each value is stored as an immutable revision in the journal's ``closing_lines`` table
+with the import time and the source ``manual``; a correction adds the next revision and the latest one counts.
+
+CLV is measured in points for each priced line: closing minus priced line for an OVER, priced minus closing line for an
+UNDER. A positive value means the side beat the close. It needs no game result, so it gathers evidence far faster
+than hit rate or return. The lines are the ones evaluation uses (the latest valid revision before tipoff that has a
+side); a line without a closing line is counted, not scored.
+
+The evaluation reports, per data status, market, pricing method and tier, the mean CLV with a bootstrap interval, the
+share of positive CLV with a Wilson interval and the share at zero. One row is pre-registered as the primary reading:
+Total, As recorded, Fresh, A+B. Only that row can read "Edge indicated", and only from 100 lines with a closing line;
+every other row is descriptive, because reading many rows would find edges by chance.
+"""
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from .bias_pricing import (
+    BLOCK_DAYS,
+    BOOTSTRAP_SEED,
+    BOOTSTRAP_TRIALS,
+    METHOD,
+    METHOD_LABELS,
+    MIN_BLOCKS,
+    PREVIOUS_METHOD,
+)
+from .bias_pricing import by_method as _by_method
+from .current_data import INACTIVE_STATES, utc_datetime
+from .forecast_ledger import (
+    CLOSING_MARKETS,
+    FIXTURE_KEYS,
+    LedgerSnapshot,
+    append_closing_records,
+    fingerprint,
+    fixture_key,
+    utc_text,
+    write_csv,
+)
+from .freshness import FRESH_DATA, STALE_DATA
+from .q1_market import q1_line
+from .v41_market import AS_RECORDED, EVALUATED, _poland, market_line, wilson_interval
+
+MARKET_LABELS = {"total": "Total", "q1_total": "Q1 total", "q1_home": "Q1 home", "q1_away": "Q1 away"}
+# The app's saved field of each closing market.
+ENTRY_FIELDS = {"total": "closing_line", "q1_total": "closing_q1_total", "q1_home": "closing_q1_home",
+                "q1_away": "closing_q1_away"}
+MANUAL_SOURCE = "manual"
+WINDOW = timedelta(days=7)
+SEGMENTS = ("A", "B", "A+B", "PASS")
+METHODS = (AS_RECORDED, METHOD_LABELS[METHOD], METHOD_LABELS[PREVIOUS_METHOD])
+MIN_DATES = 20
+PRIMARY = {"data_status": FRESH_DATA, "market": MARKET_LABELS["total"], "method": AS_RECORDED, "segment": "A+B"}
+PRIMARY_MIN_LINES = 100
+EDGE, NO_EDGE, TOO_EARLY = "Edge indicated", "No edge indicated", "Too early"
+BLOCKS_UNIT, DATES_UNIT = "14-day blocks", "NBA dates"
+ZERO = 1e-9
+
+ISSUE_PREFIX = "Closing"
+FIXTURES_FILE = "closing_fixtures.csv"
+FIXTURE_COLUMNS = (
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_utc", "tipoff_pl", "fixture_state",
+    *(f"{market}_{name}" for market in CLOSING_MARKETS for name in ("line", "side")),
+    *(f"closing_{market}" for market in CLOSING_MARKETS), "open_until_utc", "open_until_pl", "status",
+)
+LINES_FILE = "clv_lines.csv"
+LINE_COLUMNS = (
+    "fixture_id", "game_date", "matchup", "tipoff_pl", "market", "data_status", "recorded_pl", "line", "side", "tier",
+    "closing_line", "closing_revision", "closing_recorded_pl", "clv", "robust_side", "robust_tier", "robust_clv",
+    "previous_side", "previous_tier", "previous_clv",
+)
+EVALUATION_FILE = "clv_evaluation.csv"
+EVALUATION_COLUMNS = (
+    "data_status", "market", "method", "segment", "lines", "with_close", "without_close", "mean_clv",
+    "mean_clv_low95", "mean_clv_high95", "interval_unit", "interval_groups", "positive", "zero", "negative",
+    "positive_share", "positive_low95", "positive_high95", "zero_share", "negative_share", "primary", "reading",
+    "sample_note", "as_of_utc",
+)
+
+
+# --- Typed values --------------------------------------------------------------------------------------------------
+
+
+def closing_value(value: object, market: str) -> float:
+    """A closing line on the half-point grid and in the range of the market's priced lines."""
+    if market not in CLOSING_MARKETS:
+        raise ValueError(f"Unknown closing-line market {market!r}")
+    if market == "total":
+        return market_line(value)
+    line = q1_line(value, market.removeprefix("q1_"))
+    if line is None:
+        raise ValueError(f"Enter the {MARKET_LABELS[market]} closing line")
+    return line
+
+
+def window_error(tipoff: datetime, moment: datetime) -> str | None:
+    """Why a closing line cannot be recorded at ``moment``, or None: it is open from tipoff for seven days."""
+    if moment < tipoff:
+        return f"A closing line can be entered from tipoff ({_poland(utc_text(tipoff))[:16].replace('T', ' ')} Poland time)"
+    if moment > tipoff + WINDOW:
+        return "A closing line can be entered up to 7 days after tipoff"
+    return None
+
+
+# --- Import --------------------------------------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class ClosingImport:
+    recorded: int = 0
+    unchanged: int = 0
+    issues: list[dict] = field(default_factory=list)
+
+
+def latest_closing(rows: Iterable[Mapping]) -> dict[tuple[str, str], dict]:
+    """The newest stored revision per fixture and market."""
+    latest: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        key = (row["fixture_id"], row["market"])
+        if key not in latest or row["revision"] > latest[key]["revision"]:
+            latest[key] = dict(row)
+    return latest
+
+
+def plan_closing_import(snapshot: LedgerSnapshot, entries: Iterable[Mapping], *,
+                        recorded_at: datetime) -> tuple[list[dict], ClosingImport]:
+    """Validate typed closing lines, one entry per fixture and market, and return the new revisions.
+
+    A value equal to the latest revision is unchanged; a different value is the next revision.
+    """
+    stamp = utc_text(recorded_at)
+    entries = [entry for entry in entries if entry.get("line") not in (None, "")]
+    counts: dict[tuple, int] = {}
+    for entry in entries:
+        key = (entry.get("fixture_id"), entry.get("market"))
+        counts[key] = counts.get(key, 0) + 1
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    latest = latest_closing(snapshot.closing_lines)
+    report, rows = ClosingImport(), []
+    for entry in entries:
+        identifier, market = entry.get("fixture_id"), entry.get("market")
+        try:
+            if counts[(identifier, market)] > 1:
+                raise ValueError("Several closing lines refer to this fixture and market")
+            fixture = fixtures.get(identifier)
+            if fixture is None:
+                raise ValueError("Fixture ID is not in the schedule")
+            if any(str(entry.get(key) or "").strip() != str(fixture[key]) for key in
+                   ("game_date", "away_team_id", "home_team_id")):
+                raise ValueError("Fixture date or teams differ from the verified schedule")
+            if not fixture.get("tipoff_utc"):
+                raise ValueError("Fixture has no verified tipoff")
+            if fixture.get("fixture_state") in INACTIVE_STATES:
+                raise ValueError("Fixture is postponed or canceled")
+            value = closing_value(entry["line"], market)
+            problem = window_error(utc_datetime(fixture["tipoff_utc"]), recorded_at)
+            if problem:
+                raise ValueError(problem)
+            previous = latest.get((identifier, market))
+            if previous is not None and previous["line"] == value and all(
+                    previous[key] == fixture[key] for key in FIXTURE_KEYS):
+                report.unchanged += 1
+                continue
+            row = {
+                **{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), "market": market,
+                "line": value, "source": MANUAL_SOURCE, "revision": previous["revision"] + 1 if previous else 1,
+                "recorded_at_utc": stamp, "reason": "new" if previous is None else "changed",
+            }
+            row["closing_id"] = fingerprint(row)
+            rows.append(row)
+            report.recorded += 1
+        except (ValueError, KeyError, TypeError) as error:
+            message = str(error) if isinstance(error, ValueError) else "Invalid fixture or closing-line fields"
+            report.issues.append({"fixture_id": identifier, "row": entry.get("row"),
+                                  "message": f"{issue_label(market)}: {message}"})
+    return rows, report
+
+
+def issue_label(market: object) -> str:
+    """The prefix of a closing-line issue, such as "Closing Q1 total line"."""
+    name = {"total": "total", "q1_total": "Q1 total", "q1_home": "Q1 home", "q1_away": "Q1 away"}.get(str(market))
+    return f"{ISSUE_PREFIX} {name} line" if name else f"{ISSUE_PREFIX} line"
+
+
+def import_closing_lines(ledger: Path, entries: Iterable[Mapping], *, now: datetime,
+                         backup_dir: Path | None = None) -> tuple[LedgerSnapshot, ClosingImport]:
+    entries = list(entries)
+    return append_closing_records(ledger, lambda snapshot: plan_closing_import(snapshot, entries, recorded_at=now),
+                                  now=now, backup_dir=backup_dir)
+
+
+# --- Priced lines and their CLV ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Case:
+    """One priced line that enters evaluation, with its closing line if one is stored."""
+
+    fixture: dict
+    market: str
+    tipoff: datetime
+    line: float
+    recorded_at: str
+    stale: bool
+    sides: dict  # Method label -> (side, tier); As recorded always, the two named methods when both are stored.
+    closing: dict | None = None
+
+    @property
+    def game_date(self) -> date:
+        return date.fromisoformat(self.fixture["game_date"])
+
+    def clv(self, method: str = AS_RECORDED) -> float | None:
+        if self.closing is None or method not in self.sides:
+            return None
+        return clv_points(self.sides[method][0], self.line, self.closing["line"])
+
+
+def clv_points(side: str, line: float, closing: float) -> float:
+    """Closing minus priced line for an OVER, priced minus closing line for an UNDER: positive beat the close."""
+    if side == "OVER":
+        return float(closing) - float(line)
+    if side == "UNDER":
+        return float(line) - float(closing)
+    raise ValueError(f"Unknown side {side!r}")
+
+
+def _sides(priced: Mapping) -> dict:
+    sides = {AS_RECORDED: (priced["side"], priced.get("tier") or "PASS")}
+    if priced.get("shadow"):
+        for method in (METHOD, PREVIOUS_METHOD):
+            try:
+                chosen = _by_method(priced, method)
+            except (KeyError, ValueError):
+                continue
+            if chosen.get("side"):
+                sides[METHOD_LABELS[method]] = (chosen["side"], chosen.get("tier") or "PASS")
+    return sides
+
+
+def _same_identity(closing: Mapping, fixture: Mapping) -> bool:
+    return (all(str(closing[key]) == str(fixture[key]) for key in ("fixture_id", "game_date", "home_team_id",
+                                                                    "away_team_id"))
+            and utc_datetime(closing["tipoff_utc"]) == utc_datetime(fixture["tipoff_utc"]))
+
+
+def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
+    """Every priced total and Q1 line that evaluation uses and that has a side, in tipoff order."""
+    from .q1_market import settle_q1
+    from .v41_market import settle
+
+    closings = latest_closing(snapshot.closing_lines)
+    cases = []
+    for item in settle(snapshot):
+        if item.kind not in EVALUATED or not item.signal.get("side"):
+            continue
+        cases.append(_case(item.line, "total", item.line["line"], item.line["recorded_at_utc"], item.stale,
+                           _sides(item.signal), closings))
+    for revision in settle_q1(snapshot):
+        if revision.kind not in ("evaluated", "pending"):
+            continue
+        for name, priced in (revision.signal.get("markets") or {}).items():
+            if not priced or not priced.get("side"):
+                continue
+            cases.append(_case(revision.entry, f"q1_{name}", priced["line"], revision.entry["recorded_at_utc"],
+                               revision.stale, _sides(priced), closings))
+    return sorted(cases, key=lambda case: (case.tipoff, case.fixture["fixture_id"], CLOSING_MARKETS.index(case.market)))
+
+
+def _case(row: Mapping, market: str, line: float, recorded_at: str, stale: bool, sides: dict,
+          closings: Mapping) -> Case:
+    fixture = {key: row[key] for key in FIXTURE_KEYS}
+    closing = closings.get((fixture["fixture_id"], market))
+    if closing is not None and not _same_identity(closing, fixture):
+        closing = None
+    return Case(fixture, market, utc_datetime(fixture["tipoff_utc"]), float(line), recorded_at, bool(stale), sides,
+                closing)
+
+
+# --- Evaluation ----------------------------------------------------------------------------------------------------
+
+
+def mean_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
+    """95% bootstrap interval of the mean, resampling whole calendar groups with the unit used.
+
+    From 8 groups of 14 days the groups are 14-day blocks; below that, whole NBA dates, as ``bias_pricing.block_se``
+    does. With fewer than 20 NBA dates there is no interval. 2,000 resamples with seed 2027.
+    """
+    if not values:
+        return None
+    fortnights = [day.toordinal() // BLOCK_DAYS for day in days]
+    if len(set(fortnights)) >= MIN_BLOCKS:
+        keys, unit = fortnights, BLOCKS_UNIT
+    elif len(set(days)) >= MIN_DATES:
+        keys, unit = [day.toordinal() for day in days], DATES_UNIT
+    else:
+        return None
+    totals: dict[int, float] = {}
+    counts: dict[int, int] = {}
+    for key, value in zip(keys, values, strict=True):
+        totals[key] = totals.get(key, 0.0) + float(value)
+        counts[key] = counts.get(key, 0) + 1
+    order = sorted(totals)
+    sums, sizes = np.asarray([totals[key] for key in order]), np.asarray([counts[key] for key in order])
+    sampled = np.random.default_rng(BOOTSTRAP_SEED).integers(len(order), size=(BOOTSTRAP_TRIALS, len(order)))
+    means = sums[sampled].sum(axis=1) / sizes[sampled].sum(axis=1)
+    low, high = np.quantile(means, [0.025, 0.975]).tolist()
+    return {"low": low, "high": high, "unit": unit, "groups": len(order)}
+
+
+def _metrics(cases: Sequence[Case], method: str) -> dict:
+    scored = [(case.clv(method), case.game_date) for case in cases if case.clv(method) is not None]
+    values = [value for value, _ in scored]
+    count = len(values)
+    positive = sum(value > ZERO for value in values)
+    zero = sum(abs(value) <= ZERO for value in values)
+    negative = count - positive - zero
+    low, high = wilson_interval(positive, count)
+    interval = mean_interval(values, [day for _, day in scored])
+    return {
+        "lines": len(cases), "with_close": count, "without_close": len(cases) - count,
+        "mean_clv": sum(values) / count if count else None,
+        "mean_clv_low95": interval["low"] if interval else None,
+        "mean_clv_high95": interval["high"] if interval else None,
+        "interval_unit": interval["unit"] if interval else None,
+        "interval_groups": interval["groups"] if interval else None,
+        "positive": positive, "zero": zero, "negative": negative,
+        "positive_share": positive / count if count else None, "positive_low95": low, "positive_high95": high,
+        "zero_share": zero / count if count else None, "negative_share": negative / count if count else None,
+    }
+
+
+def _in_segment(tier: str, segment: str) -> bool:
+    return tier == segment or (segment == "A+B" and tier in ("A", "B"))
+
+
+def _note(metrics: Mapping) -> str:
+    notes = []
+    if metrics["with_close"] < PRIMARY_MIN_LINES:
+        notes.append(f"Preliminary: {metrics['with_close']} lines with a closing line")
+    if metrics["with_close"] and metrics["mean_clv_low95"] is None:
+        notes.append(f"No interval below {MIN_DATES} NBA dates")
+    return ". ".join(notes)
+
+
+def reading(metrics: Mapping) -> str:
+    """The pre-registered reading of the primary row."""
+    if metrics["with_close"] < PRIMARY_MIN_LINES:
+        return TOO_EARLY
+    low = metrics["mean_clv_low95"]
+    return EDGE if low is not None and low > 0 else NO_EDGE
+
+
+def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
+    """CLV per data status, market, method and tier. Only the primary row carries a reading.
+
+    Rows with data status Fresh cover lines priced from fresh forecasts; lines priced from stale ones have rows of
+    their own when there are any. The two named methods cover the lines that store both.
+    """
+    stamp = utc_text(as_of)
+    fresh, stale = [case for case in cases if not case.stale], [case for case in cases if case.stale]
+    output = []
+    for status, members in ((FRESH_DATA, fresh), (STALE_DATA, stale)):
+        if status == STALE_DATA and not members:
+            continue
+        methods = [method for method in METHODS
+                   if method == AS_RECORDED or any(method in case.sides for case in members)]
+        for market in CLOSING_MARKETS:
+            for method in methods:
+                eligible = [case for case in members if case.market == market and method in case.sides]
+                for segment in SEGMENTS:
+                    chosen = [case for case in eligible if _in_segment(case.sides[method][1], segment)]
+                    metrics = _metrics(chosen, method)
+                    row = {"data_status": status, "market": MARKET_LABELS[market], "method": method,
+                           "segment": segment, **metrics, "sample_note": _note(metrics), "as_of_utc": stamp}
+                    primary = all(row[key] == value for key, value in PRIMARY.items())
+                    row.update(primary="Yes" if primary else "", reading=reading(metrics) if primary else "")
+                    output.append(row)
+    return output
+
+
+def line_rows(cases: Sequence[Case]) -> list[dict]:
+    """One row per priced line, newest first, with its closing line and the CLV of each method."""
+    rows = []
+    for case in cases:
+        closing = case.closing or {}
+        row = {
+            **{key: case.fixture[key] for key in ("fixture_id", "game_date")},
+            "matchup": f"{case.fixture['away_team_id']} @ {case.fixture['home_team_id']}",
+            "tipoff_pl": _poland(case.fixture["tipoff_utc"]), "market": MARKET_LABELS[case.market],
+            "data_status": STALE_DATA if case.stale else FRESH_DATA, "recorded_pl": _poland(case.recorded_at),
+            "line": case.line, "side": case.sides[AS_RECORDED][0], "tier": case.sides[AS_RECORDED][1],
+            "closing_line": closing.get("line"), "closing_revision": closing.get("revision"),
+            "closing_recorded_pl": _poland(closing.get("recorded_at_utc")), "clv": case.clv(),
+        }
+        for prefix, method in (("robust", METHOD), ("previous", PREVIOUS_METHOD)):
+            side, tier = case.sides.get(METHOD_LABELS[method], (None, None))
+            row.update({f"{prefix}_side": side, f"{prefix}_tier": tier,
+                        f"{prefix}_clv": case.clv(METHOD_LABELS[method])})
+        rows.append(row)
+    return sorted(rows, key=lambda row: (row["tipoff_pl"], row["fixture_id"]), reverse=True)
+
+
+def fixture_rows(snapshot: LedgerSnapshot, cases: Sequence[Case], *, now: datetime) -> list[dict]:
+    """Fixtures with a priced line whose closing-line window has not ended: upcoming games and the last 7 days."""
+    states = {row["fixture_id"]: row.get("fixture_state") for row in snapshot.fixtures}
+    stored = latest_closing(snapshot.closing_lines)
+    by_fixture: dict[str, list[Case]] = {}
+    for case in cases:
+        if case.tipoff + WINDOW >= now and states.get(case.fixture["fixture_id"]) not in INACTIVE_STATES:
+            by_fixture.setdefault(case.fixture["fixture_id"], []).append(case)
+    output = []
+    for priced in by_fixture.values():
+        fixture = priced[0].fixture
+        row = {**{key: fixture[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id",
+                                                 "tipoff_utc")},
+               "tipoff_pl": _poland(fixture["tipoff_utc"]), "fixture_state": states.get(fixture["fixture_id"]),
+               "open_until_utc": utc_text(priced[0].tipoff + WINDOW),
+               "open_until_pl": _poland(utc_text(priced[0].tipoff + WINDOW))}
+        for case in priced:
+            row.update({f"{case.market}_line": case.line, f"{case.market}_side": case.sides[AS_RECORDED][0]})
+        held = []
+        for market in CLOSING_MARKETS:
+            closing = stored.get((fixture["fixture_id"], market))
+            if closing is not None and _same_identity(closing, fixture):
+                row[f"closing_{market}"] = closing["line"]
+                held.append(f"{MARKET_LABELS[market]} {closing['line']:g} (r{closing['revision']})")
+        row["status"] = ("Closing lines stored: " + ", ".join(held)) if held else "No closing line stored"
+        output.append(row)
+    return sorted(output, key=lambda row: (row["tipoff_utc"], row["fixture_id"]))
+
+
+def write_clv_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime) -> dict:
+    """Write the closing-line listing, the CLV of each priced line and the CLV evaluation; return the counts."""
+    cases = clv_cases(snapshot)
+    write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, cases, now=now))
+    write_csv(output / LINES_FILE, LINE_COLUMNS, line_rows(cases))
+    write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(cases, as_of=now))
+    return {"closing_lines_stored": len(snapshot.closing_lines),
+            "clv_lines_scored": sum(case.clv() is not None for case in cases)}

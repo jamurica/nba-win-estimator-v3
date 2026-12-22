@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 import numpy as np
 import pytest
 
-from nba_win_estimator import v41_market
+from nba_win_estimator import closing_lines, v41_market
 from nba_win_estimator.bias_pricing import expected_value, minimum_odds
 from nba_win_estimator.current_data import GameObservation
 from nba_win_estimator.features import Fixture
@@ -337,8 +337,9 @@ def test_market_step_reports_settings_errors_and_unregistered_artifacts(tmp_path
     moment = ISSUE + timedelta(minutes=5)
     failed = v41_market.market_step(tmp_path, output, {"error": "Market settings: bad odds"}, now=moment)
     assert failed == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0,
-                      "market_line_issues": 1,
-                      "market_lines_stored": 0, "settled_market_lines": 0, "stale_market_lines": 0}
+                      "market_line_issues": 1, "closing_lines_recorded": 0, "closing_line_issues": 0,
+                      "market_lines_stored": 0, "settled_market_lines": 0, "stale_market_lines": 0,
+                      "closing_lines_stored": 0, "clv_lines_scored": 0}
     with (output / v41_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
         assert [row["message"] for row in csv.DictReader(stream)] == ["Market settings: bad odds"]
     payload = {"settings": MarketSettings(), "entries": [_entry(218.5), _entry(219.5, fixture_id="bdl:404")]}
@@ -347,8 +348,20 @@ def test_market_step_reports_settings_errors_and_unregistered_artifacts(tmp_path
     signal, = read_snapshot(ledger, now=moment).market_signals
     assert signal["status"] == v41_market.ARTIFACT_UNAVAILABLE and signal["tier"] == "PASS"
     for name in (v41_market.EVALUATION_FILE, v41_market.CALIBRATION_FILE, v41_market.JOURNAL_FILE,
-                 v41_market.FIXTURES_FILE, v41_market.LADDER_FILE, v41_market.ISSUES_FILE):
+                 v41_market.FIXTURES_FILE, v41_market.LADDER_FILE, v41_market.ISSUES_FILE,
+                 closing_lines.FIXTURES_FILE, closing_lines.LINES_FILE, closing_lines.EVALUATION_FILE):
         assert (output / name).is_file()
+
+    # Closing lines typed in the app are imported first, even while the market settings are invalid.
+    closing = [{**_entry(None), "market": "total", "line": 220.5}, {**_entry(None), "market": "q1_home", "line": 9.5}]
+    after = v41_market.market_step(tmp_path, output, {"error": "Market settings: bad odds", "closing": closing},
+                                   now=TIP + timedelta(hours=1))
+    assert (after["closing_lines_recorded"], after["closing_line_issues"], after["market_line_issues"]) == (1, 1, 1)
+    stored, = read_snapshot(ledger, now=TIP + timedelta(hours=1)).closing_lines
+    assert (stored["market"], stored["line"], stored["source"]) == ("total", 220.5, "manual")
+    with (output / v41_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
+        assert [row["message"] for row in csv.DictReader(stream)] == [
+            "Market settings: bad odds", "Closing Q1 home line: The Home Q1 line must be between 10 and 50"]
 
 
 def test_ladder_daily_columns_and_exports(tmp_path):
@@ -364,7 +377,8 @@ def test_ladder_daily_columns_and_exports(tmp_path):
     assert not ladder_rows(snapshot, now=TIP, load=load)
 
     counts = write_market_views(tmp_path, snapshot, now=ISSUE + timedelta(minutes=15), load=load)
-    assert counts == {"market_lines_stored": 1, "settled_market_lines": 0, "stale_market_lines": 0}
+    assert counts == {"market_lines_stored": 1, "settled_market_lines": 0, "stale_market_lines": 0,
+                      "closing_lines_stored": 0, "clv_lines_scored": 0}
     with (tmp_path / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)
     assert journal["evaluation_note"] == "Awaiting final" and journal["tier"] == "A"
@@ -406,7 +420,8 @@ def test_market_step_without_a_market_sheet_refreshes_exports_and_keeps_issues(t
     result = v41_market.market_step(tmp_path, output, None, now=moment + timedelta(minutes=5))
     assert result == {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0,
                       "market_lines_stored": 1,
-                      "settled_market_lines": 0, "stale_market_lines": 0}
+                      "settled_market_lines": 0, "stale_market_lines": 0,
+                      "closing_lines_stored": 0, "clv_lines_scored": 0}
     assert (output / v41_market.ISSUES_FILE).read_bytes() == issues
     with (output / v41_market.JOURNAL_FILE).open(encoding="utf-8", newline="") as stream:
         journal, = csv.DictReader(stream)

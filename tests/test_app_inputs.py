@@ -5,12 +5,12 @@ Every fixture, team pairing and score here is fictional.
 
 import json
 import os
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
-from nba_win_estimator import app_inputs
+from nba_win_estimator import app_inputs, closing_lines
 from nba_win_estimator.forecast_ledger import QUEUE_COLUMNS, fixture_key, write_csv
 from nba_win_estimator.journal_views import CONFLICT_COLUMNS, RESULT_VIEW_COLUMNS
 from nba_win_estimator.q1_market import FIXTURE_COLUMNS as Q1_FIXTURE_COLUMNS
@@ -280,3 +280,43 @@ def test_workbook_candidates_rank_layouts_and_skip_archived_copies(tmp_path):
 
 def test_queue_columns_carry_the_identity_the_results_need():
     assert set(app_inputs.RESULT_IDENTITY) <= set(QUEUE_COLUMNS)
+
+
+def _closing_listing(data_dir, *games):
+    write_csv(data_dir / "exports" / "current" / closing_lines.FIXTURES_FILE, closing_lines.FIXTURE_COLUMNS,
+              [{**_identity(game), "fixture_state": "scheduled", "total_line": 221.5, "total_side": "OVER"}
+               for game in games])
+
+
+def test_closing_lines_are_saved_from_tipoff_for_seven_days_for_listed_games_only(data_dir):
+    first, second, _ = GAMES
+    _closing_listing(data_dir, first)
+    tipoff = datetime(2026, 12, 2, 0, 30, tzinfo=UTC)
+    row = _row(first, closing_line=223.5, closing_q1_total=56.5)
+    with pytest.raises(app_inputs.InputError, match="can be entered from tipoff"):
+        app_inputs.save_games(data_dir, DAY, [row], now=tipoff - timedelta(minutes=1))
+    with pytest.raises(app_inputs.InputError, match="up to 7 days after tipoff"):
+        app_inputs.save_games(data_dir, DAY, [row], now=tipoff + timedelta(days=7, minutes=1))
+    with pytest.raises(app_inputs.InputError, match="Closing lines are taken for games with a priced line"):
+        app_inputs.save_games(data_dir, DAY, [_row(second, closing_line=219.5)], now=tipoff)
+    with pytest.raises(app_inputs.InputError, match="between 30 and 90"):
+        app_inputs.save_games(data_dir, DAY, [_row(first, closing_q1_total=95.5)], now=tipoff)
+
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=221.5, closing_line=None)], now=tipoff - timedelta(hours=2))
+    # After the date, Daily Update lists the game for closing lines only; its saved line is kept as it was.
+    write_csv(data_dir / "exports" / "current" / "market_fixtures.csv", MARKET_FIXTURE_COLUMNS, [])
+    record = app_inputs.save_games(data_dir, DAY, [row | {"line": 221.5}], now=tipoff + timedelta(hours=3))
+    saved, = record["games"]
+    assert saved["line"] == 221.5 and saved["closing_line"] == 223.5 and saved["closing_q1_home"] is None
+    with pytest.raises(app_inputs.InputError, match="not listed for market lines"):
+        app_inputs.save_games(data_dir, DAY, [row | {"line": 222.5}], now=tipoff + timedelta(hours=3))
+
+    entries = app_inputs.read_closing_entries(data_dir)
+    assert [(entry["market"], entry["line"], entry["row"]) for entry in entries] == [
+        ("total", 223.5, 1), ("q1_total", 56.5, 2)]
+    assert entries[0]["fixture_id"] == "SYNTH-11" and entries[0]["home_team_id"] == "BBB"
+    # The priced-line readers are unchanged and no longer submit the line of the game the listing dropped.
+    _, _, market, _ = app_inputs.read_app_inputs(data_dir)
+    assert market["entries"] == []
+    _closing_listing(data_dir)
+    assert app_inputs.read_closing_entries(data_dir) == []

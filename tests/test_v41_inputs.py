@@ -132,6 +132,25 @@ def test_daily_update_receives_validated_market_lines(tmp_path, monkeypatch):
     assert "market" not in received
 
 
+def test_closing_lines_typed_in_the_app_travel_with_the_market_payload(tmp_path, monkeypatch):
+    received = {}
+
+    def pipeline(data, slate, *, operation, dates, manual_entries, settings):
+        received.update(settings)
+        return {"upcoming_forecasts": 0, "settled_forecasts": 0, "conflicts": 0, "manual_issues": 0,
+                "market_lines_recorded": 0, "market_line_issues": 0, "closing_lines_recorded": 2,
+                "closing_line_issues": 1}
+
+    monkeypatch.setattr(control_panel, "run_pipeline", pipeline)
+    closing = [{"fixture_id": "SYNTH-01", "market": "total", "line": 216.5}]
+    market = {"controls": {}, "entries": []}
+    message, _ = control_panel._dispatch(tmp_path, "daily", date(2026, 12, 1),
+                                         {"_ensemble": True, "_market": market, "_closing": closing}, [],
+                                         confirmed=False)
+    assert received["market"] == {"settings": MarketSettings(), "entries": [], "closing": closing}
+    assert "2 closing lines recorded, 1 closing-line issues" in message
+
+
 def test_import_market_lines_needs_the_v41_workbook_and_reports_issues(tmp_path, monkeypatch):
     day = date(2026, 12, 1)
     with pytest.raises(ValueError, match="v4.1 workbook"):
