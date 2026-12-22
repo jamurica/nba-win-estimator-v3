@@ -31,11 +31,13 @@ QUALITY_COLUMNS = (
     "accuracy", "ece_10", "margin_mae", "margin_rmse", "total_mae", "total_rmse",
     "mean_home_probability", "actual_home_rate", "as_of_utc",
 )
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 JOURNAL_SCHEMA = 1  # First version with schedule observations and conflict decisions.
 MARKET_SCHEMA = 2  # First version with manual market lines and their signals.
 Q1_SCHEMA = 3  # First version with first-quarter forecasts, inputs, signals and results.
 Q1_MODEL_SCHEMA = 4  # First version with forecasts of standalone Q1 models (the Q1 Challenger).
+CLOSING_SCHEMA = 5  # First version with manual closing lines.
+CLOSING_MARKETS = ("total", "q1_total", "q1_home", "q1_away")
 Q1_MODEL_VARIANTS = ("ridge",)
 MANUAL_MIN_AGE = timedelta(hours=3)
 MANUAL_MAX_SCORE = 250
@@ -167,11 +169,28 @@ CREATE TABLE q1_model_forecasts (
 CREATE INDEX q1_model_forecasts_fixture ON q1_model_forecasts (fixture_id, generated_at);
 """
 
+# Manual closing lines: the last pregame line of each market, recorded at or after tipoff. Corrections add revisions.
+_CLOSING_SCHEMA = """
+CREATE TABLE closing_lines (
+    closing_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    market TEXT NOT NULL CHECK (market IN ('total', 'q1_total', 'q1_home', 'q1_away')),
+    revision INTEGER NOT NULL CHECK (revision >= 1),
+    recorded_at TEXT NOT NULL,
+    tipoff TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    UNIQUE (fixture_id, market, revision),
+    CHECK (recorded_at >= tipoff)
+);
+CREATE INDEX closing_lines_fixture ON closing_lines (fixture_id, market, recorded_at);
+"""
+
 _JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
 _MARKET_TABLES = frozenset({"market_lines", "market_signals"})
 _Q1_TABLES = frozenset({"q1_forecasts", "q1_inputs", "q1_signals", "q1_results", "q1_result_resolutions"})
 _Q1_MODEL_TABLES = frozenset({"q1_model_forecasts"})
-_ALL_TABLES = _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES
+_CLOSING_TABLES = frozenset({"closing_lines"})
+_ALL_TABLES = _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES | _CLOSING_TABLES
 Q1_SOURCES = ("balldontlie", "espn")
 _V31_COLUMNS = {
     "updates": ("generated_at", "provenance"),
@@ -196,6 +215,7 @@ class LedgerSnapshot:
     q1_results: list[dict] = field(default_factory=list)
     q1_resolutions: list[dict] = field(default_factory=list)
     q1_model_forecasts: list[dict] = field(default_factory=list)
+    closing_lines: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,16 +357,18 @@ def _create(connection: sqlite3.Connection, schema: str, tables: Iterable[str]) 
 
 
 def _create_tables(connection: sqlite3.Connection) -> None:
-    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA, _ALL_TABLES)
+    _create(connection, _SCHEMA + _JOURNAL_SCHEMA + _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA + _CLOSING_SCHEMA,
+            _ALL_TABLES)
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | None:
     """Upgrade in one SQLite transaction, with a coherent backup of any earlier database.
 
-    Each step only adds tables. Version 1 gains the market tables, version 2 the first-quarter tables and
-    version 3 the standalone Q1 model forecasts. Older code refuses a newer journal, so a downgrade restores
-    the ``pre_v41``, ``pre_v42`` or ``pre_q1v1`` backup written here. Reading a journal never migrates it.
+    Each step only adds tables. Version 1 gains the market tables, version 2 the first-quarter tables, version 3
+    the standalone Q1 model forecasts and version 4 the closing lines. Older code refuses a newer journal, so a
+    downgrade restores the ``pre_v41``, ``pre_v42``, ``pre_q1v1`` or ``pre_clv`` backup written here. Reading a
+    journal never migrates it.
     """
     ledger.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
@@ -356,12 +378,16 @@ def migrate_ledger(ledger: Path, *, backup_dir: Path | None = None) -> Path | No
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
         )}
         steps = {
-            Q1_SCHEMA: ("pre_q1v1", _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES, _Q1_MODEL_SCHEMA,
-                        _Q1_MODEL_TABLES),
-            MARKET_SCHEMA: ("pre_v42", _JOURNAL_TABLES | _MARKET_TABLES, _Q1_SCHEMA + _Q1_MODEL_SCHEMA,
-                            _Q1_TABLES | _Q1_MODEL_TABLES),
-            JOURNAL_SCHEMA: ("pre_v41", _JOURNAL_TABLES, _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA,
-                             _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES),
+            Q1_MODEL_SCHEMA: ("pre_clv", _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES,
+                              _CLOSING_SCHEMA, _CLOSING_TABLES),
+            Q1_SCHEMA: ("pre_q1v1", _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES, _Q1_MODEL_SCHEMA + _CLOSING_SCHEMA,
+                        _Q1_MODEL_TABLES | _CLOSING_TABLES),
+            MARKET_SCHEMA: ("pre_v42", _JOURNAL_TABLES | _MARKET_TABLES,
+                            _Q1_SCHEMA + _Q1_MODEL_SCHEMA + _CLOSING_SCHEMA,
+                            _Q1_TABLES | _Q1_MODEL_TABLES | _CLOSING_TABLES),
+            JOURNAL_SCHEMA: ("pre_v41", _JOURNAL_TABLES,
+                             _MARKET_SCHEMA + _Q1_SCHEMA + _Q1_MODEL_SCHEMA + _CLOSING_SCHEMA,
+                             _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES | _CLOSING_TABLES),
         }
         if version == SCHEMA_VERSION:
             if not _ALL_TABLES <= names:
@@ -781,6 +807,12 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             "SELECT payload FROM q1_model_forecasts WHERE generated_at <= ? ORDER BY generated_at, forecast_id",
             (now,),
         )]
+    closing_rows = []
+    if version >= CLOSING_SCHEMA:
+        closing_rows = [json.loads(payload) for (payload,) in connection.execute(
+            "SELECT payload FROM closing_lines WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, market, revision",
+            (now,),
+        )]
     return LedgerSnapshot(
         forecasts,
         sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
@@ -794,6 +826,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         q1["results"],
         q1["resolutions"],
         model_forecasts,
+        closing_rows,
     )
 
 
@@ -909,6 +942,38 @@ def append_market_records[T](
                 raise ValueError("A market signal must be computed when its line is recorded")
             connection.execute("INSERT INTO market_signals VALUES (?, ?, ?, ?)",
                                (_content_id(row, "signal_id"), row["line_id"], stamp, canonical_json(row)))
+        snapshot = _snapshot(connection, stamp)
+    return snapshot, outcome
+
+
+def append_closing_records[T](
+    ledger: Path, plan: Callable[[LedgerSnapshot], tuple[list[dict], T]], *,
+    now: datetime, backup_dir: Path | None = None,
+) -> tuple[LedgerSnapshot, T]:
+    """Plan and append closing-line revisions against one consistent journal view.
+
+    Each row is a market of one fixture, recorded in this transaction at or after its tipoff, as the next revision of
+    that fixture and market.
+    """
+    migrate_ledger(ledger, backup_dir=backup_dir)
+    stamp = utc_text(now)
+    with closing(sqlite3.connect(ledger, timeout=30)) as connection, connection:
+        connection.execute("BEGIN IMMEDIATE")
+        rows, outcome = plan(_snapshot(connection, stamp))
+        for row in rows:
+            closing_id = _content_id(row, "closing_id")
+            revision, market = row["revision"], row.get("market")
+            tipoff = utc_text(utc_datetime(row["tipoff_utc"]))
+            previous, = connection.execute(
+                "SELECT COALESCE(MAX(revision), 0) FROM closing_lines WHERE fixture_id = ? AND market = ?",
+                (row["fixture_id"], market),
+            ).fetchone()
+            if row["recorded_at_utc"] != stamp or type(revision) is not int or revision != previous + 1:
+                raise ValueError("A closing-line revision does not follow the stored history")
+            if market not in CLOSING_MARKETS or stamp < tipoff:
+                raise ValueError("A closing line must name its market and be recorded at or after tipoff")
+            connection.execute("INSERT INTO closing_lines VALUES (?, ?, ?, ?, ?, ?, ?)",
+                               (closing_id, row["fixture_id"], market, revision, stamp, tipoff, canonical_json(row)))
         snapshot = _snapshot(connection, stamp)
     return snapshot, outcome
 

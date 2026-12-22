@@ -287,7 +287,7 @@ def test_v40_journal_reads_unchanged_and_migrates_additively_with_a_backup(tmp_p
     assert backup_path is not None and "_pre_v41_" in backup_path.name
     with closing(sqlite3.connect(backup_path)) as backup, closing(sqlite3.connect(ledger)) as conn:
         assert backup.execute("PRAGMA user_version").fetchone() == (1,)
-        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (4,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (5,)
         for table in sorted(_JOURNAL_TABLES):
             query = f"SELECT COUNT(*) FROM {table}"
             assert backup.execute(query).fetchone() == conn.execute(query).fetchone()

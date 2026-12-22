@@ -48,9 +48,10 @@ def _journal(data_dir):
 def _schema3(ledger):
     """Turn a fresh journal back into the schema-3 layout that v4.2 wrote."""
     with closing(sqlite3.connect(ledger)) as connection, connection:
-        for action in ("update", "delete"):
-            connection.execute(f"DROP TRIGGER q1_model_forecasts_no_{action}")
-        connection.execute("DROP TABLE q1_model_forecasts")
+        for table in ("q1_model_forecasts", "closing_lines"):
+            for action in ("update", "delete"):
+                connection.execute(f"DROP TRIGGER {table}_no_{action}")
+            connection.execute(f"DROP TABLE {table}")
         connection.execute("PRAGMA user_version = 3")
 
 

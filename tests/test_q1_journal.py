@@ -63,11 +63,11 @@ def _v41_journal(ledger):
     """The version-2 schema exactly as v4.1 wrote it, with one market line."""
     settle_results(ledger, observations=[_observation()], now=ISSUE)
     with closing(sqlite3.connect(ledger)) as conn, conn:
-        for table in sorted(_Q1_TABLES | _Q1_MODEL_TABLES):
+        for table in sorted(_Q1_TABLES | _Q1_MODEL_TABLES | {"closing_lines"}):
             for action in ("update", "delete"):
                 conn.execute(f"DROP TRIGGER {table}_no_{action}")
         for table in ("q1_result_resolutions", "q1_signals", "q1_inputs", "q1_forecasts", "q1_results",
-                      "q1_model_forecasts"):
+                      "q1_model_forecasts", "closing_lines"):
             conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version = 2")
     moment = ISSUE + timedelta(minutes=1)
@@ -92,12 +92,12 @@ def test_v41_journal_migrates_to_q1_schema_with_a_verified_backup(tmp_path):
     assert backup is not None and "_pre_v42_" in backup.name
     with closing(sqlite3.connect(backup)) as old, closing(sqlite3.connect(ledger)) as new:
         assert old.execute("PRAGMA user_version").fetchone() == (2,)
-        assert new.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (4,)
+        assert new.execute("PRAGMA user_version").fetchone() == (SCHEMA_VERSION,) == (5,)
         for table in sorted(_JOURNAL_TABLES | _MARKET_TABLES):
             query = f"SELECT COUNT(*) FROM {table}"
             assert old.execute(query).fetchone() == new.execute(query).fetchone()
         tables = {name for (name,) in new.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert _Q1_TABLES | _Q1_MODEL_TABLES <= tables
+        assert _Q1_TABLES | _Q1_MODEL_TABLES | {"closing_lines"} <= tables
         assert not _Q1_TABLES & {name for (name,) in old.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     after = read_snapshot(ledger, now=ISSUE + timedelta(minutes=5))
     assert (after.forecasts, after.fixtures, after.market_lines) == (before.forecasts, before.fixtures, [line])
@@ -120,7 +120,7 @@ def test_version_one_journal_gains_market_and_q1_tables(tmp_path):
     assert "_pre_v41_" in backup.name
     with closing(sqlite3.connect(ledger)) as conn:
         tables = {name for (name,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES <= tables
+    assert _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES | {"closing_lines"} <= tables
 
 
 def test_incomplete_or_unknown_q1_schema_is_refused(tmp_path):
@@ -134,7 +134,7 @@ def test_incomplete_or_unknown_q1_schema_is_refused(tmp_path):
     future = tmp_path / "future.sqlite3"
     with closing(sqlite3.connect(future)) as conn, conn:
         conn.execute("CREATE TABLE updates (generated_at TEXT)")
-        conn.execute("PRAGMA user_version = 5")
+        conn.execute("PRAGMA user_version = 6")
     with pytest.raises(ValueError, match="supported forecast journal schema"):
         migrate_ledger(future)
 
@@ -202,9 +202,10 @@ def _v42_journal(ledger):
     """The version-3 schema exactly as v4.2 wrote it: Q1 tables without the Q1 model forecasts."""
     settle_results(ledger, observations=[_observation()], now=ISSUE)
     with closing(sqlite3.connect(ledger)) as conn, conn:
-        for action in ("update", "delete"):
-            conn.execute(f"DROP TRIGGER q1_model_forecasts_no_{action}")
-        conn.execute("DROP TABLE q1_model_forecasts")
+        for table in ("q1_model_forecasts", "closing_lines"):
+            for action in ("update", "delete"):
+                conn.execute(f"DROP TRIGGER {table}_no_{action}")
+            conn.execute(f"DROP TABLE {table}")
         conn.execute("PRAGMA user_version = 3")
     first = _forecast()
     with closing(sqlite3.connect(ledger)) as conn, conn:
@@ -231,17 +232,17 @@ def test_reading_a_v42_journal_never_migrates_it(tmp_path):
         assert conn.execute("PRAGMA user_version").fetchone() == (3,)
 
 
-def test_v42_journal_gains_only_the_q1_model_table_with_a_pre_q1v1_backup(tmp_path):
+def test_v42_journal_gains_only_the_q1_model_and_closing_tables_with_a_pre_q1v1_backup(tmp_path):
     ledger = tmp_path / "journal.sqlite3"
     first = _v42_journal(ledger)
     backup = migrate_ledger(ledger, backup_dir=tmp_path / "protected")
     assert backup is not None and "_pre_q1v1_" in backup.name
     with closing(sqlite3.connect(backup)) as old, closing(sqlite3.connect(ledger)) as new:
         assert old.execute("PRAGMA user_version").fetchone() == (3,)
-        assert new.execute("PRAGMA user_version").fetchone() == (4,)
+        assert new.execute("PRAGMA user_version").fetchone() == (5,)
         old_tables = {name for (name,) in old.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         new_tables = {name for (name,) in new.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert new_tables - old_tables == {"q1_model_forecasts"}
+        assert new_tables - old_tables == {"q1_model_forecasts", "closing_lines"}
         for table in sorted(old_tables - {"sqlite_sequence"}):
             query = f"SELECT COUNT(*) FROM {table}"
             assert old.execute(query).fetchone() == new.execute(query).fetchone()
