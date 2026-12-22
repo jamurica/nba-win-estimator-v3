@@ -22,6 +22,13 @@ Never do these without asking: delete or overwrite anything in `data/` or `outpu
 - Everything committed to the repository is in English: code, comments, documentation, guides, CHANGELOG, README, workbook text, test names and commit messages.
 - Local, git-ignored reports and notes in `reports_local/` are written in Polish and English: one file per language with the same content (`*_PL.md` and `*_EN.md`), or one file with an English section followed by a Polish section.
 
+### App guide
+
+- Every change a user can see in the app updates `docs/USER_GUIDE_APP.md` in the same branch. This covers pages, columns, inputs, operations, notes and start-up.
+- When a screen changed, refresh its screenshots in the guide, taken on the Demo data (`--demo`), never on private data.
+- Update the local Polish translation `reports_local/USER_GUIDE_APP_PL.md` (git-ignored) to match.
+- A change with no visible effect needs no guide update.
+
 ## Data and models
 
 - Keep downloaded inputs, intermediate data, and exports under `data/`. Record the source, usage terms, version, checksum, and extraction date for each input snapshot.
