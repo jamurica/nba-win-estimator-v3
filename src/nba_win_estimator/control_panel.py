@@ -12,6 +12,7 @@ from pathlib import Path
 from shutil import copy2
 from zipfile import BadZipFile
 
+from . import app_inputs
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -87,6 +88,8 @@ MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
 NO_Q1_WORKBOOK = ("Import Q1 Inputs needs the Q1 Points Estimator workbook. Build outputs\\NBA_Q1_Estimator_DAILY.xlsx "
                   "with excel\\build_excel_q1.ps1, or pass -Q1WorkbookPath.")
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
+# With the app as the input source, these take their parameters from a per-run request the app writes.
+APP_ONLY_OPERATIONS = ("model", "model-q1", "force", "resolve")
 Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 
 
@@ -562,12 +565,13 @@ def _menu_title(ensemble: bool) -> str:
     return title
 
 
-def _select_menu(*, ensemble: bool = False) -> str | None:
+def _select_menu(*, ensemble: bool = False, app: bool = False) -> str | None:
     print(_menu_title(ensemble))
     choices = [operation for operation in OPERATIONS
                if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS | Q1_OPERATIONS]
     for index, code in enumerate(choices, start=1):
-        print(f"  {index:2}  {OPERATIONS[code]}")
+        note = " (start it from the app)" if app and code in APP_ONLY_OPERATIONS else ""
+        print(f"  {index:2}  {OPERATIONS[code]}{note}")
     print("   0  Exit")
     try:
         selected = int(input("Choose an operation [1] ").strip() or "1")
@@ -602,6 +606,21 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
     return 0
 
 
+def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple[dict, list[dict]]:
+    """The app's saved inputs in the workbook readers' shapes, with the per-run parameters of the request."""
+    if operation in APP_ONLY_OPERATIONS and request is None:
+        raise ValueError(f"{OPERATIONS[operation]} takes its parameters from the app: start it from the app")
+    if request is not None:
+        if request.get("operation") != operation:
+            raise ValueError("The operation request was written for another operation")
+        app_inputs.validate_request(data_dir, request)
+    controls, entries, market, q1 = app_inputs.read_app_inputs(data_dir, request)
+    controls.update(_ensemble=True, _market=market, _q1=q1)
+    print(f"Input source: app ({app_inputs.inputs_dir(data_dir)}). Read {len(market['entries'])} total lines, "
+          f"{len(q1['entries'])} Q1 input rows and {len(entries)} final scores.")
+    return controls, entries
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("menu", *OPERATIONS), nargs="?", default="daily")
@@ -614,25 +633,46 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
     parser.add_argument("--ensemble", action="store_true", help="Use the local v4 shadow-forecast workflow")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
+    parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app (app input source)")
     args = parser.parse_args(argv)
     try:
-        operation = _select_menu(ensemble=args.ensemble) if args.operation == "menu" else args.operation
+        # The one place where the input source is chosen: the workbooks, or the app's store under data/inputs.
+        app_mode = app_inputs.input_source(args.data_dir) == app_inputs.APP
+        request = app_inputs.read_request(args.request) if args.request else None
+        if not app_mode and request is not None:
+            raise ValueError("--request is used only when the input source is the app")
+        if app_mode and (args.workbook or args.q1_workbook):
+            raise ValueError("The input source is the app, so workbooks are not read. Run the launcher without "
+                             "-WorkbookPath and -Q1WorkbookPath, or switch the input source back to the workbooks")
+        if args.operation == "menu":
+            operation = _select_menu(ensemble=args.ensemble or app_mode, app=app_mode)
+        else:
+            operation = args.operation
         if operation is None:
             return
         if operation == "key":
             print("BALLDONTLIE key is configured." if os.environ.get(API_KEY_ENV, "").strip()
                   else "BALLDONTLIE key is missing.")
             return
-        controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
-        controls["_ensemble"] = args.ensemble
-        controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
-        controls["_q1"] = read_q1_workbook(args.q1_workbook) if args.q1_workbook else None
+        if app_mode:
+            controls, entries = _app_controls(args.data_dir, operation, request)
+        else:
+            controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
+            controls["_ensemble"] = args.ensemble
+            controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
+            controls["_q1"] = read_q1_workbook(args.q1_workbook) if args.q1_workbook else None
         controls["_offline"] = args.offline
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):
             raise ValueError("Select today or tomorrow on the verified NBA Eastern calendar")
         confirmed = args.confirm
+        if request is not None and operation in app_inputs.CONFIRMATION_WORDS:
+            # The app asks for the typed word; it is checked here again, with the launcher's -Confirm.
+            confirmed = args.confirm and request.get("confirmation") == app_inputs.CONFIRMATION_WORDS[operation]
+            if not confirmed:
+                print(f"Operation cancelled. Type {app_inputs.CONFIRMATION_WORDS[operation]} in the app to confirm.")
+                raise SystemExit(1)
         if operation == "full":
             prior = read_catalogue(args.data_dir, args.data_dir / CURRENT_OUTPUT)
             estimate = estimate_full_requests(prior, day)
