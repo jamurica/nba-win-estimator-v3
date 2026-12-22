@@ -122,7 +122,7 @@ def step_errors(data_dir: Path, step: Step, *, today: date | None = None) -> lis
             request.get("confirmation") != app_inputs.CONFIRMATION_WORDS[step.operation]:
         errors.append(f"Type {app_inputs.CONFIRMATION_WORDS[step.operation]} to confirm")
     errors.extend(app_inputs.request_errors(data_dir, request, today=today))
-    return errors
+    return list(dict.fromkeys(errors))  # Each reason once.
 
 
 def _arguments(root: Path, data_dir: Path, step: Step, *, request_path: Path | None, skip_refresh: bool,

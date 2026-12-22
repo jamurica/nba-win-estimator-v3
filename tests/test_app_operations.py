@@ -76,6 +76,9 @@ def test_an_unknown_operation_and_bad_values_are_refused_before_anything_is_writ
     ):
         with pytest.raises(runs.RunRefused, match=message):
             _start(app_dir, root, [step])
+    with pytest.raises(runs.RunRefused) as refused:
+        _start(app_dir, root, [runs.Step("full", {"operation": "full", "values": {}, "confirmation": "full"})])
+    assert refused.value.errors == ["Type FULL to confirm"]  # Each reason once.
     assert not (app_dir / "app").exists()
 
 
