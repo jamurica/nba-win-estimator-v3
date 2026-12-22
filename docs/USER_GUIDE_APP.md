@@ -239,6 +239,11 @@ With the app as the input source:
 | Training and corrections | Train New Model, Train Ensemble Candidate, Fit Q1 Model, Train Q1 Challenger, Force API Refresh, Resolve Result Conflict | A step where you enter the values and press Start |
 | Typed confirmation | Full Data Refresh, Change Active Model, Change Active Q1 Model | A step where you type FULL or CONFIRM |
 
+Two of the one-click operations, as their help says:
+
+- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache, the box scores or the workbooks. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
+
 The steps ask for:
 
 - **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself.

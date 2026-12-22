@@ -36,7 +36,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Refresh the Q1 comparison and read the Q1 gate | Operations, Models | 18 Evaluate Q1 Models |
 | ☐ | Refresh the ensemble comparison | Operations, Evaluation → Model comparison | 13 Evaluate Ensemble Models |
 | ☐ | Decide on training if a readiness threshold is reached (section 4) | Models | 6, 12, 16 |
-| ☐ | Copy `data/backups` and `data/inputs` to another drive | – | – |
+| ☐ | Copy `data/backups` to another drive | – | – |
 | ☐ | Check the journal schema version and the export ages | Data status | – |
 
 ### Per season
@@ -118,7 +118,7 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
 
 ### Backups
 
-Run **9 Backup Database** once a week, and always before training, a model change, a Full Data Refresh or a code upgrade. See section 7 for what it saves and what it does not.
+Run **9 Backup Database** once a week, and always before training, a model change, a Full Data Refresh or a code upgrade. See section 7 for what it saves and what it does not, and for the tested restore.
 
 ## 4. Model lifecycle
 
@@ -251,7 +251,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 
 **Offseason checklist:**
 
-1. **9 Backup Database**, then copy `data/backups` and `data/inputs` to another drive.
+1. **9 Backup Database**, then copy `data/backups` to another drive.
 2. Decide on refits. Training, windows and Champion changes are methodology decisions. If you refit: **6** and/or **12**, then **13**, then **16 Fit Q1 Model**; train a new Q1 Challenger with **17** only if you accept restarting its gate.
 3. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
 4. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
@@ -283,6 +283,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
 | **The app shows old data** | Pages read the exports of the last run | Data status → Exports: check **Modified UTC**. After an Error, run Daily Update again. *Lacks newer columns* goes away after the next Daily Update |
 | Leftover **Excel processes** | A refresh stops only an Excel process it started that did not exit (log line *Excel stopped*). It never touches other Excel processes | With no operation running and no workbook of yours open, end the leftover `EXCEL.EXE` in Task Manager |
+| *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |
 | **PC crash or shutdown during an operation** | The run never finished | See below |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
 
@@ -290,7 +291,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 
 1. Start the app. The interrupted run shows *Ended unexpectedly* and its claim is released by itself. Read its log under `data/app/runs/<run ID>/output.log`.
 2. Leave `launcher.lock` and `update.lock` in `data/exports/current`. They are operating-system locks that end with the process; the files themselves are harmless.
-3. **Never delete `forecast_ledger.sqlite3-journal`** if one is beside the journal. SQLite uses it to roll back the interrupted write the next time the journal opens.
+3. **Never delete `forecast_ledger.sqlite3-journal`** if one is beside the journal. It holds what SQLite needs to undo the interrupted write. While it is there, everything that only reads the journal fails with *attempt to write a readonly database*: the Journal block of Data status, **9 Backup Database** and the evaluations. Run **5 Rebuild Team Ratings** (offline) or Daily Update: the first operation that writes the journal rolls the interrupted write back and removes the file. This was tested on a copy of real data: the committed rows stayed, the unfinished write was gone and the integrity check passed.
 4. With nothing running, these leftovers are not read and may be removed:
    - `data/exports/current/<random ID>.tmp`, the launcher's refresh flag;
    - `*.tmp` files from an interrupted file write;
@@ -304,29 +305,66 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 
 | Backup | When | Where | Contains |
 |---|---|---|---|
-| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal (`forecast_ledger_pre_v32_<time>.sqlite3`, checked for integrity and row counts), `exports/modeling/holdout/model_parameters.json`, `models/v32/registry.json` and every artifact under it, and `receipt.json` with SHA-256 checksums |
+| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); and `receipt.json` with the SHA-256 of every file |
 | Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code |
 | Workbook layout upgrade | Automatically, when a refresh rebuilt an older workbook layout | `outputs/backups/<name>_before_robust_pricing_<UTC time>.xlsx` | The workbook before the change |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
-Data status → **Backups** lists the folders in `data/backups`. The journal copies of migrations are files, not folders, so they are not in that list.
+Inside a Backup Database folder the journal is in a **subfolder named `forecast_ledger.sqlite3`**, as `forecast_ledger.sqlite3\forecast_ledger_pre_v32_<UTC time>.sqlite3`. The file name keeps an old label; it is the full current journal. A data folder without `data/inputs`, as in workbook mode, is backed up without it.
 
-**Not in any backup:** `data/inputs` (your app settings, lines, flags, scores), the API cache, the box-score and player-box snapshots, the exports and the workbooks. Copy `data/inputs` yourself with the backups.
+If Backup Database fails, it removes the folder it had started (from v4.7.1), so every `journal_and_models_*` folder with a `receipt.json` is complete. Data status → **Backups** lists the folders in `data/backups` and whether each has a receipt. The journal copies of migrations are files, not folders, so they are not in that list.
+
+**Not in any backup:** the API cache, the box-score and player-box snapshots, the exports, the app's run logs and the workbooks. Backups made before v4.7.1 do not contain `data/inputs`.
 
 ### Restoring safely
 
-There is no restore operation; restoring is done by hand.
+There is no restore operation; you restore by hand in PowerShell. Everything recorded after the backup is lost: forecasts issued since then cannot be issued again, because their tipoffs have passed. Restore only to repair damage or to return to older code.
 
-1. Stop the app and make sure no operation runs.
-2. Run **9 Backup Database** first, or copy the current files aside under a new name. Never overwrite the only copy.
-3. Copy, do not move, the files back:
-   - the journal: the backup's `.sqlite3` file to `data/exports/current/forecast_ledger.sqlite3`;
-   - the registry: `models/v32/registry.json` and the artifacts back to `data/models/v32/`;
-   - the frozen Champion: `model_parameters.json` to `data/exports/modeling/holdout/`.
-4. Check every file against `receipt.json`.
-5. Start the app, check Data status → Journal, then run Daily Update.
+**How this was tested (v4.7.1).** On a temporary copy of a real data folder: Backup Database; then a journal migration, a new Q1 model in the registry, changed and new input files, and a write cut off mid-transaction; then the steps below. Every file matched `receipt.json`, the journal opened with the backup's contents and integrity, the registry and inputs were the backup's, and Rebuild Team Ratings ran on the restored copy. The same sequence runs on synthetic data in `tests/test_backup.py`.
 
-Everything recorded after the backup is lost: forecasts issued since then cannot be issued again, because their tipoffs have passed. Restore only to repair damage or to return to older code.
+1. **Stop.** Stop the app (Ctrl+C in its window). Make sure no operation runs: no run in the sidebar, no `update_forecasts.cmd` window.
+2. **Back up the current state** with **9 Backup Database** if it still works. If it fails with *attempt to write a readonly database*, skip it: step 3 keeps that state.
+3. **Move the current state aside.** In PowerShell in the project folder, set the backup to restore and run:
+
+   ```powershell
+   $data = (Resolve-Path .\data).Path
+   $backup = "$data\backups\journal_and_models_<UTC time>"   # the backup to restore
+   $aside = "$data\backups\before_restore_" + (Get-Date -Format 'yyyyMMddTHHmmss')
+   New-Item -ItemType Directory $aside | Out-Null
+   Move-Item "$data\exports\current\forecast_ledger.sqlite3*" $aside
+   Copy-Item "$data\models\v32" "$aside\models_v32" -Recurse
+   Copy-Item "$data\exports\modeling\holdout\model_parameters.json" $aside
+   Move-Item "$data\inputs" "$aside\inputs"
+   ```
+
+   The journal moves together with a `forecast_ledger.sqlite3-journal`, if there is one. **Never leave that file beside a restored journal**: SQLite would play it into the restored file and bring back the state you are replacing. The test showed exactly that. Moved together, the pair stays consistent and can be opened later.
+4. **Copy the backup back:**
+
+   ```powershell
+   Copy-Item (Get-ChildItem "$backup\forecast_ledger.sqlite3\*.sqlite3").FullName "$data\exports\current\forecast_ledger.sqlite3"
+   Copy-Item "$backup\models\v32\*" "$data\models\v32" -Recurse -Force
+   Copy-Item "$backup\exports\modeling\holdout\model_parameters.json" "$data\exports\modeling\holdout" -Force
+   if (Test-Path "$backup\inputs") { Copy-Item "$backup\inputs" "$data\inputs" -Recurse }
+   else { Copy-Item "$aside\inputs" "$data\inputs" -Recurse }   # a backup made before v4.7.1
+   ```
+
+   Model files trained after the backup stay in `data/models/v32/artifacts` but are not in the restored `registry.json`, so they are neither listed nor used. Leave them. Without `data/inputs` the launcher would fall back to the workbooks as input source, which is why an older backup takes the current inputs back.
+5. **Check every file against the receipt**, before anything opens the journal:
+
+   ```powershell
+   $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
+   foreach ($file in $receipt.sha256.PSObject.Properties) {
+       $restored = if ($file.Name -like 'forecast_ledger.sqlite3/*') { "$data\exports\current\forecast_ledger.sqlite3" }
+                   else { Join-Path $data $file.Name }
+       $hash = if (Test-Path -LiteralPath $restored) { (Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash.ToLower() } else { 'missing' }
+       '{0}  {1}' -f $(if ($hash -eq $file.Value) { 'OK  ' } else { 'DIFF' }), $file.Name
+   }
+   ```
+
+   Every line must start with `OK`. The journal's checksum changes once an operation writes to it, so check first.
+6. **Open and run.** Start the app. Data status → **Journal** shows the restored counts. A schema version below 5, from a backup made by older code, is shown in red until the next operation that writes the journal upgrades it; that operation also saves a `pre_*` copy in `data/backups`. Then run Daily Update.
+
+Keep the `before_restore_*` folder until you are sure the restore is what you wanted.
 
 ### Never delete
 
@@ -350,11 +388,11 @@ Durations are from the operation log on the maintainer's PC in December 2026. Th
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
-| 5 | Rebuild Team Ratings | `rebuild` | Replays accepted results into Elo | None | Not logged | One click | Offline, after corrections |
+| 5 | Rebuild Team Ratings | `rebuild` | Replays accepted results into Elo. Also undoes a write cut off by a crash | None | About 10 s (restore test) | One click | Offline, after corrections or a crash |
 | 6 | Train New Model | `train` | Trains a v3.2 Ridge candidate | None | Not logged | Step: optional reason | Training threshold reached |
 | 7 | Evaluate Models | `evaluate` | Offline comparison of rating variants and refit policies under `data/exports/v32` | None | Not logged | One click | Review due |
 | 8 | Change Active Model | `model` | Activates a candidate that passes the gate; `ROLLBACK`; `ROLLBACK SHADOW` | None | Not logged | Model, reason, CONFIRM | Gate passes |
-| 9 | Backup Database | `backup` | Verified copy of the journal and models | None | Under 1 s | One click | Weekly and before changes |
+| 9 | Backup Database | `backup` | Verified copy of the journal, models and inputs, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
 | 11 | Check API Key | `key` | Says whether the key is set; no request, no refresh | None | Instant | One click | Key problems, new season |
 | 12 | Train Ensemble Candidate | `train-ensemble` | Trains and registers an ensemble, then evaluates | None | About 6 min | Step: optional reason | Ensemble threshold reached |

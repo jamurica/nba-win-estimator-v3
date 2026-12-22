@@ -38,8 +38,10 @@ DESCRIPTIONS = {
     "evaluate-ensemble": "Compares the ensemble with its member models on settled games.",
     "evaluate-q1": "Runs the Q1 promotion gate with the gate settings.",
     "rebuild": "Rebuilds the team ratings from the verified results.",
-    "backup": "Copies the journal and the source catalogue to data/backups.",
-    "key": "Checks that the BALLDONTLIE API key works.",
+    "backup": "Saves a verified copy of the journal, the models and your inputs (data/inputs) with checksums in "
+              "a new folder under data/backups. It does not copy the API cache, the box scores or the workbooks.",
+    "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
+           "key works.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
     "train-ensemble": "Trains a new ensemble candidate. It can take a long time and never becomes active by itself.",
     "fit-q1": "Fits the Q1 model on the stored Q1 history.",

@@ -1,5 +1,14 @@
 # Changelog
 
+## v4.7.1: backups with inputs, a tested restore and the maintenance guide
+
+- **Backup Database also saves `data/inputs`**: the input source, the settings, the lines and flags of each NBA date and the manual scores, with their SHA-256 in `receipt.json` beside the journal and the models. A data folder without `data/inputs`, as in workbook mode, is backed up as before. Backups made earlier do not contain the inputs.
+- Fixed: a Backup Database that failed, for example on a journal with a write cut off by a crash, left a folder without `receipt.json` that looked like a backup. The folder is now removed and the error reported.
+- Fixed: the Operations page said that Backup Database copies the source catalogue and that Check API Key checks that the key works. Backup Database saves the journal, the models and the inputs; Check API Key only checks that the key is set and sends no request.
+- **Maintenance guide.** New [docs/MAINTENANCE_GUIDE.md](docs/MAINTENANCE_GUIDE.md): the daily, weekly, monthly and per-season checks, what is normal on Data status and Evaluation, the model lifecycle with both promotion gates, the season calendar, an if-then table, backups and recovery, and a reference of every operation, file and setting.
+- **Tested restore.** The guide's manual restore was tested on a temporary copy of a real data folder and runs on synthetic data in `tests/test_backup.py`. The steps now move a leftover `forecast_ledger.sqlite3-journal` aside together with the journal: left beside a restored journal, SQLite plays it into the restored file and brings back the state being replaced. After a crash, a leftover journal file makes every read-only access fail with *attempt to write a readonly database* until an operation that writes the journal, such as Rebuild Team Ratings, rolls the cut-off write back.
+- [Maintenance guide](docs/MAINTENANCE_GUIDE.md) · [App guide](docs/USER_GUIDE_APP.md)
+
 ## v4.7.0: input wizard and closing line value
 
 - **Journal schema 5.** The first import after the upgrade adds the append-only table `closing_lines` and nothing else, after a verified backup labelled `pre_clv` in `data/backups`. Every earlier table and row is unchanged. Older versions refuse a schema 5 journal; to go back, restore the `pre_clv` backup.

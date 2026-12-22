@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import UTC, date, datetime
 from pathlib import Path
-from shutil import copy2
+from shutil import copy2, rmtree
 from zipfile import BadZipFile
 
 from . import app_inputs
@@ -293,24 +293,37 @@ def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: di
 
 
 def backup_bundle(data_dir: Path) -> Path:
+    """Copy the journal, the models and the app's inputs to a new folder under data/backups, with checksums.
+
+    The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
+    NBA date and the manual scores. A data directory without data/inputs is backed up without them. If any step
+    fails, the new folder is removed again, so every folder this writes holds a complete backup and its receipt.
+    """
     ledger = data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3"
     started = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     backup = data_dir / "backups" / f"journal_and_models_{started}"
     backup.mkdir(parents=True, exist_ok=False)
-    copied = [_sqlite_backup(ledger, backup / ledger.name)]
-    models = [data_dir / MODEL_PARAMETERS, *(data_dir / REGISTRY_DIR).rglob("*.json")]
-    for model in models:
-        if not model.is_file():
-            continue
-        target = backup / model.relative_to(data_dir)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        copy2(model, target)
-        copied.append(target)
-    _write_json(backup / "receipt.json", {
-        "created_at_utc": utc_text(datetime.now(UTC)),
-        "sha256": {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-                   for file in copied},
-    })
+    try:
+        copied = [_sqlite_backup(ledger, backup / ledger.name)]
+        inputs = app_inputs.inputs_dir(data_dir)
+        files = [data_dir / MODEL_PARAMETERS, *(data_dir / REGISTRY_DIR).rglob("*.json"),
+                 *(sorted(inputs.rglob("*.json")) if inputs.is_dir() else ())]
+        for source in files:
+            if not source.is_file():
+                continue
+            target = backup / source.relative_to(data_dir)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            copy2(source, target)
+            copied.append(target)
+        _write_json(backup / "receipt.json", {
+            "created_at_utc": utc_text(datetime.now(UTC)),
+            "sha256": {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+                       for file in copied},
+        })
+    except BaseException:
+        # A failed backup leaves no folder that could be mistaken for a backup; the folder was created above.
+        rmtree(backup, ignore_errors=True)
+        raise
     return backup
 
 
