@@ -47,3 +47,10 @@ WORKBOOK_SOURCE_TEXT = (
 )
 
 DEMO_INPUTS_TEXT = "Demo data is read-only: nothing can be saved or run."
+
+REPLAY_TEXT = (
+    "Newest games first. **Actual** columns are the final scores; **forecast** columns are what the model forecast "
+    "from the information before the game. The v3 total forecast has one input, the teams' prior scoring total. In a season's first "
+    "games the teams have no scoring history yet, so that input is filled with the training median and every such "
+    "game gets the same forecast total, about 223 to 224 points. Those rows are marked Imputed in Total input."
+)

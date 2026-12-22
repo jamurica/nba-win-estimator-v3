@@ -11,6 +11,9 @@ market, q1, win, comparison, history = st.tabs(
     ["Total lines", "Q1", "Win probability", "Model comparison", "History"])
 
 
+REPLAY_IMPUTED = "Imputed (no scoring history yet)"
+
+
 def _choice(label: str, rows: list[dict], column: str, preferred: str | None = None, key: str = "") -> str | None:
     values = sorted({row[column] for row in rows if row.get(column)})
     if not values:
@@ -190,11 +193,22 @@ with history:
     replay = ui.table("history_forecasts")
     if ui.available(replay, quiet=True):
         st.subheader("Historical replay")
-        season = _choice("Season", replay.rows, "season_end_year", key="replay_season")
-        ui.show(ui.rows_where(replay, season_end_year=season), {
-            "game_date": "Date", "matchup": "Game", "p_selected_home": "Home win", "projected_margin": "Margin",
-            "projected_total": "Total", "observed_home_points": "Home", "observed_away_points": "Away",
-            "model_version": "Model",
-        }, formats={"p_selected_home": ui.PROBABILITY, "projected_margin": ui.SIGNED, "projected_total": ui.POINTS},
-            key="history_replay")
+        seasons = sorted({row["season_end_year"] for row in replay.rows if row.get("season_end_year")})
+        season = _choice("Season", replay.rows, "season_end_year", preferred=seasons[-1] if seasons else None,
+                         key="replay_season")
+        games = sorted(ui.rows_where(replay, season_end_year=season), key=lambda row: row.get("game_date") or "",
+                       reverse=True)
+        if "prior_scoring_total" in replay.header:
+            for row in games:
+                row["total_input"] = "" if row.get("prior_scoring_total") else REPLAY_IMPUTED
+        ui.show(games, {
+            "game_date": "Date", "matchup": "Game", "observed_home_points": "Home (actual)",
+            "observed_away_points": "Away (actual)", "observed_margin": "Margin (actual)",
+            "observed_total": "Total (actual)", "projected_margin": "Margin (forecast)",
+            "projected_total": "Total (forecast)", "total_input": "Total input",
+            "p_selected_home": "Home win (forecast)", "model_version": "Model",
+        }, formats={"observed_home_points": ui.COUNT, "observed_away_points": ui.COUNT,
+                    "observed_margin": "%+d", "observed_total": ui.COUNT, "p_selected_home": ui.PROBABILITY,
+                    "projected_margin": ui.SIGNED, "projected_total": ui.POINTS}, key="history_replay")
+        st.caption(notes.REPLAY_TEXT)
     st.caption(notes.SMALL_SAMPLE_TEXT)

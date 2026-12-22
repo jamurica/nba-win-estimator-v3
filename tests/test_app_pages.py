@@ -82,6 +82,18 @@ def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo)
                 assert row[label] == pytest.approx(float(exported[row["Game"]][column]))
 
 
+def test_historical_replay_labels_actual_scores_apart_from_forecasts(demo):
+    app = _render("evaluation")
+    replay = next(frame.value for frame in app.dataframe if "Total (forecast)" in frame.value.columns)
+    assert {"Home (actual)", "Away (actual)", "Margin (forecast)", "Home win (forecast)"} <= set(replay.columns)
+    assert "Home" not in replay.columns and "Total" not in replay.columns
+    assert list(replay["Date"]) == sorted(replay["Date"], reverse=True)
+    # The first game of the season has no scoring history: its forecast total comes from the imputed input.
+    imputed = replay.loc[replay["Total input"] == "Imputed (no scoring history yet)", "Game"]
+    assert list(imputed) == ["NYK @ BOS"]
+    assert notes.REPLAY_TEXT in _texts(app)
+
+
 @pytest.mark.parametrize("page", PAGES)
 def test_every_page_renders_without_exports(tmp_path, monkeypatch, page):
     (tmp_path / "exports" / "current").mkdir(parents=True)

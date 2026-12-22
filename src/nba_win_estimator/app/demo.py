@@ -411,13 +411,16 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(paths.holdout / "history_quality.csv", QUALITY_COLUMNS, [
         {"cohort": "Demo holdout", "season_end_year": 2025, "model_version": "v3", "games": 1230, "log_loss": 0.63,
          "brier": 0.22, "accuracy": 0.65, "margin_mae": 11.2, "total_mae": 15.0, "as_of_utc": AS_OF}])
-    write_csv(paths.holdout / "history_forecasts.csv", ("game_date", "season_end_year", "matchup", "p_selected_home",
-                                                        "projected_margin", "projected_total", "observed_home_points",
-                                                        "observed_away_points", "model_version"), [
-        {"game_date": journal[index]["game_date"], "season_end_year": 2026,
-         "matchup": f"{journal[index]['away_team_id']} @ {journal[index]['home_team_id']}",
-         "p_selected_home": journal[index]["p_selected_home"], "projected_margin": journal[index]["projected_margin"],
-         "projected_total": journal[index]["projected_total"], "model_version": "v3"} for index in range(2)])
+    write_csv(paths.holdout / "history_forecasts.csv", (
+        "game_date", "season_end_year", "matchup", "p_selected_home", "projected_margin", "projected_total",
+        "observed_home_points", "observed_away_points", "observed_margin", "observed_total", "prior_scoring_total",
+        "model_version"), [
+        {"game_date": row["game_date"], "season_end_year": 2026, "matchup": f"{row['away_team_id']} @ {row['home_team_id']}",
+         "p_selected_home": row["p_selected_home"], "projected_margin": row["projected_margin"],
+         "projected_total": row["projected_total"], "observed_home_points": row["actual_home_score"],
+         "observed_away_points": row["actual_away_score"], "observed_margin": row["actual_margin"],
+         "observed_total": row["actual_total"], "prior_scoring_total": 224.6 if index else None, "model_version": "v3"}
+        for index, row in enumerate(journal[:2])])
     _write_inputs(data_dir, journal, current)
     migrate_ledger(paths.journal)
     return paths
