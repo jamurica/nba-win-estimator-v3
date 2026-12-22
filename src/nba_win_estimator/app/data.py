@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .. import (
     app_inputs,
+    closing_lines,
     q1_comparison,
     q1_live,
     q1_market,
@@ -96,6 +97,11 @@ def _exports() -> tuple[Export, ...]:
         Export("market_calibration", v41_market.CALIBRATION_FILE, "Market calibration",
                v41_market.CALIBRATION_COLUMNS),
         Export("market_ladder", v41_market.LADDER_FILE, "Market ladder", v41_market.LADDER_COLUMNS),
+        Export("closing_fixtures", closing_lines.FIXTURES_FILE, "Closing lines: fixtures",
+               closing_lines.FIXTURE_COLUMNS),
+        Export("clv_lines", closing_lines.LINES_FILE, "Closing line value by line", closing_lines.LINE_COLUMNS),
+        Export("clv_evaluation", closing_lines.EVALUATION_FILE, "Closing line value evaluation",
+               closing_lines.EVALUATION_COLUMNS),
         Export("q1_forecasts", q1_market.FORECAST_FILE, "Q1 forecasts", q1_market.FORECAST_COLUMNS),
         Export("q1_fixtures", q1_market.FIXTURES_FILE, "Q1 inputs: fixtures", q1_market.FIXTURE_COLUMNS),
         Export("q1_issues", q1_market.ISSUES_FILE, "Q1 inputs: issues", q1_market.ISSUE_COLUMNS),

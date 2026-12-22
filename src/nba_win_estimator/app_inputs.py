@@ -22,6 +22,7 @@ from . import closing_lines
 from .current_data import LEAGUE_ZONE, utc_datetime
 from .data import _atomic_write
 from .forecast_ledger import fixture_key, manual_scores, utc_text
+from .q1_absence import CORE_SIZE
 from .q1_comparison import gate_settings
 from .q1_market import flag_value, q1_line, q1_settings
 from .v41_market import market_line, market_settings
@@ -52,7 +53,13 @@ TRAINING_KEYS = tuple(key for key in CONTROL_NAMES if key not in OPERATION_KEYS)
 MARKET_KEYS = tuple(MARKET_CONTROLS)
 Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference")
 Q1_KEYS = tuple(key for key in Q1_WORKBOOK_CONTROLS if key not in Q1_OPERATION_KEYS)
-SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS}
+# App-only settings: no workbook held them, so they are never compared with or copied from a workbook.
+APP_KEYS = ("injury_report_url",)
+SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS, "app": APP_KEYS}
+WORKBOOK_BLOCKS = ("training", "market", "q1")
+# The NBA's injury report page; the season pages of official.nba.com redirect to it. A setting can replace it.
+INJURY_REPORT_URL = "https://www.nba.com/players/injury-report"
+URL_LIMIT = 500
 
 IDENTITY = ("fixture_id", "game_date", "away_team_id", "home_team_id")
 LINE_FIELDS = ("line", "notes")
@@ -60,7 +67,9 @@ Q1_FIELDS = ("home_missing", "away_missing", "total_line", "home_line", "away_li
 # The closing line of each market, typed from tipoff for seven days; the market each field records.
 CLOSING_FIELDS = tuple(closing_lines.ENTRY_FIELDS.values())
 CLOSING_MARKET_OF = {name: market for market, name in closing_lines.ENTRY_FIELDS.items()}
-GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)
+# Absences of the core players, kept in data/inputs only: whether a side was checked and the players ticked out.
+TICK_FIELDS = ("home_checked", "away_checked", "home_out", "away_out")
+GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS, *TICK_FIELDS)
 RESULT_IDENTITY = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
 NOTE_LIMIT = 500
 REASON_LIMIT = 500
@@ -328,12 +337,26 @@ def settings_errors(settings: Mapping) -> list[str]:
 
     errors = []
     for label, check, block in (("Training", training_settings, "training"), ("Market", market_settings, "market"),
-                                ("Q1", q1_settings, "q1"), ("Q1 gate", gate_settings, "q1")):
+                                ("Q1", q1_settings, "q1"), ("Q1 gate", gate_settings, "q1"),
+                                ("Link", _link_settings, "app")):
         try:
             check(dict(settings.get(block) or {}))
         except ValueError as error:
             errors.append(f"{label} settings: {error}")
     return errors
+
+
+def _link_settings(values: Mapping) -> None:
+    url = values.get("injury_report_url")
+    if url is None:
+        return
+    if not isinstance(url, str) or not re.fullmatch(r"https://[^\s/]+\.[^\s]+", url) or len(url) > URL_LIMIT:
+        raise ValueError(f"The injury report link must be an https:// address of at most {URL_LIMIT} characters")
+
+
+def injury_report_url(settings: Mapping) -> str:
+    """The saved injury report link, or the NBA's page when none is saved."""
+    return (settings.get("app") or {}).get("injury_report_url") or INJURY_REPORT_URL
 
 
 def save_settings(data_dir: Path, settings: Mapping, *, now: datetime | None = None) -> dict:
@@ -365,10 +388,10 @@ def _blank(value: object) -> object:
 
 
 def settings_differences(current: Mapping, other: Mapping) -> list[dict]:
-    """The settings whose values differ between two setting sets, block by block."""
+    """The settings whose values differ between two setting sets, block by block; app-only settings are left out."""
     rows = []
-    for block, keys in SETTING_BLOCKS.items():
-        for key in keys:
+    for block in WORKBOOK_BLOCKS:
+        for key in SETTING_BLOCKS[block]:
             left, right = (current.get(block) or {}).get(key), (other.get(block) or {}).get(key)
             if _blank(left) != _blank(right):
                 rows.append({"block": block, "setting": key, "app": left, "workbook": right})
@@ -400,13 +423,40 @@ def _flag(value: object) -> str | None:
     return flag_value(_blank(value))
 
 
+def flag_from_ticks(names: Iterable[str]) -> str:
+    """The missing-core flag of a checked side: the number of ticked core players, stored as 0, 1 or 2+."""
+    flag = flag_value(len(list(names)))
+    assert flag is not None
+    return flag
+
+
+def _ticks(row: Mapping, side: str) -> tuple[bool, list[str] | None]:
+    """Whether the absences of a side were checked, and the core players ticked out (None when not checked)."""
+    names = row.get(f"{side}_out")
+    if names is None or (isinstance(names, float) and math.isnan(names)):
+        names = []
+    if isinstance(names, str) or not isinstance(names, Iterable):
+        raise ValueError(f"The {side} players out must be a list of names")
+    names = [str(name).strip() for name in names]
+    if any(not name or len(name) > 100 for name in names) or len(set(names)) != len(names):
+        raise ValueError(f"The {side} players out must be distinct names")
+    if len(names) > CORE_SIZE:
+        raise ValueError(f"At most {CORE_SIZE} core players can be out per team")
+    checked = row.get(f"{side}_checked")
+    if checked not in (None, True, False):
+        raise ValueError(f"Absences checked of the {side} team must be on or off")
+    if not checked and not names:
+        return False, None
+    return True, names  # Ticking a player checks the side.
+
+
 def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: Fixtures | None = None,
                now: datetime | None = None) -> dict:
     """Validate and save the typed values of one NBA date. Any invalid row means nothing is written.
 
     A blank line or flag keeps the stored value, as in the workbook sheets. Rows with no value are not saved. A
-    priced value equal to the saved one is kept when the listing no longer holds the game, so closing lines can be
-    added to a past date; the import submits listed games only.
+    priced or closing value equal to the saved one is kept when the listing or the closing window no longer holds the
+    game, so closing lines can be added to a past date; the import submits listed games only.
     """
     _refuse_while_running(data_dir)
     path = _games_path(data_dir, day)
@@ -435,8 +485,18 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
             line = _blank(row.get("line"))
             values["line"] = market_line(line) if line is not None else None
             values["notes"] = _note(row.get("notes"))
-            values["home_missing"] = _flag(row.get("home_missing"))
-            values["away_missing"] = _flag(row.get("away_missing"))
+            for side in ("home", "away"):
+                flag = _flag(row.get(f"{side}_missing"))
+                checked, names = _ticks(row, side)
+                if checked:
+                    derived = flag_from_ticks(names or [])
+                    if flag is not None and flag != derived:
+                        raise ValueError(f"The {side} flag {flag} does not match the {len(names or [])} core "
+                                         "players ticked out")
+                    flag = derived
+                values[f"{side}_missing"] = flag
+                values[f"{side}_checked"] = checked
+                values[f"{side}_out"] = names
             for market in ("total", "home", "away"):
                 values[f"{market}_line"] = q1_line(_blank(row.get(f"{market}_line")), market)
             values["q1_notes"] = _note(row.get("q1_notes"))
@@ -449,7 +509,7 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
             for name in CLOSING_FIELDS:
                 value = _blank(row.get(name))
                 values[name] = None if value is None else closing_lines.closing_value(value, CLOSING_MARKET_OF[name])
-            if any(values[name] is not None for name in CLOSING_FIELDS):
+            if any(values[name] not in (None, kept.get(name)) for name in CLOSING_FIELDS):
                 if not closing_fixture:
                     raise ValueError("Closing lines are taken for games with a priced line, from tipoff for 7 days")
                 problem = closing_open(closing_fixture, moment)
@@ -459,6 +519,9 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
             errors.append(f"{label}: {error}")
             continue
         if any(values[name] is not None for name in (*LINE_FIELDS, *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)):
+            for side in ("home", "away"):
+                if not values[f"{side}_checked"]:
+                    del values[f"{side}_checked"], values[f"{side}_out"]
             saved.append({**values, "saved_at_utc": stamp})
     if len({row["fixture_id"] for row in saved}) != len(saved):
         errors.append("Two rows refer to the same fixture")
@@ -468,6 +531,20 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
               "games": sorted(saved, key=lambda row: row["fixture_id"])}
     write_json(path, record)
     return record
+
+
+def save_game(data_dir: Path, day: str, row: Mapping, *, fixtures: Fixtures | None = None,
+              now: datetime | None = None) -> dict:
+    """Save one game of a date, keeping the other saved games of the date as they are, with ``save_games``."""
+    fixtures = fixtures or read_fixtures(data_dir)
+    try:
+        saved = load_games(data_dir, day)
+    except ValueError as error:
+        raise InputError([f"The saved inputs of {day} could not be read: {error}"]) from error
+    identifier = str(row.get("fixture_id") or "")
+    rows = [{key: value for key, value in other.items() if key != "saved_at_utc"}
+            for key, other in saved.items() if key != identifier]
+    return save_games(data_dir, day, [*rows, row], fixtures=fixtures, now=now)
 
 
 # --- Manual final scores ------------------------------------------------------------------------------------------

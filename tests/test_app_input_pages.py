@@ -5,6 +5,7 @@ the validators of app_inputs, and starting an operation goes through runs.start_
 """
 
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -13,8 +14,8 @@ st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from nba_win_estimator import app_inputs  # noqa: E402
-from nba_win_estimator.app import notes, runs  # noqa: E402
-from nba_win_estimator.app.demo import SLATE_DAY, write_demo  # noqa: E402
+from nba_win_estimator.app import notes, runs, ui  # noqa: E402
+from nba_win_estimator.app.demo import CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
@@ -36,6 +37,15 @@ def _open(page: str) -> AppTest:
 
 def _button(app: AppTest, key: str):
     return next(button for button in app.button if button.key == key)
+
+
+def _table(app: AppTest, day: str = SLATE_DAY) -> AppTest:
+    app.radio(key=f"inputs_mode_{day}").set_value("Table").run()
+    assert not app.exception, [error.value for error in app.exception]
+    return app
+
+
+NAVIGATION = ("_back", "_skip")  # Moving between games saves nothing, so it stays available.
 
 
 @pytest.fixture
@@ -65,7 +75,7 @@ def test_demo_inputs_are_read_only_and_show_values_not_imported_yet(tmp_path, mo
     write_demo(folder)
     monkeypatch.setenv(DATA_DIR_ENV, str(folder))
     monkeypatch.setenv(DEMO_ENV, "1")
-    app = _open("inputs")
+    app = _table(_open("inputs"))
     texts = _texts(app)
     assert notes.DEMO_INPUTS_TEXT in texts and "line 225.5" in texts
     assert _button(app, f"save_{SLATE_DAY}").disabled and _button(app, f"import_{SLATE_DAY}").disabled
@@ -75,7 +85,7 @@ def test_demo_inputs_are_read_only_and_show_values_not_imported_yet(tmp_path, mo
 
 
 def test_inputs_save_a_valid_line_and_refuse_an_invalid_one(app_dir):
-    app = _open("inputs")
+    app = _table(_open("inputs"))
     assert _button(app, f"save_{SLATE_DAY}").disabled  # Nothing edited yet.
     app.session_state[EDITOR] = {"edited_rows": {0: {"Total line": 230.5}}, "added_rows": [], "deleted_rows": []}
     app.run()
@@ -95,7 +105,7 @@ def test_inputs_save_a_valid_line_and_refuse_an_invalid_one(app_dir):
 
 
 def test_import_now_starts_market_then_q1_as_one_run(app_dir, started):
-    app = _open("inputs")
+    app = _table(_open("inputs"))
     _button(app, f"import_{SLATE_DAY}").click().run()
     assert not app.exception
     assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
@@ -107,7 +117,8 @@ def test_workbook_source_makes_the_input_pages_view_only(app_dir):
     for page in ("inputs", "results", "settings", "operations"):
         app = _open(page)
         assert notes.WORKBOOK_SOURCE_TEXT in _texts(app)
-        assert all(button.disabled for button in app.button if button.key != "switch_to_app"), page
+        assert all(button.disabled for button in app.button
+                   if button.key != "switch_to_app" and not (button.key or "").endswith(NAVIGATION)), page
 
 
 def test_a_running_operation_blocks_saving_and_starting(app_dir, monkeypatch):
@@ -115,7 +126,113 @@ def test_a_running_operation_blocks_saving_and_starting(app_dir, monkeypatch):
     for page in ("inputs", "operations"):
         app = _open(page)
         assert "Daily Update is running" in _texts(app)
-        assert all(button.disabled for button in app.button), page
+        assert all(button.disabled for button in app.button if not (button.key or "").endswith(NAVIGATION)), page
+
+
+def _wizard(day: str, version: int, fixture: str, name: str) -> str:
+    return f"wizard_{day}_{version}_{fixture}_{name}"
+
+
+def _progress(app: AppTest) -> list[str]:
+    return [element.proto.text for element in app.get("progress")]
+
+
+def _clear_saved(app_dir) -> None:
+    (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").unlink()
+
+
+def test_the_wizard_is_the_default_and_an_untouched_save_stores_no_flag(app_dir):
+    _clear_saved(app_dir)
+    app = _open("inputs")
+    assert app.radio(key=f"inputs_mode_{SLATE_DAY}").value == "Game by game"
+    assert "Game 1 of 2" in _progress(app)
+    links = [element.proto for element in app.get("link_button")]
+    assert links and all(link.url == app_inputs.INJURY_REPORT_URL for link in links)
+    assert "not a live (in-game) line" in _texts(app)
+    _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "save")).click().run()
+    assert not app.exception
+    saved = app_inputs.load_games(app_dir, SLATE_DAY).get("SYNTH-03", {})
+    assert saved.get("home_missing") is None and saved.get("away_missing") is None
+    assert "Game 2 of 2" in _progress(app)
+
+
+def test_the_wizard_sets_flags_from_ticked_players_and_moves_back_and_skips(app_dir, started):
+    _clear_saved(app_dir)
+    app = _open("inputs")
+    _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "skip")).click().run()
+    assert not (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").exists()  # Skip saves nothing.
+
+    step = lambda name: _wizard(SLATE_DAY, 1, "SYNTH-04", name)  # noqa: E731
+    app.checkbox(key=step("home_out_1")).check().run()
+    assert app.checkbox(key=step("home_checked")).value  # Ticking a player checks the team's absences.
+    app.checkbox(key=step("away_checked")).check().run()  # Checked with nobody out: flag 0.
+    app.number_input(key=step("line")).set_value(214.5).run()
+    assert "Flag: **1** (1 of 5 out)" in _texts(app) and "Flag: **0** (0 of 5 out)" in _texts(app)
+    _button(app, step("save")).click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
+    assert (saved["home_missing"], saved["home_out"], saved["home_checked"]) == ("1", ["Demo player CHI-2"], True)
+    assert (saved["away_missing"], saved["away_out"], saved["line"]) == ("0", [], 214.5)
+    assert "Summary of" in " ".join(_progress(app))
+    summary = app.dataframe[0].value
+    assert list(summary["Game"]) == ["DAL @ DEN", "MIA @ CHI"] and summary["Saved flags"].tolist()[1] == "1 / 0"
+
+    _button(app, f"wizard_import_{SLATE_DAY}").click().run()
+    assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
+
+    _button(app, f"wizard_summary_back_{SLATE_DAY}").click().run()
+    again = lambda name: _wizard(SLATE_DAY, 3, "SYNTH-04", name)  # noqa: E731
+    assert app.checkbox(key=again("home_out_1")).value and app.number_input(key=again("line")).value == 214.5
+    app.checkbox(key=again("home_checked")).uncheck().run()  # Unchecking clears the ticks: the flag is blank.
+    assert not app.checkbox(key=again("home_out_1")).value
+    _button(app, again("save")).click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
+    assert saved["home_missing"] is None and "home_out" not in saved and saved["away_missing"] == "0"
+
+    # The table shows the values the wizard saved, and a flag typed there replaces the ticks.
+    app = _table(app)
+    shown = app.dataframe[0].value
+    assert shown.loc[1, "Total line"] == 214.5 and shown.loc[1, "Away missing"] == "0"
+    assert shown.loc[1, "Home missing"] is None
+    editor = f"inputs_{SLATE_DAY}_0"
+    app.session_state[editor] = {"edited_rows": {1: {"Away missing": "1"}}, "added_rows": [], "deleted_rows": []}
+    app.run()
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
+    assert saved["away_missing"] == "1" and "away_out" not in saved and saved["line"] == 214.5
+
+
+def test_the_wizard_takes_closing_lines_from_tipoff_only(app_dir, monkeypatch):
+    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-01-16T03:00:00+00:00"))
+    day = "2026-01-15"
+    app = _open("inputs")
+    closing = app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "closing_line"))
+    assert not closing.disabled and closing.value == 228.0  # The saved correction, not imported yet.
+    assert app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "line")).disabled  # A past game: closing only.
+    assert app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "closing_line")).disabled  # Before tipoff.
+    closing.set_value(228.5).run()
+    _button(app, _wizard(day, 0, CLOSED_FIXTURE, "save")).click().run()
+    assert not app.exception and not app.error
+    assert app_inputs.load_games(app_dir, day)[CLOSED_FIXTURE]["closing_line"] == 228.5
+
+    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-01-23T01:00:00+00:00"))
+    app = _open("inputs")
+    assert app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "closing_line")).disabled
+    assert "up to 7 days after tipoff" in _texts(app)
+
+
+def test_demo_wizard_moves_between_games_but_saves_nothing(tmp_path, monkeypatch):
+    folder = tmp_path / "demo"
+    write_demo(folder)
+    monkeypatch.setenv(DATA_DIR_ENV, str(folder))
+    monkeypatch.setenv(DEMO_ENV, "1")
+    app = _open("inputs")
+    assert _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "save")).disabled
+    assert app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_0")).disabled
+    assert "Flag: **1**, saved in the table" in _texts(app)
+    _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "skip")).click().run()
+    _button(app, _wizard(SLATE_DAY, 1, "SYNTH-04", "skip")).click().run()
+    assert _button(app, f"wizard_import_{SLATE_DAY}").disabled
+    assert "2 of 2 games have saved values the journal does not hold yet" in _texts(app)
 
 
 def test_results_save_scores_and_reject_a_tie(app_dir):
@@ -149,6 +266,19 @@ def test_settings_save_one_block_with_the_validators(app_dir):
     assert not app.exception
     settings = app_inputs.load_settings(app_dir)
     assert settings["market"]["odds"] == 1.9 and settings["training"]["review_after"] == 100
+
+
+def test_settings_save_the_injury_report_link(app_dir):
+    app = _open("settings")
+    link = app.text_input(key="setting_app_injury_report_url_0")
+    link.set_value("http://example.org")
+    next(button for button in app.button if button.label == "Save link").click().run()
+    assert "https:// address" in "\n".join(str(error.value) for error in app.error)
+    app.text_input(key="setting_app_injury_report_url_0").set_value("https://example.org/injuries")
+    next(button for button in app.button if button.label == "Save link").click().run()
+    assert app_inputs.load_settings(app_dir)["app"]["injury_report_url"] == "https://example.org/injuries"
+    app = _open("inputs")
+    assert {element.proto.url for element in app.get("link_button")} == {"https://example.org/injuries"}
 
 
 def test_operations_start_a_direct_operation_and_a_dated_daily_update(app_dir, started):

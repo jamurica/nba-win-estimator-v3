@@ -166,6 +166,15 @@ def errors_box(title: str, errors: Sequence[str]) -> None:
     st.error("\n".join(f"- {error}" for error in errors), title=title)
 
 
+def now() -> datetime:
+    """The time the input pages measure the closing-line window against: the Demo's own time on the Demo."""
+    if paths().demo:
+        from .demo import AS_OF
+
+        return datetime.fromisoformat(AS_OF)
+    return datetime.now(UTC)
+
+
 def league_today() -> date:
     return datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
 

@@ -15,6 +15,7 @@ from nba_win_estimator.forecast_ledger import QUEUE_COLUMNS, fixture_key, write_
 from nba_win_estimator.journal_views import CONFLICT_COLUMNS, RESULT_VIEW_COLUMNS
 from nba_win_estimator.q1_market import FIXTURE_COLUMNS as Q1_FIXTURE_COLUMNS
 from nba_win_estimator.q1_market import RESULT_COLUMNS as Q1_RESULT_COLUMNS
+from nba_win_estimator.q1_market import flag_value
 from nba_win_estimator.v41_market import FIXTURE_COLUMNS as MARKET_FIXTURE_COLUMNS
 from nba_win_estimator.workbook_input import (
     RESULT_HEADERS,
@@ -320,3 +321,61 @@ def test_closing_lines_are_saved_from_tipoff_for_seven_days_for_listed_games_onl
     assert market["entries"] == []
     _closing_listing(data_dir)
     assert app_inputs.read_closing_entries(data_dir) == []
+
+
+@pytest.mark.parametrize("out", range(6))
+def test_the_flag_from_ticked_players_is_the_stored_flag_rule(data_dir, out):
+    names = [f"Player {index}" for index in range(out)]
+    assert app_inputs.flag_from_ticks(names) == flag_value(out) == ("0", "1", "2+", "2+", "2+", "2+")[out]
+    app_inputs.save_games(data_dir, DAY, [_row(GAMES[0], home_checked=True, home_out=names)])
+    saved = app_inputs.load_games(data_dir, DAY)["SYNTH-11"]
+    assert (saved["home_missing"], saved["home_out"], saved["home_checked"]) == (flag_value(out), names, True)
+    assert saved["away_missing"] is None and "away_out" not in saved
+    _, _, _, q1 = app_inputs.read_app_inputs(data_dir)
+    entry, = q1["entries"]
+    assert (entry["home_missing"], entry["away_missing"]) == (flag_value(out), None)
+
+
+def test_ticks_check_a_side_and_must_agree_with_a_typed_flag(data_dir):
+    game = GAMES[0]
+    record = app_inputs.save_games(data_dir, DAY, [_row(game, away_out=["Player 1"], total_line=54.5)])
+    assert record["games"][0]["away_missing"] == "1" and record["games"][0]["away_checked"] is True
+    for row, message in ((_row(game, home_checked=True, home_out=["A"], home_missing="0"), "does not match"),
+                         (_row(game, home_out=["A", "A"]), "distinct names"),
+                         (_row(game, home_out=[f"P{index}" for index in range(6)]), "At most 5"),
+                         (_row(game, home_out="A, B"), "list of names"),
+                         (_row(game, home_checked="yes"), "on or off")):
+        with pytest.raises(app_inputs.InputError, match=message):
+            app_inputs.save_games(data_dir, DAY, [row])
+    # Neither checked nor ticked: a flag typed in the table is kept as before, and none is made up.
+    record = app_inputs.save_games(data_dir, DAY, [_row(game, home_missing="2+", total_line=54.5)])
+    assert record["games"][0]["home_missing"] == "2+" and record["games"][0]["away_missing"] is None
+    assert "home_checked" not in record["games"][0]
+
+
+def test_save_game_replaces_one_game_and_keeps_the_others(data_dir):
+    first, second, _ = GAMES
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=221.5), _row(second, line=219.5, notes="kept")])
+    app_inputs.save_game(data_dir, DAY, _row(first, line=222.5))
+    saved = app_inputs.load_games(data_dir, DAY)
+    assert saved["SYNTH-11"]["line"] == 222.5 and saved["SYNTH-12"]["line"] == 219.5
+    assert saved["SYNTH-12"]["notes"] == "kept"
+    with pytest.raises(app_inputs.InputError, match="multiple of 0.5"):
+        app_inputs.save_game(data_dir, DAY, _row(second, line=219.3))
+    assert app_inputs.load_games(data_dir, DAY)["SYNTH-12"]["line"] == 219.5
+    app_inputs.save_game(data_dir, DAY, _row(first))  # Nothing left: the game is removed, the other stays.
+    assert list(app_inputs.load_games(data_dir, DAY)) == ["SYNTH-12"]
+
+
+def test_the_injury_report_link_is_an_app_setting_never_compared_with_the_workbooks(data_dir):
+    settings = app_inputs.empty_settings()
+    assert app_inputs.injury_report_url(settings) == app_inputs.INJURY_REPORT_URL
+    for url in ("http://example.org/report", "example.org", "https://", "https://x" * 100):
+        settings["app"]["injury_report_url"] = url
+        with pytest.raises(app_inputs.InputError, match="injury report link"):
+            app_inputs.save_settings(data_dir, settings)
+    settings["app"]["injury_report_url"] = "https://official.nba.com/nba-injury-report-2027-28-season/"
+    app_inputs.save_settings(data_dir, settings)
+    loaded = app_inputs.load_settings(data_dir)
+    assert app_inputs.injury_report_url(loaded) == "https://official.nba.com/nba-injury-report-2027-28-season/"
+    assert app_inputs.settings_differences(loaded, app_inputs.empty_settings()) == []

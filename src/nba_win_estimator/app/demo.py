@@ -6,11 +6,12 @@ migration. Nothing is read from a private data directory.
 """
 
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .. import (
     app_inputs,
+    closing_lines,
     q1_comparison,
     q1_live,
     q1_market,
@@ -62,6 +63,7 @@ FIXTURES = (
     ("SYNTH-04", SLATE_DAY, "MIA", "CHI", 109.7, 110.3, (6.0, -5.5, 2.5, -1.0), None),
 )
 STALE_FIXTURE = "SYNTH-01"  # Shows the stale badge on a saved forecast and its unpriced line.
+CLOSED_FIXTURE, CLOSING_LINE = "SYNTH-02", 227.5  # A closing line the journal holds; a corrected one is saved.
 LINES = {"SYNTH-01": 220.5, "SYNTH-02": 226.5, "SYNTH-03": 224.5, "SYNTH-04": 216.5}
 TEAMS = ("BOS", "CHI", "DAL", "DEN", "GSW", "LAL", "MIA", "NYK")
 
@@ -227,7 +229,7 @@ def _q1_rows() -> dict[str, list[dict]]:
                            "min_odds_under": round(1 / (1 - p_over), 3), "entered_line": lines["total"],
                            "priced_variant": "b0_offsets"})
         for side, team in (("home", home), ("away", away)):
-            for rank in (1, 2, 3):
+            for rank in (1, 2, 3, 4, 5):
                 core.append({"fixture_id": fixture, "game_date": day, "side": side, "team_id": team, "rank": rank,
                              "athlete_name": f"Demo player {team}-{rank}", "window_minutes": 340 - rank * 20,
                              "window_games": 10, "core_source": "current", "boxes_through": "2026-01-16"})
@@ -242,6 +244,49 @@ def _q1_rows() -> dict[str, list[dict]]:
                         **{f"{market}_line": line for market, line in lines.items()}, "total_tier": "PASS"})
     return {"forecasts": forecasts, "scenarios": scenarios, "ladder": ladder, "core": core, "fixtures": fixtures,
             "journal": journal}
+
+
+def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """The closing listing, CLV lines and CLV evaluation: the demo games plus fictional earlier lines, computed with
+    the evaluation code itself."""
+    cases, listing = [], []
+    for game in games:
+        if game["fixture_id"] == STALE_FIXTURE:
+            continue  # A stale line has no side, so it gets no CLV.
+        tip_utc, _ = _tip(game["game_date"])
+        fixture = {key: game[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id")}
+        fixture["tipoff_utc"] = tip_utc
+        tipoff = datetime.fromisoformat(tip_utc)
+        closed = game["fixture_id"] == CLOSED_FIXTURE
+        closing = {"line": CLOSING_LINE, "revision": 1,
+                   "recorded_at_utc": (tipoff + timedelta(minutes=20)).isoformat()} if closed else None
+        cases.append(closing_lines.Case(fixture, "total", tipoff, game["market_line"],
+                                        (tipoff - timedelta(hours=7)).isoformat(), False,
+                                        {closing_lines.AS_RECORDED: (game["market_side"], game["market_tier"])},
+                                        closing))
+        until = tipoff + closing_lines.WINDOW
+        listing.append({**fixture, "tipoff_pl": game["tipoff_pl"], "fixture_state": "final" if closed else "scheduled",
+                        "total_line": game["market_line"], "total_side": game["market_side"],
+                        "closing_total": CLOSING_LINE if closed else None, "open_until_utc": until.isoformat(),
+                        "open_until_pl": (until + timedelta(hours=1)).isoformat()[:19],
+                        "status": f"Closing lines stored: Total {CLOSING_LINE:g} (r1)" if closed else
+                        "No closing line stored"})
+    # Fictional earlier lines on 24 NBA dates, so the evaluation shows an interval.
+    for index in range(40):
+        day = date(2025, 11, 20) + timedelta(days=index * 3 // 5)
+        tipoff = datetime(day.year, day.month, day.day, tzinfo=UTC) + timedelta(days=1, minutes=30)
+        side, tier = ("UNDER" if index % 3 == 0 else "OVER"), ("A", "B", "PASS", "B")[index % 4]
+        line = 218.5 + index % 7
+        move = ((index * 7) % 11 - 4) / 2
+        fixture = {"fixture_id": f"SYNTH-H{index + 1:02d}", "game_date": day.isoformat(),
+                   "away_team_id": TEAMS[index % 8], "home_team_id": TEAMS[(index + 3) % 8],
+                   "tipoff_utc": tipoff.isoformat()}
+        closing = {"line": line + (move if side == "OVER" else -move), "revision": 1,
+                   "recorded_at_utc": (tipoff + timedelta(minutes=15)).isoformat()}
+        cases.append(closing_lines.Case(fixture, "total", tipoff, line, (tipoff - timedelta(hours=6)).isoformat(),
+                                        index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, closing))
+    as_of = datetime.fromisoformat(AS_OF)
+    return listing, closing_lines.line_rows(cases), closing_lines.evaluation_rows(cases, as_of=as_of)
 
 
 def _evaluation_rows(segments: tuple[str, ...], extra: dict) -> list[dict]:
@@ -393,6 +438,10 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / q1_market.SCENARIO_FILE, q1_market.SCENARIO_COLUMNS, q1["scenarios"])
     write_csv(out / q1_market.LADDER_FILE, q1_market.LADDER_COLUMNS, q1["ladder"])
     write_csv(out / q1_live.CORE_FILE, q1_live.CORE_COLUMNS, q1["core"])
+    listing, clv_lines, clv_evaluation = _clv_rows(games)
+    write_csv(out / closing_lines.FIXTURES_FILE, closing_lines.FIXTURE_COLUMNS, listing)
+    write_csv(out / closing_lines.LINES_FILE, closing_lines.LINE_COLUMNS, clv_lines)
+    write_csv(out / closing_lines.EVALUATION_FILE, closing_lines.EVALUATION_COLUMNS, clv_evaluation)
     write_csv(out / q1_market.POINT_FILE, q1_market.POINT_COLUMNS, [
         {"data_status": "Fresh", "window": "all", "flag_group": "All", "target": target, "games": 2, "b0_mae": 3.1,
          "offsets_mae": 3.0, "sample_note": "Fictional demo games", "as_of_utc": AS_OF}
@@ -448,6 +497,12 @@ def _write_inputs(data_dir: Path, journal: list[dict], current: list[dict]) -> N
         games.append(row)
     app_inputs.write_json(folder / app_inputs.GAMES / f"{SLATE_DAY}.json", {
         "format": app_inputs.FORMAT, "game_date": SLATE_DAY, "saved_at_utc": AS_OF, "games": games})
+    # A corrected closing line, saved after the stored one and not imported yet.
+    closed = next(row for row in journal if row["fixture_id"] == CLOSED_FIXTURE)
+    app_inputs.write_json(folder / app_inputs.GAMES / f"{closed['game_date']}.json", {
+        "format": app_inputs.FORMAT, "game_date": closed["game_date"], "saved_at_utc": AS_OF, "games": [{
+            **{key: closed[key] for key in app_inputs.IDENTITY}, "closing_line": CLOSING_LINE + 0.5,
+            "saved_at_utc": AS_OF}]})
     settled = next(row for row in journal if row["fixture_id"] == "SYNTH-01")
     app_inputs.write_json(folder / app_inputs.RESULTS_FILE, {"format": app_inputs.FORMAT, "saved_at_utc": AS_OF, "results": [{
         **{key: settled[key] for key in app_inputs.RESULT_IDENTITY}, "fixture_key": fixture_key(settled),

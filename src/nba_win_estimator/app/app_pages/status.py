@@ -8,7 +8,7 @@ import streamlit as st
 from nba_win_estimator import app_inputs
 from nba_win_estimator.app import data, notes, runs, ui
 
-BLOCK_TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1"}
+BLOCK_TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1", "app": "Links"}
 
 
 def _name(path: Path | None) -> str:

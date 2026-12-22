@@ -1,4 +1,5 @@
-"""Settings: the training, total-line pricing, Q1 pricing and Q1 gate settings the workbook control panels held.
+"""Settings: the training, total-line pricing, Q1 pricing and Q1 gate settings the workbook control panels held,
+and the links of the app.
 
 Each block is saved on its own with the validators the control panel applies; a blank field uses the default, as a
 blank workbook cell did. The values are copied once from the workbooks when the input source is switched to the app.
@@ -17,7 +18,7 @@ from nba_win_estimator.q1_comparison import GateSettings
 from nba_win_estimator.q1_market import Q1Settings
 from nba_win_estimator.v41_market import MarketSettings
 
-INTEGER, DECIMAL, CHOICE = "integer", "decimal", "choice"
+INTEGER, DECIMAL, CHOICE, TEXT = "integer", "decimal", "choice", "text"
 MARKET, Q1, GATE = MarketSettings(), Q1Settings(), GateSettings()
 # Block, key, label, kind, default shown, choices or (step, format), help.
 FIELDS = {
@@ -54,10 +55,16 @@ FIELDS = {
         ("margin", "Q1 non-inferiority margin (points)", DECIMAL, GATE.margin, (0.01, "%.2f"),
          "Gate: 0.01 to 0.50 points."),
     ),
+    "app": (
+        ("injury_report_url", "NBA injury report link", TEXT, app_inputs.INJURY_REPORT_URL, None,
+         "Shown on each game of the Inputs page. An https:// address; change it if the NBA moves the report."),
+    ),
 }
-TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1 pricing and promotion gate"}
+TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1 pricing and promotion gate",
+          "app": "Links"}
 # The titles inside a sentence.
-LOWER = {"training": "training", "market": "total-line pricing", "q1": "Q1 pricing and promotion gate"}
+LOWER = {"training": "training", "market": "total-line pricing", "q1": "Q1 pricing and promotion gate",
+         "app": "link"}
 
 
 def _number(value: object, kind: str) -> int | float | None:
@@ -84,6 +91,10 @@ def _field(block: str, field: tuple, saved: Mapping, *, disabled: bool) -> objec
     key, label, kind, default, extra, help_text = field
     widget_key = f"setting_{block}_{key}_{version}"
     hint = f"Blank uses the default: {default}." + (f" {help_text}" if help_text else "")
+    if kind == TEXT:
+        value = saved.get(key)
+        return st.text_input(label, value="" if value is None else str(value), key=widget_key, disabled=disabled,
+                             placeholder=f"Default {default}", max_chars=app_inputs.URL_LIMIT, help=hint) or None
     if kind == CHOICE:
         value = _choice(saved.get(key))
         options = ["", *extra] + ([value] if value and value not in extra else [])
