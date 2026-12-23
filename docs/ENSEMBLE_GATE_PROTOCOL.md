@@ -1,0 +1,101 @@
+# Ensemble activation gate protocol (Stage 10, Part B2)
+
+A newly trained ensemble no longer goes live by itself. It is registered as a **Candidate**, journaled beside the live ensemble, and judged once on common prospective games. Only an explicit, dated decision by the maintainer makes it live. This protocol was written and committed before any gate code. It implements the approved decision "a new ensemble never goes live automatically" and the gate proposed in Stage 10 Part A (section A4 of the [recalibration protocol](RECALIBRATION_PROTOCOL.md)).
+
+Nothing here changes how a forecast is computed, priced or stored. The win probability, the total-line prices, the Champion and its promotion gate are unchanged.
+
+## Roles
+
+- **Active ensemble.** The one ensemble that issues the main ensemble forecast, prices the total lines, bases the Q1 B0 model and appears in every ensemble export and page. There is at most one.
+- **Candidate.** The newest ensemble registered under this protocol that has never been Active. There is at most one. It is journaled for every fixture beside the Active, from the same update and the same inputs. It never prices a line, never bases a Q1 model and never appears as the main ensemble.
+
+Registry statuses of an ensemble: *Active ensemble*, *Candidate* (counting), *Eligible* (passed, waiting for a decision), *Failed*, *Superseded* (replaced by a newer Candidate before a decision), *Retired* (was Active, then replaced or rolled back), *Earlier* (registered before this protocol and not Active).
+
+## Decisions
+
+Every change of the Active ensemble is an appended, dated registry decision with a reason. Decisions are never rewritten or deleted.
+
+1. **Register** (operation 12, Train Ensemble Candidate). Registers the new artifact with its registration time and `gate: "v1"`. It becomes the Candidate. An earlier Candidate that has no decision becomes *Superseded*; its count is discarded.
+2. **Activate** (operation 8, Change Active Model, with the Candidate's version). Allowed only when the Candidate's frozen verdict is *Eligible*, when a Q1 B0 model fitted on the Candidate's base exists (operation 16 fits it), and after a typed confirmation. The previous Active becomes *Retired*.
+3. **Roll back** (operation 8, `ROLLBACK SHADOW`). Restores the Active that preceded the last activation, after a typed confirmation and with a reason. Its Q1 model is found by base version (see Q1 pairing).
+
+**Initial Active.** Ensembles registered before this protocol have no registration time. Until the first decision, the Active ensemble is chosen among them by the earlier rule: the newest one whose training cutoff precedes the slate date and that was not rolled back. On the maintainer's data this is `v40-ensemble-20261214-bc9417aa897115b5`. Upgrading writes nothing to the registry and changes no forecast.
+
+**Time.** Every reader resolves the Active and the Candidate as of the moment it reads, by replaying the decisions dated up to then. A forecast issued at a time belongs to the Active of that time.
+
+## Blinding
+
+Before the verdict, only the Candidate's progress is exported and shown: the number of common games, the number of NBA dates, the dropped and stale counts, and *Too early*. No metric of the Candidate reaches an export, a page or a workbook. The Candidate's journal rows are kept apart from the ensemble rows that every view reads.
+
+## Gate sample
+
+- **Start.** S is the later of the Candidate's registration time and the last change of the Active ensemble. Forecasts issued before S do not count. A change of the Active ensemble while a Candidate is counting therefore restarts its count.
+- **Common game.** A regular-season game at a home venue with:
+  - a prospective forecast of the Active ensemble and one of the Candidate, both issued at or after S and before tip-off; the newest of each is used;
+  - both forecasts fresh (built on team box scores through the last completed NBA date);
+  - an accepted final result with no open conflict, whose date and teams match the forecasts.
+- **Dropped game.** A game with forecasts of both that is postponed, cancelled, moved to another NBA date, or still has no accepted result 72 hours after its forecast tip-off, is dropped and counted. A dropped game never delays the verdict beyond those 72 hours.
+- **Stale game.** A game where either forecast was built on stale team box scores is left out and counted.
+- **Sample.** Order the common games by tip-off. The sample is every common game on or before the NBA date on which the 300th common game falls, and it extends until it covers at least 20 NBA dates. The verdict waits until every game with forecasts of both on or before that date is settled or dropped.
+
+## Statistic and verdict
+
+For every game in the sample:
+
+- log-loss difference: log loss of the Candidate's home-win probability minus that of the Active (probabilities clipped to [1e-6, 1 − 1e-6]);
+- total-error difference: |actual total − Candidate total| − |actual total − Active total|.
+
+The 95% interval of each mean difference is a paired bootstrap that resamples whole NBA dates: 2,000 resamples, seed 2027, two-sided percentile interval. Its upper end is used.
+
+**Pass** when all three hold:
+
+1. the upper end of the log-loss difference is at most **+0.010**;
+2. the upper end of the total-error difference is at most **+0.30 points**;
+3. the Candidate's mean log loss is not above that of Elo (`p_elo` stored with the Active forecast) on the same games.
+
+Otherwise **Fail**, with every failed condition listed.
+
+**Once.** The gate is evaluated in the first Daily Update after the sample is complete. The verdict and its evidence (games, dates, dropped, stale, means, intervals, Elo log loss, reasons) are appended to the registry and never recomputed.
+
+- *Pass* makes the Candidate *Eligible*. Nothing happens automatically: the maintainer decides whether to activate it.
+- *Fail* makes it *Failed*. It stops being journaled, and the Active stays.
+
+**Timeout.** A Candidate without a decision is superseded by the next registration. A Candidate that has not completed its sample by the end of the regular season keeps counting only regular-season games.
+
+## Q1 pairing
+
+The Q1 B0 model records the ensemble version whose replayed residuals it was fitted on (its base). The Q1 model in force is the newest B0 whose ensemble base is the Active ensemble. When the Active is an ensemble, a B0 fitted on another base is never used, also not as a fallback.
+
+- **Before activation**, operation 16 Fit Q1 Model fits the Active base as before and, while the Candidate is Eligible, also the Candidate base. The Candidate's B0 forecasts are not issued.
+- **Activation** is refused without a B0 on the Candidate base.
+- **Rollback** restores the previous Active and therefore the newest B0 on its base. If no such B0 exists, the rollback is allowed only after a notice that says so: Q1 then has no forecasts and no prices until operation 16 fits a B0 for that base.
+- The Q1 Ridge Challenger does not depend on the base. Its gate compares it with the B0 on the Active base.
+
+## Drift warnings
+
+The log-loss drift warning counts only forecasts of the present Active version issued while it was Active. Its count restarts at activation, and it shows *Not enough games* until 100 settled games.
+
+## Older versions
+
+Once a Candidate has journal rows, a version before 4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. Going back to a version before 4.9.0 is then unsafe. Make a backup (operation 9) before the first operation 12 under this protocol.
+
+## Expected pass rate
+
+**Analytic estimate.** In Stage 10 the median 95% half-widths at 300 common games were 0.0062 (log loss) and 0.21 points (total MAE), which correspond to standard errors of about 0.0032 and 0.107. A Candidate exactly as good as the Active passes a limit when its observed mean difference is at most the limit minus the half-width, so with probability about Φ(m / SE − 1.96):
+
+- log loss: Φ(0.010 / 0.0032 − 1.96) ≈ 0.89;
+- total MAE: Φ(0.30 / 0.107 − 1.96) ≈ 0.80;
+- both: about 0.71 to 0.80, depending on how the two differences are correlated.
+
+The Elo condition lowers this further when the ensemble's lead over Elo is small.
+
+**Simulation.** `nba_win_estimator.ensemble_gate_simulation` (research, read only) measures the same on past seasons:
+
+- Per-game differences F_k − G_k of the development seasons 2020-21 to 2024-25 from the Stage 10 cache (the two recipes of section A4), centred within each season so that the Candidate is as good as the Active on average.
+- Every NBA date of a season starts one sample. The gate above is applied exactly as coded, the Elo condition included.
+- Reported: the pass share per condition and jointly; the share that fails **only** because of the Elo condition; the pass share when a degradation δ is added (log loss 0 to 0.012, total MAE 0 to 0.4), and the degradation that passes 50% and 20% of the time.
+- Optimism check: the spread of non-overlapping sample means compared with the bootstrap standard error.
+
+**Caveats.** Resampling NBA dates ignores correlation within a fortnight, so the intervals are probably too narrow and the pass rate of a worse Candidate too high. The simulation compares two different recipes; a retrain of the same recipe is more correlated with the Active, which raises the pass rate of an equal Candidate and sharpens the detection of a worse one.
+
+The simulated numbers are added below as a dated amendment, after this protocol was committed.
