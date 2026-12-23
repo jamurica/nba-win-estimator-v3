@@ -142,3 +142,5 @@ The maintainer decided these points after the independent review of the gate cod
 **A pass counts only against its Active.** The verdict records the Active ensemble it was measured against. If the Active changes after the verdict, by any activation or rollback, the pass is no longer valid: the Candidate shows *No longer valid* ("Pass no longer valid: the Active ensemble changed"), is no longer journaled and cannot be activated, even if the same version becomes Active again. A new Candidate is needed. A failed Candidate is never reopened.
 
 **Statuses.** Add *No longer valid* to the ensemble statuses. *Rejected* marks an ensemble removed by the earlier rollback rule; *Retired* an ensemble that was Active under this protocol and was replaced. Operation 8 offers an ensemble only while it is *Eligible*.
+
+**Edge cases found by the review of these changes.** After the first decision, if no ensemble is Active (a rollback with nothing to restore), no Q1 B0 is in force: Q1 is not priced until an ensemble is Active again and 16 has fitted it. A pass that does not record the Active it was measured against is not valid, and an activation built on one is refused.

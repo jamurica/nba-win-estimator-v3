@@ -311,7 +311,7 @@ def _ensemble_decisions(manifest: dict, entries: Mapping) -> list[dict]:
             evidence = row.get("evidence") or {}
             if version is None or not _gated(entries[version]) or not evidence.get("passed"):
                 raise ValueError("An ensemble activation without a passed gate is recorded")
-            if evidence.get("active_model_version", active) != active:
+            if evidence.get("active_model_version") != active:
                 raise ValueError("An ensemble activation on a pass measured against another Active is recorded")
             stack.append(active)
             active = version
@@ -701,22 +701,25 @@ def load_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime, base_ver
     - Until the first activation or rollback of an ensemble under the gate protocol (``base_version`` None): the
       newest B0, as before the protocol, except a B0 fitted on a gate-protocol ensemble that was never Active (a
       Candidate). A Candidate's Q1 model is never used before its activation.
-    - From then on (``base_version`` a version): only a B0 fitted on that ensemble, never one of another base.
+    - From then on (``base_version`` a version): only a B0 fitted on that ensemble, never one of another base; with
+      no Active ensemble, none.
 
     Two B0s fitted in one run carry different times (the Candidate's one second earlier), so the order is unambiguous.
     """
     unproven = None
     if base_version is IN_FORCE:
-        base_version, unproven = _q1_rule(data_dir, slate_date, as_of)
+        by_base, base_version, unproven = _q1_rule(data_dir, slate_date, as_of)
+        if by_base and base_version is None:
+            return None
     if base_version is not None:
         return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of, keep=lambda model: _base(model) == base_version)
     if unproven is None:
-        unproven = _q1_rule(data_dir, slate_date, as_of)[1]
+        unproven = _q1_rule(data_dir, slate_date, as_of)[2]
     return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of, keep=lambda model: _base(model) not in unproven)
 
 
-def _q1_rule(data_dir: Path, slate_date: date, as_of: datetime) -> tuple[str | None, frozenset]:
-    """The Q1 base in force (None before the first decision) and the bases a B0 must never have.
+def _q1_rule(data_dir: Path, slate_date: date, as_of: datetime) -> tuple[bool, str | None, frozenset]:
+    """Whether Q1 is selected by base, the base in force (the Active, possibly None) and the bases a B0 must never have.
 
     Before the first activation or rollback under the protocol only the registry manifest is read, as the earlier
     rule did: every gate-protocol ensemble is then unproven, because none has been Active.
@@ -727,14 +730,14 @@ def _q1_rule(data_dir: Path, slate_date: date, as_of: datetime) -> tuple[str | N
     protocol_rollback = any(row.get("gate") == GATE_PROTOCOL and utc_datetime(row["decided_at_utc"]) <= as_of
                             for row in _ensemble_rollbacks(manifest, entries).values())
     if decided_at is None and not protocol_rollback:
-        return None, frozenset(version for version, entry in entries.items() if _gated(entry))
+        return False, None, frozenset(version for version, entry in entries.items() if _gated(entry))
     roles = ensemble_roles(data_dir, slate_date, as_of=as_of)
-    return roles.active, roles.unproven
+    return True, roles.active, roles.unproven
 
 
 def active_q1_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str | None:
     """The base a Q1 model must have: the Active ensemble from the first decision under the protocol, else None."""
-    return _q1_rule(data_dir, slate_date, as_of)[0]
+    return _q1_rule(data_dir, slate_date, as_of)[1]
 
 
 def any_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime) -> bool:
@@ -855,9 +858,10 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
     moment = datetime.now(UTC)
     today = moment.astimezone(LEAGUE_ZONE).date()
     try:
-        base, unproven = _q1_rule(data_dir, today, moment)
+        by_base, base, unproven = _q1_rule(data_dir, today, moment)
+        known = not (by_base and base is None)  # With no Active ensemble after a decision no B0 is in force.
     except (OSError, ValueError):
-        base, unproven = None, frozenset()
+        by_base, base, unproven, known = False, None, frozenset(), False  # Unknown rule: no B0 is marked in force.
     try:
         waiting = ensemble_roles(data_dir, today, as_of=moment).candidate
     except (OSError, ValueError):
@@ -892,8 +896,8 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
     usable = [row for row in rows if row["status"] != "Unavailable"]
     # The Q1 Champion B0 follows load_q1_model: by the Active base from the first decision, before that the newest
     # B0 that was not fitted on a never-Active Candidate.
-    b0 = [row for row in usable if row["kind"] == "B0" and (
-        bases.get(row["model_version"]) == base if base is not None else bases.get(row["model_version"]) not in unproven)]
+    b0 = [row for row in usable if known and row["kind"] == "B0" and (
+        bases.get(row["model_version"]) == base if by_base else bases.get(row["model_version"]) not in unproven)]
     ridge = [row for row in usable if row["kind"] != "B0"]
 
     def newest(items: list[dict]) -> dict | None:

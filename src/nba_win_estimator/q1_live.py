@@ -86,7 +86,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     context = Q1Context()
     try:
         base = active_q1_base(data_dir, day, as_of=as_of)
-        context.model = load_q1_model(data_dir, day, as_of=as_of, base_version=base)
+        context.model = load_q1_model(data_dir, day, as_of=as_of)
         missing = None
         if context.model is None:
             missing = NO_BASE_MODEL.format(version=base) if base and any_q1_model(data_dir, day, as_of=as_of) \

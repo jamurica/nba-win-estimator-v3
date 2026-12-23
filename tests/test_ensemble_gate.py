@@ -24,7 +24,7 @@ from nba_win_estimator.ensemble_gate import (
     log_losses,
     sample_end,
 )
-from nba_win_estimator.forecast_ledger import LedgerSnapshot, read_snapshot
+from nba_win_estimator.forecast_ledger import LedgerSnapshot, read_snapshot, utc_text
 from nba_win_estimator.model_registry import (
     activate_ensemble,
     active_ensemble,
@@ -185,7 +185,7 @@ def test_the_q1_registry_marks_the_b0_fitted_for_the_candidate(tmp_path, monkeyp
         m for m in models if m.model_version == version))
     monkeypatch.setattr(model_registry, "ensemble_roles", lambda *args, **kwargs: SimpleNamespace(
         candidate=FIRST, active=LEGACY, q1_by_base=True, unproven=frozenset()))
-    monkeypatch.setattr(model_registry, "_q1_rule", lambda *args: (LEGACY, frozenset()))
+    monkeypatch.setattr(model_registry, "_q1_rule", lambda *args: (True, LEGACY, frozenset()))
     statuses = {row["model_version"]: row["status"] for row in model_registry.q1_registry_rows(tmp_path)}
     assert list(statuses.values()) == ["Q1 Champion", "B0 for the Candidate", "Superseded"]
 
@@ -567,3 +567,43 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
     source = (Path(v40_workflow.__file__).parent).glob("*.py")
     writers = [path.name for path in source if "register_run(" in path.read_text(encoding="utf-8")]
     assert writers == ["v40_workflow.py"]
+
+
+def test_with_no_active_ensemble_after_a_protocol_decision_no_q1_model_is_in_force(registry, monkeypatch):
+    on_legacy, = _q1_models(monkeypatch, [(LEGACY, NOW - timedelta(days=3))])
+    assert load_q1_model(registry.path, DAY, as_of=NOW) is on_legacy
+    moment = NOW + timedelta(hours=1)
+    assert rollback_active_ensemble(registry.path, DAY, approved=True, reason="Back", as_of=moment) is None
+    assert load_q1_model(registry.path, DAY, as_of=moment) is None  # Not the B0 of the rolled-back ensemble.
+    statuses = [row["status"] for row in model_registry.q1_registry_rows(registry.path)]
+    assert "Q1 Champion" not in statuses
+
+
+def test_a_pass_without_its_active_on_record_is_not_valid(registry):
+    registry.add(FIRST, NOW)
+    registry.bases[FIRST] = ["q1-first"]
+    folder = registry.path / model_registry.REGISTRY_DIR
+    manifest = _manifest(registry.path)
+    passed = NOW + timedelta(days=10)
+    manifest["ensemble_gate_verdicts"] = {FIRST: {"passed": True, "evaluated_at_utc": utc_text(passed)}}
+    model_registry._write_manifest(folder, manifest)
+    assert ensemble_roles(registry.path, DAY, as_of=passed).state == "No longer valid"
+    with pytest.raises(ValueError, match="Pass no longer valid"):
+        activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="r", as_of=passed)
+    manifest["ensemble_decisions"] = [{"action": "activate", "previous_version": LEGACY, "model_version": FIRST,
+                                       "reason": "r", "decided_at_utc": utc_text(passed),
+                                       "evidence": {"passed": True}}]
+    model_registry._write_manifest(folder, manifest)
+    with pytest.raises(ValueError, match="another Active"):
+        ensemble_roles(registry.path, DAY, as_of=passed)
+
+
+def test_an_unreadable_q1_rule_marks_no_b0_in_force(registry, monkeypatch):
+    _q1_models(monkeypatch, [(LEGACY, NOW - timedelta(days=3))])
+
+    def unreadable(*args):
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(model_registry, "_q1_rule", unreadable)
+    statuses = [row["status"] for row in model_registry.q1_registry_rows(registry.path)]
+    assert "Q1 Champion" not in statuses

@@ -164,7 +164,6 @@ def _q1_context(data_dir: Path, day: date, moment: datetime):
     """The registered Q1 models without labels or player boxes, for imports and evaluations."""
     from .model_registry import (
         active_q1,
-        active_q1_base,
         load_q1_challenger,
         load_q1_model,
     )
@@ -172,8 +171,7 @@ def _q1_context(data_dir: Path, day: date, moment: datetime):
 
     context = Q1Context()
     try:
-        context.model = load_q1_model(data_dir, day, as_of=moment,
-                                      base_version=active_q1_base(data_dir, day, as_of=moment))
+        context.model = load_q1_model(data_dir, day, as_of=moment)
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     try:
