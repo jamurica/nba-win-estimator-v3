@@ -88,7 +88,7 @@ REQUEST_FIELDS = {
     "train-q1": ("reason",),
 }
 CONFIRMATION_WORDS = {"full": "FULL", "model": "CONFIRM", "model-q1": "CONFIRM"}
-FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW")
+FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
 FULL_PREFERENCES = ("api", "manual")
 Q1_PREFERENCES = ("BALLDONTLIE", "ESPN")
@@ -739,9 +739,11 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
     if operation == "model":
         model = values.get("model_id", "")
         known = {row["model_version"] for row in _registered(data_dir, "model_registry.csv")
-                 if row.get("model_version") and str(row.get("is_active")) not in ("1", "True", "true")}
+                 if row.get("model_version") and str(row.get("is_active")) not in ("1", "True", "true")
+                 and row.get("status") != "Active ensemble"}
         if model not in known and model not in FULL_ROLLBACK:
-            errors.append("Select a registered model that is not active, ROLLBACK or ROLLBACK SHADOW")
+            errors.append("Select a registered model that is not active, ROLLBACK, ROLLBACK SHADOW or "
+                          "ROLLBACK SHADOW WITHOUT Q1")
     if operation == "model-q1":
         model = values.get("model_id", "")
         known = {row["model_version"] for row in _registered(data_dir, "q1_model_registry.csv")

@@ -108,6 +108,12 @@ def test_models_shows_drift_warnings_and_evaluation_compares_t2(demo):
     models = _render("models")
     assert "Drift warnings" in [element.value for element in models.subheader]
     assert notes.DRIFT_TEXT in _texts(models)
+    assert "Ensemble gate" in [element.value for element in models.subheader]
+    assert notes.ENSEMBLE_GATE_TEXT in _texts(models)
+    tiles = {metric.label: metric.value for metric in models.metric}
+    assert tiles["Common games"] == "118 / 300" and tiles["NBA dates"] == "17 / 20"
+    assert (tiles["State"], tiles["Verdict"]) == ("Counting", "Too early")
+    assert "demo-ensemble-v5" in _texts(models)
     evaluation = _render("evaluation")
     table = next(frame.value for frame in evaluation.dataframe if "Log loss, T2" in frame.value.columns)
     assert {"Log loss, stored price", "Log loss, 0.5", "Brier, T2"} <= set(table.columns)

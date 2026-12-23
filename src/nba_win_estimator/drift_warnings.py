@@ -4,8 +4,9 @@ Two checks are written to drift_warnings.csv in every Daily Update:
 
 * Log loss: the mean log loss of the live ensemble's home-win probability over its last 100 settled games, against
   the pooled per-game log loss of the issued probability in the 2020-21 to 2025-26 study seasons plus 2.576 standard
-  errors of a 100-game mean (drift_reference.json). Only forecasts of the live version count, so the count starts
-  again after a version change; each game uses the version's newest fresh forecast before tipoff.
+  errors of a 100-game mean (drift_reference.json). Only forecasts of the Active version issued while it was Active
+  count, so the count starts again after each activation or rollback; each game uses the version's newest fresh
+  forecast before tipoff. Candidate forecasts never count.
 * Total bias: the median total error of the ensemble over the last 30 NBA dates (the evidence the line pricing uses,
   at least 30 games), against zero, with the season-to-season spread of earlier seasons and the median's own standard
   error: it warns when |b| > 2.576 x sqrt(v0 + SE^2).

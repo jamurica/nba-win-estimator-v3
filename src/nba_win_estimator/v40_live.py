@@ -102,13 +102,13 @@ def open_ensemble(data_dir: Path, day: date, *, online: bool) -> EnsembleSlate:
     slate = EnsembleSlate()
     moment = datetime.now(UTC)
     try:
-        slate.candidate = active_ensemble(data_dir, day, as_of=moment)
-    except (OSError, ValueError):
-        slate.message = "The registered ensemble artifact could not be verified."
-    try:
         slate.gate, slate.gate_roles = gate_candidate(data_dir, day, as_of=moment)
     except (OSError, ValueError):
         slate.gate, slate.gate_message = None, "The ensemble Candidate could not be verified; it is not journaled."
+    try:
+        slate.candidate = active_ensemble(data_dir, day, as_of=moment)
+    except (OSError, ValueError):
+        slate.message = "The registered ensemble artifact could not be verified."
     else:
         if slate.candidate is None:
             slate.message = "No verified ensemble candidate is registered for this NBA date."

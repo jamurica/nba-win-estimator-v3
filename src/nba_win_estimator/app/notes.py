@@ -57,9 +57,24 @@ def lineup_side(flags: dict | None) -> str:
 
 
 DRIFT_TEXT = (
-    "Warnings only: they never change a forecast, a price or a model. Log loss counts the live ensemble version's "
-    "own forecasts, so the count starts again after a version change. The total bias is compared with zero, allowing "
-    "for ordinary season-to-season drift."
+    "Warnings only: they never change a forecast, a price or a model. Log loss counts the Active ensemble's own "
+    "forecasts issued while it is Active, so the count starts again after each activation or rollback. The total "
+    "bias is compared with zero, allowing for ordinary season-to-season drift."
+)
+
+ENSEMBLE_GATE_TEXT = (
+    "A newly trained ensemble is a Candidate: it is journaled beside the Active ensemble but never prices a line, "
+    "never feeds Q1 and is never the main forecast. The gate judges it once, on the first 300 common settled games "
+    "with fresh forecasts (at least 20 NBA dates, about six weeks). It passes when the upper 95% bounds of its "
+    "log-loss and total-MAE differences from the Active are at most +0.010 and +0.30 points and its log loss is not "
+    "worse than Elo. No metric of the Candidate is shown before the verdict. A passed Candidate becomes Active only "
+    "through 8 Change Active Model, with a reason and CONFIRM. An equal Candidate passes about three times in four."
+)
+
+ENSEMBLE_ROLLBACK_NOTE = (
+    "ROLLBACK SHADOW restores the previous Active ensemble and the Q1 model fitted on its base. It is refused when no "
+    "such Q1 model exists; ROLLBACK SHADOW WITHOUT Q1 rolls back anyway, and Q1 then has no forecasts and no prices "
+    "until 16 Fit Q1 Model fits one."
 )
 
 FAIR_ODDS_TEXT = (

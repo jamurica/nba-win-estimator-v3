@@ -14,6 +14,7 @@ from .. import (
     app_inputs,
     closing_lines,
     drift_warnings,
+    ensemble_gate,
     q1_comparison,
     q1_live,
     q1_market,
@@ -57,6 +58,7 @@ SLATE_DAY = "2026-01-17"
 AS_OF = "2026-01-17T18:00:00+00:00"
 ENSEMBLE = "demo-ensemble-v4"
 CANDIDATE = "demo-ridge-candidate"
+GATE_CANDIDATE = "demo-ensemble-v5"
 Q1_B0 = "demo-q1-b0"
 Q1_RIDGE = "demo-q1-ridge"
 # Fixture, NBA date, away, home, Champion home and away points, model offsets, final score (None while scheduled).
@@ -422,8 +424,17 @@ def write_demo(data_dir: Path) -> AppPaths:
         {"model_version": CANDIDATE, "status": "Candidate", "is_active": 0, "trained_at_utc": "2026-01-10T12:00:00+00:00",
          "training_start": "2023-10-24", "training_end": "2026-01-09", "observations": 2900, "elo_variant": "E0",
          "validation_log_loss": 0.6421, "validation_brier": 0.2251, "reason": "Demo candidate"},
-        {"model_version": ENSEMBLE, "status": "Candidate", "is_active": 0, "reason": "Demo ensemble shadow"},
+        {"model_version": ENSEMBLE, "status": "Active ensemble", "is_active": 0, "reason": "Demo Active ensemble"},
+        {"model_version": GATE_CANDIDATE, "status": "Candidate", "is_active": 0,
+         "trained_at_utc": "2025-12-28T09:00:00+00:00", "reason": "Demo ensemble Candidate"},
     ])
+    write_csv(out / ensemble_gate.GATE_FILE, ensemble_gate.GATE_COLUMNS, [{
+        "active_model_version": ENSEMBLE, "candidate_model_version": GATE_CANDIDATE, "state": "Counting",
+        "verdict": ensemble_gate.TOO_EARLY, "common_games": 118, "needed_games": ensemble_gate.SAMPLE_GAMES,
+        "nba_dates": 17, "needed_dates": ensemble_gate.MINIMUM_DATES, "dropped_games": 1, "stale_games": 2,
+        "pending_games": 6, "first_game_date": "2025-12-29", "last_game_date": "2026-01-16",
+        "gate_start_utc": "2025-12-28T09:00:00Z", "log_loss_limit": ensemble_gate.LOG_LOSS_LIMIT,
+        "total_mae_limit": ensemble_gate.TOTAL_MAE_LIMIT, "q1_ready": 0, "as_of_utc": AS_OF}])
     write_csv(out / PROMOTION_GATE_FILE, PROMOTION_GATE_COLUMNS, [{
         "model_version": CANDIDATE, "champion_version": "v3", "evaluated_at_utc": AS_OF, "paired_games": 2,
         "minimum_games": 100, "observed_classes": 2, "passed": 0,

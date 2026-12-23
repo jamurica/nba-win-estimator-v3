@@ -24,6 +24,7 @@ from nba_win_estimator.v40_live import (
     SLATE_FILE,
     VARIANTS,
     EnsembleSlate,
+    issue_candidate_rows,
     issue_shadow_rows,
     write_comparison_view,
     write_slate_view,
@@ -90,6 +91,32 @@ def test_ensemble_shadows_share_the_journal_and_compare_only_settled_common_game
     assert rows["Champion"]["coverage_home_points_80"] == ""
     assert rows["Elo"]["mae_home_points"] == "" and rows["Elo"]["model_version"] == "E0"
     assert rows["ensemble"]["ece"] == "" and rows["ensemble"]["roc_auc"] == ""
+
+
+def test_candidate_rows_are_journaled_apart_and_change_no_active_row(tmp_path):
+    observation, slate, champion = _slate()
+    journal = tmp_path / "forecast_ledger.sqlite3"
+    shadows = issue_shadow_rows(slate, [observation], issued_at=ISSUED, input_hash="d" * 64)
+    assert issue_candidate_rows(slate, [observation], issued_at=ISSUED, input_hash="d" * 64) == []
+    gate_version = "v40-ensemble-20261220-0000000000000002"
+    row, value = slate.forecasts[observation.fixture.game_id]
+    other = V40Prediction(118.0, 109.0, 0.64, {}, {"raw": None}, {"raw": 2.5})
+    slate.gate = SimpleNamespace(model_version=gate_version, parameters_sha256="e" * 64)
+    slate.gate_forecasts = {observation.fixture.game_id: (row, V40Forecast({"ensemble": other}, {}, value.weights,
+                                                                           "equal"))}
+    candidates = issue_candidate_rows(slate, [observation], issued_at=ISSUED, input_hash="d" * 64)
+    assert len(candidates) == 1
+    assert candidates[0]["forecast_role"] == "candidate" and candidates[0]["variant"] == "candidate"
+    assert candidates[0]["model_version"] == gate_version and candidates[0]["active_model_version"] == VERSION
+    assert candidates[0]["p_selected_home"] == 0.64 and candidates[0]["projected_total"] == 227.0
+    assert issue_shadow_rows(slate, [observation], issued_at=ISSUED, input_hash="d" * 64) == shadows
+    assert issue_candidate_rows(slate, [observation], issued_at=TIP, input_hash="d" * 64) == []
+    record_update(journal, provenance={}, forecasts=[champion], observations=(), generated_at=ISSUED, model="v3",
+                  season=2027, shadow_forecasts=[*shadows, *candidates])
+    snapshot = read_snapshot(journal, now=ISSUED)
+    assert {row["forecast_id"] for row in snapshot.candidate_forecasts} == {candidates[0]["forecast_id"]}
+    assert all(row["model_version"] != gate_version for row in snapshot.forecasts)
+    assert len(snapshot.forecasts) == 6
 
 
 def test_missing_m3_uses_the_champion_without_inventing_an_ensemble(tmp_path):
@@ -159,3 +186,21 @@ def test_ensemble_shadow_rollback_restores_predecessor_and_keeps_production_deci
     registry = json.loads((folder / "registry.json").read_bytes())
     assert registry["decisions"] == [] and len(registry["ensembles"]) == 2
     assert (folder / "artifacts" / f"{VERSION}.json").read_text(encoding="utf-8") == "latest"
+
+
+def test_a_candidate_that_fails_verification_never_blocks_the_active(tmp_path, monkeypatch):
+    from nba_win_estimator import model_registry
+    from nba_win_estimator.v40_live import open_ensemble
+
+    active = SimpleNamespace(model_version=VERSION)
+
+    def broken(*args, **kwargs):
+        raise ValueError("checksum mismatch")
+
+    monkeypatch.setattr(model_registry, "gate_candidate", broken)
+    monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: active)
+    slate = open_ensemble(tmp_path, DAY, online=False)
+    assert slate.candidate is active and slate.message == "" and slate.gate is None
+    assert "not journaled" in slate.gate_message
+    monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: None)
+    assert open_ensemble(tmp_path, DAY, online=False).message.startswith("No verified ensemble")

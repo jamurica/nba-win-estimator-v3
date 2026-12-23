@@ -4,9 +4,10 @@ import streamlit as st
 
 from nba_win_estimator.app import data, notes, ui
 
-current = ui.page_header("Models", "The Champion issues the production forecast; Challengers and the ensemble are "
-                                   "evaluated in the shadow. Change Active Model and Change Active Q1 Model change "
-                                   "the active model.")
+current = ui.page_header("Models", "The Champion issues the production forecast; Challengers and the Active "
+                                   "ensemble run in the shadow, and an ensemble Candidate is journaled beside them "
+                                   "until its gate verdict. Change Active Model and Change Active Q1 Model change the "
+                                   "active models.")
 full, q1 = st.tabs(["Full game", "Q1"])
 
 with full:
@@ -18,6 +19,47 @@ with full:
             "elo_variant": "Elo", "validation_log_loss": "Validation log loss", "validation_brier": "Validation Brier",
             "reason": "Reason",
         }, formats={"validation_log_loss": "%.4f", "validation_brier": "%.4f"}, key="models_registry")
+    st.subheader("Ensemble gate")
+    ensemble = ui.table("ensemble_gate")
+    if ui.available(ensemble, quiet=ensemble.state == data.MISSING) and ensemble.rows:
+        row = ensemble.rows[0]
+        state, verdict = row.get("state") or "–", row.get("verdict") or "–"
+        st.markdown(f"**Active ensemble:** `{row.get('active_model_version') or '–'}` · "
+                    f"**Candidate:** `{row.get('candidate_model_version') or '–'}`")
+        cols = st.columns(4)
+        cols[0].metric("State", state)
+        cols[1].metric("Common games", f"{row.get('common_games') or 0} / {row.get('needed_games') or '–'}")
+        cols[2].metric("NBA dates", f"{row.get('nba_dates') or 0} / {row.get('needed_dates') or '–'}")
+        cols[3].metric("Verdict", verdict)
+        if verdict == "Pass":
+            st.success(f"**Gate passed.** The Candidate is Eligible: 8 Change Active Model can activate it"
+                       f"{'' if str(row.get('q1_ready')) == '1' else ' once 16 Fit Q1 Model has fitted Q1 on its base'}.",
+                       icon=":material/check_circle:")
+        elif verdict == "Fail":
+            st.warning(f"**Gate failed.** {row.get('reasons') or ''} The Active ensemble stays.",
+                       icon=":material/block:")
+        elif state == "No Candidate":
+            st.info("No Candidate. 12 Train Ensemble registers one.", icon=":material/info:")
+        else:
+            st.info(f"**{state}.** {verdict}: the Candidate is journaled beside the Active and judged once its "
+                    "sample is complete.", icon=":material/hourglass_top:")
+        ui.show(ensemble.rows, {
+            "active_model_version": "Active ensemble", "candidate_model_version": "Candidate", "state": "State",
+            "verdict": "Verdict", "common_games": "Common games", "needed_games": "Needed",
+            "nba_dates": "NBA dates", "needed_dates": "Needed dates", "dropped_games": "Dropped",
+            "stale_games": "Stale", "pending_games": "Pending", "first_game_date": "From",
+            "last_game_date": "To", "sample_end_date": "Sample ends", "gate_start_utc": "Counting since UTC",
+            "log_loss_difference": "Log-loss difference", "log_loss_upper": "Upper bound",
+            "log_loss_limit": "Limit", "total_mae_difference": "Total-MAE difference",
+            "total_mae_upper": "Upper bound (MAE)", "total_mae_limit": "Limit (MAE)",
+            "candidate_log_loss": "Candidate log loss", "elo_log_loss": "Elo log loss", "q1_ready": "Q1 ready",
+            "reasons": "Reasons", "evaluated_at_utc": "Evaluated UTC",
+        }, formats={"log_loss_difference": "%+.4f", "log_loss_upper": "%+.4f", "log_loss_limit": "%.3f",
+                    "total_mae_difference": "%+.2f", "total_mae_upper": "%+.2f", "total_mae_limit": "%.2f",
+                    "candidate_log_loss": "%.4f", "elo_log_loss": "%.4f"}, key="models_ensemble_gate")
+        st.caption(notes.ENSEMBLE_GATE_TEXT)
+    elif ensemble.state == data.MISSING:
+        st.caption("The ensemble gate appears after the next Daily Update.")
     st.subheader("Promotion gate")
     gate = ui.table("promotion_gate")
     if ui.available(gate, quiet=gate.state == data.MISSING):

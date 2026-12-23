@@ -793,6 +793,10 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
         base = active_q1_base(data_dir, moment.astimezone(LEAGUE_ZONE).date(), as_of=moment)
     except (OSError, ValueError):
         base = None
+    try:
+        waiting = ensemble_roles(data_dir, moment.astimezone(LEAGUE_ZONE).date(), as_of=moment).candidate
+    except (OSError, ValueError):
+        waiting = None
     rows, bases = [], {}
     for version, entry in sorted(entries.items()):
         challenger = bool(Q1_CHALLENGER_VERSION.fullmatch(version))
@@ -829,6 +833,10 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
         return max(items, key=lambda row: (row["trained_at_utc"], row["model_version"]), default=None)
 
     latest_b0, latest_ridge = newest(b0), newest(ridge)
+    prepared = newest([row for row in usable if row["kind"] == "B0" and waiting is not None
+                       and bases.get(row["model_version"]) == waiting])
+    if prepared is not None and prepared is not latest_b0:
+        prepared["status"] = "B0 for the Candidate"
     if latest_b0 is not None:
         latest_b0["status"] = "Q1 Champion" if active == Q1_B0 else "B0 (not active)"
         latest_b0["is_active"] = int(active == Q1_B0)

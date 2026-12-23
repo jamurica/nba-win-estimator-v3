@@ -11,7 +11,7 @@ from datetime import timedelta
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import runs, ui
+from nba_win_estimator.app import notes, runs, ui
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
 from nba_win_estimator.source_state import estimate_full_requests, read_catalogue
 
@@ -43,13 +43,15 @@ DESCRIPTIONS = {
     "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
            "key works.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
-    "train-ensemble": "Trains a new ensemble candidate. It can take a long time and never becomes active by itself.",
+    "train-ensemble": "Trains a new ensemble and registers it as the Candidate. It can take a long time and never "
+                      "becomes active by itself.",
     "fit-q1": "Fits the Q1 model on the stored Q1 history.",
     "train-q1": "Trains a Q1 Challenger. It never becomes active by itself.",
     "force": "Downloads the results of a date range again from the API.",
     "resolve": "Settles an open result conflict with the score of the source you choose.",
     "full": "Downloads every supported season again from the API.",
-    "model": "Makes another registered model the active Champion, or rolls back.",
+    "model": "Makes another registered model the active Champion, activates an ensemble Candidate whose gate "
+             "passed, or rolls back.",
     "model-q1": "Makes the Q1 Challenger the active Q1 model, or rolls back.",
 }
 
@@ -143,11 +145,26 @@ def operation_dialog(operation: str) -> None:
         registry = _rows("model_registry" if operation == "model" else "q1_model_registry")
         rollback = app_inputs.FULL_ROLLBACK if operation == "model" else app_inputs.Q1_ROLLBACK
         active = [row["model_version"] for row in registry if _active(row.get("is_active"))]
+        gated = {version for row in _rows("ensemble_gate") if operation == "model"
+                 for version in (row.get("active_model_version"), row.get("candidate_model_version")) if version}
+        ensembles = {row["model_version"]: row.get("status") for row in registry
+                     if str(row.get("model_version") or "").startswith("v40-ensemble-")
+                     or row.get("model_version") in gated}
         choices = [row["model_version"] for row in registry
-                   if row.get("model_version") and not _active(row.get("is_active"))] + list(rollback)
-        st.caption(f"Active now: {', '.join(active) or 'none recorded'}.")
+                   if row.get("model_version") and not _active(row.get("is_active"))
+                   and row.get("status") != "Active ensemble"] + list(rollback)
+        live = [version for version, status in ensembles.items() if status == "Active ensemble"]
+        st.caption(f"Active now: {', '.join(active) or 'none recorded'}."
+                   + (f" Active ensemble: {', '.join(live)}." if operation == "model" and live else ""))
         model = st.selectbox("Model", choices, key=f"dialog_model_{operation}")
-        if operation == "model":
+        if operation == "model" and model in ensembles:
+            gate = [row for row in _rows("ensemble_gate") if row.get("candidate_model_version") == model]
+            columns = {"state": "State", "verdict": "Verdict", "common_games": "Common games",
+                       "needed_games": "Needed", "nba_dates": "NBA dates", "needed_dates": "Needed dates",
+                       "log_loss_upper": "Log-loss upper bound", "total_mae_upper": "Total-MAE upper bound",
+                       "candidate_log_loss": "Candidate log loss", "elo_log_loss": "Elo log loss",
+                       "q1_ready": "Q1 ready", "reasons": "Reasons", "evaluated_at_utc": "Evaluated UTC"}
+        elif operation == "model":
             gate = [row for row in _rows("promotion_gate") if row.get("model_version") == model]
             columns = {"paired_games": "Paired games", "minimum_games": "Minimum", "passed": "Passed",
                        "reasons": "Reasons", "champion_log_loss": "Champion log loss",
@@ -159,6 +176,17 @@ def operation_dialog(operation: str) -> None:
                        "gate_status": "Gate", "reasons": "Reasons", "as_of_utc": "As of UTC"}
         if model in rollback:
             st.caption("A rollback returns to the previous active model; the gate does not apply.")
+            if model.startswith("ROLLBACK SHADOW"):
+                st.caption(notes.ENSEMBLE_ROLLBACK_NOTE)
+        elif model in ensembles and operation == "model":
+            if gate and gate[0].get("verdict") == "Pass":
+                st.caption("The gate passed. Activation makes this Candidate the Active ensemble for future "
+                           "forecasts; it needs a Q1 model fitted on its base (16 Fit Q1 Model).")
+            else:
+                st.info("Only a Candidate whose gate passed can be activated; the operation refuses any other "
+                        "ensemble.")
+            if gate:
+                ui.show(gate, columns, key="dialog_gate_ensemble")
         elif gate:
             st.caption("Promotion gate evidence from the last evaluation. The operation applies the gate again.")
             ui.show(gate, columns, key=f"dialog_gate_{operation}")

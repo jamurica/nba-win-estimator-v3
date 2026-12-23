@@ -26,7 +26,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Read the operation log: errors, HTTP 429, API requests | Data status | – |
 | ☐ | Check freshness, completeness and open conflicts | Data status | – |
 | ☐ | Read the settled lines, Q1 lines, CLV and calibration | Evaluation | – |
-| ☐ | Read Training Readiness, the promotion gates and the drift warnings | Data status, Models | – |
+| ☐ | Read Training Readiness, the promotion gates, the ensemble gate and the drift warnings | Data status, Models | – |
 | ☐ | Make a backup | Operations | 9 Backup Database |
 
 ### Monthly
@@ -48,6 +48,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Expect wide intervals and *Preliminary* rows | Opening weeks | – |
 | ☐ | Expect no Q1 forecasts for play-in and playoff games | From the play-in | – |
 | ☐ | Refit and archive (a methodology decision) | Offseason | 6, 12, 13, 16, 17 |
+| ☐ | Train an ensemble Candidate early enough for its gate: about six weeks of regular season (section 4) | By late February | 9, then 12 |
 | ☐ | Refit the T2 weight w once, by the committed rule (a methodology decision) | After the regular season | Code update (section 5) |
 
 ## 2. Daily routine
@@ -123,7 +124,7 @@ Models → **Drift warnings** has two checks. They are warnings only: nothing ch
 
 | Check | Normal | Warning | What to do |
 |---|---|---|---|
-| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of a live version, then *Within limits* | The live version's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the live version count; the count starts again after a version change |
+| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of an Active ensemble, then *Within limits* | The Active ensemble's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the Active version issued while it was Active count; the count starts again after each activation or rollback. Candidate forecasts never count |
 | **Total bias (last 30 NBA dates)** | *Within limits* | The median total error is further from zero than 2.576 × √(v0 + SE²), where v0 is the season-to-season variance of earlier seasons in `season_bias.json` | The line prices already allow for bias. Note it; check the bias prior in the offseason (section 5) |
 
 The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 to 2025–26) is committed in `src/nba_win_estimator/drift_reference.json` with its provenance. A total MAE alarm is not used: in the Stage 10 study it never fired, so it is too insensitive to be useful.
@@ -137,11 +138,12 @@ Run **9 Backup Database** once a week, and always before training, a model chang
 ### Roles
 
 - The **Champion** issues the production full-game forecast. By default it is the frozen v3 fit (`v3`, status `Benchmark`). Only a v3.2 Ridge candidate that passes the promotion gate can replace it.
-- The **ensemble** is always a shadow. Its forecasts are on Today and price the total lines and B0, but it never becomes the Champion. The newest registered ensemble that has not been rolled back is used.
+- The **Active ensemble** is a shadow of the Champion. Its forecasts are on Today and price the total lines and B0, but it never becomes the Champion. From v4.9.0 it changes only by an explicit activation or rollback (operation 8).
+- An ensemble **Candidate** is a newly trained ensemble. Daily Update journals its forecasts beside the Active, but it never prices a line, never feeds Q1 and is never shown as the ensemble forecast. The ensemble gate judges it once (section 4, Ensemble).
 - A full-game **candidate** runs in shadow beside the Champion. Only the newest candidate issues shadow forecasts.
 - The **Q1 Champion** prices the Q1 lines: B0 (B0 + offsets with confirmed flags) unless a Q1 Challenger was activated. The newest Q1 Challenger runs in shadow.
 
-No model becomes active by itself. Every change needs a passing gate, a reason and a typed CONFIRM.
+No model becomes active by itself. Every change needs a passing gate, a reason and a typed CONFIRM. A rollback needs only the reason and CONFIRM.
 
 ### Decision table
 
@@ -151,10 +153,12 @@ No model becomes active by itself. Every change needs a passing gate, a reason a
 | **Training Readiness: Candidate training threshold reached** | Train a full-game candidate, unless a candidate is still collecting gate evidence | 6 Train New Model | Step, optional reason |
 | **Promotion gate: Passes** (Models) | Change the Champion, then refit Q1 and run Daily Update | 8 Change Active Model → 16 → 1 | Reason and CONFIRM |
 | New Champion worse in the Learning monitor | Restore the previous Champion | 8 with `ROLLBACK` | Reason and CONFIRM |
-| **Ensemble Training Readiness: Candidate training threshold reached**, or lines show *Retrain candidate for O/U* | Train an ensemble candidate, then compare | 12 Train Ensemble Candidate → 13 | Step, optional reason |
-| A new ensemble is registered, or the Champion changed | Refit the Q1 model, then Daily Update | 16 Fit Q1 Model → 1 | Step, optional reason |
+| **Ensemble Training Readiness: Candidate training threshold reached**, or lines show *Retrain candidate for O/U* | Back up, then train an ensemble. It is registered as the Candidate; the Active keeps pricing | 9 → 12 Train Ensemble Candidate → 13 | Step, optional reason |
+| **Ensemble gate: Pass** (Models, state *Eligible*) | Fit Q1 on the Candidate's base, activate the Candidate, then Daily Update | 16 Fit Q1 Model → 8 Change Active Model → 1 | Reason and CONFIRM |
+| **Ensemble gate: Fail** | Nothing changes: the Active stays and the Candidate stops being journaled. Training again is a methodology decision | – | – |
+| The Champion changed | Refit the Q1 model, then Daily Update | 16 Fit Q1 Model → 1 | Step, optional reason |
 | Q1 Status says `Refit the Q1 model for <version>` | Same as above | 16 → 1 | Step |
-| The new ensemble behaves worse | Return the shadow to the previous ensemble | 8 with `ROLLBACK SHADOW` | Reason and CONFIRM |
+| The newly activated ensemble behaves worse | Return to the previous Active ensemble and its Q1 model | 8 with `ROLLBACK SHADOW` (or `ROLLBACK SHADOW WITHOUT Q1`, see below) | Reason and CONFIRM |
 | No Q1 Challenger registered | Train one | 17 Train Q1 Challenger | Step, optional reason |
 | **Q1 promotion gate: Pass** (Models → Q1) | Activate the Challenger, then Daily Update | 19 Change Active Q1 Model → 1 | Reason and CONFIRM |
 | Active Q1 Challenger worse in the Q1 comparison | Return to the previous Q1 model | 19 with `ROLLBACK` | Reason and CONFIRM |
@@ -195,13 +199,23 @@ The Models figure grows only with forecasts actually issued and settled, so it c
 
 ### Ensemble
 
-1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
-2. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It also refreshes the comparison. The Training block on Settings applies: a rolling window needs 2 to 8 seasons.
-3. **Evaluate.** **13 Evaluate Ensemble Models**, then Evaluation → **Model comparison**.
-4. **Refit Q1.** **16 Fit Q1 Model**. B0's residuals were measured on one ensemble version. Until Q1 is refitted, a Q1 forecast on another base version is issued without probabilities, status `Refit the Q1 model for <version>`. The fit first replays the active ensemble's calibration block and stops unless it reproduces the stored residuals.
-5. **Daily Update.** The new ensemble issues forecasts from the next slate after its training cutoff.
+From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in the [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md).
 
-A new ensemble changes the base of every priced total and Q1 line. To go back, run **8 Change Active Model** with `ROLLBACK SHADOW`. The shadow returns to the previous ensemble, or pauses if there is none.
+1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
+2. **Back up.** **9 Backup Database** before the first **12** under v4.9.0; see [Going back to older code](#going-back-to-older-code).
+3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The Training block on Settings applies: a rolling window needs 2 to 8 seasons. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
+4. **Counting.** From the next Daily Update the Candidate is journaled beside the Active, one row per game. Models → **Ensemble gate** shows the progress: common games against 300 and NBA dates against 20. No metric of the Candidate is shown before the verdict.
+5. **Verdict.** Daily Update evaluates the gate once, on the first 300 common settled games with fresh forecasts of both, extended to the end of that NBA date and to at least 20 NBA dates. It passes when the upper ends of the 95% intervals (bootstrap by NBA date) of the Candidate-minus-Active differences are at most **+0.010 log loss** and **+0.30 points total MAE**, and the Candidate's log loss is not above Elo's. The verdict is frozen in the registry and never recomputed. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted, so they never hold the verdict back.
+6. **If it passed** (state *Eligible*): **16 Fit Q1 Model** fits B0 on the Active base and on the Candidate base. Then **8 Change Active Model**: choose the Candidate, give a reason, type CONFIRM. Activation is refused without a B0 on the Candidate's base. Then run Daily Update; the new Active prices from that update on, and Q1 uses the B0 of its base.
+7. **If it failed** (state *Failed*): the Active stays and the Candidate is no longer journaled. Whether to train again is a methodology decision.
+
+**One Candidate at a time.** Training another ensemble supersedes the Candidate and its count starts again. An activation or rollback of the Active also restarts the count.
+
+**How long it takes.** At about seven regular-season games a day the sample needs about six weeks. In the simulation every sample held 300 to 313 games on 37 to 44 NBA dates. For 2026–27, whose regular season ends on 2027-04-11, train a Candidate **by about 2027-02-24** if it is to be judged this season. Only regular-season games at a home venue count; a Candidate still counting at the end of the regular season waits for the next one.
+
+**How often an equal Candidate passes.** In the simulation on 2020–21 to 2024–25 an ensemble as good as the Active passed 76% of the time; 6.6% failed only because of the Elo condition. A Candidate worse by 0.0034 log loss, or by 0.12 points of total MAE, passed half the time. A failed gate is therefore not proof that the Candidate is worse.
+
+**Rollback.** **8 Change Active Model** with `ROLLBACK SHADOW` restores the Active that preceded the last activation, and Q1 follows with the newest B0 of that base. If no B0 on that base exists, the rollback is refused with a notice. `ROLLBACK SHADOW WITHOUT Q1` then rolls back anyway: Q1 has no forecasts and no prices until **16 Fit Q1 Model** fits a B0 on that base. A Q1 model of another base is never used. Before the first activation under v4.9.0, `ROLLBACK SHADOW` keeps its earlier meaning: the shadow returns to the previous registered ensemble.
 
 ### Q1 Challenger
 
@@ -231,8 +245,14 @@ Models → **Full game**:
 |---|---|
 | `Benchmark` | The frozen v3 fit. **Active** = 1 while it is the Champion, the default |
 | `Active` | A v3.2 Ridge candidate that passed the gate and was activated: the Champion |
-| `Candidate` | A Ridge candidate in shadow, or a registered ensemble. Ensembles always show `Candidate`; the newest one is the shadow |
-| `Rejected` | An ensemble retired with `ROLLBACK SHADOW` |
+| `Candidate` | A Ridge candidate in shadow, or the ensemble Candidate: journaled beside the Active, counting gate games |
+| `Active ensemble` | The ensemble that prices the total lines and is the base of Q1. **Active** stays 0: that column marks the Champion |
+| `Eligible` | An ensemble Candidate whose gate passed; 8 Change Active Model can activate it |
+| `Failed` | An ensemble Candidate whose gate failed. It is no longer journaled and cannot be activated |
+| `Superseded` | An ensemble Candidate replaced by a newer one before its verdict |
+| `Retired` | An ensemble that was Active and was replaced by an activation or a rollback |
+| `Earlier` | An older ensemble registered before v4.9.0 that is not the Active |
+| `Rejected` | An ensemble retired with `ROLLBACK SHADOW` before v4.9.0 |
 | `Unavailable` | The artifact failed its checksum or is missing. Restore it from a backup |
 
 Models → **Q1**:
@@ -241,6 +261,7 @@ Models → **Q1**:
 |---|---|
 | `Q1 Champion` | The model that prices Q1 lines |
 | `B0 (not active)` | The newest B0 while a Challenger is the Q1 Champion |
+| `B0 for the Candidate` | The newest B0 fitted on the ensemble Candidate's base, needed before its activation |
 | `Q1 challenger (shadow)` | The newest Challenger, forecasting in shadow |
 | `Superseded` | An older B0 or Challenger, replaced by a newer fit |
 | `Unavailable` | The artifact failed its checksum |
@@ -299,6 +320,10 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |
 | **PC crash or shutdown during an operation** | The run never finished | See below |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
+| Activation refused: *Fit Q1 Model (16) has not fitted a B0 on the Candidate yet* | No B0 was fitted on the Candidate's base | **16 Fit Q1 Model**, then 8 again |
+| Activation refused: *The Candidate is Counting* or *… Failed* | Only an Eligible Candidate can be activated | Wait for the verdict; a failed Candidate stays inactive |
+| Rollback refused: *… Enter ROLLBACK SHADOW WITHOUT Q1 …* | No B0 exists on the base of the ensemble to restore | Run **16** after the rollback, or roll back with `ROLLBACK SHADOW WITHOUT Q1` and accept that Q1 is unpriced until 16 has run |
+| Q1 says *No Q1 B0 model is fitted on the Active ensemble …* | A rollback without Q1, or a registry restored without that B0 | **16 Fit Q1 Model** → 1 |
 
 **After a crash or shutdown during an operation:**
 
@@ -379,6 +404,10 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
 
 Keep the `before_restore_*` folder until you are sure the restore is what you wanted.
 
+### Going back to older code
+
+Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
+
 ### Never delete
 
 - `data/exports/current/forecast_ledger.sqlite3`, and a `forecast_ledger.sqlite3-journal` beside it;
@@ -404,15 +433,15 @@ Durations are from the operation log on the maintainer's PC in December 2026. Th
 | 5 | Rebuild Team Ratings | `rebuild` | Replays accepted results into Elo. Also undoes a write cut off by a crash | None | About 10 s (restore test) | One click | Offline, after corrections or a crash |
 | 6 | Train New Model | `train` | Trains a v3.2 Ridge candidate | None | Not logged | Step: optional reason | Training threshold reached |
 | 7 | Evaluate Models | `evaluate` | Offline comparison of rating variants and refit policies under `data/exports/v32` | None | Not logged | One click | Review due |
-| 8 | Change Active Model | `model` | Activates a candidate that passes the gate; `ROLLBACK`; `ROLLBACK SHADOW` | None | Not logged | Model, reason, CONFIRM | Gate passes |
+| 8 | Change Active Model | `model` | Activates a Ridge candidate that passes the promotion gate, or an ensemble Candidate whose gate passed; `ROLLBACK`; `ROLLBACK SHADOW`; `ROLLBACK SHADOW WITHOUT Q1` | None | Not logged | Model, reason, CONFIRM | Gate passes |
 | 9 | Backup Database | `backup` | Verified copy of the journal, models and inputs, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
 | 11 | Check API Key | `key` | Says whether the key is set; no request, no refresh | None | Instant | One click | Key problems, new season |
-| 12 | Train Ensemble Candidate | `train-ensemble` | Trains and registers an ensemble, then evaluates | None | About 6 min | Step: optional reason | Ensemble threshold reached |
+| 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: optional reason | Ensemble threshold reached; back up first |
 | 13 | Evaluate Ensemble Models | `evaluate-ensemble` | Refreshes the ensemble comparison | None | Not logged | One click | Monthly, after 12 |
 | 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s + full-game workbook | One click (part of Import now) | After entering lines |
 | 15 | Import Q1 Inputs | `q1` | Records flags and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s + Q1 workbook | One click (part of Import now) | After entering flags |
-| 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals; registers a B0 model | Player boxes unless *Offline* | 13–16 s | Step: reason, *Offline* | New ensemble or Champion |
+| 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline* | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
@@ -440,6 +469,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Th
 | `src/nba_win_estimator/season_bias.json` | The committed season bias prior |
 | `src/nba_win_estimator/total_shrink.json` | The committed T2 weight w = 0.03 for 2026–27, its fitting rule and provenance |
 | `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |
+| `data/exports/current/ensemble_gate.csv` | The ensemble gate: Active, Candidate, progress and, after the verdict, its evidence. The frozen verdicts are in `registry.json` (`ensemble_gate_verdicts`), the activations and rollbacks in `ensemble_decisions` |
 | `data/exports/current/market_t2.csv`, `market_t2_evaluation.csv`, `market_ladder_t2.csv`, `drift_warnings.csv` | The T2 price of every stored line, its evaluation against the stored price and 0.5, the T2 ladder, the drift warnings. Every older export keeps its columns |
 | `%TEMP%\nba-win-estimator-balldontlie-free-v1` | The shared request timer for the 15-second spacing |
 
@@ -476,6 +506,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Threshold | Value |
 |---|---|
 | Full-game promotion gate | 100 common games; log loss −0.001 and ≤ Elo; Brier +0.001; ECE +0.02; MAE +0.5 points |
+| Ensemble gate | 300 common games, at least 20 NBA dates; upper 95% bounds ≤ +0.010 log loss and ≤ +0.30 points total MAE; log loss ≤ Elo; 2,000 resamples by NBA date, seed 2027; dropped after 72 h without a result |
 | Q1 gate calendar blocks | 8 blocks of 14 days |
 | *Preliminary* mark | Fewer than 30 settled games or lines |
 | Calibration bins and ECE | From 100 |
@@ -486,7 +517,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | API request spacing | At least 15 s; up to 3 attempts; Retry-After up to 120 s |
 | Update lock wait | 20 minutes |
 | T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
-| Drift warning, log loss | Last 100 games of the live version; above ≈ 0.721 (z = 2.576) |
+| Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576) |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
 ## 9. What the notes in the app mean
@@ -499,6 +530,7 @@ New line revisions store the odds and thresholds in force when they are imported
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)
 - **Fallback**: only the Champion issued a forecast for the game; the ensemble was unavailable.
+- **Ensemble gate** (Models): *Counting* while the Candidate collects its 300 games, *Eligible* after a pass, *Failed* after a fail, *No Candidate* when none is registered. *Too early* means no verdict yet; no Candidate metric is shown before it.
 - **Preliminary**: fewer than 30 settled games; treat the rates as preliminary.
 - **Late**: a line or input recorded at or after tipoff. It is stored, priced as PASS and left out of evaluation.
 - **Imputed** (historical replay, *Total input*): a team had no scoring history yet, so the v3 total input used the training median.

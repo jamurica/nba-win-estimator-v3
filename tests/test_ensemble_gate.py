@@ -170,6 +170,24 @@ def test_q1_model_is_chosen_by_base_and_never_from_another_base(tmp_path, monkey
     assert load_q1_model(tmp_path, DAY, as_of=NOW, base_version=SECOND) is None
 
 
+def test_the_q1_registry_marks_the_b0_fitted_for_the_candidate(tmp_path, monkeypatch):
+    artifact = {"training": {"from": "2023-10-24", "through": "2026-12-10"}, "games": 3000,
+                "residuals": {"ensemble": {"games": 1200}}}
+    models = [SimpleNamespace(model_version=f"q1-b0-2026121{i}-000000000000000{i}", training_cutoff=date(2026, 12, 10),
+                              trained_at_utc=NOW - timedelta(days=5 - i), bases={"ensemble": (base, "")},
+                              artifact=artifact, parameters_sha256="a" * 64)
+              for i, base in ((1, LEGACY), (2, FIRST), (3, SECOND))]
+    monkeypatch.setattr(model_registry, "_read_manifest", lambda folder: {})
+    monkeypatch.setattr(model_registry, "_q1_entries", lambda manifest: {m.model_version: {"reason": "r"} for m in models})
+    monkeypatch.setattr(model_registry, "_q1_state", lambda manifest, entries: model_registry.Q1_B0)
+    monkeypatch.setattr(model_registry, "_read_q1", lambda folder, version, entry: next(
+        m for m in models if m.model_version == version))
+    monkeypatch.setattr(model_registry, "active_q1_base", lambda *args, **kwargs: LEGACY)
+    monkeypatch.setattr(model_registry, "ensemble_roles", lambda *args, **kwargs: SimpleNamespace(candidate=FIRST))
+    statuses = {row["model_version"]: row["status"] for row in model_registry.q1_registry_rows(tmp_path)}
+    assert list(statuses.values()) == ["Q1 Champion", "B0 for the Candidate", "Superseded"]
+
+
 # --- The gate itself ---------------------------------------------------------------------------------------------
 
 

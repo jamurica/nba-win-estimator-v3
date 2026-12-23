@@ -143,6 +143,14 @@ From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 work
 
 `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
 
+### Ensemble activation gate
+
+From v4.9.0 a newly trained ensemble is registered as a **Candidate** and never goes live by itself ([protocol](ENSEMBLE_GATE_PROTOCOL.md)). The **Active** ensemble, initially the one the earlier rule selected, keeps issuing the ensemble forecasts that price total lines and feed Q1. Daily Update also journals one Candidate row per game, with the same history, schedule and box scores, under `forecast_role` *candidate*; every reader of ensemble forecasts selects the Active version and never a Candidate row.
+
+The gate is evaluated once, on the first 300 common settled regular-season games at a home venue with fresh forecasts of both versions issued before tipoff, extended to the end of that NBA date and to at least 20 NBA dates. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted. For the per-game Candidate-minus-Active differences in log loss (probabilities clipped at 1e-6) and absolute total error, a paired bootstrap that resamples NBA dates (2,000 resamples, seed 2027) gives two-sided 95% percentile intervals. The Candidate passes when both upper ends are at most +0.010 and +0.30 points and its log loss on the sample is not above Elo's. The verdict and its evidence are frozen in the registry; no Candidate metric is exported before it. Activation needs the pass, a dated reason, a typed confirmation and a Q1 B0 fitted on the Candidate's base; Q1 always uses a B0 of the Active base.
+
+A simulation on the development seasons 2020–21 to 2024–25 (two recipes, their per-game difference centred per season) passed an equal Candidate in 76% of 604 starts; 6.6% failed only on the Elo condition. A degradation of +0.0034 log loss or +0.12 points of total MAE passed half the time. The date bootstrap was conservative for log loss and too narrow for total MAE (spread of non-overlapping sample means 0.54 and 1.33 times the bootstrap standard error).
+
 ## v4.1 market totals evaluation
 
 v4.1 compares the ensemble's total-points forecast with the bookmaker's main total line, which the user enters by hand. It measures that comparison prospectively. The provisional tiers are hypotheses to test, not a betting system.
@@ -212,7 +220,7 @@ The Stage 10 recalibration study ([protocol](RECALIBRATION_PROTOCOL.md), questio
 
 Every Daily Update writes `drift_warnings.csv` (study question A5). Both checks warn only:
 
-- **Log loss.** The mean log loss of the live ensemble version's home-win probability over its last 100 settled games, each game with the version's newest fresh forecast before tipoff. Only forecasts of the live version count, so the count restarts after a version change. It warns above `R + 2.576 · sd / √100`, where `R = 0.626` and `sd = 0.370` are the mean and per-game standard deviation of the issued log loss over 7,214 games of the season-ahead refits for 2020–21 to 2025–26 (`drift_reference.json`).
+- **Log loss.** The mean log loss of the Active ensemble version's home-win probability over its last 100 settled games, each game with the version's newest fresh forecast before tipoff. Only forecasts of the Active version issued while it was Active count, so the count restarts after each activation or rollback; Candidate forecasts never count. It warns above `R + 2.576 · sd / √100`, where `R = 0.626` and `sd = 0.370` are the mean and per-game standard deviation of the issued log loss over 7,214 games of the season-ahead refits for 2020–21 to 2025–26 (`drift_reference.json`).
 - **Total bias.** The median total error over the last 30 NBA dates with at least 30 games, as in [line pricing](#line-pricing-under-an-uncertain-bias), against zero. It warns when `|b| > 2.576 · √(v0 + SE²)`, where `v0` is the variance of the season prior from the season-bias rows before the current season and `SE` the median's standard error.
 
 A total MAE alarm was dropped: it never fired in the study.

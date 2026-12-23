@@ -120,16 +120,25 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 ![Historical replay on the Demo data](user-guide-assets/app-evaluation-replay.png)
 
-**Models** lists both model registries. For each full-game candidate it shows the evidence of the promotion gate against the active model, then the training readiness, the drift warnings and the Q1 promotion gate.
+**Models** lists both model registries. Under the full-game registry it shows the ensemble gate, the evidence of the promotion gate for each full-game candidate against the active model, the training readiness, the drift warnings and, on the Q1 tab, the Q1 promotion gate.
+
+**Ensemble gate** shows the **Active ensemble**, which prices the total lines and is the base of Q1, and the **Candidate**, a newly trained ensemble journaled beside it. Tiles give the progress: **Common games** against 300 and **NBA dates** against 20. The box below says what the state means:
+
+- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown.
+- *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
+- *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
+- *No Candidate*: none is registered. 12 Train Ensemble Candidate registers one.
+
+After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
 
 **Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
 
-- **Log loss (last 100 games):** the mean log loss of the live ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the live version's own forecasts count, so the count starts again after a version change.
+- **Log loss (last 100 games):** the mean log loss of the Active ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the Active version's own forecasts issued while it was Active count, so the count starts again after each activation or rollback.
 - **Total bias (last 30 NBA dates):** the median of actual minus forecast total, against zero, allowing for ordinary season-to-season drift and the median's own uncertainty. It needs 30 games.
 
 They are warnings only: nothing changes by itself, and the data status is not affected.
 
-![Models page on the Demo data, with the drift warnings](user-guide-assets/app-models.png)
+![Models page on the Demo data, with the ensemble gate and the drift warnings](user-guide-assets/app-models.png)
 
 **Teams** shows the Elo ranking on a date and the rating history of up to three teams.
 
@@ -265,12 +274,14 @@ Two of the one-click operations, as their help says:
 
 The steps ask for:
 
-- **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself.
+- **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
 - **Force API Refresh:** a start and an end date, the end no later than today.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
 - **Full Data Refresh:** shows the estimated number of API requests and minutes, then asks you to type FULL.
 - **Change Active Model, Change Active Q1 Model:** a model from the registry that is not active, or a rollback, and a reason. The step shows the promotion gate evidence of the last evaluation and asks you to type CONFIRM. The operation applies the gate again and refuses a model that does not pass.
+  - For an ensemble, Change Active Model shows the ensemble gate instead. Only a Candidate whose gate passed can be activated, and only after 16 Fit Q1 Model has fitted Q1 on its base. The Active ensemble is not offered.
+  - `ROLLBACK SHADOW` restores the previous Active ensemble and the Q1 model of its base. If that Q1 model does not exist, the operation stops with a notice. `ROLLBACK SHADOW WITHOUT Q1` rolls back anyway, and Q1 then has no forecasts and no prices until 16 Fit Q1 Model fits one.
 
 Every value is checked before anything starts:
 
