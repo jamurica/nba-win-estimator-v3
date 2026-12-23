@@ -205,7 +205,13 @@ def evaluate(games: Sequence[GateGame]) -> tuple[dict, dict | None]:
 
 def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, *, now: datetime) -> dict:
     """Evaluate the counting Candidate once its sample is complete, freeze the verdict and export the progress."""
-    from .model_registry import ensemble_roles, has_q1_for_base, record_gate_verdict
+    from .model_registry import (
+        NO_LONGER_VALID,
+        PASS_NO_LONGER_VALID,
+        ensemble_roles,
+        has_q1_for_base,
+        record_gate_verdict,
+    )
 
     roles = ensemble_roles(data_dir, day, as_of=now)
     row = {"active_model_version": roles.active, "candidate_model_version": roles.candidate,
@@ -242,6 +248,8 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
                 elo_log_loss=verdict["elo_log_loss"], reasons=". ".join(verdict["reasons"]),
                 evaluated_at_utc=verdict["evaluated_at_utc"],
             )
+            if row["state"] == NO_LONGER_VALID:
+                row.update(verdict=PASS_NO_LONGER_VALID.split(":")[0], reasons=PASS_NO_LONGER_VALID)
     write_csv(output / GATE_FILE, GATE_COLUMNS, [row])
     status.update(ensemble_gate_state=row["state"], ensemble_gate_games=row.get("common_games"))
     return status

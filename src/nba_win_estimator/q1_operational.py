@@ -18,7 +18,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from itertools import groupby
 from pathlib import Path
 
@@ -352,7 +352,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     active = active_ensemble(data_dir, today, as_of=moment)
     candidate, roles = gate_candidate(data_dir, today, as_of=moment)
 
-    def fit(ensemble, reason: str) -> dict:
+    def fit(ensemble, reason: str, trained_at: datetime) -> dict:
         frozen = inputs.frozen
         sources = []
         replay = None
@@ -399,7 +399,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
             "reason": reason,
         }
         artifact = fit_q1_model(rows, inputs.labels, offset_base=v3, sources=sources, cutoff=cutoff,
-                                share_reference=reference, provenance=provenance, trained_at=moment)
+                                share_reference=reference, provenance=provenance, trained_at=trained_at)
         model = register_q1_model(data_dir, artifact_bytes(artifact), reason=reason)
         return {"model_version": model.model_version, "artifact_sha256": model.parameters_sha256,
                 "training_cutoff": cutoff.isoformat(), "games": len(rows), "offsets": artifact["offsets"]["values"],
@@ -407,10 +407,12 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
                 "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference, "replay": replay}
 
 
-    result = fit(active, reason)
+    result = fit(active, reason, moment)
     if candidate is not None and roles.state == "Eligible":
-        # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before.
-        result["candidate_fit"] = fit(candidate, f"{reason} (Eligible Candidate {candidate.model_version})")
+        # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before. Its
+        # time is one second earlier, so the Active base's B0 is unambiguously the newest of the run.
+        result["candidate_fit"] = fit(candidate, f"{reason} (Eligible Candidate {candidate.model_version})",
+                                      moment - timedelta(seconds=1))
     return result
 
 

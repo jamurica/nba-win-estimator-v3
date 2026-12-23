@@ -75,6 +75,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     from .model_registry import (
         active_q1,
         active_q1_base,
+        any_q1_model,
         load_q1_challenger,
         load_q1_model,
     )
@@ -86,12 +87,15 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     try:
         base = active_q1_base(data_dir, day, as_of=as_of)
         context.model = load_q1_model(data_dir, day, as_of=as_of, base_version=base)
+        missing = None
+        if context.model is None:
+            missing = NO_BASE_MODEL.format(version=base) if base and any_q1_model(data_dir, day, as_of=as_of) \
+                else NO_MODEL
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     else:
-        if context.model is None:
-            context.messages.append(NO_BASE_MODEL.format(version=base) if base and load_q1_model(
-                data_dir, day, as_of=as_of) is not None else NO_MODEL)
+        if missing:
+            context.messages.append(missing)
     try:
         context.challenger = load_q1_challenger(data_dir, day, as_of=as_of)
     except (OSError, ValueError):

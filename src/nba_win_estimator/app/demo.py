@@ -444,7 +444,12 @@ def write_demo(data_dir: Path) -> AppPaths:
         {"cohort": "Demo prospective", "variant": variant, "model_version": version, "phase": "all", "games": 2,
          "coverage": 1.0, "stale_games": 1, "mae_home_points": 4.1 + index * 0.2, "mae_away_points": 5.0,
          "mae_margin": 6.2, "mae_total": 7.4 - index * 0.3, "log_loss": 0.6, "brier_score": 0.21}
-        for index, (variant, version) in enumerate((("Champion", "v3"), ("ensemble", ENSEMBLE)))])
+        for index, (variant, version) in enumerate((("Champion", "v3"), ("ensemble", ENSEMBLE)))] + [
+        {"cohort": "retrospective_2025_26", "variant": variant, "model_version": version, "phase": "all",
+         "games": 1230, "coverage": 1.0, "stale_games": 0, "mae_home_points": 9.1 + index * 0.1,
+         "mae_away_points": 9.0, "mae_margin": 11.8, "mae_total": 15.2 - index * 0.2, "log_loss": 0.62,
+         "brier_score": 0.215}
+        for index, (variant, version) in enumerate((("Champion", "v3"), ("ensemble", GATE_CANDIDATE)))])
     bins = [{"cohort": "Prospective common games", "phase": "all", "variant": "ensemble", "model_version": ENSEMBLE,
              "probability": "issued", "row_type": "reliability", "bin_low": low / 10, "bin_high": (low + 1) / 10,
              "count": 14, "mean_prediction": (low + 0.5) / 10,

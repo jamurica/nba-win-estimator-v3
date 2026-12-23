@@ -67,9 +67,26 @@ ENSEMBLE_GATE_TEXT = (
     "never feeds Q1 and is never the main forecast. The gate judges it once, on the first 300 common settled games "
     "with fresh forecasts (at least 20 NBA dates, about six weeks). It passes when the upper 95% bounds of its "
     "log-loss and total-MAE differences from the Active are at most +0.010 and +0.30 points and its log loss is not "
-    "worse than Elo. No metric of the Candidate is shown before the verdict. A passed Candidate becomes Active only "
-    "through 8 Change Active Model, with a reason and CONFIRM. An equal Candidate passes about three times in four."
+    "worse than Elo. No metric from the Candidate's live forecasts is shown before the verdict. A passed Candidate "
+    "becomes Active only through 8 Change Active Model, with a reason and CONFIRM, and only while the Active it was "
+    "measured against is still Active. An equal Candidate passes about three times in four."
 )
+
+TRAINING_BACKTEST = "Training backtest, not gate evidence"
+TRAINING_BACKTEST_TEXT = (
+    f"{TRAINING_BACKTEST}: rows of a retrospective cohort come from the training run, on games played before the "
+    "ensemble was registered. They are written once at training and are never the evidence of the ensemble gate, "
+    "which is measured on later live forecasts only."
+)
+
+
+def source_label(cohort: object) -> str:
+    """The source of an ensemble comparison or PIT row: a training backtest, or live forecasts."""
+    text = str(cohort or "")
+    if text.startswith("retrospective"):
+        return TRAINING_BACKTEST
+    return "Live forecasts" if text.lower().startswith(("prospective", "demo prospective")) else ""
+
 
 ENSEMBLE_ROLLBACK_NOTE = (
     "ROLLBACK SHADOW restores the previous Active ensemble and the Q1 model fitted on its base. It is refused when no "

@@ -204,3 +204,17 @@ def test_a_candidate_that_fails_verification_never_blocks_the_active(tmp_path, m
     assert "not journaled" in slate.gate_message
     monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: None)
     assert open_ensemble(tmp_path, DAY, online=False).message.startswith("No verified ensemble")
+
+
+def test_an_unreadable_registry_while_explaining_a_missing_q1_model_is_reported(tmp_path, monkeypatch):
+    from nba_win_estimator import model_registry
+    from nba_win_estimator.q1_live import open_q1
+
+    def broken(*args, **kwargs):
+        raise ValueError("checksum mismatch")
+
+    monkeypatch.setattr(model_registry, "active_q1_base", lambda *args, **kwargs: VERSION)
+    monkeypatch.setattr(model_registry, "load_q1_model", lambda *args, **kwargs: None)
+    monkeypatch.setattr(model_registry, "any_q1_model", broken)
+    context = open_q1(tmp_path, DAY, [], None, as_of=ISSUED, online=False)
+    assert "The registered Q1 model could not be verified." in context.messages

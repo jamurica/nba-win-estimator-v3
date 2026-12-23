@@ -4,6 +4,7 @@ import csv
 import json
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -182,8 +183,9 @@ def test_the_q1_registry_marks_the_b0_fitted_for_the_candidate(tmp_path, monkeyp
     monkeypatch.setattr(model_registry, "_q1_state", lambda manifest, entries: model_registry.Q1_B0)
     monkeypatch.setattr(model_registry, "_read_q1", lambda folder, version, entry: next(
         m for m in models if m.model_version == version))
-    monkeypatch.setattr(model_registry, "active_q1_base", lambda *args, **kwargs: LEGACY)
-    monkeypatch.setattr(model_registry, "ensemble_roles", lambda *args, **kwargs: SimpleNamespace(candidate=FIRST))
+    monkeypatch.setattr(model_registry, "ensemble_roles", lambda *args, **kwargs: SimpleNamespace(
+        candidate=FIRST, active=LEGACY, q1_by_base=True, unproven=frozenset()))
+    monkeypatch.setattr(model_registry, "_q1_rule", lambda *args: (LEGACY, frozenset()))
     statuses = {row["model_version"]: row["status"] for row in model_registry.q1_registry_rows(tmp_path)}
     assert list(statuses.values()) == ["Q1 Champion", "B0 for the Candidate", "Superseded"]
 
@@ -364,3 +366,204 @@ def test_gate_module_constants_match_the_protocol():
     assert (ensemble_gate.SAMPLE_GAMES, ensemble_gate.MINIMUM_DATES, LOG_LOSS_LIMIT, TOTAL_MAE_LIMIT) == (
         300, 20, 0.010, 0.30)
     assert (ensemble_gate.RESAMPLES, ensemble_gate.SEED, DROP_AFTER) == (2000, 2027, timedelta(hours=72))
+
+
+# --- Review fixes: Q1 rule until the first decision, a pass only against its Active, minor points ----------------
+
+
+OTHER = "v40-ensemble-20261210-000000000000000a"
+
+
+def _q1_models(monkeypatch, specs):
+    """Registered B0 models of the given bases and fit times, for load_q1_model and q1_registry_rows."""
+    artifact = {"training": {"from": "2023-10-24", "through": "2026-12-10"}, "games": 3000,
+                "residuals": {"ensemble": {"games": 1200}}}
+    models = [SimpleNamespace(model_version=f"q1-b0-20261210-{index:016x}", training_cutoff=date(2026, 12, 10),
+                              trained_at_utc=trained, bases={} if base is None else {"ensemble": (base, "")},
+                              artifact=artifact, parameters_sha256="a" * 64)
+              for index, (base, trained) in enumerate(specs, start=1)]
+    monkeypatch.setattr(model_registry, "_q1_entries", lambda manifest: {m.model_version: {"reason": "r"} for m in models})
+    monkeypatch.setattr(model_registry, "_read_q1", lambda folder, version, entry: next(
+        m for m in models if m.model_version == version))
+    monkeypatch.setattr(model_registry, "Q1_VERSION", SimpleNamespace(fullmatch=lambda version: True))
+    return models
+
+
+def _newest_any_base(path, moment):
+    """The rule of the code before v4.9.0: the newest B0 whatever its base."""
+    return model_registry._latest_q1(path, model_registry.Q1_VERSION, DAY, moment)
+
+
+@pytest.mark.parametrize("newest_base", [OTHER, None])
+def test_upgrading_keeps_the_newest_q1_model_whatever_its_base(registry, monkeypatch, newest_base):
+    models = _q1_models(monkeypatch, [(LEGACY, NOW - timedelta(days=3)), (newest_base, NOW - timedelta(days=1))])
+    chosen = load_q1_model(registry.path, DAY, as_of=NOW)
+    assert chosen is models[1] and chosen is _newest_any_base(registry.path, NOW)  # Q1 forecasts do not change.
+    assert model_registry.active_q1_base(registry.path, DAY, as_of=NOW) is None
+    rows = {row["model_version"]: row["status"] for row in model_registry.q1_registry_rows(registry.path)}
+    assert rows[models[1].model_version] == "Q1 Champion"
+
+
+@pytest.mark.parametrize("offset", [timedelta(seconds=-1), timedelta(0), timedelta(hours=1)])
+def test_a_candidate_q1_model_is_never_used_before_its_activation(registry, monkeypatch, offset):
+    registry.add(FIRST, NOW)
+    fitted = NOW + timedelta(days=9)
+    decided = NOW + timedelta(days=10)
+    record_gate_verdict(registry.path, DAY, FIRST, PASSED, as_of=fitted - timedelta(hours=2))
+    # One run of 16 with an Eligible Candidate fits both bases; the Candidate's B0 is one second earlier.
+    active_b0, candidate_b0 = _q1_models(monkeypatch, [(LEGACY, fitted), (FIRST, fitted + offset)])
+    registry.bases[FIRST] = [candidate_b0.model_version]
+    for moment in (fitted + timedelta(hours=2), decided - timedelta(seconds=1)):
+        assert load_q1_model(registry.path, DAY, as_of=moment) is active_b0
+    rows = {row["model_version"]: row["status"] for row in model_registry.q1_registry_rows(registry.path)}
+    assert (rows[active_b0.model_version], rows[candidate_b0.model_version]) == ("Q1 Champion", "B0 for the Candidate")
+    activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="Passed", as_of=decided)
+    assert load_q1_model(registry.path, DAY, as_of=decided + timedelta(seconds=1)) is candidate_b0
+    assert load_q1_model(registry.path, DAY, as_of=decided - timedelta(seconds=1)) is active_b0
+
+
+def test_a_rollback_under_the_protocol_switches_q1_to_the_base_rule(registry, monkeypatch):
+    registry.add(OTHER, NOW - timedelta(days=9), gate=False)
+    on_legacy, on_other = _q1_models(monkeypatch, [(LEGACY, NOW - timedelta(days=4)), (OTHER, NOW - timedelta(days=8))])
+    registry.bases.update({OTHER: [on_other.model_version]})
+    assert load_q1_model(registry.path, DAY, as_of=NOW) is on_legacy
+    moment = NOW + timedelta(hours=1)
+    assert rollback_active_ensemble(registry.path, DAY, approved=True, reason="Back", as_of=moment) == OTHER
+    assert _manifest(registry.path)["ensemble_rollbacks"][-1]["gate"] == "v1"
+    assert load_q1_model(registry.path, DAY, as_of=moment) is on_other  # Now by the base of the restored Active.
+    assert ensemble_roles(registry.path, DAY, as_of=moment).statuses[LEGACY] == "Rejected"
+
+
+def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch):
+    from nba_win_estimator import q1_experiment, q1_operational, v40_model
+
+    frozen = SimpleNamespace(elo_config="E0", parameters_sha256="f" * 64)
+    row = SimpleNamespace(game=SimpleNamespace(game_id="g1", game_date=date(2026, 12, 10), season_end_year=2027))
+    inputs = SimpleNamespace(rows=[row], labels={"g1": None}, frozen=frozen, history=[], audit={
+        "history": {}, "q1_labels": {}, "player_box_snapshots": {}})
+    active = SimpleNamespace(model_version=LEGACY, parameters_sha256="1" * 64, elo_config="E0")
+    candidate = SimpleNamespace(model_version=FIRST, parameters_sha256="2" * 64, elo_config="E0")
+    fits = []
+    monkeypatch.setattr(q1_experiment, "prepare", lambda *args, **kwargs: inputs)
+    monkeypatch.setattr(q1_experiment, "recorded_replay", lambda *args: {"identical": True})
+    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows: np.zeros((len(rows), 2)))
+    monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: np.zeros((len(rows), 2)))
+    monkeypatch.setattr(v40_model, "eligible", lambda row: True)
+    monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
+    monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: active)
+    monkeypatch.setattr(model_registry, "gate_candidate", lambda *args, **kwargs: (
+        candidate, SimpleNamespace(state="Eligible")))
+    monkeypatch.setattr(model_registry, "load_models", lambda *args, **kwargs: SimpleNamespace(champion=SimpleNamespace(
+        model_version="v3", parameters_sha256="3" * 64, training_cutoff=date(2022, 4, 10))))
+    monkeypatch.setattr(q1_operational, "_champion_points", lambda *args: np.zeros((1, 2)))
+    monkeypatch.setattr(q1_operational, "league_share", lambda *args: {"share": 0.25})
+    monkeypatch.setattr(q1_operational, "artifact_bytes", lambda artifact: b"{}")
+
+    def fit(rows, labels, *, sources, trained_at, **kwargs):
+        fits.append((sources[0].base_version, trained_at))
+        return {"offsets": {"values": {}}, "residuals": {}, "skipped_sources": []}
+
+    monkeypatch.setattr(q1_operational, "fit_q1_model", fit)
+    monkeypatch.setattr(model_registry, "register_q1_model", lambda data_dir, payload, *, reason: SimpleNamespace(
+        model_version=f"q1-{len(fits)}", parameters_sha256="4" * 64))
+    moment = datetime(2026, 12, 20, 15, tzinfo=UTC)
+    result = q1_operational.fit_from_data(tmp_path, download=False, now=moment)
+    assert fits == [(LEGACY, moment), (FIRST, moment - timedelta(seconds=1))]
+    assert result["candidate_fit"]["model_version"] == "q1-2"
+
+
+def test_a_pass_counts_only_against_the_active_it_was_measured_against(registry, tmp_path):
+    from nba_win_estimator.model_registry import PASS_NO_LONGER_VALID
+
+    registry.add(OTHER, NOW - timedelta(days=9), gate=False)
+    registry.bases.update({OTHER: ["q1-other"], FIRST: ["q1-first"]})
+    registry.add(FIRST, NOW)
+    passed = NOW + timedelta(days=10)
+    days = _days([10] * 30)
+    losses = np.full(300, 0.6)
+    evidence = gate_verdict(days, losses, losses, losses + 0.1, np.full(300, 14.0), np.full(300, 14.0))
+    assert evidence["passed"]
+    verdict = record_gate_verdict(registry.path, DAY, FIRST, evidence, as_of=passed)
+    assert verdict["active_model_version"] == LEGACY
+    assert ensemble_roles(registry.path, DAY, as_of=passed).state == "Eligible"
+    changed = passed + timedelta(hours=1)
+    rollback_active_ensemble(registry.path, DAY, approved=True, reason="Back", as_of=changed)
+    roles = ensemble_roles(registry.path, DAY, as_of=changed)
+    assert (roles.active, roles.state, roles.statuses[FIRST]) == (OTHER, "No longer valid", "No longer valid")
+    assert not roles.journals_candidate and gate_candidate(registry.path, DAY, as_of=changed)[0] is None
+    with pytest.raises(ValueError, match="Pass no longer valid"):
+        activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="r", as_of=changed)
+    gate_step(registry.path, tmp_path, _snapshot([]), DAY,
+              now=changed)
+    with (tmp_path / GATE_FILE).open(encoding="utf-8", newline="") as stream:
+        row, = csv.DictReader(stream)
+    assert (row["state"], row["verdict"], row["reasons"]) == ("No longer valid", "Pass no longer valid",
+                                                              PASS_NO_LONGER_VALID)
+
+
+def test_a_failed_candidate_is_never_reopened(registry):
+    registry.add(OTHER, NOW - timedelta(days=9), gate=False)
+    registry.bases[OTHER] = ["q1-other"]
+    registry.add(FIRST, NOW)
+    failed = NOW + timedelta(days=10)
+    record_gate_verdict(registry.path, DAY, FIRST, {"passed": False, "reasons": ["worse"]}, as_of=failed)
+    rollback_active_ensemble(registry.path, DAY, approved=True, reason="Back", as_of=failed + timedelta(hours=1))
+    assert ensemble_roles(registry.path, DAY, as_of=failed + timedelta(hours=2)).state == "Failed"
+
+
+def test_a_verdict_measured_against_another_active_is_refused(registry):
+    registry.add(FIRST, NOW)
+    with pytest.raises(ValueError, match="another Active"):
+        record_gate_verdict(registry.path, DAY, FIRST, {**PASSED, "active_model_version": OTHER},
+                            as_of=NOW + timedelta(days=10))
+
+
+def test_the_research_journal_check_skips_candidate_rows(tmp_path, monkeypatch):
+    from nba_win_estimator import q1_experiment
+    from nba_win_estimator.forecast_ledger import record_update
+
+    folder = tmp_path / "exports" / "current"
+    folder.mkdir(parents=True)
+    ledger = folder / "forecast_ledger.sqlite3"
+    issued = datetime(2026, 12, 19, 18, tzinfo=UTC)
+    row = {"fixture_id": "bdl:1", "season_end_year": 2027, "game_date": "2026-12-20", "home_team_id": "BOS",
+           "away_team_id": "NYK", "tipoff_utc": "2026-12-21T00:30:00Z", "forecast_role": "candidate",
+           "variant": "candidate", "model_version": FIRST, "generated_at_utc": "2026-12-19T18:00:00.000000+00:00",
+           "forecast_id": "c" * 64, "forecast_kind": "prospective"}
+    record_update(ledger, provenance={}, forecasts=[], observations=(), generated_at=issued, model="v3", season=2027,
+                  shadow_forecasts=[row])
+
+    def never(*args):
+        raise AssertionError("a Candidate row was read as an ensemble forecast")
+
+    monkeypatch.setattr(q1_experiment, "ensemble_versions", lambda data_dir: (FIRST,))
+    monkeypatch.setattr(q1_experiment, "load_ensemble_version", never)
+    assert q1_experiment.journal_check(tmp_path, SimpleNamespace(rows=[])) == {}
+
+
+def test_training_backtests_use_only_games_before_the_training_date_and_are_written_once(tmp_path, monkeypatch):
+    from nba_win_estimator import v40_data, v40_experiment, v40_features, v40_workflow
+
+    day = date(2026, 12, 20)
+    games = [SimpleNamespace(game_date=day - timedelta(days=1), season_end_year=2027),
+             SimpleNamespace(game_date=day, season_end_year=2027),
+             SimpleNamespace(game_date=day + timedelta(days=1), season_end_year=2027)]
+    seen, written = {}, []
+    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (games, day, {}))
+    monkeypatch.setattr(v40_workflow, "load_frozen_model", lambda data_dir: SimpleNamespace(elo_config="E0"))
+    monkeypatch.setattr(v40_workflow, "ensemble_protocol", lambda data_dir: "v40-fixed")
+    monkeypatch.setattr(v40_data, "download_releases", lambda *args, **kwargs: None)
+    monkeypatch.setattr(v40_data, "load_advanced", lambda data_dir, history: SimpleNamespace(
+        games={"g": 1}, summary={"snapshots": {}, "seasons": {}}))
+    monkeypatch.setattr(v40_features, "build_matrix", lambda history, labels, config: seen.setdefault("history", history))
+    monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(run) or
+                        SimpleNamespace(model_version=FIRST))
+    monkeypatch.setattr(v40_workflow, "write_total_calibration_view", lambda *args: None)
+    v40_workflow.train_ensemble(tmp_path, day)
+    assert [game.game_date for game in seen["history"]] == [day - timedelta(days=1)]
+    assert len(written) == 1
+    # The training-run comparison and PIT files are written by register_run only, which training alone calls.
+    source = (Path(v40_workflow.__file__).parent).glob("*.py")
+    writers = [path.name for path in source if "register_run(" in path.read_text(encoding="utf-8")]
+    assert writers == ["v40_workflow.py"]

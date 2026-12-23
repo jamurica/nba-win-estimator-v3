@@ -93,11 +93,14 @@ with market:
     totals = ui.table("total_calibration")
     if ui.available(totals, quiet=True):
         st.subheader("Ensemble total PIT")
-        ui.show(totals.rows, {"cohort": "Cohort", "model_version": "Model", "games": "Games", "bin": "Bin",
+        ui.show([{**row, "source": notes.source_label(row.get("cohort"))} for row in totals.rows],
+                {"cohort": "Cohort", "source": "Source", "model_version": "Model", "games": "Games", "bin": "Bin",
                               "share": "Share", "expected_share": "Expected", "coverage_80": "80% coverage",
                               "coverage_95": "95% coverage"},
                 formats={"share": ui.PROBABILITY, "expected_share": ui.PROBABILITY, "coverage_80": ui.PROBABILITY,
                          "coverage_95": ui.PROBABILITY}, key="market_pit")
+        if any(notes.source_label(row.get("cohort")) == notes.TRAINING_BACKTEST for row in totals.rows):
+            st.caption(notes.TRAINING_BACKTEST_TEXT)
 
 with q1:
     ui.tier_note()
@@ -232,8 +235,10 @@ with comparison:
     table = ui.table("ensemble_comparison")
     if ui.available(table):
         cohort = _choice("Cohort", table.rows, "cohort", key="comparison_cohort")
-        ui.show(ui.rows_where(table, cohort=cohort), {
-            "variant": "Model", "model_version": "Version", "season_end_year": "Season", "phase": "Phase",
+        if notes.source_label(cohort) == notes.TRAINING_BACKTEST:
+            st.info(notes.TRAINING_BACKTEST_TEXT, icon=":material/history:")
+        ui.show([{**row, "source": notes.source_label(row.get("cohort"))} for row in ui.rows_where(table, cohort=cohort)], {
+            "source": "Source", "variant": "Model", "model_version": "Version", "season_end_year": "Season", "phase": "Phase",
             "games": "Games", "coverage": "Coverage", "stale_games": "Stale games", "mae_home_points": "Home MAE",
             "mae_away_points": "Away MAE", "mae_margin": "Margin MAE", "mae_total": "Total MAE",
             "log_loss": "Log loss", "brier_score": "Brier", "ece": "ECE", "coverage_total_80": "Total 80% coverage",

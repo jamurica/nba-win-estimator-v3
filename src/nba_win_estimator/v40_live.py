@@ -226,7 +226,10 @@ def issue_shadow_rows(
 def issue_candidate_rows(
     slate: EnsembleSlate, upcoming: list[GameObservation], *, issued_at: datetime, input_hash: str,
 ) -> list[dict]:
-    """One journal row per fixture for the gate-protocol Candidate, only where the Active issued its ensemble row.
+    """One journal row per fixture for the gate-protocol Candidate, only where the Active also predicted the game.
+
+    The check is on the Active's prediction, not on its issued row; the gate pairs only games where both versions
+    have a journaled forecast, so a Candidate row without an Active row is never scored.
 
     The rows carry ``forecast_role`` and ``variant`` "candidate": the journal keeps them out of every view.
     """

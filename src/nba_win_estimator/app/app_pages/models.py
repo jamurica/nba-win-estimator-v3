@@ -35,6 +35,9 @@ with full:
             st.success(f"**Gate passed.** The Candidate is Eligible: 8 Change Active Model can activate it"
                        f"{'' if str(row.get('q1_ready')) == '1' else ' once 16 Fit Q1 Model has fitted Q1 on its base'}.",
                        icon=":material/check_circle:")
+        elif state == "No longer valid":
+            st.warning(f"**{row.get('reasons') or 'Pass no longer valid: the Active ensemble changed.'}** "
+                       "The Active ensemble stays.", icon=":material/block:")
         elif verdict == "Fail":
             st.warning(f"**Gate failed.** {row.get('reasons') or ''} The Active ensemble stays.",
                        icon=":material/block:")

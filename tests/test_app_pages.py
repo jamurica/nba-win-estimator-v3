@@ -196,3 +196,14 @@ def test_start_command_listens_locally_without_telemetry(tmp_path):
     assert arguments[arguments.index("--browser.gatherUsageStats") + 1] == "false"
     # Without exports the command stops before starting a server.
     assert main(["--data-dir", str(tmp_path)]) == 2
+
+def test_training_backtest_rows_are_labelled_apart_from_live_forecasts(demo):
+    assert notes.source_label("retrospective_2025_26") == notes.TRAINING_BACKTEST
+    assert notes.source_label("Prospective common games") == "Live forecasts"
+    app = _render("evaluation")
+    box = next(box for box in app.selectbox if box.key == "comparison_cohort")
+    box.select("retrospective_2025_26").run()
+    table = next(frame.value for frame in app.dataframe if "Source" in frame.value.columns
+                 and "Total MAE" in frame.value.columns)
+    assert set(table["Source"]) == {notes.TRAINING_BACKTEST}
+    assert notes.TRAINING_BACKTEST_TEXT in _texts(app)

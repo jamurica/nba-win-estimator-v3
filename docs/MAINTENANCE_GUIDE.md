@@ -204,12 +204,17 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
 2. **Back up.** **9 Backup Database** before the first **12** under v4.9.0; see [Going back to older code](#going-back-to-older-code).
 3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The Training block on Settings applies: a rolling window needs 2 to 8 seasons. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
-4. **Counting.** From the next Daily Update the Candidate is journaled beside the Active, one row per game. Models → **Ensemble gate** shows the progress: common games against 300 and NBA dates against 20. No metric of the Candidate is shown before the verdict.
+4. **Counting.** From the next Daily Update the Candidate is journaled beside the Active, one row per game. Models → **Ensemble gate** shows the progress: common games against 300 and NBA dates against 20. No metric from the Candidate's live forecasts is shown before the verdict.
 5. **Verdict.** Daily Update evaluates the gate once, on the first 300 common settled games with fresh forecasts of both, extended to the end of that NBA date and to at least 20 NBA dates. It passes when the upper ends of the 95% intervals (bootstrap by NBA date) of the Candidate-minus-Active differences are at most **+0.010 log loss** and **+0.30 points total MAE**, and the Candidate's log loss is not above Elo's. The verdict is frozen in the registry and never recomputed. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted, so they never hold the verdict back.
 6. **If it passed** (state *Eligible*): **16 Fit Q1 Model** fits B0 on the Active base and on the Candidate base. Then **8 Change Active Model**: choose the Candidate, give a reason, type CONFIRM. Activation is refused without a B0 on the Candidate's base. Then run Daily Update; the new Active prices from that update on, and Q1 uses the B0 of its base.
-7. **If it failed** (state *Failed*): the Active stays and the Candidate is no longer journaled. Whether to train again is a methodology decision.
+7. **If it failed** (state *Failed*): the Active stays and the Candidate is no longer journaled. Whether to train again is a methodology decision. A failed Candidate is never reopened.
+8. **If the Active changed after a pass** (state *No longer valid*, "Pass no longer valid: the Active ensemble changed"): a pass counts only against the Active it was measured against. The Candidate is no longer journaled and cannot be activated; train a new one.
 
-**One Candidate at a time.** Training another ensemble supersedes the Candidate and its count starts again. An activation or rollback of the Active also restarts the count.
+**One Candidate at a time.** Training another ensemble supersedes the Candidate and its count starts again. An activation or rollback of the Active also restarts the count of a Candidate that is still counting.
+
+**Which Q1 model is used.** Until the first activation or rollback under v4.9.0, Q1 keeps the earlier rule: the newest B0, whatever its base, so the upgrade changes no Q1 forecast. A B0 fitted on a Candidate's base is never used before that Candidate is activated, even when 16 fitted it last. From the first activation or rollback on, Q1 uses only the newest B0 fitted on the Active ensemble. When 16 fits both bases in one run, the Candidate's B0 is timed one second earlier, so the order is unambiguous.
+
+**Training backtest rows.** Evaluation → Model comparison and the ensemble total PIT show the training run's retrospective rows of a new ensemble from the day it is registered, marked *Training backtest, not gate evidence*. They come from games completed before training and are written once; the gate uses only the live forecasts after registration.
 
 **How long it takes.** At about seven regular-season games a day the sample needs about six weeks. In the simulation every sample held 300 to 313 games on 37 to 44 NBA dates. For 2026–27, whose regular season ends on 2027-04-11, train a Candidate **by about 2027-02-24** if it is to be judged this season. Only regular-season games at a home venue count; a Candidate still counting at the end of the regular season waits for the next one.
 
@@ -247,12 +252,13 @@ Models → **Full game**:
 | `Active` | A v3.2 Ridge candidate that passed the gate and was activated: the Champion |
 | `Candidate` | A Ridge candidate in shadow, or the ensemble Candidate: journaled beside the Active, counting gate games |
 | `Active ensemble` | The ensemble that prices the total lines and is the base of Q1. **Active** stays 0: that column marks the Champion |
-| `Eligible` | An ensemble Candidate whose gate passed; 8 Change Active Model can activate it |
+| `Eligible` | An ensemble Candidate whose gate passed; 8 Change Active Model can activate it, and it is the only ensemble that operation offers |
+| `No longer valid` | An ensemble Candidate whose pass was measured against an Active that has since changed. It is no longer journaled and cannot be activated |
 | `Failed` | An ensemble Candidate whose gate failed. It is no longer journaled and cannot be activated |
 | `Superseded` | An ensemble Candidate replaced by a newer one before its verdict |
-| `Retired` | An ensemble that was Active and was replaced by an activation or a rollback |
+| `Retired` | An ensemble that was Active under the gate protocol and was replaced by an activation or a rollback |
 | `Earlier` | An older ensemble registered before v4.9.0 that is not the Active |
-| `Rejected` | An ensemble retired with `ROLLBACK SHADOW` before v4.9.0 |
+| `Rejected` | An ensemble removed with `ROLLBACK SHADOW` while no activation under the gate protocol was in force (the earlier rollback rule), or a Ridge candidate rolled back with `ROLLBACK` |
 | `Unavailable` | The artifact failed its checksum or is missing. Restore it from a backup |
 
 Models → **Q1**:
@@ -322,6 +328,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
 | Activation refused: *Fit Q1 Model (16) has not fitted a B0 on the Candidate yet* | No B0 was fitted on the Candidate's base | **16 Fit Q1 Model**, then 8 again |
 | Activation refused: *The Candidate is Counting* or *… Failed* | Only an Eligible Candidate can be activated | Wait for the verdict; a failed Candidate stays inactive |
+| Activation refused: *Pass no longer valid: the Active ensemble changed* | The Active changed after the verdict | Train a new Candidate (12) |
 | Rollback refused: *… Enter ROLLBACK SHADOW WITHOUT Q1 …* | No B0 exists on the base of the ensemble to restore | Run **16** after the rollback, or roll back with `ROLLBACK SHADOW WITHOUT Q1` and accept that Q1 is unpriced until 16 has run |
 | Q1 says *No Q1 B0 model is fitted on the Active ensemble …* | A rollback without Q1, or a registry restored without that B0 | **16 Fit Q1 Model** → 1 |
 
@@ -530,7 +537,8 @@ New line revisions store the odds and thresholds in force when they are imported
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)
 - **Fallback**: only the Champion issued a forecast for the game; the ensemble was unavailable.
-- **Ensemble gate** (Models): *Counting* while the Candidate collects its 300 games, *Eligible* after a pass, *Failed* after a fail, *No Candidate* when none is registered. *Too early* means no verdict yet; no Candidate metric is shown before it.
+- **Ensemble gate** (Models): *Counting* while the Candidate collects its 300 games, *Eligible* after a pass, *Failed* after a fail, *No longer valid* when the Active changed after a pass, *No Candidate* when none is registered. *Too early* means no verdict yet; no metric from the Candidate's live forecasts is shown before it.
+- **Training backtest, not gate evidence** (Evaluation): a row of the training run's retrospective comparison or PIT, on games completed before training. It is not part of the gate.
 - **Preliminary**: fewer than 30 settled games; treat the rates as preliminary.
 - **Late**: a line or input recorded at or after tipoff. It is stored, priced as PASS and left out of evaluation.
 - **Imputed** (historical replay, *Total input*): a team had no scoring history yet, so the v3 total input used the training median.

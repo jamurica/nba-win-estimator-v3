@@ -56,7 +56,9 @@ def data_dir(tmp_path):
     write_csv(out / "model_registry.csv", ("model_version", "status", "is_active"),
               [{"model_version": "v3", "status": "Benchmark", "is_active": 1},
                {"model_version": "synthetic-candidate", "status": "Candidate", "is_active": 0},
-               {"model_version": "synthetic-active-ensemble", "status": "Active ensemble", "is_active": 0}])
+               {"model_version": "synthetic-active-ensemble", "status": "Active ensemble", "is_active": 0},
+               {"model_version": "v40-ensemble-20261218-0000000000000002", "status": "Candidate", "is_active": 0},
+               {"model_version": "v40-ensemble-20261219-0000000000000003", "status": "Eligible", "is_active": 0}])
     write_csv(out / "q1_model_registry.csv", ("model_version", "is_active"),
               [{"model_version": "synthetic-b0", "is_active": 1}, {"model_version": "synthetic-ridge", "is_active": 0}])
     write_csv(out / "result_conflicts.csv", CONFLICT_COLUMNS, [{"conflict_id": "c-full", **PAST}])
@@ -212,6 +214,8 @@ def test_a_request_fills_the_operation_keys_of_the_right_block(data_dir):
     ({"operation": "model", "values": {"model_id": "made-up", "reason": "x"}}, "registered model"),
     ({"operation": "model", "values": {"model_id": "v3", "reason": "x"}}, "registered model"),
     ({"operation": "model", "values": {"model_id": "synthetic-active-ensemble", "reason": "x"}}, "registered model"),
+    ({"operation": "model", "values": {"model_id": "v40-ensemble-20261218-0000000000000002", "reason": "x"}},
+     "registered model"),
     ({"operation": "model", "values": {"model_id": "synthetic-candidate", "reason": ""}}, "Enter a reason"),
     ({"operation": "model", "values": {"model_id": "ROLLBACK", "reason": "r" * 501}}, "at most 500"),
     ({"operation": "model-q1", "values": {"model_id": "synthetic-b0", "reason": "x"}}, "registered Q1 model"),
@@ -238,6 +242,8 @@ def test_valid_requests_pass(data_dir):
          "confirmation": "CONFIRM"},
         {"operation": "model", "values": {"model_id": "ROLLBACK SHADOW", "reason": "Back"}},
         {"operation": "model", "values": {"model_id": "ROLLBACK SHADOW WITHOUT Q1", "reason": "Back"}},
+        {"operation": "model", "values": {"model_id": "v40-ensemble-20261219-0000000000000003", "reason": "Passed"},
+         "confirmation": "CONFIRM"},
         {"operation": "model-q1", "values": {"model_id": "synthetic-ridge", "reason": "Gate passed"}},
         {"operation": "resolve", "values": {"target": "full", "conflict_id": "c-full", "conflict_preference": "manual",
                                             "reason": "Official box score"}},

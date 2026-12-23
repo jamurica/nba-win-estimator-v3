@@ -128,3 +128,17 @@ A Candidate worse by the full limit (+0.010 log loss or +0.30 points) passed in 
 **Optimism check.** Over 19 non-overlapping samples the spread of the sample means was 0.54 times the median bootstrap standard error for log loss, and 1.33 times for total MAE. The date bootstrap is therefore conservative for log loss but too narrow for total MAE, where the difference between the two recipes moves within a season (centring removes only the season mean). This is why some seasons pass much less often than others. The caveat above applies to the total-MAE condition only.
 
 **Reading.** The simulated pass rate of an equal Candidate (76%) is inside the expected 70–80% and close to the analytic estimate. No threshold was changed.
+
+## Amendment 2026-12-23: decisions after the independent review
+
+The maintainer decided these points after the independent review of the gate code. They take precedence over the sections above where they differ.
+
+**Q1 model before the first decision.** Until the first activation or rollback of an ensemble under this protocol, the Q1 B0 model in force follows the earlier rule: the newest B0, whatever its base. Upgrading therefore changes no Q1 forecast, also when the newest B0 was fitted on another ensemble or has no ensemble base. One exception: a B0 fitted on a gate-protocol ensemble that was never Active (a Candidate's base) is never used, so operation 16 with an Eligible Candidate cannot put the Candidate's Q1 model into use before activation. From the first activation or rollback under this protocol, the Q1 model in force is the newest B0 fitted on the Active ensemble, as described under Q1 pairing. A rollback made with the earlier `ROLLBACK SHADOW` rule under v4.9.0 is marked `gate: "v1"` in the registry and counts as such a decision; rollbacks made before v4.9.0 do not.
+
+**Two Q1 models fitted in one run.** When operation 16 fits the Active base and an Eligible Candidate's base in one run, the Candidate's B0 is timed one second before the Active's, so their order is unambiguous and the Active's B0 is the newest.
+
+**Blinding, reworded.** No metric from the Candidate's live forecasts is shown before the verdict. The training run's retrospective comparison and PIT rows are shown from registration, labelled *Training backtest, not gate evidence*. They are written once, at training, and use only games completed before the training date, so before registration; they do not reveal any game of the gate sample, and the verdict is computed mechanically from the live forecasts.
+
+**A pass counts only against its Active.** The verdict records the Active ensemble it was measured against. If the Active changes after the verdict, by any activation or rollback, the pass is no longer valid: the Candidate shows *No longer valid* ("Pass no longer valid: the Active ensemble changed"), is no longer journaled and cannot be activated, even if the same version becomes Active again. A new Candidate is needed. A failed Candidate is never reopened.
+
+**Statuses.** Add *No longer valid* to the ensemble statuses. *Rejected* marks an ensemble removed by the earlier rollback rule; *Retired* an ensemble that was Active under this protocol and was replaced. Operation 8 offers an ensemble only while it is *Eligible*.

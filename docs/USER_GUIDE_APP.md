@@ -102,6 +102,8 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 Rows with fewer than 30 settled games are marked *Preliminary*.
 
+In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble, on games completed before it was trained; the ensemble gate uses only live forecasts after registration.
+
 ![Total lines on the Evaluation page, Demo data, with the T2 comparison under the main table](user-guide-assets/app-evaluation-lines.png)
 
 The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the pricing method and the market; the table has one row per model-signal segment (A, B, A+B, PASS) with:
@@ -127,9 +129,10 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 - *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
+- *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.
 - *No Candidate*: none is registered. 12 Train Ensemble Candidate registers one.
 
-After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
+After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. Before it, no metric from the Candidate's live forecasts is shown anywhere. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
 
 **Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
 
@@ -280,7 +283,7 @@ The steps ask for:
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
 - **Full Data Refresh:** shows the estimated number of API requests and minutes, then asks you to type FULL.
 - **Change Active Model, Change Active Q1 Model:** a model from the registry that is not active, or a rollback, and a reason. The step shows the promotion gate evidence of the last evaluation and asks you to type CONFIRM. The operation applies the gate again and refuses a model that does not pass.
-  - For an ensemble, Change Active Model shows the ensemble gate instead. Only a Candidate whose gate passed can be activated, and only after 16 Fit Q1 Model has fitted Q1 on its base. The Active ensemble is not offered.
+  - For an ensemble, Change Active Model shows the ensemble gate instead. Only a Candidate whose gate passed (*Eligible*) is offered, and it can be activated only after 16 Fit Q1 Model has fitted Q1 on its base. The step lists the other ensembles it does not offer, with their state.
   - `ROLLBACK SHADOW` restores the previous Active ensemble and the Q1 model of its base. If that Q1 model does not exist, the operation stops with a notice. `ROLLBACK SHADOW WITHOUT Q1` rolls back anyway, and Q1 then has no forecasts and no prices until 16 Fit Q1 Model fits one.
 
 Every value is checked before anything starts:

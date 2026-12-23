@@ -88,6 +88,7 @@ REQUEST_FIELDS = {
     "train-q1": ("reason",),
 }
 CONFIRMATION_WORDS = {"full": "FULL", "model": "CONFIRM", "model-q1": "CONFIRM"}
+ENSEMBLE_ID = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
 FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
 FULL_PREFERENCES = ("api", "manual")
@@ -738,9 +739,11 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
                 errors.append("The end date must not be in the future")
     if operation == "model":
         model = values.get("model_id", "")
+        # An ensemble can be chosen only while its gate passed (Eligible); a Ridge candidate while it is not active.
         known = {row["model_version"] for row in _registered(data_dir, "model_registry.csv")
                  if row.get("model_version") and str(row.get("is_active")) not in ("1", "True", "true")
-                 and row.get("status") != "Active ensemble"}
+                 and (row.get("status") == "Eligible" if ENSEMBLE_ID.fullmatch(row["model_version"])
+                      else row.get("status") != "Active ensemble")}
         if model not in known and model not in FULL_ROLLBACK:
             errors.append("Select a registered model that is not active, ROLLBACK, ROLLBACK SHADOW or "
                           "ROLLBACK SHADOW WITHOUT Q1")

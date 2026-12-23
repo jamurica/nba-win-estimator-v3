@@ -150,12 +150,19 @@ def operation_dialog(operation: str) -> None:
         ensembles = {row["model_version"]: row.get("status") for row in registry
                      if str(row.get("model_version") or "").startswith("v40-ensemble-")
                      or row.get("model_version") in gated}
+        # An ensemble is offered only while its gate passed (Eligible); the operation checks it again.
         choices = [row["model_version"] for row in registry
                    if row.get("model_version") and not _active(row.get("is_active"))
-                   and row.get("status") != "Active ensemble"] + list(rollback)
+                   and (row.get("status") == "Eligible" if row["model_version"] in ensembles
+                        else row.get("status") != "Active ensemble")] + list(rollback)
+        waiting = [f"{version} ({status})" for version, status in ensembles.items()
+                   if status not in ("Active ensemble", "Eligible") and operation == "model"
+                   and version in gated]
         live = [version for version, status in ensembles.items() if status == "Active ensemble"]
         st.caption(f"Active now: {', '.join(active) or 'none recorded'}."
                    + (f" Active ensemble: {', '.join(live)}." if operation == "model" and live else ""))
+        if waiting:
+            st.caption(f"Not offered: {', '.join(waiting)}. Only a Candidate whose gate passed can be activated.")
         model = st.selectbox("Model", choices, key=f"dialog_model_{operation}")
         if operation == "model" and model in ensembles:
             gate = [row for row in _rows("ensemble_gate") if row.get("candidate_model_version") == model]

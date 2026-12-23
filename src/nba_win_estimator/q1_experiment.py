@@ -24,7 +24,7 @@ from .current_model import FrozenV3Model
 from .daily_forecast import history_for_learning, load_frozen_model
 from .data import Game
 from .features import FeatureRow, Fixture
-from .forecast_ledger import write_csv
+from .forecast_ledger import is_candidate, write_csv
 from .model_registry import ensemble_versions, load_ensemble_version
 from .modeling import TrainTransform, Vector
 from .q1_absence import (
@@ -293,8 +293,9 @@ def journal_check(data_dir: Path, inputs: Inputs) -> dict:
     result = {}
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
         for version in ensemble_versions(data_dir):
-            records = connection.execute("SELECT fixture_id, payload FROM forecasts WHERE model_version = ?",
-                                         (version,)).fetchall()
+            records = [(fixture_id, payload) for fixture_id, payload in connection.execute(
+                "SELECT fixture_id, payload FROM forecasts WHERE model_version = ?", (version,)).fetchall()
+                if not is_candidate(json.loads(payload))]  # Candidate rows of the gate protocol are not ensemble rows
             if not records:
                 continue
             ensemble = load_ensemble_version(data_dir, version)
