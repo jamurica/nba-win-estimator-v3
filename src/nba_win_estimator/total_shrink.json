@@ -1,0 +1,24 @@
+{
+  "method": "shrink-to-line-v1",
+  "label": "T2 shrink to line",
+  "w": 0.03,
+  "season_end_year": 2027,
+  "applies_to": "2026-27 regular season",
+  "rule": "P(over) of a total line L from the calibration-block total residuals of the paired ensemble, centred on their median, around L + w x (F - L), where F is the ensemble total. w is the value on the grid 0.00, 0.01, ..., 1.00 that maximizes the no-push log likelihood of every earlier season; ties take the smaller w.",
+  "fit": {
+    "seasons": ["2020-21", "2021-22", "2022-23", "2023-24", "2024-25"],
+    "lines": 5942,
+    "w": 0.03,
+    "interval_95": [0.0, 0.19],
+    "w_unconstrained": 0.03,
+    "interval_95_unconstrained": [-0.06, 0.19],
+    "reading": "w is about 0: the model total adds nothing to the line"
+  },
+  "source": {
+    "study": "Stage 10 Part A, docs/RECALIBRATION_PROTOCOL.md (question A2)",
+    "run": "reports_local/stage10/run-20261222T155551Z (local, not published)",
+    "commit": "06cac3bf9793d6622be93468febdc4d6089e65f0",
+    "approved": "2026-12-23, maintainer decision: display T2 with w = 0.03 for 2026-27"
+  },
+  "refit": "Once after the 2026-27 season, by the same rule, in a dated commit. Never automatically. A later season keeps this w and shows 'refit due'."
+}

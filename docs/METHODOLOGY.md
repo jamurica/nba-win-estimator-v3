@@ -198,6 +198,29 @@ Rows with fewer than 30 settled lines are marked as small samples. The 10-bin ca
 - Line entry is manual and limited to the main total. Typing errors are validated only for format and range.
 - The journal migration is additive. To return to v4.0 code, restore the `pre_v41` backup, because v4.0 does not open a schema-2 journal.
 
+## Displayed total-line price (T2)
+
+The Stage 10 recalibration study ([protocol](RECALIBRATION_PROTOCOL.md), question A2) compared four ways to turn the ensemble total into P(over) for a line `L`. The winner, **T2 shrink to line**, moves the forecast `F` only part of the way from the line: `F' = L + w (F − L)`. P(over), P(under) and P(push) are the empirical rule of the [total probabilities](#total-probabilities) applied to `F'` and the calibration-block total residuals centred on their median.
+
+- **Weight.** `w` is chosen on a grid from 0.00 to 1.00 by the highest no-push log likelihood on all earlier seasons with lines, ties to the smaller weight. Fitted on 5,942 lines of 2020–21 to 2024–25, `w = 0.03`, with a 95% interval of 0.00 to 0.19 over 14-day blocks (unconstrained, −0.06 to 0.19). The model total adds nothing measurable to the line. The weight, its rule and its provenance are committed in `src/nba_win_estimator/total_shrink.json`. It is refit once after each season by the same rule and never automatically; a line of a later season keeps the committed weight and is marked *Refit due*.
+- **Display only.** T2 is computed when the exports are written, from the stored line, the stored ensemble total and the calibration residuals of the ensemble version that priced the line. Nothing is written to the journal. T2 prices only lines the stored method priced, so both are scored on the same lines. It has fair odds `(1 − P(push)) / P(side)` and no side, tier or EV: both sides are stored at the same default odds, so an EV would only reflect that assumption. It writes `market_t2.csv`, `market_t2_evaluation.csv` (log loss and Brier score of the no-push P(over) for the stored price, T2 and 0.5 on the fresh settled lines of the As recorded All lines row; descriptive only) and `market_ladder_t2.csv`. Every earlier export is unchanged.
+- **Main line.** T2 assumes the entered line is the bookmaker's main line. Alternative lines of the ladder keep that main line's centre `L + w (F − L)`.
+- **Model signal.** The stored price (robust bias v1), its side, EV and A/B/PASS label are unchanged and remain the fixed method of the [closing line value](#closing-line-value) reading. They are shown as the *model signal (unproven)*: its A and B lines did not reach break-even in development seasons (49.9%, 95% interval 47.8% to 52.0%) or on 2025–26 (48.3% at 1.91). T2 gives no A or B lines.
+- **Q1.** Q1 lines have no historical market test, so they have no T2 price.
+
+### Drift warnings
+
+Every Daily Update writes `drift_warnings.csv` (study question A5). Both checks warn only:
+
+- **Log loss.** The mean log loss of the live ensemble version's home-win probability over its last 100 settled games, each game with the version's newest fresh forecast before tipoff. Only forecasts of the live version count, so the count restarts after a version change. It warns above `R + 2.576 · sd / √100`, where `R = 0.626` and `sd = 0.370` are the mean and per-game standard deviation of the issued log loss over 7,214 games of the season-ahead refits for 2020–21 to 2025–26 (`drift_reference.json`).
+- **Total bias.** The median total error over the last 30 NBA dates with at least 30 games, as in [line pricing](#line-pricing-under-an-uncertain-bias), against zero. It warns when `|b| > 2.576 · √(v0 + SE²)`, where `v0` is the variance of the season prior from the season-bias rows before the current season and `SE` the median's standard error.
+
+A total MAE alarm was dropped: it never fired in the study.
+
+### Lineup note
+
+The Stage 8a availability study ([protocol](AVAILABILITY_PROTOCOL.md)) stopped: the pre-registered rule passed no correction (Tipoff V3 margin MAE −0.083 points, Holm p = 0.117). Its descriptive table is shown as a note when the stored Q1 flags say one team misses two or more core players and the other none: in 2022–23 to 2024–25, measured with who actually played, the forecast overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note changes no forecast.
+
 ## Q1 points research (Phase A)
 
 Phase A estimates home and away first-quarter points offline. It asks whether a dedicated Q1 model beats B0, the league Q1 share times the v4 ensemble's points. It also measures what absences of core players change. The commands are `python -m nba_win_estimator.q1_experiment develop` and then `holdout`. They write only under `data/q1/exports/`. No forecast, journal entry, registry entry or workbook changes. [Q1 protocol](Q1_PROTOCOL.md) · [Q1 sources](DATA_SOURCES.md#q1-labels-and-player-box-scores)

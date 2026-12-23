@@ -64,18 +64,29 @@ with forecasts:
 with lines:
     priced = [row for row in slate if row.get("market_line")]
     if priced:
+        prices = ui.t2_prices()
+        st.subheader("Price (T2 shrink to line)")
+        ui.show([{**row, **{f"t2_{key}": value for key, value in prices.get(row.get("fixture_id"), {}).items()}}
+                 for row in priced], {
+            "matchup": "Game", "market_line": "Total line", "t2_p_over": "P(over)", "t2_p_under": "P(under)",
+            "t2_fair_odds_over": "Fair odds over", "t2_fair_odds_under": "Fair odds under",
+            "t2_t2_status": "Price status", "t2_outcome": "Outcome", "t2_refit_note": "Note",
+        }, formats={"market_line": ui.POINTS, "t2_p_over": ui.PROBABILITY, "t2_p_under": ui.PROBABILITY,
+                    "t2_fair_odds_over": ui.ODDS, "t2_fair_odds_under": ui.ODDS}, key="today_t2")
+        ui.t2_note()
+        st.subheader("Model signal (unproven, tracked for CLV)")
         ui.show(priced, {
             "matchup": "Game", "market_line": "Total line", "market_odds": "Odds", "market_side": "Side",
-            "market_p_over": "P(over)", "market_p_under": "P(under)", "market_ev": "EV",
-            "market_ev_robust": "EV robust", "market_tier": notes.TIER_LABEL, "market_status": "Line status",
+            "market_p_over": "P(over)", "market_ev": "EV", "market_ev_robust": "EV robust",
+            "market_tier": notes.TIER_LABEL, "market_tier_reason": "Reason", "market_status": "Line status",
             "market_result": "Result", "market_recorded_pl": "Recorded",
         }, formats={"market_line": ui.POINTS, "market_odds": ui.ODDS, "market_p_over": ui.PROBABILITY,
-                    "market_p_under": ui.PROBABILITY, "market_ev": "%+.3f", "market_ev_robust": "%+.3f"},
-            key="today_lines")
+                    "market_ev": "%+.3f", "market_ev_robust": "%+.3f"}, key="today_lines")
+        ui.tier_note()
     else:
         st.info("No total line is stored for this date. Enter lines on the Inputs page, or in the workbook's "
                 "Market Lines sheet while the workbooks are the input source.")
-    ui.tier_note()
+        ui.tier_note()
 
 with q1_tab:
     q1 = ui.table("q1_forecasts")
@@ -91,8 +102,7 @@ with q1_tab:
                 (f"{market}_line", f"{market.capitalize()} line"), (f"{market}_side", f"{market.capitalize()} side"),
                 (f"{market}_p_over", f"{market.capitalize()} P(over)"), (f"{market}_ev", f"{market.capitalize()} EV"),
                 (f"{market}_ev_robust", f"{market.capitalize()} EV robust"),
-                (f"{market}_tier", f"Total {notes.TIER_LABEL.lower()}" if market == "total"
-                 else f"{market.capitalize()} tier"))},
+                (f"{market}_tier", f"{market.capitalize()} {notes.TIER_LABEL.lower()}"))},
             "signal_status": "Status",
         }, formats={"offsets_home": ui.POINTS, "offsets_away": ui.POINTS, "offsets_total": ui.POINTS,
                     **{f"{market}_line": ui.POINTS for market in ("total", "home", "away")},
@@ -100,6 +110,7 @@ with q1_tab:
                     **{f"{market}_{ev}": "%+.3f" for market in ("total", "home", "away")
                        for ev in ("ev", "ev_robust")}}, key="today_q1", pinned=("matchup",))
         st.caption("Q1 points are the B0+offsets forecast for the stored missing-core flags (0, 1 or 2+).")
+        st.info(notes.Q1_NO_T2_NOTE)
         ui.tier_note()
     else:
         st.info("No Q1 forecast for this date.")
@@ -140,19 +151,50 @@ with detail:
                f"fixture {fixture}")
 
     st.subheader("Total line")
-    ladder = ui.table("market_ladder")
-    steps = [row for row in ladder.rows if row.get("fixture_id") == fixture] if ui.available(ladder, quiet=True) else []
     if game.get("market_line"):
-        st.write(f"Line {game['market_line']} · side {game.get('market_side') or '–'} · "
-                 f"{notes.TIER_LABEL}: **{game.get('market_tier') or '–'}** · {game.get('market_tier_reason') or ''}")
-    if steps:
-        ui.show(steps, {"offset": "Offset", "line": "Line", "p_over": "P(over)", "p_under": "P(under)",
-                        "p_push": "P(push)", "min_odds_over": "Min odds over", "min_odds_under": "Min odds under"},
+        price = ui.t2_prices().get(fixture) or {}
+        if price.get("p_over"):
+            st.write(f"Line {game['market_line']} · T2 P(over) **{float(price['p_over']):.1%}** · P(under) "
+                     f"{float(price['p_under']):.1%} · fair odds {float(price['fair_odds_over']):.2f} over, "
+                     f"{float(price['fair_odds_under']):.2f} under")
+            if price.get("refit_note"):
+                st.caption(price["refit_note"])
+        else:
+            st.write(f"Line {game['market_line']} · no T2 price ({price.get('t2_status') or 'not exported yet'})")
+        st.caption(f"{notes.TIER_LABEL}: side {game.get('market_side') or '–'} · "
+                   f"**{game.get('market_tier') or '–'}** · {game.get('market_tier_reason') or ''}")
+    t2_ladder = ui.table("market_ladder_t2")
+    t2_steps = [row for row in t2_ladder.rows if row.get("fixture_id") == fixture] \
+        if ui.available(t2_ladder, quiet=True) else []
+    ladder = ui.table("market_ladder")
+    model_steps = [row for row in ladder.rows if row.get("fixture_id") == fixture] \
+        if ui.available(ladder, quiet=True) else []
+    if t2_steps:
+        st.caption(notes.LADDER_T2_TEXT)
+        ui.show(t2_steps, {"offset": "Offset", "line": "Line", "p_over": "P(over)", "p_under": "P(under)",
+                           "p_push": "P(push)", "fair_odds_over": "Fair odds over",
+                           "fair_odds_under": "Fair odds under"},
+                formats={"offset": "%+.0f", "line": ui.POINTS, "p_over": ui.PROBABILITY, "p_under": ui.PROBABILITY,
+                         "p_push": ui.PROBABILITY, "fair_odds_over": ui.ODDS, "fair_odds_under": ui.ODDS},
+                key="detail_ladder")
+    elif model_steps and not game.get("market_line"):
+        st.caption(notes.LADDER_MODEL_TEXT)
+        ui.show(model_steps, {"offset": "Offset", "line": "Line", "p_over": "P(over)", "p_under": "P(under)",
+                              "p_push": "P(push)", "min_odds_over": "Min odds over",
+                              "min_odds_under": "Min odds under"},
                 formats={"offset": "%+.0f", "line": ui.POINTS, "p_over": ui.PROBABILITY, "p_under": ui.PROBABILITY,
                          "p_push": ui.PROBABILITY, "min_odds_over": ui.ODDS, "min_odds_under": ui.ODDS},
                 key="detail_ladder")
     elif not game.get("market_line"):
         st.caption("No line and no ladder for this game.")
+    else:
+        st.caption("No T2 ladder: the stored line has no T2 price (see its status above), or the game has started.")
+    q1_flags = ui.table("q1_forecasts")
+    flags = next((row for row in q1_flags.rows if row.get("fixture_id") == fixture and row.get("row_type") == "game"),
+                 None) if ui.available(q1_flags, quiet=True) else None
+    depleted = notes.lineup_side(flags)
+    if depleted:
+        st.warning(notes.LINEUP_NOTE.format(side=depleted), icon=":material/groups:")
 
     st.subheader("Q1")
     scenarios = ui.table("q1_scenarios")

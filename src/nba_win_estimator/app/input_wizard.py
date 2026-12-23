@@ -259,7 +259,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         st.metric(f"Q1 total ({q1_label})", "–" if q1_total is None else f"{q1_total:.1f}")
     stored = []
     if market:
-        stored.append(f"Line {show(market.get('stored_line'))}, tier {market.get('tier') or '–'}: "
+        stored.append(f"Line {show(market.get('stored_line'))}, model signal {market.get('tier') or '–'}: "
                       f"{market.get('status') or '–'}")
     if q1:
         stored.append(f"Flags (home / away) {flags_text(q1.get('stored_home_missing'), q1.get('stored_away_missing'))}"

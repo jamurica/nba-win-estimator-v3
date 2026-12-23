@@ -36,16 +36,16 @@ FIELDS = {
     ),
     "market": (
         ("odds", "Default odds of a total line", DECIMAL, MARKET.odds, (0.01, "%.2f"), "1.01 to 10."),
-        ("a_ev", "Tier A minimum EV", DECIMAL, MARKET.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
-        ("b_ev", "Tier B minimum EV", DECIMAL, MARKET.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
-        ("max_range", "Tier A maximum model range", DECIMAL, MARKET.max_range, (0.5, "%.1f"), "0 to 60 points."),
+        ("a_ev", "Model signal A minimum EV", DECIMAL, MARKET.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("b_ev", "Model signal B minimum EV", DECIMAL, MARKET.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("max_range", "Model signal A maximum model range", DECIMAL, MARKET.max_range, (0.5, "%.1f"), "0 to 60 points."),
         ("bias_min_games", "Minimum games for the current bias", INTEGER, MIN_GAMES, (1, "%d"), ""),
         ("credible_level", "Credible level", DECIMAL, CREDIBLE_LEVEL, (0.01, "%.2f"), ""),
     ),
     "q1": (
         ("odds", "Default odds of a Q1 line", DECIMAL, Q1.odds, (0.01, "%.2f"), "1.01 to 10."),
-        ("a_ev", "Q1 tier A minimum EV", DECIMAL, Q1.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
-        ("b_ev", "Q1 tier B minimum EV", DECIMAL, Q1.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("a_ev", "Q1 model signal A minimum EV", DECIMAL, Q1.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
+        ("b_ev", "Q1 model signal B minimum EV", DECIMAL, Q1.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
         ("require_confirmed", "Price only confirmed flags", CHOICE, "On" if Q1.require_confirmed else "Off",
          ("On", "Off"), "On: a game with a blank flag is not priced."),
         ("bias_min_games", "Q1 minimum games for the current bias", INTEGER, MIN_GAMES, (1, "%d"), ""),
@@ -155,5 +155,5 @@ for block, fields in FIELDS.items():
             st.session_state["settings_notice"] = (f"Saved the {LOWER[block]} settings. They apply from the "
                                                    "next operation.")
             st.rerun()
-st.caption("New total and Q1 line revisions store the default odds and tier thresholds in force when they are "
+st.caption("New total and Q1 line revisions store the default odds and model-signal thresholds in force when they are "
            "imported; earlier revisions keep theirs. Training settings apply to Train New Model and Daily Update.")

@@ -1,0 +1,18 @@
+{
+  "log_loss": {
+    "mean": 0.625979077723927,
+    "sd": 0.3699073340263722,
+    "games": 7214,
+    "definition": "Per-game log loss of the issued ensemble home-win probability (P0 Issued), probabilities clipped to [1e-6, 1 - 1e-6], pooled over the season-ahead refits of the 2020-21 to 2025-26 seasons (G_2021 to G_2026). sd is the per-game standard deviation (ddof 1); the warning limit is mean + 2.576 sd / sqrt(100).",
+    "games_by_season": {"2021": 1080, "2022": 1230, "2023": 1228, "2024": 1226, "2025": 1225, "2026": 1225}
+  },
+  "total_bias": {
+    "definition": "Median of actual minus forecast total over the last 30 NBA dates with results (at least 30 games), the evidence the line pricing uses. Compared with zero; v0 is the variance of the season prior from the season-bias table rows before the current season. The warning fires when |b| > 2.576 sqrt(v0 + SE^2)."
+  },
+  "source": {
+    "study": "docs/RECALIBRATION_PROTOCOL.md, question A5 (2026-27 journal reference)",
+    "run": "reports_local/stage10/run-20261222T155551Z (cache code-254c1b3bb7494a11)",
+    "commit": "06cac3bf9793d6622be93468febdc4d6089e65f0",
+    "approved": "2026-12-23"
+  }
+}

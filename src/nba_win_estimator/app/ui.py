@@ -14,6 +14,7 @@ import streamlit as st
 
 from .. import app_inputs
 from ..current_data import LEAGUE_ZONE
+from ..total_shrink import setting as shrink_setting
 from ..v41_market import SMALL_SAMPLE
 from . import data, notes, runs
 from .paths import AppPaths, from_environment
@@ -94,6 +95,18 @@ def page_header(title: str, caption: str = "") -> AppPaths:
 
 def tier_note() -> None:
     st.info(notes.TIER_NOTE)
+
+
+def t2_note() -> None:
+    st.info(notes.T2_NOTE.format(w=shrink_setting().w))
+
+
+def t2_prices() -> dict[str, dict]:
+    """The T2 price of the line shown for each fixture (market_t2.csv), keyed by fixture ID."""
+    prices = table("market_t2")
+    if not available(prices, quiet=True):
+        return {}
+    return {row["fixture_id"]: row for row in prices.rows if row.get("shown") == "Yes"}
 
 
 def fair_odds_note() -> None:

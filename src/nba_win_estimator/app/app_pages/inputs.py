@@ -25,7 +25,7 @@ EDITABLE = {
 NUMBERS = ("line", "total_line", "home_line", "away_line", *app_inputs.CLOSING_FIELDS)
 FLAGS = ("home_missing", "away_missing")
 PRICED = tuple(name for name in EDITABLE if name not in app_inputs.CLOSING_FIELDS)
-READ_ONLY = ("Game", "Tipoff (Poland)", "Not imported yet", "Stored line", "Odds", "Tier", "Line status",
+READ_ONLY = ("Game", "Tipoff (Poland)", "Not imported yet", "Stored line", "Odds", "Model signal (unproven)", "Line status",
              "Stored flags", "Stored Q1 lines", "Q1 odds", "Q1 status", "Stored closing lines", "Issues",
              "Home core players", "Away core players")
 MODES = ("Game by game", "Table")
@@ -48,7 +48,7 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
             "Not imported yet": ", ".join(input_wizard.pending(saved, market, q1, closing)),
             "Stored line": number((market or {}).get("stored_line")),
             "Odds": market_odds if market else None,
-            "Tier": (market or {}).get("tier"),
+            "Model signal (unproven)": (market or {}).get("tier"),
             "Line status": (market or {}).get("status") if market else "Not listed for total lines",
             "Stored flags": (input_wizard.flags_text(q1.get("stored_home_missing"), q1.get("stored_away_missing"))
                              if q1 else ""),

@@ -47,11 +47,11 @@ from .recalibration_forecasts import (
     gate_r1,
     load_inputs,
 )
+from .total_shrink import shrink_probabilities
 from .v40_model import (
     MODEL_NAMES,
     PROBABILITY_FLOOR,
     ScoreCalibration,
-    empirical_line_probabilities,
 )
 from .v41_market import MarketSettings, assign_tier, market_line
 
@@ -435,7 +435,6 @@ def price_season(lines: Mapping, frame: Mapping, pooled_shape: np.ndarray, w: fl
     settings = MarketSettings(odds=odds)
     out = {name: [] for name in T_NAMES}
     shape_block = lines["shape_block"]
-    centred = shape_block - np.median(shape_block)
     for i, game_id in enumerate(lines["ids"]):
         day = lines["dates"][i]
         forecast, line, actual, model_range = (float(lines["forecast"][i]), float(lines["line"][i]),
@@ -450,7 +449,7 @@ def price_season(lines: Mapping, frame: Mapping, pooled_shape: np.ndarray, w: fl
             price = robust_price(shape, forecast, line, odds, odds, posterior)
             priced[name] = {**price, "tier_ev": price["ev_robust"], "b_hat": posterior.b_hat, "s": posterior.s,
                             "bias_source": "b_cur" if evidence.median is not None else "prior alone"}
-        p_over, p_under, p_push = empirical_line_probabilities(centred, line + w * (forecast - line), line)
+        p_over, p_under, p_push = shrink_probabilities(shape_block, forecast, line, w)
         ev_over, ev_under = expected_value(p_over, p_push, odds), expected_value(p_under, p_push, odds)
         side = "OVER" if ev_over > ev_under else "UNDER" if ev_under > ev_over else (
             "OVER" if forecast >= line else "UNDER")

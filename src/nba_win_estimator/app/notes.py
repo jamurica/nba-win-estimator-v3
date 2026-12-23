@@ -1,16 +1,65 @@
-"""Fixed texts the app shows next to tiers, fair odds and stale data. They repeat the README and the guides."""
+"""Fixed texts the app shows next to model signals, T2 prices, fair odds and stale data. They repeat the README and the guides."""
 
 from ..forecast_ledger import FAIR_ODDS_NOTE
 from ..freshness import STALE
 
-TIER_LABEL = "Tier (model assessment)"
+TIER_LABEL = "Model signal (unproven)"
 
 TIER_NOTE = (
-    "**Tiers are model assessments, not betting signals.** In a research benchmark against historical bookmaker "
-    "lines, the line was more accurate than every model: in the 2025–26 regular season (1,222 games) the ensemble's "
-    "mean absolute error on the total was 15.09 points, against 14.58 for the line. With the robust bias rule, the "
-    "625 tier A and B total lines won 48.3% of settled bets, a return of −7.7% of stakes at an assumed price of "
-    "1.91; breaking even needs 52.4%. See the market benchmark protocol (docs/MARKET_BENCHMARK_PROTOCOL.md)."
+    "**The model signal is unproven: it is not a betting signal.** The side, EV and A/B/PASS label come from the "
+    "stored price (robust bias v1), which stays fixed so that the closing-line-value test can measure it. Against "
+    "historical bookmaker lines it found no edge: in the 2025–26 regular season (1,222 games) the 625 A and B total "
+    "lines won 48.3% of settled bets at an assumed price of 1.91, where breaking even needs 52.4%; in the "
+    "2022–23 to 2024–25 development seasons A and B won 49.9% (95% interval 47.8% to 52.0%). The Stage 10 "
+    "recalibration study (docs/RECALIBRATION_PROTOCOL.md) found that the ensemble total adds nothing measurable to "
+    "the line."
+)
+
+T2_NOTE = (
+    "**Price (T2 shrink to line).** This is the honest price of the line: the forecast is moved only w = {w:.2f} of "
+    "the way from the line towards the ensemble total (95% interval 0.00 to 0.19, fitted on 5,942 lines of "
+    "2020–21 to 2024–25), so P(over) stays close to one half. It shows **no measurable edge over the line**. It has "
+    "no side, label or EV: the same default odds are assumed on both sides, so an EV would only reflect that "
+    "assumption. T2 assumes the entered line is the bookmaker's main line; alternative lines are priced around it."
+)
+
+Q1_NO_T2_NOTE = (
+    "Q1 lines have no T2 price: there is no historical test of Q1 lines against the market, so the study could not "
+    "fit one. The Q1 model signal below is unproven."
+)
+
+LADDER_T2_TEXT = "Alternative lines priced with T2 around the stored main line."
+LADDER_MODEL_TEXT = (
+    "No line is stored: these alternative lines come from the model price (robust bias v1), which is **unproven**. "
+    "Enter the main line to see the T2 price."
+)
+
+LINEUP_NOTE = (
+    "**Lineup note.** The stored Q1 flags say {side} is missing two or more core players and the other team none. "
+    "The full-game forecast does not know lineups. In 2022–23 to 2024–25, measured with who actually played, the "
+    "forecast overrated a home team missing two or more core players against an opponent missing none by about "
+    "4.3 points of margin (216 games), and underrated the home team by about 3.3 points when only the away team was "
+    "depleted (224 games). This is information, not a correction."
+)
+
+
+
+def lineup_side(flags: dict | None) -> str:
+    """'the home team' or 'the away team' when the stored flags are 2+ on one side and 0 on the other, else ''."""
+    if not flags:
+        return ""
+    home, away = str(flags.get("home_missing") or ""), str(flags.get("away_missing") or "")
+    if home == "2+" and away == "0":
+        return "the home team"
+    if away == "2+" and home == "0":
+        return "the away team"
+    return ""
+
+
+DRIFT_TEXT = (
+    "Warnings only: they never change a forecast, a price or a model. Log loss counts the live ensemble version's "
+    "own forecasts, so the count starts again after a version change. The total bias is compared with zero, allowing "
+    "for ordinary season-to-season drift."
 )
 
 FAIR_ODDS_TEXT = (

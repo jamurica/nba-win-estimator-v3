@@ -66,6 +66,54 @@ def test_today_shows_the_honesty_notes_tier_label_and_stale_flag(demo):
     assert notes.STALE_TEXT in _texts(app)
 
 
+def test_today_separates_the_t2_price_from_the_unproven_model_signal(demo):
+    from nba_win_estimator.app import data
+    from nba_win_estimator.app.paths import AppPaths
+    from nba_win_estimator.total_shrink import setting
+
+    app = _render("today")
+    headers = [element.value for element in app.subheader]
+    assert "Price (T2 shrink to line)" in headers and "Model signal (unproven, tracked for CLV)" in headers
+    texts = _texts(app)
+    assert notes.T2_NOTE.format(w=setting().w) in texts and notes.Q1_NO_T2_NOTE in texts
+    price = next(frame.value for frame in app.dataframe if "Fair odds over" in frame.value.columns)
+    assert not {"Side", "EV", notes.TIER_LABEL, "Result"} & set(price.columns) and "Outcome" in price.columns
+    signal = next(frame.value for frame in app.dataframe if notes.TIER_LABEL in frame.value.columns)
+    assert {"Side", "EV robust", "Result"} <= set(signal.columns)
+    exported = {row["fixture_id"]: row for row in data.read_table(AppPaths(demo, True), "market_t2").rows}
+    assert sorted(price["P(over)"].round(6)) == sorted(round(float(exported[key]["p_over"]), 6)
+                                                       for key in ("SYNTH-03", "SYNTH-04"))
+    assert all(0.4 < value < 0.6 for value in price["P(over)"])
+
+
+def test_game_detail_shows_the_t2_ladder_and_the_lineup_note(demo):
+    app = _render("today")
+    app.selectbox(key="today_game").select("DAL @ DEN").run()
+    texts = _texts(app)
+    assert notes.LADDER_T2_TEXT in texts
+    assert notes.LINEUP_NOTE.format(side="the home team") in texts
+    app.selectbox(key="today_game").select("MIA @ CHI").run()
+    assert "Lineup note" not in _texts(app)
+
+
+def test_lineup_side_needs_two_or_more_on_one_side_and_none_on_the_other():
+    assert notes.lineup_side({"home_missing": "2+", "away_missing": "0"}) == "the home team"
+    assert notes.lineup_side({"home_missing": "0", "away_missing": "2+"}) == "the away team"
+    for home, away in (("2+", "1"), ("2+", "2+"), ("1", "0"), ("0", "0"), (None, "2+")):
+        assert notes.lineup_side({"home_missing": home, "away_missing": away}) == ""
+    assert notes.lineup_side(None) == ""
+
+
+def test_models_shows_drift_warnings_and_evaluation_compares_t2(demo):
+    models = _render("models")
+    assert "Drift warnings" in [element.value for element in models.subheader]
+    assert notes.DRIFT_TEXT in _texts(models)
+    evaluation = _render("evaluation")
+    table = next(frame.value for frame in evaluation.dataframe if "Log loss, T2" in frame.value.columns)
+    assert {"Log loss, stored price", "Log loss, 0.5", "Brier, T2"} <= set(table.columns)
+    assert "Pricing method" in [box.label for box in evaluation.selectbox]
+
+
 def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo):
     from nba_win_estimator.app import data
     from nba_win_estimator.app.paths import AppPaths

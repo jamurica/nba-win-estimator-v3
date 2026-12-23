@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nba-win-estimator"
-version = "4.7.1"
+version = "4.8.0"
 description = "Reproducible NBA game forecasts and chronological model evaluation"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -27,7 +27,7 @@ app = ["streamlit>=1.68,<2"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-nba_win_estimator = ["season_bias.json"]
+nba_win_estimator = ["season_bias.json", "total_shrink.json", "drift_reference.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from nba_win_estimator.app import data, ui
+from nba_win_estimator.app import data, notes, ui
 
 current = ui.page_header("Models", "The Champion issues the production forecast; Challengers and the ensemble are "
                                    "evaluated in the shadow. Change Active Model and Change Active Q1 Model change "
@@ -47,6 +47,24 @@ with full:
             st.warning("Training is due.")
         elif readiness.get("review_due"):
             st.info("A review is due.")
+    st.subheader("Drift warnings")
+    drift = ui.table("drift_warnings")
+    if ui.available(drift, quiet=drift.state == data.MISSING):
+        for row in drift.rows:
+            state = row.get("state") or "–"
+            text = f"**{row.get('check')}: {state}.** {row.get('explanation') or ''}"
+            if state == "Warning":
+                st.warning(text, icon=":material/warning:")
+            else:
+                st.info(text, icon=":material/monitoring:")
+        ui.show(drift.rows, {
+            "check": "Check", "state": "State", "value": "Value", "limit": "Limit", "games": "Games",
+            "needed": "Needed", "first_game": "From", "last_game": "To", "model_version": "Ensemble version",
+            "reference": "Reference",
+        }, formats={"value": "%.4f", "limit": "%.4f", "games": ui.COUNT, "needed": ui.COUNT}, key="models_drift")
+        st.caption(notes.DRIFT_TEXT)
+    elif drift.state == data.MISSING:
+        st.caption("Drift warnings appear after the next Daily Update.")
 
 with q1:
     registry = ui.table("q1_model_registry")

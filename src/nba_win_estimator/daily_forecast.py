@@ -45,6 +45,7 @@ from .current_data import (
 )
 from .current_model import FrozenV3Model
 from .data import DEFAULT_SEASONS, DataValidationError, Game, _atomic_write
+from .drift_warnings import DRIFT_COLUMNS, DRIFT_FILE, write_drift_warnings
 from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
 from .features import build_fixture_features
 from .forecast_ledger import (
@@ -586,6 +587,13 @@ def run_pipeline(
                           team_box_status=stale_boxes or ("Fresh" if ensemble_slate.freshness else "Not checked"),
                           **ensemble_slate.metadata())
         write_daily_ensemble_view(output, snapshot)
+        live = ensemble_slate.candidate.model_version if ensemble_slate.candidate is not None else None
+        try:
+            write_drift_warnings(output, snapshot, live, as_of=datetime.now(UTC))
+        except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+            # Warnings only: a failed check leaves its file empty and never stops the update.
+            write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
+            status["drift_error"] = f"The drift warnings were not computed. {error}"
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")

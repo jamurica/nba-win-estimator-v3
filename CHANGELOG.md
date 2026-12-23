@@ -1,5 +1,16 @@
 # Changelog
 
+## v4.8.0: honest total-line price, model signal relabelled, drift warnings
+
+- **T2 price of total lines.** Today shows each stored total line's price from the Stage 10 study, *T2 shrink to line*: the forecast is moved only w = 0.03 of the way from the line towards the ensemble total (95% interval 0.00 to 0.19, fitted on 5,942 lines of 2020–21 to 2024–25), so P(over) stays close to one half. It gives P(over), P(under) and fair odds, and no side, label or EV; it shows no measurable edge over the line. It assumes the entered line is the main line. The weight and its provenance are in `src/nba_win_estimator/total_shrink.json`; it is refit once a year by hand, and a later season shows *Refit due*. Q1 lines have no T2 price.
+- **Nothing stored changes.** T2 is computed when the exports are written and goes to new files: `market_t2.csv`, `market_t2_evaluation.csv` and `market_ladder_t2.csv`. Every earlier export keeps its columns and rows, including `market_ladder.csv` that the v4.1 workbook reads. How lines are priced and stored (signal, method, tier, thresholds, journal schema) and the pre-registered closing-line-value reading are unchanged; a test pins the stored signal identifiers, and a run on a copy of a real journal gave byte-identical files before and after.
+- **Model signal (unproven).** The side, EV and A/B/PASS label of the stored price (robust bias v1) are shown under *Model signal (unproven, tracked for CLV)*, for total and Q1 lines. The labels *Tier* and *Tier rule* became *Model signal* and *Pricing method* on every page; the settings keep their meaning. The note says plainly that the signal found no edge against historical lines. The workbooks keep their labels.
+- **Evaluation** compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip on the same fresh settled lines, descriptively.
+- **Game detail** shows the T2 price and a T2 ladder around the stored line; without a stored line it shows the model ladder marked unproven. A **lineup note** appears when the stored Q1 flags say one team misses two or more core players and the other none (Stage 8a: such a home team was overrated by about 4.3 points of margin in 2022–25).
+- **Drift warnings** on the Models page, written to `drift_warnings.csv` by Daily Update: log loss of the live ensemble version over its last 100 games, and total bias over the last 30 NBA dates against zero, both at z = 2.576. Warnings only; nothing changes by itself.
+- The Stage 10 study now uses the production T2 function, and reproduces all 9,802 T2 prices of its run exactly.
+- [Methodology](docs/METHODOLOGY.md#displayed-total-line-price-t2) · [App guide](docs/USER_GUIDE_APP.md) · [Maintenance guide](docs/MAINTENANCE_GUIDE.md)
+
 ## v4.7.1: backups with inputs, a tested restore and the maintenance guide
 
 - **Backup Database also saves `data/inputs`**: the input source, the settings, the lines and flags of each NBA date and the manual scores, with their SHA-256 in `receipt.json` beside the journal and the models. A data folder without `data/inputs`, as in workbook mode, is backed up as before. Backups made earlier do not contain the inputs.

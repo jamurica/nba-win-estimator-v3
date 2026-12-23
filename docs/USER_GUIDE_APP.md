@@ -71,20 +71,28 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
   - the data status of the forecast.
 
   In a Fallback row only the Champion issued a forecast.
-- **Total lines.** The stored main total line, the probability of over and under, the EV and EV robust at the stored odds, and the tier.
-- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the side (OVER or UNDER) that the EV and tier refer to, P(over), the EV, the EV robust and the tier. The Game column stays in view while you scroll the table sideways.
+- **Total lines.** Two sections for each stored main total line:
+  - **Price (T2 shrink to line)**: P(over), P(under), the fair odds of each side (no bookmaker margin; a push returns the stake), the price status and the outcome (OVER, UNDER or PUSH) once the game is final. This is the price to read. It moves the forecast only w = 0.03 of the way from the line towards the ensemble total, so it stays close to one half and shows no measurable edge over the line. It has no side, label or EV: both sides are offered at the same default odds, so an EV would only reflect that assumption. It assumes the line you entered is the bookmaker's main line. When a line belongs to a later season than the weight was fitted for, the Note column says *Refit due*; the weight is still used.
+  - **Model signal (unproven, tracked for CLV)**: the side, P(over), EV and EV robust at the stored odds, the A, B or PASS label with its reason, and the result (WIN, LOSS or PUSH of that side), from the stored price (robust bias v1). The stored price stays fixed so that the closing-line-value test can measure it; against historical lines it found no edge.
+- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the side (OVER or UNDER) that the EV and model signal refer to, P(over), the EV, the EV robust and the model signal (unproven). Q1 lines have no T2 price: there is no historical test of Q1 lines against the market. The Game column stays in view while you scroll the table sideways.
 
-  EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the tier.
+  EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the model signal.
 - **Game detail.** For one game:
   - each model's projection, the M1–M4 range and the ensemble's 80% and 95% intervals;
-  - the line ladder;
+  - the T2 price of the stored line and, below it, the model signal;
+  - the line ladder: with a stored line, alternative lines priced with T2 around it; without one, the model ladder, marked unproven;
+  - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
   - the Q1 scenario grid for every flag combination, the Q1 ladder and the core players behind the flags.
 
 ![Today page on the Demo data](user-guide-assets/app-today.png)
 
+![Total lines on the Demo data: the T2 price above the model signal](user-guide-assets/app-today-lines.png)
+
+![Game detail on the Demo data: the T2 price, the T2 ladder and a lineup note](user-guide-assets/app-today-detail.png)
+
 **Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict.
 
-**Evaluation** shows the settled total lines and Q1 lines by tier rule and window, with point accuracy against the line. It also covers:
+**Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
 
 - win-probability calibration with a reliability chart;
 - the Learning Monitor;
@@ -94,7 +102,9 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 Rows with fewer than 30 settled games are marked *Preliminary*.
 
-The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the tier rule and the market; the table has one row per tier segment (A, B, A+B, PASS) with:
+![Total lines on the Evaluation page, Demo data, with the T2 comparison under the main table](user-guide-assets/app-evaluation-lines.png)
+
+The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the pricing method and the market; the table has one row per model-signal segment (A, B, A+B, PASS) with:
 
 - the lines, those with a closing line and those without;
 - the mean CLV with a 95% interval, and what the interval resampled: whole 14-day blocks once there are 8 of them, otherwise whole NBA dates from 20 dates on, otherwise no interval;
@@ -110,7 +120,16 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 ![Historical replay on the Demo data](user-guide-assets/app-evaluation-replay.png)
 
-**Models** lists both model registries. For each full-game candidate it shows the evidence of the promotion gate against the active model, then the Q1 promotion gate and the training readiness.
+**Models** lists both model registries. For each full-game candidate it shows the evidence of the promotion gate against the active model, then the training readiness, the drift warnings and the Q1 promotion gate.
+
+**Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
+
+- **Log loss (last 100 games):** the mean log loss of the live ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the live version's own forecasts count, so the count starts again after a version change.
+- **Total bias (last 30 NBA dates):** the median of actual minus forecast total, against zero, allowing for ordinary season-to-season drift and the median's own uncertainty. It needs 30 games.
+
+They are warnings only: nothing changes by itself, and the data status is not affected.
+
+![Models page on the Demo data, with the drift warnings](user-guide-assets/app-models.png)
 
 **Teams** shows the Elo ranking on a date and the rating history of up to three teams.
 
@@ -131,7 +150,7 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 **Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
 
 - the matchup, the tipoff in Poland time, the forecast total (the ensemble, or the Champion in a Fallback row) and the Q1 total of the priced Q1 model;
-- what the journal holds: the line, its tier and status, the flags, the Q1 lines, the closing lines, the issues of the last import and the saved values not imported yet;
+- what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import and the saved values not imported yet;
 - **NBA injury report**, a link to the official report (the address is a setting);
 - the five core players of each team, with their minutes over the team's last 10 games, as *out* checkboxes, and an **Absences checked** box per team;
 - the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
@@ -170,7 +189,7 @@ A flag typed in the table replaces the players ticked for that team in the game-
 
 The read-only columns beside each row show:
 
-- what the journal holds: the stored line, its odds and tier, the stored flags, Q1 lines and closing lines;
+- what the journal holds: the stored line, its odds and model signal, the stored flags, Q1 lines and closing lines;
 - the line status and the Q1 status;
 - the issues the last import reported;
 - the core players behind the flags;
@@ -197,11 +216,11 @@ The Evaluation page turns them into [closing line value](#view).
 **Settings** holds what the control panels of the workbooks held:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
-- **Total-line pricing:** default odds, tier A and B minimum EV, tier A maximum model range, the minimum games for the current bias and the credible level;
+- **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
 - **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted. This setting belongs to the app: it is never compared with or copied from the workbooks.
 
-Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and tier thresholds in force when they are imported; earlier revisions keep theirs.
+Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
 ### Run
 
@@ -222,7 +241,7 @@ With the app as the input source:
 
    The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
 4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
-5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show the priced lines with their EV, EV robust and tier.
+5. **Read the forecasts.** On Today, the Total lines tab shows the T2 price of each line, and below it the unproven model signal; the Q1 tab shows the Q1 lines with their model signal.
 6. **Before tipoff, when something changes** (a new line or an injury), correct the game, save and press Import now again. Each import records a new revision.
 7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now. You have 7 days; Daily Update also imports saved closing lines.
 8. **Next day.** Daily Update settles yesterday's games. If a game has no result after its tipoff, or the API and a saved score disagree, it appears on Results. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
@@ -311,9 +330,10 @@ The files under `data/inputs` are JSON with `"format": 1`:
 
 Every file is written whole, through a temporary file, so an interrupted save leaves the previous version.
 
-## Tiers, fair odds and stale data
+## Prices, model signals, fair odds and stale data
 
-- **Tier (model assessment).** Tiers are the model's own assessment, not betting signals. A research benchmark compared the models with historical bookmaker lines, and the line was more accurate than every model. In 2025–26 the 625 total lines rated tier A or B won 48.3% of settled bets at an assumed 1.91, a return of −7.7% of stakes; breaking even needs 52.4%. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
+- **T2 price.** The displayed price of a total line. The Stage 10 study found that the ensemble total adds nothing measurable to the line: the best weight on it is w = 0.03 (95% interval 0.00 to 0.19, 5,942 lines of 2020–21 to 2024–25). T2 prices the line from the forecast moved w of the way from the line, so it shows no measurable edge. [Recalibration protocol](RECALIBRATION_PROTOCOL.md)
+- **Model signal (unproven).** The side, EV and A/B/PASS label of the stored price (robust bias v1). They are not betting signals. Against historical bookmaker lines, the 625 total lines labelled A or B in 2025–26 won 48.3% of settled bets at an assumed 1.91, a return of −7.7% of stakes; breaking even needs 52.4%. In 2022–23 to 2024–25 A and B won 49.9% (95% interval 47.8% to 52.0%). The stored price stays fixed as the method the closing-line-value test measures. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. The probability is over-confident at the extremes, so fair odds for big favourites are too short. The reliability chart on the Evaluation page shows by how much. [Fair odds and calibration](USER_GUIDE_V41.md#fair-odds-and-win-probability-calibration)
 - **Stale.** If the team box scores behind an ensemble forecast did not reach the latest completed NBA date, the forecast still appears, labelled *Stale*. No line is priced with it, and evaluations report it separately.
 

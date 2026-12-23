@@ -31,6 +31,17 @@ The v4.1 tiers showed no edge on the same 2025–26 total lines, at an assumed p
 
 **Tiers are model assessments, not betting signals.** The tested ensemble was the fixed-protocol research artifact, not the current production fit, so the results describe the method. [Benchmark protocol](docs/MARKET_BENCHMARK_PROTOCOL.md) · [What the result means for the tiers](docs/USER_GUIDE_V41.md#against-historical-market-lines)
 
+## Recalibration and availability studies
+
+Two pre-registered studies followed the benchmark (Stage 10 and Stage 8a). They used development seasons for every decision; 2025–26 was a reused holdout.
+
+- **Win probability.** No alternative calibration met the switch rule, so the issued probability is unchanged.
+- **Total lines.** The best weight on the ensemble total, fitted on 5,942 lines of 2020–21 to 2024–25, is w = 0.03 (95% interval 0.00 to 0.19): the model total adds nothing measurable to the line. Since v4.8.0 the app shows this **T2 price** (shrink to line), with P(over) close to one half and no side or EV. The earlier price, its side and its A/B/PASS label are still computed and stored unchanged, now called the **model signal (unproven)**, because the closing-line-value test measures that fixed method. In 2022–23 to 2024–25 its A and B lines won 49.9% (95% interval 47.8% to 52.0%), below break-even.
+- **Drift.** The app warns, and never acts, when the live ensemble's log loss over 100 games or its total bias over 30 NBA dates drifts beyond z = 2.576.
+- **Player availability.** Corrections for missing players, measured with who actually played, did not pass the rule (margin MAE −0.083 points, Holm p = 0.117), so that direction stopped.
+
+[Recalibration protocol](docs/RECALIBRATION_PROTOCOL.md) · [Availability protocol](docs/AVAILABILITY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#displayed-total-line-price-t2)
+
 ## Fair odds and win-probability calibration
 
 The forecast journal and the v4 forecast exports show fair decimal odds for the home and away teams: 1 / P of the issued Champion and ensemble win probability, with no bookmaker margin.

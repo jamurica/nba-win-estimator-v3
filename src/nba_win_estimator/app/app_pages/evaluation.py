@@ -43,7 +43,7 @@ def _reliability(rows: list[dict], predicted: str, observed: str, count: str) ->
 
 
 EVALUATION_COLUMNS = {
-    "segment": "Segment", "lines": "Lines", "settled": "Settled", "wins": "Wins", "losses": "Losses",
+    "segment": "Model signal", "lines": "Lines", "settled": "Settled", "wins": "Wins", "losses": "Losses",
     "pushes": "Pushes", "hit_rate": "Hit rate", "hit_rate_low95": "Hit rate 95% low",
     "hit_rate_high95": "Hit rate 95% high", "profit_units": "Profit (units)", "roi": "Return", "mean_odds": "Mean odds",
     "stale_excluded": "Stale excluded", "sample": "Sample", "sample_note": "Note",
@@ -59,7 +59,7 @@ with market:
         with left:
             status = _choice("Data status", table.rows, "data_status", "Fresh", key="market_status")
         with middle:
-            method = _choice("Tier rule", table.rows, "method", "As recorded", key="market_method")
+            method = _choice("Pricing method", table.rows, "method", "As recorded", key="market_method")
         with right:
             window = _choice("Window", table.rows, "window", "all", key="market_window")
         rows = ui.rows_where(table, data_status=status, method=method, window=window)
@@ -72,6 +72,20 @@ with market:
                 formats={"ensemble_total_mae": "%.2f", "line_total_mae": "%.2f", "ensemble_mean_error": "%+.2f",
                          "line_mean_error": "%+.2f", "brier_over": "%.4f", "brier_baseline": "%.4f"},
                 key="market_points")
+    t2 = ui.table("market_t2_evaluation")
+    if ui.available(t2, quiet=True):
+        st.subheader("Probability of over: stored price, T2 and a coin flip")
+        ui.show(_preliminary(t2.rows, "probability_games"), {
+            "data_status": "Data status", "window": "Window", "probability_games": "Lines",
+            "t0_log_loss_over": "Log loss, stored price", "t2_log_loss_over": "Log loss, T2",
+            "log_loss_baseline": "Log loss, 0.5", "t0_brier_over": "Brier, stored price", "t2_brier_over": "Brier, T2",
+            "brier_baseline": "Brier, 0.5", "sample": "Sample", "sample_note": "Note",
+        }, formats={name: "%.4f" for name in ("t0_log_loss_over", "t2_log_loss_over", "log_loss_baseline",
+                                              "t0_brier_over", "t2_brier_over", "brier_baseline")},
+            key="market_t2_eval")
+        st.caption("The same fresh settled lines as the As recorded All lines row, pushes left out; lower is better. "
+                   "Stored price is the price each line was recorded with (robust bias v1 for new lines). "
+                   "Descriptive only: no decision follows from this table.")
     calibration = ui.table("market_calibration")
     if ui.available(calibration, quiet=True):
         st.subheader("P(over) calibration")
@@ -109,7 +123,7 @@ with q1:
         columns = st.columns(4)
         selected = {}
         for column, (name, label, preferred) in zip(columns, (
-                ("data_status", "Data status", "Fresh"), ("method", "Tier rule", "As recorded"),
+                ("data_status", "Data status", "Fresh"), ("method", "Pricing method", "As recorded"),
                 ("window", "Window", "all"), ("market", "Market", "total")), strict=True):
             with column:
                 selected[name] = _choice(label, priced.rows, name, preferred, key=f"q1m_{name}")
@@ -157,7 +171,7 @@ with clv:
         with left:
             status = _choice("Data status", evaluation.rows, "data_status", "Fresh", key="clv_status")
         with middle:
-            method = _choice("Tier rule", evaluation.rows, "method", "As recorded", key="clv_method")
+            method = _choice("Pricing method", evaluation.rows, "method", "As recorded", key="clv_method")
         with right:
             market_name = _choice("Market", evaluation.rows, "market", "Total", key="clv_market")
         rows = ui.rows_where(evaluation, data_status=status, method=method, market=market_name)
@@ -170,7 +184,7 @@ with clv:
         with st.expander(f"Closing line value by line ({len(lines.rows)} priced lines)"):
             ui.show(lines.rows, {
                 "game_date": "NBA date", "matchup": "Game", "market": "Market", "data_status": "Data", "line": "Line",
-                "side": "Side", "tier": "Tier", "closing_line": "Closing line", "closing_revision": "Revision",
+                "side": "Side", "tier": notes.TIER_LABEL, "closing_line": "Closing line", "closing_revision": "Revision",
                 "closing_recorded_pl": "Closing entered (Poland)", "clv": "CLV", "robust_clv": "CLV, robust bias",
                 "previous_clv": "CLV, calibration median",
             }, formats={"line": ui.POINTS, "closing_line": ui.POINTS, "clv": "%+.1f", "robust_clv": "%+.1f",

@@ -26,7 +26,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Read the operation log: errors, HTTP 429, API requests | Data status | – |
 | ☐ | Check freshness, completeness and open conflicts | Data status | – |
 | ☐ | Read the settled lines, Q1 lines, CLV and calibration | Evaluation | – |
-| ☐ | Read Training Readiness and the promotion gates | Data status, Models | – |
+| ☐ | Read Training Readiness, the promotion gates and the drift warnings | Data status, Models | – |
 | ☐ | Make a backup | Operations | 9 Backup Database |
 
 ### Monthly
@@ -48,6 +48,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Expect wide intervals and *Preliminary* rows | Opening weeks | – |
 | ☐ | Expect no Q1 forecasts for play-in and playoff games | From the play-in | – |
 | ☐ | Refit and archive (a methodology decision) | Offseason | 6, 12, 13, 16, 17 |
+| ☐ | Refit the T2 weight w once, by the committed rule (a methodology decision) | After the regular season | Code update (section 5) |
 
 ## 2. Daily routine
 
@@ -105,16 +106,27 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
   | 1,000 | ±3 points |
 
   Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
-- **Many rows.** Tier segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
+- **Many rows.** Model-signal segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
 - **CLV.** Read only **Total, As recorded, Fresh, A+B**. Below 100 lines with a closing line it says *Too early*. [Closing line value](METHODOLOGY.md#closing-line-value)
 - **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
 
 | Tab | Normal | Worth a closer look |
 |---|---|---|
-| Total lines, Q1 | Hit rates near 50% with wide intervals; ensemble MAE above the line's MAE | Many `late` or `identity` counts: lines typed after tipoff, or fixtures that moved |
+| Total lines, Q1 | Hit rates near 50% with wide intervals; ensemble MAE above the line's MAE; log loss of T2 and of the stored price near the coin flip's 0.693 | Many `late` or `identity` counts: lines typed after tipoff, or fixtures that moved |
 | Closing line value | *Too early*, then a mean near zero | Many priced lines without a closing line |
 | Win probability | Reliability points near the diagonal, over-confident at the extremes | A large gap in the middle bins once there are hundreds of games |
 | Model comparison | Small differences between versions | A large unexplained jump between versions: report it before acting |
+
+### Drift warnings
+
+Models → **Drift warnings** has two checks. They are warnings only: nothing changes by itself, and the operation status is not affected.
+
+| Check | Normal | Warning | What to do |
+|---|---|---|---|
+| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of a live version, then *Within limits* | The live version's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the live version count; the count starts again after a version change |
+| **Total bias (last 30 NBA dates)** | *Within limits* | The median total error is further from zero than 2.576 × √(v0 + SE²), where v0 is the season-to-season variance of earlier seasons in `season_bias.json` | The line prices already allow for bias. Note it; check the bias prior in the offseason (section 5) |
+
+The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 to 2025–26) is committed in `src/nba_win_estimator/drift_reference.json` with its provenance. A total MAE alarm is not used: in the Stage 10 study it never fired, so it is too insensitive to be useful.
 
 ### Backups
 
@@ -253,10 +265,11 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 
 1. **9 Backup Database**, then copy `data/backups` to another drive.
 2. Decide on refits. Training, windows and Champion changes are methodology decisions. If you refit: **6** and/or **12**, then **13**, then **16 Fit Q1 Model**; train a new Q1 Challenger with **17** only if you accept restarting its gate.
-3. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
-4. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
-5. Archive old workbooks by renaming them with `_before_` in the name; the launcher skips such names.
-6. Get the code update with the next season's calendar.
+3. Refit the T2 weight once after the regular season, by the rule in `src/nba_win_estimator/total_shrink.json`: the weight on a grid from 0.00 to 1.00 with the highest no-push log likelihood on all earlier seasons with lines, ties to the smaller weight. The Stage 10 study code (`python -m nba_win_estimator.recalibration_study`) computes it. The new value is a methodology decision and a code update of that file; nothing refits it automatically. Until then a later season keeps the committed w, and its lines show *Refit due*.
+4. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
+5. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
+6. Archive old workbooks by renaming them with `_before_` in the name; the launcher skips such names.
+7. Get the code update with the next season's calendar.
 
 ## 6. If … then …
 
@@ -425,6 +438,9 @@ Durations are from the operation log on the maintainer's PC in December 2026. Th
 | `outputs/` | Workbooks; `outputs/backups/` keeps pre-upgrade copies |
 | `launcher_workbooks.json` | Optional list of workbooks to leave out |
 | `src/nba_win_estimator/season_bias.json` | The committed season bias prior |
+| `src/nba_win_estimator/total_shrink.json` | The committed T2 weight w = 0.03 for 2026–27, its fitting rule and provenance |
+| `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |
+| `data/exports/current/market_t2.csv`, `market_t2_evaluation.csv`, `market_ladder_t2.csv`, `drift_warnings.csv` | The T2 price of every stored line, its evaluation against the stored price and 0.5, the T2 ladder, the drift warnings. Every older export keeps its columns |
 | `%TEMP%\nba-win-estimator-balldontlie-free-v1` | The shared request timer for the 15-second spacing |
 
 ### Settings and defaults
@@ -441,12 +457,12 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Training | Train after settled games | 400 | 1–10000, not below review |
 | Training | Auto train | Off | On, Off |
 | Total-line pricing | Default odds | 1.85 | 1.01–10 |
-| Total-line pricing | Tier A minimum EV, tier B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
-| Total-line pricing | Tier A maximum model range | 15 points | 0–60 |
+| Total-line pricing | Model signal A minimum EV, B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
+| Total-line pricing | Model signal A maximum model range | 15 points | 0–60 |
 | Total-line pricing | Minimum games for the current bias | 30 | 10–1000 |
 | Total-line pricing | Credible level | 0.90 | 0.50–0.99 |
 | Q1 | Default odds | 1.85 | 1.01–10 |
-| Q1 | Tier A minimum EV, tier B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
+| Q1 | Q1 model signal A minimum EV, B minimum EV | 0.05, 0.02 | 0 ≤ B ≤ A < 1 |
 | Q1 | Price only confirmed flags | On | On, Off |
 | Q1 | Minimum games for the current bias, credible level | 30, 0.90 | 10–1000, 0.50–0.99 |
 | Q1 | Q1 promotion minimum games (N) | 300 | 100–5000 |
@@ -469,11 +485,16 @@ New line revisions store the odds and thresholds in force when they are imported
 | Rolling windows | Last 30, 100 and 300 |
 | API request spacing | At least 15 s; up to 3 attempts; Retry-After up to 120 s |
 | Update lock wait | 20 minutes |
+| T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
+| Drift warning, log loss | Last 100 games of the live version; above ≈ 0.721 (z = 2.576) |
+| Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
 ## 9. What the notes in the app mean
 
-- **Tier (model assessment).** A, B or PASS is the model's own reading of a line, not a betting signal. Tier A needs an EV robust of at least 5% and, for totals, a model range of at most 15 points; tier B at least 2%. In a research benchmark the bookmaker line was more accurate than every model, and the 2025–26 tier A and B total lines won 48.3% at an assumed 1.91, a return of −7.7%. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
-- **EV robust** is the lower EV of the chosen side at the two ends of the bias interval. A line has to be good at both ends to reach a tier. [Line pricing under an uncertain bias](METHODOLOGY.md#line-pricing-under-an-uncertain-bias)
+- **Price (T2 shrink to line).** The displayed price of a total line: P(over), P(under) and fair odds from the forecast moved only w = 0.03 of the way from the line towards the ensemble total. It shows no measurable edge and has no side, label or EV. It assumes the entered line is the main line. *Refit due* means the line belongs to a later season than w was fitted for; w is still used. Q1 lines have no T2 price. [Recalibration protocol](RECALIBRATION_PROTOCOL.md)
+- **Model signal (unproven).** A, B or PASS is the stored price's (robust bias v1) reading of a line, not a betting signal. A needs an EV robust of at least 5% and, for totals, a model range of at most 15 points; B at least 2%. In a research benchmark the bookmaker line was more accurate than every model, and the 2025–26 A and B total lines won 48.3% at an assumed 1.91, a return of −7.7%. The stored price stays fixed because the closing-line-value test measures it. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
+- **Lineup note** (Today → Game detail): the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups; in 2022–25 such a depleted home team was overrated by about 4.3 points of margin. Information only.
+- **EV robust** is the lower EV of the chosen side at the two ends of the bias interval. A line has to be good at both ends to reach A or B. [Line pricing under an uncertain bias](METHODOLOGY.md#line-pricing-under-an-uncertain-bias)
 - **Current bias missing** means fewer than 30 settled games in the last 30 NBA dates; the season prior prices the line alone. Normal in the opening weeks.
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)

@@ -47,9 +47,10 @@ with q1:
         ui.show(inputs.rows, {
             "game_date": "Date", "away_team_id": "Away", "home_team_id": "Home", "revision": "Revision",
             "recorded_pl": "Recorded", "home_missing": "Home missing", "away_missing": "Away missing",
-            "flag_status": "Flags", "status": "Status", "total_line": "Total line", "total_tier": "Total tier",
-            "total_result": "Total result", "home_line": "Home line", "home_tier": "Home tier",
-            "away_line": "Away line", "away_tier": "Away tier", "used_in_evaluation": "Evaluated",
+            "flag_status": "Flags", "status": "Status", "total_line": "Total line",
+            "total_tier": "Total model signal (unproven)", "total_result": "Total result", "home_line": "Home line",
+            "home_tier": "Home model signal (unproven)", "away_line": "Away line",
+            "away_tier": "Away model signal (unproven)", "used_in_evaluation": "Evaluated",
         }, formats={"total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS}, key="journal_q1")
     finals = ui.table("q1_results")
     if ui.available(finals, quiet=True):

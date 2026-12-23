@@ -43,6 +43,7 @@ from .forecast_ledger import (
     write_csv,
 )
 from .freshness import FRESH_DATA, STALE, STALE_DATA, FreshnessIndex
+from .total_shrink import ShrinkSetting, season_of, setting, shrink_price
 
 COMPONENTS = ("M1", "M2", "M3", "M4")
 FIVE_MODELS = ("Champion", *COMPONENTS)
@@ -99,6 +100,25 @@ LADDER_FILE = "market_ladder.csv"
 LADDER_COLUMNS = (
     "fixture_id", "game_date", "away_team_id", "home_team_id", "offset", "line", "p_over", "p_under", "p_push",
     "min_odds_over", "min_odds_under", "fair_line", "market_line", "ensemble_model_version", "forecast_issued_pl",
+)
+# The displayed price (T2 shrink to line, Stage 10) is written to files of its own, so every export above stays
+# exactly as before: the stored price (robust bias v1) remains the fixed method behind the closing-line-value test.
+T2_FILE = "market_t2.csv"
+T2_COLUMNS = (
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_pl", "revision", "line_id", "line", "shown",
+    "t2_status", "ensemble_model_version", "forecast_issued_pl", "ensemble_total", "p_over", "p_under", "p_push",
+    "fair_odds_over", "fair_odds_under", "fair_line", "w", "method", "refit_note", "final_total", "outcome",
+)
+T2_EVALUATION_FILE = "market_t2_evaluation.csv"
+T2_EVALUATION_COLUMNS = (
+    "data_status", "window", "probability_games", "t0_brier_over", "t2_brier_over", "brier_baseline",
+    "t0_log_loss_over", "t2_log_loss_over", "log_loss_baseline", "sample_note", "as_of_utc",
+)
+LADDER_T2_FILE = "market_ladder_t2.csv"
+LADDER_T2_COLUMNS = (
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "offset", "line", "p_over", "p_under", "p_push",
+    "fair_odds_over", "fair_odds_under", "main_line", "fair_line", "w", "revision", "ensemble_model_version",
+    "forecast_issued_pl", "refit_note",
 )
 
 type ModelLoader = Callable[[str], Any]
@@ -809,6 +829,164 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
     return output
 
 
+class T2Pricer:
+    """Price stored lines with T2 at export time, from the stored line, the stored ensemble total and the
+    calibration residuals of the ensemble version that priced it. Nothing is written to the journal.
+
+    With ``hashes`` (forecast ID to the stored ``model_parameters_sha256``), an artifact whose parameters differ from
+    the paired forecast's is unavailable, as for the stored price."""
+
+    def __init__(self, load: ModelLoader, current: ShrinkSetting | None = None,
+                 hashes: Mapping[str, str | None] | None = None) -> None:
+        self.load, self.setting, self.hashes = load, current or setting(), hashes
+        self._residuals: dict[tuple, Any] = {}
+
+    def residuals(self, version: str | None, expected: str | None = None) -> Any:
+        key = version, expected
+        if key not in self._residuals:
+            try:
+                model = self.load(version)
+                values = model.calibrations["ensemble"].residual_total
+                if self.hashes is not None and getattr(model, "parameters_sha256", None) != expected:
+                    values = None
+                elif values is not None and len(values) == 0:
+                    values = None
+                self._residuals[key] = values
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                self._residuals[key] = None
+        return self._residuals[key]
+
+    def price(self, line: Mapping, signal: Mapping, main_line: float | None = None,
+              value: float | None = None) -> tuple[str, dict | None]:
+        """The T2 status and price of a stored line, or of ``value`` around the stored line as main line.
+
+        Only lines the stored method priced get a T2 price, so both are scored on the same lines.
+        """
+        if signal.get("status") != PRICED or signal.get("p_over") is None or signal.get("ensemble_total") is None:
+            return signal.get("status") or NO_FORECAST, None
+        expected = self.hashes.get(signal.get("forecast_id")) if self.hashes is not None else None
+        residuals = self.residuals(signal.get("ensemble_model_version"), expected)
+        if residuals is None:
+            return ARTIFACT_UNAVAILABLE, None
+        price = shrink_price(residuals, float(signal["ensemble_total"]), line["line"] if value is None else value,
+                             self.setting.w, main_line)
+        return PRICED, {**price, "method": self.setting.label,
+                        "refit_note": self.setting.refit_note(season_of(line["game_date"]))}
+
+
+def _over_under(item: Settled) -> str | None:
+    if item.final_total is None:
+        return None
+    line = item.line["line"]
+    return "PUSH" if item.final_total == line else "OVER" if item.final_total > line else "UNDER"
+
+
+def t2_rows(settled: list[Settled], pricer: T2Pricer) -> list[dict]:
+    """Every stored revision with its T2 price; ``shown`` marks the revision the app displays for the fixture."""
+    shown = {id(item) for item in _display(settled).values()}
+    rows = []
+    for item in settled:
+        line, signal = item.line, item.signal
+        status, price = pricer.price(line, signal)
+        rows.append({
+            **{key: line[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id", "revision",
+                                          "line_id", "line")},
+            "tipoff_pl": _poland(line["tipoff_utc"]), "shown": "Yes" if id(item) in shown else "No",
+            "t2_status": status, "ensemble_model_version": signal.get("ensemble_model_version"),
+            "forecast_issued_pl": _poland(signal.get("forecast_generated_at_utc")),
+            "ensemble_total": signal.get("ensemble_total"), **(price or {}),
+            "final_total": item.final_total, "outcome": _over_under(item),
+        })
+    return sorted(rows, key=lambda row: (row["tipoff_pl"] or "", row["fixture_id"], row["revision"]), reverse=True)
+
+
+def _scores(pairs: list[tuple[float, bool]]) -> tuple[float, float]:
+    clipped = [(min(max(p, 1e-12), 1 - 1e-12), over) for p, over in pairs]
+    return (sum((p - over) ** 2 for p, over in clipped) / len(clipped),
+            -sum(math.log(p if over else 1 - p) for p, over in clipped) / len(clipped))
+
+
+def _sample_note(lines: int, window: int | None) -> str:
+    notes = [f"Small sample: {lines} lines"] if lines < SMALL_SAMPLE else []
+    if window is not None and lines < window:
+        notes.append(f"Window not yet full ({lines}/{window})")
+    return ". ".join(notes)
+
+
+def t2_evaluation_rows(settled: list[Settled], pricer: T2Pricer, *, as_of: datetime) -> list[dict]:
+    """Brier score and log loss of the stored price and of T2 on the same fresh settled lines, beside a coin flip.
+
+    The lines are those of the As recorded All lines row of the market evaluation that have both prices; pushes are
+    left out and P(over) is taken given no push, as there. Descriptive only: no decision follows from it.
+    """
+    stamp = utc_text(as_of)
+    _, graded = _cumulative([row for row in settled if row.kind in EVALUATED and not row.stale], "All lines")
+    scored = []
+    for item in graded:
+        if item.signal.get("p_over") is None or item.result == "PUSH":
+            continue
+        _, price = pricer.price(item.line, item.signal)
+        if price is not None:
+            over = item.final_total > item.line["line"]
+            scored.append((_conditional_over(item.signal), price["p_over"] / (price["p_over"] + price["p_under"]),
+                           over))
+    output = []
+    for window in (None, *ROLLING_WINDOWS):
+        rows = scored if window is None else scored[-window:]
+        record = {"data_status": FRESH_DATA, "window": "all" if window is None else f"last_{window}",
+                  "probability_games": len(rows), "sample_note": _sample_note(len(rows), window), "as_of_utc": stamp}
+        if rows:
+            t0, t2 = _scores([(p, over) for p, _, over in rows]), _scores([(p, over) for _, p, over in rows])
+            record.update(t0_brier_over=t0[0], t2_brier_over=t2[0], brier_baseline=0.25, t0_log_loss_over=t0[1],
+                          t2_log_loss_over=t2[1], log_loss_baseline=math.log(2))
+        output.append(record)
+    return output
+
+
+def t2_ladder_rows(snapshot: LedgerSnapshot, settled: list[Settled], pricer: T2Pricer, *,
+                   now: datetime) -> list[dict]:
+    """T2 alternative lines around the stored main line of each upcoming fixture. Display only, never graded.
+
+    A fixture without a stored line keeps only the model ladder (market_ladder.csv), which the app marks unproven.
+    """
+    shown = _display(settled)
+    output = []
+    for fixture in snapshot.fixtures:
+        tipoff = fixture.get("tipoff_utc")
+        item = shown.get(fixture["fixture_id"])
+        if (not tipoff or utc_datetime(tipoff) <= now or fixture.get("fixture_state") in INACTIVE_STATES
+                or item is None or item.line["late"] or item.kind == "identity"):
+            continue
+        main = item.line["line"]
+        for offset in LADDER_OFFSETS:
+            value = main + offset
+            if value <= 0:
+                continue
+            status, price = pricer.price(item.line, item.signal, main_line=main, value=value)
+            if price is None:
+                break
+            output.append({
+                **{key: fixture[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id")},
+                "offset": offset, "line": value, **{key: price[key] for key in (
+                    "p_over", "p_under", "p_push", "fair_odds_over", "fair_odds_under", "fair_line", "w",
+                    "refit_note")},
+                "main_line": main, "revision": item.line["revision"],
+                "ensemble_model_version": item.signal.get("ensemble_model_version"),
+                "forecast_issued_pl": _poland(item.signal.get("forecast_generated_at_utc")),
+            })
+    return output
+
+
+def write_t2_views(output: Path, snapshot: LedgerSnapshot, settled: list[Settled], *, now: datetime,
+                   load: ModelLoader) -> None:
+    hashes = {row["forecast_id"]: row.get("model_parameters_sha256") for row in snapshot.forecasts
+              if row.get("forecast_id")}
+    pricer = T2Pricer(load, hashes=hashes)
+    write_csv(output / T2_FILE, T2_COLUMNS, t2_rows(settled, pricer))
+    write_csv(output / T2_EVALUATION_FILE, T2_EVALUATION_COLUMNS, t2_evaluation_rows(settled, pricer, as_of=now))
+    write_csv(output / LADDER_T2_FILE, LADDER_T2_COLUMNS, t2_ladder_rows(snapshot, settled, pricer, now=now))
+
+
 def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                        settings: MarketSettings = MarketSettings()) -> dict:
     """Write the market exports, with the closing-line views, and return the counts shown on the Control Panel."""
@@ -821,6 +999,14 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings))
     clv = write_clv_views(output, snapshot, now=now)
+    try:
+        write_t2_views(output, snapshot, settled, now=now, load=load)
+    except (ValueError, KeyError, TypeError, ArithmeticError) as error:
+        # The T2 price is display only: an error leaves its files empty and never blocks the other exports.
+        for name, columns in ((T2_FILE, T2_COLUMNS), (T2_EVALUATION_FILE, T2_EVALUATION_COLUMNS),
+                              (LADDER_T2_FILE, LADDER_T2_COLUMNS)):
+            write_csv(output / name, columns, [])
+        clv = {**clv, "t2_error": f"The T2 prices were not exported. {error}"}
     return {
         **clv, "market_lines_stored": len(snapshot.market_lines),
         "settled_market_lines": sum(item.used for item in settled),

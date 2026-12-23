@@ -6,12 +6,14 @@ migration. Nothing is read from a private data directory.
 """
 
 import json
+import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from .. import (
     app_inputs,
     closing_lines,
+    drift_warnings,
     q1_comparison,
     q1_live,
     q1_market,
@@ -47,6 +49,8 @@ from ..model_registry import (
     Q1_REGISTRY_COLUMNS,
     REGISTRY_COLUMNS,
 )
+from ..total_shrink import setting as shrink_setting
+from ..total_shrink import shrink_price
 from .paths import AppPaths
 
 SLATE_DAY = "2026-01-17"
@@ -66,6 +70,12 @@ STALE_FIXTURE = "SYNTH-01"  # Shows the stale badge on a saved forecast and its 
 CLOSED_FIXTURE, CLOSING_LINE = "SYNTH-02", 227.5  # A closing line the journal holds; a corrected one is saved.
 LINES = {"SYNTH-01": 220.5, "SYNTH-02": 226.5, "SYNTH-03": 224.5, "SYNTH-04": 216.5}
 TEAMS = ("BOS", "CHI", "DAL", "DEN", "GSW", "LAL", "MIA", "NYK")
+DEPLETED_FIXTURE = "SYNTH-03"  # Stored Q1 flags 2+ (home) and 0 (away): shows the lineup note. A saved 1 waits.
+RESIDUALS = tuple(index / 2 - 30 for index in range(121))  # Fictional ensemble total residuals for the T2 price.
+
+
+def _flags(fixture: str) -> tuple[str, str]:
+    return ("2+", "0") if fixture == DEPLETED_FIXTURE else ("1", "0")
 
 
 def _probability(margin: float) -> float:
@@ -205,7 +215,8 @@ def _q1_rows() -> dict[str, list[dict]]:
                 "source": "ensemble", "base_model_version": ENSEMBLE, "q1_model_version": Q1_B0,
                 "b0_home": base_home, "b0_away": base_away, "b0_total": round(base_home + base_away, 2),
                 "offsets_home": round(base_home - 0.3, 2), "offsets_away": base_away,
-                "offsets_total": round(base_home + base_away - 0.3, 2), "home_missing": "1", "away_missing": "0",
+                "offsets_total": round(base_home + base_away - 0.3, 2), "home_missing": _flags(fixture)[0],
+                "away_missing": _flags(fixture)[1],
                 "flag_status": "Confirmed", "input_revision": 1, "priced_variant": "b0_offsets",
                 "signal_status": "Priced", "active_q1_model": "B0", "challenger_model_version": Q1_RIDGE}
         for market, line in lines.items():
@@ -220,7 +231,7 @@ def _q1_rows() -> dict[str, list[dict]]:
                     scenarios.append({"fixture_id": fixture, "game_date": day, "matchup": game["matchup"],
                                       "model": model, "home_missing": home_missing, "away_missing": away_missing,
                                       "home_q1": round(h, 2), "away_q1": round(a, 2), "total_q1": round(h + a, 2),
-                                      "entered": int(home_missing == "1" and away_missing == "0")})
+                                      "entered": int((home_missing, away_missing) == _flags(fixture))})
         for offset in (-2, -1, 0, 1, 2):
             p_over = round(0.47 - offset * 0.09, 4)
             ladder.append({"fixture_id": fixture, "game_date": day, "matchup": game["matchup"], "market": "Q1 total",
@@ -235,12 +246,13 @@ def _q1_rows() -> dict[str, list[dict]]:
                              "window_games": 10, "core_source": "current", "boxes_through": "2026-01-16"})
         fixtures.append({"fixture_id": fixture, "game_date": day, "away_team_id": away, "home_team_id": home,
                          "tipoff_utc": tip_utc, "tipoff_pl": tip_pl, "fixture_state": "scheduled",
-                         "stored_home_missing": "1", "stored_away_missing": "0", "stored_total_line": lines["total"],
+                         "stored_home_missing": _flags(fixture)[0], "stored_away_missing": _flags(fixture)[1],
+                         "stored_total_line": lines["total"],
                          "revision": 1, "status": "Stored r1",
                          "home_core_players": f"Demo player {home}-1, Demo player {home}-2"})
         journal.append({"fixture_id": fixture, "game_date": day, "away_team_id": away, "home_team_id": home,
-                        "tipoff_pl": tip_pl, "revision": 1, "recorded_pl": f"{day}T17:45:00", "home_missing": "1",
-                        "away_missing": "0", "flag_status": "Confirmed", "status": "Priced",
+                        "tipoff_pl": tip_pl, "revision": 1, "recorded_pl": f"{day}T17:45:00",
+                        "home_missing": _flags(fixture)[0], "away_missing": _flags(fixture)[1], "flag_status": "Confirmed", "status": "Priced",
                         **{f"{market}_line": line for market, line in lines.items()}, "total_tier": "PASS"})
     return {"forecasts": forecasts, "scenarios": scenarios, "ladder": ladder, "core": core, "fixtures": fixtures,
             "journal": journal}
@@ -287,6 +299,43 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
                                         index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, closing))
     as_of = datetime.fromisoformat(AS_OF)
     return listing, closing_lines.line_rows(cases), closing_lines.evaluation_rows(cases, as_of=as_of)
+
+
+def _t2_rows(games: list[dict], journal: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
+    """T2 prices of the demo lines, computed with the production function on fictional residuals."""
+    w = shrink_setting().w
+    rows, ladder, scored = [], [], []
+    for game, played in zip(games, journal, strict=True):
+        identity = {key: game[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id", "tipoff_pl")}
+        line, total, final = game["market_line"], game["ensemble_total"], played.get("actual_total")
+        outcome = None if final is None else "PUSH" if final == line else "OVER" if final > line else "UNDER"
+        base = {**identity, "revision": 1, "line_id": f"{game['fixture_id']}:r1", "line": line, "shown": "Yes",
+                "ensemble_model_version": ENSEMBLE, "forecast_issued_pl": game["issued_pl"], "ensemble_total": total,
+                "final_total": final, "outcome": outcome}
+        if game["fixture_id"] == STALE_FIXTURE:
+            rows.append({**base, "t2_status": game["market_status"]})
+            continue
+        price = shrink_price(RESIDUALS, total, line, w)
+        rows.append({**base, "t2_status": "Priced", **price, "method": "T2 shrink to line", "refit_note": ""})
+        if final is not None and outcome != "PUSH":
+            scored.append((game["market_p_over"], price["p_over"] / (price["p_over"] + price["p_under"]),
+                           outcome == "OVER"))
+        if game["game_date"] == SLATE_DAY:
+            for offset in v41_market.LADDER_OFFSETS:
+                step = shrink_price(RESIDUALS, total, line + offset, w, main_line=line)
+                ladder.append({**{key: identity[key] for key in ("fixture_id", "game_date", "away_team_id",
+                                                                 "home_team_id")},
+                               "offset": offset, "line": line + offset, **step, "main_line": line, "revision": 1,
+                               "ensemble_model_version": ENSEMBLE, "forecast_issued_pl": game["issued_pl"],
+                               "refit_note": ""})
+    evaluation = {"data_status": "Fresh", "window": "all", "probability_games": len(scored), "brier_baseline": 0.25,
+                  "log_loss_baseline": math.log(2), "sample_note": "Fictional demo lines", "as_of_utc": AS_OF}
+    if scored:
+        for name, index in (("t0", 0), ("t2", 1)):
+            evaluation[f"{name}_brier_over"] = sum((row[index] - row[2]) ** 2 for row in scored) / len(scored)
+            evaluation[f"{name}_log_loss_over"] = -sum(math.log(row[index] if row[2] else 1 - row[index])
+                                                       for row in scored) / len(scored)
+    return rows, ladder, [evaluation]
 
 
 def _evaluation_rows(segments: tuple[str, ...], extra: dict) -> list[dict]:
@@ -425,6 +474,17 @@ def write_demo(data_dir: Path) -> AppPaths:
          "status": f"Stored r1: {game['market_tier']}"} for game in current])
     write_csv(out / v41_market.ISSUES_FILE, v41_market.ISSUE_COLUMNS, [])
     write_csv(out / v41_market.LADDER_FILE, v41_market.LADDER_COLUMNS, ladder)
+    t2, t2_ladder, t2_evaluation = _t2_rows(games, journal)
+    write_csv(out / v41_market.T2_FILE, v41_market.T2_COLUMNS, t2)
+    write_csv(out / v41_market.LADDER_T2_FILE, v41_market.LADDER_T2_COLUMNS, t2_ladder)
+    write_csv(out / v41_market.T2_EVALUATION_FILE, v41_market.T2_EVALUATION_COLUMNS, t2_evaluation)
+    write_csv(out / drift_warnings.DRIFT_FILE, drift_warnings.DRIFT_COLUMNS, [
+        {"check": drift_warnings.LOG_LOSS, "state": drift_warnings.NOT_ENOUGH, "games": 2, "needed": 100,
+         "limit": 0.7213, "model_version": ENSEMBLE, "reference": "0.6260 (fictional demo reference)",
+         "explanation": drift_warnings.EXPLAIN[drift_warnings.LOG_LOSS].format(window=100), "as_of_utc": AS_OF},
+        {"check": drift_warnings.TOTAL_BIAS, "state": drift_warnings.NOT_ENOUGH, "games": 2, "needed": 30,
+         "first_game": "2026-01-15", "last_game": "2026-01-15", "reference": "0 points",
+         "explanation": drift_warnings.EXPLAIN[drift_warnings.TOTAL_BIAS], "as_of_utc": AS_OF}])
     write_csv(out / v41_market.EVALUATION_FILE, v41_market.EVALUATION_COLUMNS,
               _evaluation_rows(v41_market.SEGMENTS, {"point_games": 2, "ensemble_total_mae": 7.4, "line_total_mae": 6.9}))
     write_csv(out / v41_market.CALIBRATION_FILE, v41_market.CALIBRATION_COLUMNS, [
