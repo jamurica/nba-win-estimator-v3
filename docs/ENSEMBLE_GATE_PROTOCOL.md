@@ -99,3 +99,32 @@ The Elo condition lowers this further when the ensemble's lead over Elo is small
 **Caveats.** Resampling NBA dates ignores correlation within a fortnight, so the intervals are probably too narrow and the pass rate of a worse Candidate too high. The simulation compares two different recipes; a retrain of the same recipe is more correlated with the Active, which raises the pass rate of an equal Candidate and sharpens the detection of a worse one.
 
 The simulated numbers are added below as a dated amendment, after this protocol was committed.
+
+## Amendment 2026-12-23: simulated pass rate
+
+Run `gate_sim-20261223T122630Z` (local research output, not committed) of `nba_win_estimator.ensemble_gate_simulation` on the Stage 10 cache, with Elo replayed by the fixed artifact's settings on the same history. The data folder it read was unchanged afterwards (SHA-256 inventory). 604 gate starts in 2020-21 to 2024-25; every sample held 300 to 313 games on 37 to 44 NBA dates (median 304 games, 41 dates), so about six weeks of regular season.
+
+**Equal Candidate.**
+
+| Condition | Pass share |
+|---|---|
+| Log-loss upper bound ≤ +0.010 | 94.0% |
+| Total-MAE upper bound ≤ +0.30 | 83.9% |
+| Candidate log loss ≤ Elo log loss | 92.9% |
+| **All three (gate passed)** | **76.2%** |
+| Failed only because of the Elo condition | 6.6% |
+
+By season the pass share was 93% (2020-21), 72% (2021-22), 44% (2022-23), 81% (2023-24) and 94% (2024-25). In 2022-23 the total-MAE condition failed most often (48% passed); in 2023-24 every failure came from the Elo condition alone (19% of its starts), because the ensemble led Elo by only about 0.013 log loss that season. The uncentred alternative recipe F_k as Candidate passed 74.7%.
+
+**Worse Candidate.** A degradation added to every game of the equal Candidate:
+
+| Degradation | Pass share 50% at | Pass share 20% at |
+|---|---|---|
+| Log loss | +0.0034 | +0.0071 |
+| Total MAE | +0.12 points | +0.21 points |
+
+A Candidate worse by the full limit (+0.010 log loss or +0.30 points) passed in at most 1% of the starts.
+
+**Optimism check.** Over 19 non-overlapping samples the spread of the sample means was 0.54 times the median bootstrap standard error for log loss, and 1.33 times for total MAE. The date bootstrap is therefore conservative for log loss but too narrow for total MAE, where the difference between the two recipes moves within a season (centring removes only the season mean). This is why some seasons pass much less often than others. The caveat above applies to the total-MAE condition only.
+
+**Reading.** The simulated pass rate of an equal Candidate (76%) is inside the expected 70–80% and close to the analytic estimate. No threshold was changed.
