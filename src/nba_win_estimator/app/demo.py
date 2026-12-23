@@ -160,7 +160,7 @@ def _ensemble_rows() -> tuple[list[dict], list[dict], list[dict]]:
         market = _market(fixture, models["ensemble"]["total"], score)
         row.update({f"market_{name}": value for name, value in market.items() if name != "odds"})
         row.update(market_odds=market["odds"], market_recorded_pl=f"{day}T17:30:00", market_revision=1,
-                   market_method="Robust bias v1", market_tier_reason="Demo tier reason")
+                   market_method="Robust bias v1", market_tier_reason="Demo reason")
         daily.append(row)
         if current:
             for offset in v41_market.LADDER_OFFSETS:
