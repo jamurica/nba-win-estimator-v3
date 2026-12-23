@@ -319,7 +319,12 @@ def _phase_a(data_dir: Path) -> dict:
 def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool = True,
                   reason: str = "Q1 Challenger fit", now: datetime | None = None) -> dict:
     """Fit on every eligible labelled game through the latest completed date and register the shadow model."""
-    from .model_registry import active_q1, load_q1_model, register_q1_challenger
+    from .model_registry import (
+        active_q1,
+        active_q1_base,
+        load_q1_model,
+        register_q1_challenger,
+    )
     from .q1_data import download_player_boxes
     from .q1_experiment import development_fingerprint, prepare
     from .v40_model import eligible
@@ -353,7 +358,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
                               phase_a=phase_a, provenance=provenance, trained_at=moment,
                               elo_config=asdict(inputs.frozen.elo_config))
     model = register_q1_challenger(data_dir, artifact_bytes(artifact), reason=reason)
-    champion = load_q1_model(data_dir, today, as_of=moment)
+    champion = load_q1_model(data_dir, today, as_of=moment, base_version=active_q1_base(data_dir, today, as_of=moment))
     return {
         "model_version": model.model_version, "artifact_sha256": model.parameters_sha256,
         "training_cutoff": cutoff.isoformat(), "games": len(rows), "alpha": artifact["alpha"],

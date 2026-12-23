@@ -35,14 +35,17 @@ from .forecast_ledger import (
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
 from .model_registry import (
+    ENSEMBLE_VERSION,
     PROMOTION_GATE_COLUMNS,
     PROMOTION_GATE_FILE,
     REGISTRY_COLUMNS,
     REGISTRY_DIR,
+    activate_ensemble,
     activate_model,
+    has_q1_for_base,
     promotion_gate_rows,
     registry_rows,
-    rollback_ensemble,
+    rollback_active_ensemble,
     rollback_model,
     train_challenger,
 )
@@ -159,12 +162,18 @@ def q1_payload(q1: dict | None) -> dict | None:
 
 def _q1_context(data_dir: Path, day: date, moment: datetime):
     """The registered Q1 models without labels or player boxes, for imports and evaluations."""
-    from .model_registry import active_q1, load_q1_challenger, load_q1_model
+    from .model_registry import (
+        active_q1,
+        active_q1_base,
+        load_q1_challenger,
+        load_q1_model,
+    )
     from .q1_live import Q1Context
 
     context = Q1Context()
     try:
-        context.model = load_q1_model(data_dir, day, as_of=moment)
+        context.model = load_q1_model(data_dir, day, as_of=moment,
+                                      base_version=active_q1_base(data_dir, day, as_of=moment))
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     try:
@@ -529,10 +538,18 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     elif operation == "model":
         model_id = str(controls.get("model_id") or "").strip()
         reason = _scrub(str(controls.get("reason") or ""))
-        if model_id.upper() == "ROLLBACK SHADOW":
-            version = rollback_ensemble(data_dir, day, approved=confirmed, reason=reason)
-            notice = f"Ensemble shadow restored to {version}" if version else "Ensemble shadow paused after rollback"
+        if model_id.upper() in {"ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1"}:
+            without_q1 = model_id.upper().endswith("WITHOUT Q1")
+            version = rollback_active_ensemble(data_dir, day, approved=confirmed, reason=reason,
+                                               without_q1=without_q1)
+            notice = f"Active ensemble restored to {version}" if version else "No Active ensemble after rollback"
+            if version and without_q1 and not has_q1_for_base(data_dir, version):
+                notice += ". Q1 has no forecasts and no prices until 16 Fit Q1 Model fits a B0 on this base"
             details.update(ensemble_candidate=version or "", ensemble_status=notice)
+        elif ENSEMBLE_VERSION.fullmatch(model_id):
+            activate_ensemble(data_dir, model_id, day, approved=confirmed, reason=reason)
+            notice = f"{model_id} is the Active ensemble for future forecasts"
+            details.update(ensemble_candidate=model_id, ensemble_status=notice)
         elif model_id.upper() == "ROLLBACK":
             rollback_model(data_dir, approved=confirmed, reason=reason)
             notice = "Model selection updated for future forecasts"

@@ -121,7 +121,7 @@ def test_shadow_registration_keeps_existing_activation_rules_and_verifies_artifa
         return SimpleNamespace(model_version=VERSION, training_cutoff=date(2025, 4, 13), trained_at_utc=ISSUED)
 
     monkeypatch.setattr(V40Ensemble, "load", checked_load)
-    register_ensemble(tmp_path, artifact, reason="Controlled shadow trial")
+    register_ensemble(tmp_path, artifact, reason="Controlled shadow trial", gate=False)
     registry = tmp_path / "models/v32/registry.json"
     manifest = json.loads(registry.read_bytes())
     assert manifest["decisions"] == [] and manifest["artifacts"] == {}
@@ -147,7 +147,7 @@ def test_ensemble_shadow_rollback_restores_predecessor_and_keeps_production_deci
     for tag in ("previous", "latest"):
         source = tmp_path / f"{tag}.json"
         source.write_text(tag, encoding="utf-8")
-        register_ensemble(tmp_path, source, reason="Shadow-only calibration")
+        register_ensemble(tmp_path, source, reason="Shadow-only calibration", gate=False)
     with pytest.raises(ValueError, match="explicit confirmation"):
         rollback_ensemble(tmp_path, DAY, approved=False, reason="Example", as_of=ISSUED)
     assert load_ensemble_candidate(tmp_path, DAY, as_of=ISSUED).model_version == VERSION

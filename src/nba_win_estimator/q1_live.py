@@ -40,6 +40,8 @@ CORE_COLUMNS = (
 )
 CORE_DAYS = 7
 NO_MODEL = "No Q1 model is registered for this NBA date. Run 16 Fit Q1 Model."
+NO_BASE_MODEL = ("No Q1 B0 model is fitted on the Active ensemble {version}. Q1 has no forecasts and no prices "
+                 "until 16 Fit Q1 Model fits one; a B0 of another base is never used.")
 NO_CHALLENGER = "No Q1 Challenger is registered for this NBA date. Run 17 Train Q1 Challenger."
 
 
@@ -70,19 +72,26 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     Each failure is reported and leaves the rest available: issuance needs the model and the labels, the core
     lists need the player boxes.
     """
-    from .model_registry import active_q1, load_q1_challenger, load_q1_model
+    from .model_registry import (
+        active_q1,
+        active_q1_base,
+        load_q1_challenger,
+        load_q1_model,
+    )
     from .q1_absence import CoreIndex
     from .q1_data import download_player_boxes, load_player_boxes, q1_labels
     from .v40_data import _read_manifest, load_advanced
 
     context = Q1Context()
     try:
-        context.model = load_q1_model(data_dir, day, as_of=as_of)
+        base = active_q1_base(data_dir, day, as_of=as_of)
+        context.model = load_q1_model(data_dir, day, as_of=as_of, base_version=base)
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     else:
         if context.model is None:
-            context.messages.append(NO_MODEL)
+            context.messages.append(NO_BASE_MODEL.format(version=base) if base and load_q1_model(
+                data_dir, day, as_of=as_of) is not None else NO_MODEL)
     try:
         context.challenger = load_q1_challenger(data_dir, day, as_of=as_of)
     except (OSError, ValueError):

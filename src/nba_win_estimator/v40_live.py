@@ -68,6 +68,8 @@ TOTAL_CALIBRATION_VIEW = "ensemble_total_calibration.csv"
 
 @dataclass(slots=True)
 class EnsembleSlate:
+    # ``candidate`` is the Active ensemble (the name predates the gate protocol). ``gate`` is the gate-protocol
+    # Candidate, journaled apart and never priced, never a Q1 base and never the main ensemble.
     candidate: "V40Ensemble | None" = None
     message: str = ""
     advanced_date: date | None = None
@@ -76,6 +78,10 @@ class EnsembleSlate:
     forecasts: dict[str, tuple[FeatureRow[Fixture], "V40Forecast"]] = field(default_factory=dict)
     freshness: dict = field(default_factory=dict)
     prepared: "AdvancedData | None" = None  # Verified team box scores, reused for the Q1 labels of this update.
+    gate: "V40Ensemble | None" = None
+    gate_roles: object = None
+    gate_message: str = ""
+    gate_forecasts: dict[str, tuple[FeatureRow[Fixture], "V40Forecast"]] = field(default_factory=dict)
 
     def metadata(self) -> dict:
         return {
@@ -91,13 +97,18 @@ class EnsembleSlate:
 
 def open_ensemble(data_dir: Path, day: date, *, online: bool) -> EnsembleSlate:
     """Check optional inputs before the short-lived NBA schedule verification."""
-    from .model_registry import load_ensemble_candidate
+    from .model_registry import active_ensemble, gate_candidate
 
     slate = EnsembleSlate()
+    moment = datetime.now(UTC)
     try:
-        slate.candidate = load_ensemble_candidate(data_dir, day, as_of=datetime.now(UTC))
+        slate.candidate = active_ensemble(data_dir, day, as_of=moment)
     except (OSError, ValueError):
         slate.message = "The registered ensemble artifact could not be verified."
+    try:
+        slate.gate, slate.gate_roles = gate_candidate(data_dir, day, as_of=moment)
+    except (OSError, ValueError):
+        slate.gate, slate.gate_message = None, "The ensemble Candidate could not be verified; it is not journaled."
     else:
         if slate.candidate is None:
             slate.message = "No verified ensemble candidate is registered for this NBA date."
@@ -157,6 +168,15 @@ def predict_slate(
         slate.forecasts = {row.game.game_id: (row, value) for row, value in zip(rows, predictions, strict=True)}
     except (OSError, ValueError):
         slate.message = "The ensemble prediction could not be verified. Showing the scores-only fallback."
+    gate = slate.gate
+    if gate is not None and advanced is not None and slate.forecasts:
+        # The Candidate sees the same history, schedule and box scores as the Active, in the same update.
+        try:
+            rows = build_fixture_rows(history, [item.fixture for item in upcoming], advanced, gate.elo_config)
+            slate.gate_forecasts = {row.game.game_id: (row, value)
+                                    for row, value in zip(rows, gate.predict_many(rows), strict=True)}
+        except (OSError, ValueError):
+            slate.gate_forecasts, slate.gate_message = {}, "The Candidate prediction failed; it is not journaled."
 
 
 def issue_shadow_rows(
@@ -201,6 +221,44 @@ def issue_shadow_rows(
                 **slate.metadata(),
             })
     return forecasts
+
+
+def issue_candidate_rows(
+    slate: EnsembleSlate, upcoming: list[GameObservation], *, issued_at: datetime, input_hash: str,
+) -> list[dict]:
+    """One journal row per fixture for the gate-protocol Candidate, only where the Active issued its ensemble row.
+
+    The rows carry ``forecast_role`` and ``variant`` "candidate": the journal keeps them out of every view.
+    """
+    from .forecast_ledger import CANDIDATE_ROLE
+
+    model = slate.gate
+    if model is None or not slate.gate_forecasts:
+        return []
+    source_hash = fingerprint({"scores": input_hash, "team_boxscores": slate.source_references,
+                               "advanced_used": True, "feature_contract": "v40"})
+    rows = []
+    for item in upcoming:
+        bundle, active = slate.gate_forecasts.get(item.fixture.game_id), slate.forecasts.get(item.fixture.game_id)
+        if bundle is None or active is None or item.tipoff_utc <= issued_at:
+            continue
+        row, value = bundle
+        prediction = value.predictions["ensemble"]
+        rows.append({
+            **forecast_envelope(item, role=CANDIDATE_ROLE, version=model.model_version,
+                                parameters_sha256=model.parameters_sha256, input_sha256=source_hash,
+                                issued_at=issued_at),
+            "variant": CANDIDATE_ROLE, "candidate_model_version": model.model_version,
+            "active_model_version": slate.candidate.model_version if slate.candidate else None,
+            "p_elo": row.elo_home_win_probability,
+            "p_selected_home": prediction.home_win_probability, "p_selected_away": prediction.away_win_probability,
+            "projected_home_points": prediction.projected_home_points,
+            "projected_away_points": prediction.projected_away_points,
+            "projected_margin": prediction.projected_margin, "projected_total": prediction.projected_total,
+            "prediction_intervals": prediction.intervals, "strategy": value.strategy,
+            "advanced_source_references": slate.source_references, **slate.metadata(),
+        })
+    return rows
 
 
 def _view_row(forecast: dict) -> dict:

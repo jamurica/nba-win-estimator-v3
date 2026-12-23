@@ -33,6 +33,7 @@ DEPLOYABLE_ELO = ("E0",)
 ENSEMBLE_VERSION = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
 Q1_VERSION = re.compile(r"q1-b0-[0-9]{8}-[a-f0-9]{16}")
 Q1_CHALLENGER_VERSION = re.compile(r"q1-ridge-[0-9]{8}-[a-f0-9]{16}")
+GATE_PROTOCOL = "v1"  # Ensembles registered under docs/ENSEMBLE_GATE_PROTOCOL.md.
 Q1_B0 = "B0"  # The default Q1 Champion: the latest registered B0 model for the slate date.
 Q1_REGISTRY_COLUMNS = (
     "model_version", "kind", "status", "is_active", "trained_at_utc", "training_start", "training_end",
@@ -190,6 +191,9 @@ def _ensemble_entries(manifest: dict) -> dict:
         for version, item in entries.items()
     ):
         raise ValueError("Invalid ensemble registry entries")
+    for item in entries.values():
+        if "gate" in item and not (item["gate"] == GATE_PROTOCOL and isinstance(item.get("registered_at_utc"), str)):
+            raise ValueError("Invalid ensemble registry entries")
     return entries
 
 
@@ -224,8 +228,13 @@ def _read_ensemble(folder: Path, version: str, entry: dict) -> "V40Ensemble":
     return candidate
 
 
-def register_ensemble(data_dir: Path, artifact: Path, *, reason: str) -> "V40Ensemble":
-    """Record an immutable shadow candidate in the same registry as the champion."""
+def register_ensemble(data_dir: Path, artifact: Path, *, reason: str, gate: bool = True,
+                      registered_at: datetime | None = None) -> "V40Ensemble":
+    """Record an immutable ensemble. Under the gate protocol it becomes the Candidate and never goes live by itself.
+
+    ``gate=False`` records an entry under the earlier rule (newest registered is live): only for tests of the legacy
+    behaviour and of the upgrade. Production always registers under the gate.
+    """
     from .v40_model import V40Ensemble
 
     reason = _reason(reason)
@@ -241,33 +250,201 @@ def register_ensemble(data_dir: Path, artifact: Path, *, reason: str) -> "V40Ens
         _registry_state(manifest)
         entries = _ensemble_entries(manifest)
         _ensemble_rollbacks(manifest, entries)
+        _ensemble_decisions(manifest, entries)
         target = folder / "artifacts" / f"{version}.json"
         if target.exists() and target.read_bytes() != payload:
             raise ValueError(f"Immutable model artifact already differs for {version}")
         if not target.exists():
             _atomic_write(target, payload)
-        entries.setdefault(version, {"sha256": digest, "reason": reason})
+        if version not in entries:
+            entry = {"sha256": digest, "reason": reason}
+            if gate:
+                entry.update(gate=GATE_PROTOCOL, registered_at_utc=utc_text(registered_at or datetime.now(UTC)))
+            entries[version] = entry
         _read_ensemble(folder, version, entries[version])
         manifest["ensembles"] = entries
         _write_manifest(folder, manifest)
     return candidate
 
 
+def _gated(entry: Mapping) -> bool:
+    return entry.get("gate") == GATE_PROTOCOL
+
+
 def _eligible_ensembles(folder: Path, manifest: dict, slate_date: date, as_of: datetime) -> list["V40Ensemble"]:
+    """The earlier rule, over the entries registered before the gate protocol only."""
     entries = _ensemble_entries(manifest)
     retired = _ensemble_rollbacks(manifest, entries)
     excluded = {version for version, row in retired.items() if utc_datetime(row["decided_at_utc"]) <= as_of}
-    candidates = (_read_ensemble(folder, version, entry) for version, entry in entries.items() if version not in excluded)
+    candidates = (_read_ensemble(folder, version, entry) for version, entry in entries.items()
+                  if version not in excluded and not _gated(entry))
     return sorted(
         (model for model in candidates if model.training_cutoff < slate_date and model.trained_at_utc <= as_of),
         key=lambda model: (model.trained_at_utc, model.model_version), reverse=True,
     )
 
 
-def load_ensemble_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "V40Ensemble | None":
-    """Resolve the newest eligible shadow candidate that has not been rolled back."""
+def _ensemble_decisions(manifest: dict, entries: Mapping) -> list[dict]:
+    """Validate the appended activation and rollback decisions of the gate protocol and replay them."""
+    rows = manifest.get("ensemble_decisions", [])
+    if not isinstance(rows, list):
+        raise ValueError("Invalid ensemble decision history")
+    active, stack, last = None, [], None
+    for index, row in enumerate(rows):
+        if not (
+            isinstance(row, dict) and row.get("action") in {"activate", "rollback"}
+            and isinstance(row.get("reason"), str) and row["reason"].strip()
+            and isinstance(row.get("decided_at_utc"), str)
+            and (row.get("model_version") is None or row.get("model_version") in entries)
+            and (row.get("previous_version") is None or row.get("previous_version") in entries)
+        ):
+            raise ValueError("Invalid ensemble decision")
+        decided = utc_datetime(row["decided_at_utc"])
+        if last is not None and decided < last:
+            raise ValueError("Ensemble decisions must be chronological")
+        if index == 0:
+            active = row["previous_version"]
+        if row["previous_version"] != active:
+            raise ValueError("Inconsistent ensemble decision history")
+        if row["action"] == "activate":
+            version = row["model_version"]
+            if version is None or not _gated(entries[version]) or not (row.get("evidence") or {}).get("passed"):
+                raise ValueError("An ensemble activation without a passed gate is recorded")
+            stack.append(active)
+            active = version
+        else:
+            if not stack or row["model_version"] != stack[-1]:
+                raise ValueError("An ensemble rollback must restore the previous Active ensemble")
+            active = stack.pop()
+        last = decided
+    return rows
+
+
+def _gate_verdicts(manifest: dict, entries: Mapping) -> dict:
+    verdicts = manifest.get("ensemble_gate_verdicts", {})
+    if not isinstance(verdicts, dict) or any(
+        version not in entries or not _gated(entries[version]) or not isinstance(row, dict)
+        or not isinstance(row.get("passed"), bool) or not isinstance(row.get("evaluated_at_utc"), str)
+        for version, row in verdicts.items()
+    ):
+        raise ValueError("Invalid ensemble gate verdicts")
+    return verdicts
+
+
+@dataclass(frozen=True, slots=True)
+class EnsembleRoles:
+    """The Active ensemble and the Candidate in force at one moment, by replaying the registry."""
+
+    active: str | None
+    candidate: str | None
+    state: str  # "Counting", "Eligible" or "Failed" for a Candidate; "" without one
+    gate_start: datetime | None  # Common forecasts count from here: the later of registration and the last change
+    active_since: datetime | None  # The last change of the Active ensemble; None while the earlier rule holds
+    restores: str | None  # What a rollback would restore
+    can_roll_back: bool
+    verdict: dict | None
+    statuses: dict[str, str]
+    decided: bool  # True once any gate decision is in force
+
+    @property
+    def journals_candidate(self) -> bool:
+        return self.candidate is not None and self.state in {"Counting", "Eligible"}
+
+
+def _replay(manifest: dict, entries: Mapping, as_of: datetime) -> tuple[str | None, list, datetime | None, set]:
+    rows = [row for row in _ensemble_decisions(manifest, entries) if utc_datetime(row["decided_at_utc"]) <= as_of]
+    if not rows:
+        return None, [], None, set()
+    active, stack = rows[0]["previous_version"], []
+    for row in rows:
+        if row["action"] == "activate":
+            stack.append(active)
+            active = row["model_version"]
+        else:
+            active = stack.pop()
+    return active, stack, utc_datetime(rows[-1]["decided_at_utc"]), {
+        row["model_version"] for row in rows if row["action"] == "activate"} | {
+        row["previous_version"] for row in rows if row["previous_version"]}
+
+
+def ensemble_roles(data_dir: Path, slate_date: date, *, as_of: datetime) -> EnsembleRoles:
+    """Resolve the Active ensemble and the Candidate as of ``as_of``.
+
+    Before the first gate decision the Active ensemble follows the earlier rule over the entries registered before
+    the protocol: the newest whose cutoff precedes the slate date and that was not rolled back. A Candidate is the
+    newest entry registered under the protocol that has never been Active; older ones are Superseded.
+    """
     folder = data_dir / REGISTRY_DIR
-    return next(iter(_eligible_ensembles(folder, _read_manifest(folder), slate_date, as_of)), None)
+    manifest = _read_manifest(folder)
+    entries = _ensemble_entries(manifest)
+    retired = _ensemble_rollbacks(manifest, entries)
+    verdicts = _gate_verdicts(manifest, entries)
+    decided_active, stack, decided_at, ever_active = _replay(manifest, entries, as_of)
+    legacy = _eligible_ensembles(folder, manifest, slate_date, as_of)
+    legacy_changes = [utc_datetime(row["decided_at_utc"]) for row in retired.values()
+                      if utc_datetime(row["decided_at_utc"]) <= as_of]
+    if decided_at is not None:
+        active = decided_active
+        restores = stack[-1] if stack else None
+        can_roll_back = bool(stack)
+    else:
+        active = legacy[0].model_version if legacy else None
+        restores = legacy[1].model_version if len(legacy) > 1 else None
+        can_roll_back = bool(legacy)
+    changes = [moment for moment in (decided_at, *legacy_changes) if moment is not None]
+    active_since = max(changes, default=None)
+    gated = sorted(
+        ((utc_datetime(entry["registered_at_utc"]), version) for version, entry in entries.items()
+         if _gated(entry) and utc_datetime(entry["registered_at_utc"]) <= as_of),
+    )
+    candidate, state, start, verdict = None, "", None, None
+    if gated and gated[-1][1] not in ever_active and gated[-1][1] != active:
+        registered, candidate = gated[-1]
+        row = verdicts.get(candidate)
+        verdict = row if row is not None and utc_datetime(row["evaluated_at_utc"]) <= as_of else None
+        state = "Counting" if verdict is None else "Eligible" if verdict["passed"] else "Failed"
+        start = max(registered, active_since) if active_since else registered
+    statuses = {}
+    for version, entry in entries.items():
+        if version == active:
+            statuses[version] = "Active ensemble"
+        elif version == candidate:
+            statuses[version] = "Candidate" if state == "Counting" else state
+        elif version in ever_active or version in retired:
+            statuses[version] = "Retired"
+        elif _gated(entry):
+            statuses[version] = "Superseded"
+        else:
+            statuses[version] = "Earlier"
+    return EnsembleRoles(active, candidate, state, start, active_since, restores, can_roll_back, verdict, statuses,
+                         decided_at is not None)
+
+
+def active_ensemble(data_dir: Path, slate_date: date, *, as_of: datetime) -> "V40Ensemble | None":
+    """The verified Active ensemble: the only ensemble that prices lines, bases Q1 and is the main ensemble."""
+    version = ensemble_roles(data_dir, slate_date, as_of=as_of).active
+    if version is None:
+        return None
+    model = load_ensemble_version(data_dir, version)
+    if model.training_cutoff >= slate_date:
+        raise ValueError("The Active ensemble was fitted through the requested slate date")
+    return model
+
+
+def load_ensemble_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "V40Ensemble | None":
+    """The Active ensemble, under its earlier name. A Candidate of the gate protocol is never returned here."""
+    return active_ensemble(data_dir, slate_date, as_of=as_of)
+
+
+def gate_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "tuple[V40Ensemble | None, EnsembleRoles]":
+    """The verified Candidate while it is journaled (Counting or Eligible), with the roles it was resolved from."""
+    roles = ensemble_roles(data_dir, slate_date, as_of=as_of)
+    if not roles.journals_candidate:
+        return None, roles
+    model = load_ensemble_version(data_dir, roles.candidate)
+    if model.training_cutoff >= slate_date:
+        return None, roles
+    return model, roles
 
 
 def ensemble_versions(data_dir: Path) -> tuple[str, ...]:
@@ -276,7 +453,7 @@ def ensemble_versions(data_dir: Path) -> tuple[str, ...]:
 
 
 def load_ensemble_version(data_dir: Path, version: str) -> "V40Ensemble":
-    """Load one registered ensemble artifact with checksum verification, whatever its shadow status."""
+    """Load one registered ensemble artifact with checksum verification, whatever its role."""
     folder = data_dir / REGISTRY_DIR
     entries = _ensemble_entries(_read_manifest(folder))
     if version not in entries:
@@ -286,7 +463,7 @@ def load_ensemble_version(data_dir: Path, version: str) -> "V40Ensemble":
 
 def rollback_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reason: str,
                       as_of: datetime | None = None) -> str | None:
-    """Retire the current shadow version and return its verified predecessor if available."""
+    """The earlier rollback: retire the newest earlier entry and return its verified predecessor if available."""
     if approved is not True:
         raise ValueError("Rolling back an ensemble shadow requires explicit confirmation")
     moment = as_of or datetime.now(UTC)
@@ -304,6 +481,109 @@ def rollback_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reaso
         _ensemble_rollbacks(manifest, _ensemble_entries(manifest))
         _write_manifest(folder, manifest)
     return version
+
+
+NO_Q1_FOR_BASE = ("No Q1 B0 model was fitted on {version}. Rolling back leaves Q1 without forecasts and without "
+                  "prices until operation 16 fits a B0 on that base; no Q1 model of another base is used. "
+                  "Enter ROLLBACK SHADOW WITHOUT Q1 to roll back anyway.")
+
+
+def _b0_bases(folder: Path, manifest: dict) -> dict[str | None, list[str]]:
+    """Every verified B0 by the ensemble version its Q1 residuals were fitted on (None: no ensemble base)."""
+    bases: dict[str | None, list[str]] = {}
+    for version, entry in _q1_entries(manifest).items():
+        if not Q1_VERSION.fullmatch(version):
+            continue
+        try:
+            model = _read_q1(folder, version, entry)
+        except (OSError, ValueError):
+            continue
+        bases.setdefault(model.bases.get("ensemble", (None, ""))[0], []).append(version)
+    return bases
+
+
+def has_q1_for_base(data_dir: Path, version: str | None) -> bool:
+    folder = data_dir / REGISTRY_DIR
+    return bool(_b0_bases(folder, _read_manifest(folder)).get(version))
+
+
+def record_gate_verdict(data_dir: Path, slate_date: date, version: str, evidence: Mapping, *,
+                        as_of: datetime | None = None) -> dict:
+    """Freeze the one gate verdict of the Candidate. It is never recomputed or replaced."""
+    moment = as_of or datetime.now(UTC)
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        entries = _ensemble_entries(manifest)
+        verdicts = _gate_verdicts(manifest, entries)
+        roles = ensemble_roles(data_dir, slate_date, as_of=moment)
+        if roles.candidate != version or version in verdicts:
+            raise ValueError("Only the counting Candidate gets one gate verdict")
+        row = {**dict(evidence), "passed": bool(evidence["passed"]), "evaluated_at_utc": utc_text(moment)}
+        verdicts[version] = row
+        manifest["ensemble_gate_verdicts"] = verdicts
+        _gate_verdicts(manifest, entries)
+        _write_manifest(folder, manifest)
+    return row
+
+
+def activate_ensemble(data_dir: Path, version: str, slate_date: date, *, approved: bool, reason: str,
+                      as_of: datetime | None = None) -> dict:
+    """Make the Eligible Candidate the Active ensemble, only with explicit approval and a B0 on its base."""
+    if approved is not True:
+        raise ValueError("Activating an ensemble requires explicit confirmation")
+    moment = as_of or datetime.now(UTC)
+    folder = data_dir / REGISTRY_DIR
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        entries = _ensemble_entries(manifest)
+        roles = ensemble_roles(data_dir, slate_date, as_of=moment)
+        if version != roles.candidate:
+            raise ValueError("Select the ensemble Candidate to activate")
+        if roles.state != "Eligible":
+            raise ValueError(f"The Candidate is {roles.state or 'not eligible'}: only an Eligible Candidate, "
+                             "which passed its gate, can be activated")
+        if not _b0_bases(folder, manifest).get(version):
+            raise ValueError("Fit Q1 Model (16) has not fitted a B0 on the Candidate yet. Activation stopped.")
+        _read_ensemble(folder, version, entries[version])
+        row = {"action": "activate", "previous_version": roles.active, "model_version": version,
+               "reason": _reason(reason), "decided_at_utc": utc_text(moment), "evidence": roles.verdict}
+        manifest.setdefault("ensemble_decisions", []).append(row)
+        _ensemble_decisions(manifest, entries)
+        _write_manifest(folder, manifest)
+    return row
+
+
+def rollback_active_ensemble(data_dir: Path, slate_date: date, *, approved: bool, reason: str,
+                             as_of: datetime | None = None, without_q1: bool = False) -> str | None:
+    """Restore the previous Active ensemble. Its Q1 model is found by base; without one, only when asked."""
+    if approved is not True:
+        raise ValueError("Rolling back an ensemble shadow requires explicit confirmation")
+    moment = as_of or datetime.now(UTC)
+    folder = data_dir / REGISTRY_DIR
+    roles = ensemble_roles(data_dir, slate_date, as_of=moment)
+    if not roles.can_roll_back:
+        raise ValueError("There is no previous Active ensemble to restore")
+    target = roles.restores
+    if target is not None and not without_q1 and not has_q1_for_base(data_dir, target):
+        raise ValueError(NO_Q1_FOR_BASE.format(version=target))
+    if not roles.decided:
+        return rollback_ensemble(data_dir, slate_date, approved=True, reason=reason, as_of=moment)
+    with _locked(folder / "registry.lock"):
+        manifest = _read_manifest(folder)
+        entries = _ensemble_entries(manifest)
+        current = ensemble_roles(data_dir, slate_date, as_of=moment)
+        if (current.active, current.restores) != (roles.active, roles.restores):
+            raise ValueError("The ensemble roles changed during the rollback. Try again.")
+        if target is not None:
+            _read_ensemble(folder, target, entries[target])
+        manifest.setdefault("ensemble_decisions", []).append({
+            "action": "rollback", "previous_version": roles.active, "model_version": target,
+            "reason": _reason(reason), "decided_at_utc": utc_text(moment),
+        })
+        _ensemble_decisions(manifest, entries)
+        _write_manifest(folder, manifest)
+    return target
 
 
 def _q1_entries(manifest: dict) -> dict:
@@ -369,17 +649,33 @@ def register_q1_challenger(data_dir: Path, payload: bytes, *, reason: str) -> "Q
     return _register_q1(data_dir, payload, reason=reason, pattern=Q1_CHALLENGER_VERSION, kind=Q1Challenger)
 
 
-def _latest_q1(data_dir: Path, pattern: re.Pattern, slate_date: date, as_of: datetime):
+def _latest_q1(data_dir: Path, pattern: re.Pattern, slate_date: date, as_of: datetime, keep=None):
     folder = data_dir / REGISTRY_DIR
     entries = _q1_entries(_read_manifest(folder))
     models = (_read_q1(folder, version, entry) for version, entry in entries.items() if pattern.fullmatch(version))
-    eligible = [model for model in models if model.training_cutoff < slate_date and model.trained_at_utc <= as_of]
+    eligible = [model for model in models if model.training_cutoff < slate_date and model.trained_at_utc <= as_of
+                and (keep is None or keep(model))]
     return max(eligible, key=lambda model: (model.trained_at_utc, model.model_version), default=None)
 
 
-def load_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime) -> "Q1Model | None":
-    """Return the most recently fitted B0 model whose cutoff precedes the slate date."""
-    return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of)
+ANY_BASE = object()  # load_q1_model without a base: the newest B0, as before the gate protocol.
+
+
+def load_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime, base_version=ANY_BASE) -> "Q1Model | None":
+    """Return the most recently fitted B0 model whose cutoff precedes the slate date.
+
+    With ``base_version`` (the Active ensemble), only a B0 whose ensemble residuals were fitted on that version is
+    returned: never a B0 of another base. ``None`` means there is no Active ensemble: the newest B0 is used.
+    """
+    if base_version is ANY_BASE or base_version is None:
+        return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of)
+    return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of,
+                      keep=lambda model: model.bases.get("ensemble", (None, ""))[0] == base_version)
+
+
+def active_q1_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str | None:
+    """The version the Q1 model must be based on: the Active ensemble at that time."""
+    return ensemble_roles(data_dir, slate_date, as_of=as_of).active
 
 
 def load_q1_challenger(data_dir: Path, slate_date: date, *, as_of: datetime) -> "Q1Challenger | None":
@@ -492,7 +788,12 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
         active = _q1_state(manifest, entries)
     except ValueError:
         entries, active = {}, Q1_B0
-    rows = []
+    try:
+        moment = datetime.now(UTC)
+        base = active_q1_base(data_dir, moment.astimezone(LEAGUE_ZONE).date(), as_of=moment)
+    except (OSError, ValueError):
+        base = None
+    rows, bases = [], {}
     for version, entry in sorted(entries.items()):
         challenger = bool(Q1_CHALLENGER_VERSION.fullmatch(version))
         row = {"model_version": version, "kind": "Ridge Challenger" if challenger else "B0", "status": "Superseded",
@@ -504,6 +805,8 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
             rows.append(row)
             continue
         artifact = model.artifact
+        if not challenger:
+            bases[version] = model.bases.get("ensemble", (None, ""))[0]
         row.update(trained_at_utc=utc_text(model.trained_at_utc), training_cutoff=model.training_cutoff.isoformat(),
                    parameters_sha256=model.parameters_sha256)
         if challenger:
@@ -518,7 +821,8 @@ def q1_registry_rows(data_dir: Path) -> list[dict]:
                        features="league Q1 share x base points; own and opponent missing-core buckets")
         rows.append(row)
     usable = [row for row in rows if row["status"] != "Unavailable"]
-    b0 = [row for row in usable if row["kind"] == "B0"]
+    # The Q1 Champion B0 is the newest one fitted on the Active ensemble, never a B0 of another base.
+    b0 = [row for row in usable if row["kind"] == "B0" and (base is None or bases.get(row["model_version"]) == base)]
     ridge = [row for row in usable if row["kind"] != "B0"]
 
     def newest(items: list[dict]) -> dict | None:
@@ -749,11 +1053,14 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
     try:
         ensembles = _ensemble_entries(manifest)
         retired = _ensemble_rollbacks(manifest, ensembles)
-    except ValueError:
-        ensembles, retired = {}, {}
+        moment = datetime.now(UTC)
+        statuses = ensemble_roles(data_dir, moment.astimezone(LEAGUE_ZONE).date(), as_of=moment).statuses
+    except (OSError, ValueError):
+        ensembles, retired, statuses = {}, {}, {}
     for version, entry in sorted(ensembles.items()):
         rollback = retired.get(version)
-        row = {"model_version": version, "is_active": 0, "status": "Rejected" if rollback else "Candidate",
+        # is_active marks the Champion only; the ensemble roles are in the status.
+        row = {"model_version": version, "is_active": 0, "status": statuses.get(version, "Earlier"),
                "reason": rollback["reason"] if rollback else entry["reason"]}
         try:
             candidate = _read_ensemble(folder, version, entry)

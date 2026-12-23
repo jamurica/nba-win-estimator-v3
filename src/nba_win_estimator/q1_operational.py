@@ -323,7 +323,8 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     """Fit on every eligible labelled game through the latest completed date and register the artifact."""
     from .model_registry import (
         V3_TRAINING_END,
-        load_ensemble_candidate,
+        active_ensemble,
+        gate_candidate,
         load_models,
         register_q1_model,
     )
@@ -348,59 +349,69 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     if cutoff >= today:
         raise ValueError("The Q1 training cutoff must be a completed NBA date before today")
     rows = [row for row in labelled if row.game.game_date <= cutoff]
-    ensemble = load_ensemble_candidate(data_dir, today, as_of=moment)
-    frozen = inputs.frozen
-    sources = []
-    replay = None
-    if ensemble is not None:
-        if ensemble.elo_config != frozen.elo_config:
-            raise ValueError("The registered ensemble uses a different Elo configuration")
-        # The check uses the box scores of the artifact's own training; the fit below uses the current ones.
-        replay = recorded_replay(data_dir, ensemble, inputs.history, inputs.rows)
-        if not replay["identical"]:
-            raise ValueError("The ensemble replay does not reproduce its stored residuals. Q1 fit stopped.")
-        points = v4_points(ensemble, rows)
-        points[[not advanced_ready(row) for row in rows]] = np.nan
-        sources.append(BasePoints("ensemble", ensemble.model_version, ensemble.parameters_sha256, points,
-                                  "replayed v4 ensemble from its out-of-sample start, verified team box scores"))
-    selection = load_models(data_dir, frozen, slate_date=today)
-    champion = selection.champion
-    champion_cutoff = getattr(champion, "training_cutoff", V3_TRAINING_END)
-    sources.append(BasePoints("fallback_v3", champion.model_version, champion.parameters_sha256,
-                              _champion_points(champion, rows, champion_cutoff),
-                              "active Champion after its training cutoff"))
-    v3 = v3_points(frozen, rows)
-    history = inputs.history
-    next_day = date.fromordinal(cutoff.toordinal() + 1)
-    current = max(row.game.season_end_year for row in rows)
-    reference = league_share(history, inputs.labels, Fixture("reference", current, next_day, "", ""))
-    selection_path = data_dir / "q1" / "exports" / "development" / "selection.json"
-    provenance = {
-        "history": inputs.audit["history"],
-        "q1_labels": {year: {key: report.get(key) for key in ("labelled_games", "schedule_sha256", "schedule_version",
-                                                              "latest_labelled_date")}
-                      for year, report in inputs.audit["q1_labels"].items()},
-        "player_box_snapshots": {year: {key: asset.get(key) for key in ("sha256", "version", "asset_updated_at_utc")}
-                                 for year, asset in inputs.audit["player_box_snapshots"].items()},
-        "frozen_v3_parameters_sha256": frozen.parameters_sha256,
-        "frozen_v3_out_of_sample_from_season": FIRST_V3_OUT_OF_SAMPLE_YEAR,
-        "ensemble": None if ensemble is None else {"model_version": ensemble.model_version,
-                                                   "parameters_sha256": ensemble.parameters_sha256,
-                                                   "replay": replay},
-        "champion": {"model_version": champion.model_version, "parameters_sha256": champion.parameters_sha256,
-                     "training_cutoff": champion_cutoff.isoformat()},
-        "phase_a": {"ensemble_version": ENSEMBLE_VERSION,
-                    "selection_sha256": hashlib.sha256(selection_path.read_bytes()).hexdigest()
-                    if selection_path.is_file() else None},
-        "reason": reason,
-    }
-    artifact = fit_q1_model(rows, inputs.labels, offset_base=v3, sources=sources, cutoff=cutoff,
-                            share_reference=reference, provenance=provenance, trained_at=moment)
-    model = register_q1_model(data_dir, artifact_bytes(artifact), reason=reason)
-    return {"model_version": model.model_version, "artifact_sha256": model.parameters_sha256,
-            "training_cutoff": cutoff.isoformat(), "games": len(rows), "offsets": artifact["offsets"]["values"],
-            "residual_sources": {name: entry["games"] for name, entry in artifact["residuals"].items()},
-            "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference, "replay": replay}
+    active = active_ensemble(data_dir, today, as_of=moment)
+    candidate, roles = gate_candidate(data_dir, today, as_of=moment)
+
+    def fit(ensemble, reason: str) -> dict:
+        frozen = inputs.frozen
+        sources = []
+        replay = None
+        if ensemble is not None:
+            if ensemble.elo_config != frozen.elo_config:
+                raise ValueError("The registered ensemble uses a different Elo configuration")
+            # The check uses the box scores of the artifact's own training; the fit below uses the current ones.
+            replay = recorded_replay(data_dir, ensemble, inputs.history, inputs.rows)
+            if not replay["identical"]:
+                raise ValueError("The ensemble replay does not reproduce its stored residuals. Q1 fit stopped.")
+            points = v4_points(ensemble, rows)
+            points[[not advanced_ready(row) for row in rows]] = np.nan
+            sources.append(BasePoints("ensemble", ensemble.model_version, ensemble.parameters_sha256, points,
+                                      "replayed v4 ensemble from its out-of-sample start, verified team box scores"))
+        selection = load_models(data_dir, frozen, slate_date=today)
+        champion = selection.champion
+        champion_cutoff = getattr(champion, "training_cutoff", V3_TRAINING_END)
+        sources.append(BasePoints("fallback_v3", champion.model_version, champion.parameters_sha256,
+                                  _champion_points(champion, rows, champion_cutoff),
+                                  "active Champion after its training cutoff"))
+        v3 = v3_points(frozen, rows)
+        history = inputs.history
+        next_day = date.fromordinal(cutoff.toordinal() + 1)
+        current = max(row.game.season_end_year for row in rows)
+        reference = league_share(history, inputs.labels, Fixture("reference", current, next_day, "", ""))
+        selection_path = data_dir / "q1" / "exports" / "development" / "selection.json"
+        provenance = {
+            "history": inputs.audit["history"],
+            "q1_labels": {year: {key: report.get(key) for key in ("labelled_games", "schedule_sha256", "schedule_version",
+                                                                  "latest_labelled_date")}
+                          for year, report in inputs.audit["q1_labels"].items()},
+            "player_box_snapshots": {year: {key: asset.get(key) for key in ("sha256", "version", "asset_updated_at_utc")}
+                                     for year, asset in inputs.audit["player_box_snapshots"].items()},
+            "frozen_v3_parameters_sha256": frozen.parameters_sha256,
+            "frozen_v3_out_of_sample_from_season": FIRST_V3_OUT_OF_SAMPLE_YEAR,
+            "ensemble": None if ensemble is None else {"model_version": ensemble.model_version,
+                                                       "parameters_sha256": ensemble.parameters_sha256,
+                                                       "replay": replay},
+            "champion": {"model_version": champion.model_version, "parameters_sha256": champion.parameters_sha256,
+                         "training_cutoff": champion_cutoff.isoformat()},
+            "phase_a": {"ensemble_version": ENSEMBLE_VERSION,
+                        "selection_sha256": hashlib.sha256(selection_path.read_bytes()).hexdigest()
+                        if selection_path.is_file() else None},
+            "reason": reason,
+        }
+        artifact = fit_q1_model(rows, inputs.labels, offset_base=v3, sources=sources, cutoff=cutoff,
+                                share_reference=reference, provenance=provenance, trained_at=moment)
+        model = register_q1_model(data_dir, artifact_bytes(artifact), reason=reason)
+        return {"model_version": model.model_version, "artifact_sha256": model.parameters_sha256,
+                "training_cutoff": cutoff.isoformat(), "games": len(rows), "offsets": artifact["offsets"]["values"],
+                "residual_sources": {name: entry["games"] for name, entry in artifact["residuals"].items()},
+                "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference, "replay": replay}
+
+
+    result = fit(active, reason)
+    if candidate is not None and roles.state == "Eligible":
+        # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before.
+        result["candidate_fit"] = fit(candidate, f"{reason} (Eligible Candidate {candidate.model_version})")
+    return result
 
 
 def main(argv: list[str] | None = None) -> None:

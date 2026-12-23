@@ -47,6 +47,7 @@ from .current_model import FrozenV3Model
 from .data import DEFAULT_SEASONS, DataValidationError, Game, _atomic_write
 from .drift_warnings import DRIFT_COLUMNS, DRIFT_FILE, write_drift_warnings
 from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
+from .ensemble_gate import gate_step
 from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
@@ -88,6 +89,7 @@ from .source_state import (
 )
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import (
+    issue_candidate_rows,
     issue_shadow_rows,
     open_ensemble,
     predict_slate,
@@ -475,6 +477,7 @@ def run_pipeline(
 
     persisted = []
     ensemble_shadows = []
+    candidate_rows = []
     q1_context = None
     q1_issued = None
     reason = ""
@@ -519,14 +522,24 @@ def run_pipeline(
                     ensemble_shadows = issue_shadow_rows(ensemble_slate, upcoming, issued_at=issued_at, input_hash=input_hash)
                 except ValueError:
                     ensemble_slate.message = "The ensemble prediction could not be issued. Showing the scores-only fallback."
+                try:
+                    # The gate Candidate is journaled apart: it never prices, never bases Q1, never shows.
+                    candidate_rows = issue_candidate_rows(ensemble_slate, upcoming, issued_at=issued_at,
+                                                          input_hash=input_hash)
+                except (ValueError, KeyError):
+                    ensemble_slate.gate_message = "The Candidate rows could not be issued; they are not journaled."
                 provenance["ensemble"] = {
                     "shadow_forecasts": len(ensemble_shadows), "status": ensemble_slate.message,
                     "source_references": ensemble_slate.source_references, **ensemble_slate.metadata(),
                 }
+                if ensemble_slate.gate is not None:
+                    provenance["ensemble"].update(candidate_model_version=ensemble_slate.gate.model_version,
+                                                  candidate_forecasts=len(candidate_rows),
+                                                  candidate_status=ensemble_slate.gate_message)
             persisted, quality, paired = record_update(
                 journal, provenance=provenance, forecasts=forecasts, observations=(),
                 generated_at=issued_at, model=model.model_version, season=SUPPORTED_SEASON,
-                shadow_forecasts=[*(row for batch in shadows for row in batch), *ensemble_shadows],
+                shadow_forecasts=[*(row for batch in shadows for row in batch), *ensemble_shadows, *candidate_rows],
             )
             if q1_context is not None:
                 # Q1 forecasts share the full-game issuance time and scale this update's points.
@@ -588,12 +601,19 @@ def run_pipeline(
                           **ensemble_slate.metadata())
         write_daily_ensemble_view(output, snapshot)
         live = ensemble_slate.candidate.model_version if ensemble_slate.candidate is not None else None
+        roles = ensemble_slate.gate_roles
         try:
-            write_drift_warnings(output, snapshot, live, as_of=datetime.now(UTC))
+            # Only forecasts of the Active issued since it became Active count; the count restarts at a change.
+            write_drift_warnings(output, snapshot, live, as_of=datetime.now(UTC),
+                                 since=getattr(roles, "active_since", None))
         except (ValueError, KeyError, TypeError, ArithmeticError) as error:
             # Warnings only: a failed check leaves its file empty and never stops the update.
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
+        try:
+            status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC)))
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")

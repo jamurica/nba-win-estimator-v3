@@ -199,6 +199,9 @@ _V31_COLUMNS = {
 }
 
 
+CANDIDATE_ROLE = "candidate"  # forecast_role of an ensemble Candidate (docs/ENSEMBLE_GATE_PROTOCOL.md)
+
+
 @dataclass(frozen=True, slots=True)
 class LedgerSnapshot:
     """Current journal views with original forecasts and uncontested results."""
@@ -216,6 +219,9 @@ class LedgerSnapshot:
     q1_resolutions: list[dict] = field(default_factory=list)
     q1_model_forecasts: list[dict] = field(default_factory=list)
     closing_lines: list[dict] = field(default_factory=list)
+    # Rows of an ensemble Candidate under the gate protocol. They are never in ``forecasts``, so no view, price,
+    # Q1 base or evaluation can read them; only the ensemble gate does.
+    candidate_forecasts: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -731,8 +737,13 @@ def _result_conflict(fixture: dict, api: dict, manual: dict) -> dict:
     }
 
 
+def is_candidate(row: Mapping) -> bool:
+    return row.get("forecast_role") == CANDIDATE_ROLE
+
+
 def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
-    forecasts = _forecast_rows(connection, now)
+    every = _forecast_rows(connection, now)
+    forecasts = [row for row in every if not is_candidate(row)]
     stored = _stored_results(connection, now)
     latest = _latest_by_source(stored)
     fixtures = _latest_fixtures(connection, now, forecasts, stored)
@@ -827,6 +838,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         q1["resolutions"],
         model_forecasts,
         closing_rows,
+        [row for row in every if is_candidate(row)],
     )
 
 
