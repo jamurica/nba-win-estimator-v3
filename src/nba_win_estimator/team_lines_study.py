@@ -613,9 +613,17 @@ def below(ci: Sequence[float] | None) -> bool:
     return ci is not None and ci[1] < 0
 
 
+def suspicious_returns(tables: Mapping[str, Sequence[Mapping]]) -> list[str]:
+    """Every reported return whose interval is above 0, in any table: a possible leak to look into."""
+    names = ("period", "odds", "strategy", "group", "tier", "tercile")
+    return [", ".join([table, *(str(row[name]) for name in names if name in row), key])
+            for table, rows in tables.items() for row in rows for key, value in row.items()
+            if key.startswith("return_ci") and above(value)]
+
+
 def decide(scores: Sequence[Mapping], weights: Sequence[Mapping], table: Sequence[Mapping],
-           comparisons: Sequence[Mapping]) -> dict:
-    """The three pre-registered rules on pooled development."""
+           comparisons: Sequence[Mapping], others: Mapping[str, Sequence[Mapping]] | None = None) -> dict:
+    """The three pre-registered rules on pooled development. ``others`` only feeds the suspicion check."""
     score = next(r for r in scores if r["period"] == POOLED and r["group"] == TEAM)
     weight = next(r for r in weights if r["use"] == "decision" and r["group"] == TEAM)
     primary = [r for r in comparisons if r.get("primary")]
@@ -631,8 +639,7 @@ def decide(scores: Sequence[Mapping], weights: Sequence[Mapping], table: Sequenc
         "2 details": {name: primary[name] for name in ("comparison", "value", "ci", "p", "se")},
         "3 profitable": {f"{r['strategy']} at {r['odds']}": above(r["return_ci"]) for r in own},
         "suspicious": {"log loss": bool(score["difference"] < SUSPICIOUS_LOG_LOSS),
-                       "returns": [f"{r['strategy']} at {r['odds']}, {r['period']}" for r in table
-                                   if above(r["return_ci"])]}}
+                       "returns": suspicious_returns({"strategies": table, **(others or {})})}}
 
 
 def detectable(scores: Sequence[Mapping], weights: Sequence[Mapping], grades: Sequence[Mapping],
@@ -768,12 +775,14 @@ def run(data_dir: Path, stage10: Path, stage10_run: Path, cache: Path, output: P
     comparisons += gaps
     adjust(comparisons)
     grades = grade_table(rows, data)
-    decision = decide(scores, weights, table, comparisons)
+    rounding = rounding_table(rows, data)
+    decision = decide(scores, weights, table, comparisons,
+                      {"grades": grades, "terciles": tercile_rows, "rounding": rounding})
     priors = [{"season": period_label(s), "market": m, "prior_mean": p.mean, "tau": p.tau, "se_mean": p.se_mean,
                "seasons": p.seasons} for s in SCORED for m in MARKETS if (p := data[s].prior[m]) is not None]
     with _new_directory(output) as pending:
         for name, content in (("accuracy", accuracy(data)), ("information", scores), ("weights", weights),
-                              ("grades", grades), ("rounding", rounding_table(rows, data)), ("strategies", table),
+                              ("grades", grades), ("rounding", rounding), ("strategies", table),
                               ("comparisons", comparisons), ("terciles", tercile_rows),
                               ("together", together(rows, data)), ("priors", priors), ("lines", rows),
                               ("detectable", detectable(scores, weights, grades, table, comparisons))):

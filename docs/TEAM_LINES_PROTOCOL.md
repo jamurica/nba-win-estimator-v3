@@ -107,6 +107,15 @@ S0 and S2 bet on exactly the same games. S0 shows whether the ranking itself hel
 - An independent reviewer without prior context checks leakage first, then the implied line, the bootstrap and the decision rules. Confirmed findings are fixed and the study is rerun into a new directory; earlier runs are kept.
 - Outputs: new directories under `reports_local/stage12/`. Reports: `reports_local/STAGE12_REPORT_EN.md` and `_PL.md`.
 
+## Corrections after the results (2026-12-24)
+
+Written after the first run and the independent review. The text above is unchanged. No rule, variant, threshold or season changed, and no decision depends on these points.
+
+- **The prior is not strictly "earlier seasons only".** The refits F_j are trained on earlier games, but their two fixed fusion weights (M2 0.07, M3 0.93) were fitted on 2024-25 in the fixed-protocol artifact. So the priors of 2022-23 to 2024-25 contain one number from the priced season or a later one. The Stage 10 grades share this. It does not touch rule 1. With weights of 0/1, 0.5/0.5 and 1/0 instead, rule 2 keeps its answer, and at 1.85 S2 still loses about 8 per 100 staked.
+- **The log-loss half of rule 1 carries no evidence of its own when w_k is 0.** P(over) is then exactly 0.5 on half-point lines and differs from it on whole-number lines only through the asymmetry of the errors. The answer rests on the interval of w, and the smallest detectable log loss at such a w does not describe the power to find a useful forecast.
+- **Quarter points are not "often" on development.** They are 9% of its team lines, nearly all in 2022-23, and 42% in 2025-26. All but two games of 2023-24 and 2024-25 have a total and a spread that both end in .5, probably because the source of dataset A changed.
+- **Suspicion check.** The first run scanned only the returns of the strategies. The code now scans every table with returns, as written above.
+
 ## Reproduce
 
 ```powershell

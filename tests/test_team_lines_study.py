@@ -185,6 +185,17 @@ def test_a_forecast_with_skill_passes_rule_one_and_noise_does_not():
 # --- Grades and settlement -------------------------------------------------------------------------------------
 
 
+def test_accuracy_measures_the_exact_line_and_not_the_graded_one():
+    data = {}
+    for s in study.SCORED:
+        value = season(s, days=30, games=2)
+        value = replace(value, exact=value.exact | {"home": np.floor(value.exact["home"]) + 0.25})
+        value = replace(value, line={m: study.graded_line(v) for m, v in value.exact.items()})
+        data[s] = replace(value, actual=value.actual | {"home": value.exact["home"] + 1.0})
+    found = {r["group"]: r for r in study.accuracy(data) if r["period"] == study.POOLED}
+    assert found["home"]["line_mae"] == pytest.approx(1.0) and found["home"]["line_mean_signed_error"] == pytest.approx(1.0)
+
+
 def test_only_the_total_uses_the_model_range():
     value = replace(season(days=60, skill=1.0), model_range=np.full(300, 99.0))
     tiers = {m: {r["tier"] for r in study.grade_market(value, m, value.dates)} for m in ("total", "home")}
@@ -382,6 +393,23 @@ def test_a_planted_ranking_reaches_rule_two(good, helps):
     assert (top["value"] > 0) is helps
 
 
+def test_the_tercile_cut_points_come_from_development_only():
+    data = {s: season(s, days=30, games=2) for s in study.SCORED}
+    rows = []
+    for s in study.SCORED:
+        for i, game in enumerate(data[s].ids):
+            for odds in study.ODDS:  # the holdout has far higher values, which must not move the cut points
+                rows.append(bet(game, ev=(1.0 if s == study.HOLDOUT else 0.05) + i / 1000, day=data[s].dates[i],
+                                odds=odds) | {"season": s})
+    table, _ = study.terciles(rows, data)
+    cuts = {(r["ev_below"], r["ev_from"]) for r in table if r["tercile"] == "middle"}
+    expected = np.quantile([r["ev_robust"] for r in rows if r["season"] != study.HOLDOUT], [1 / 3, 2 / 3])
+    assert len(cuts) == 1 and next(iter(cuts)) == pytest.approx((expected[1], expected[0]))
+    last = {r["tercile"]: r["bets"] for r in table if r["period"] == study.period_label(study.HOLDOUT)
+            and r["odds"] == study.PRIMARY_ODDS}
+    assert last == {"lowest": 0, "middle": 0, "highest": len(data[study.HOLDOUT].ids)}
+
+
 def test_independent_bets_count_copies_once():
     rng = np.random.default_rng(1)
     profit = rng.choice([0.85, -1.0], 2000)
@@ -421,7 +449,19 @@ def test_rule_one_needs_both_intervals(w_ci, loss_ci, passes):
     assert found["1 the forecast adds information"] is passes
     assert found["2 the ranking helps"] is False  # an interval that touches 0 is not above it
     assert list(found["3 profitable"].values()) == [False, True, False]
-    assert found["suspicious"] == {"log loss": False, "returns": [f"{study.S2} at 1.85, {study.POOLED}"]}
+    assert found["suspicious"]["log loss"] is False
+    assert found["suspicious"]["returns"] == [f"strategies, {study.POOLED}, 1.85, {study.S2}, return_ci"]
+
+
+def test_the_suspicion_check_reads_every_table_with_returns():
+    head = {"period": study.POOLED, "odds": 1.91}
+    tables = {"grades": [head | {"group": "away", "tier": "B", "return_ci": [0.5, 9.0]},
+                         head | {"group": "away", "tier": "A", "return_ci": [0.0, 9.0]}],
+              "terciles": [head | {"tercile": "highest", "return_ci": [-1.0, 9.0]},
+                           head | {"tercile": "middle", "return_ci": None}],
+              "rounding": [{"period": study.POOLED, "group": "home", "return_ci not moved, 1.85": [2.0, 3.0]}]}
+    assert study.suspicious_returns(tables) == [
+        f"grades, {study.POOLED}, 1.91, away, B, return_ci", f"rounding, {study.POOLED}, home, return_ci not moved, 1.85"]
 
 
 def test_exactly_one_primary_comparison_is_required():
@@ -444,13 +484,23 @@ def test_season_lines_join_by_game_id_and_keep_the_sides_apart():
     lines = {"ids": ["c"], "dates": [date(2024, 1, 3)], "line": np.asarray([212.5]), "forecast": np.asarray([213.0]),
              "actual": np.asarray([211.0]), "range": np.asarray([4.0]), "shape_block": np.zeros(3)}
     table = {s: {m: {"median": 0.0, "se": 1.0} for m in study.MARKETS} for s in (2021, 2022, 2024)}
-    found = study.season_lines(2024, stored, frame, lines, {"c": -4.0, "a": 9.0}, {"home": np.ones(3), "away": np.ones(3)},
-                               table)
+    found = study.season_lines(2024, stored, frame, lines, {"c": -4.0, "a": 9.0},
+                               {"home": np.ones(3), "away": np.full(3, 2.0)}, table)
+    assert [found.shape[m][0] for m in study.MARKETS] == [0.0, 1.0, 2.0]
     assert (found.exact["home"][0], found.exact["away"][0]) == (104.25, 108.25)
     assert (found.line["home"][0], found.line["away"][0]) == (104.5, 108.5)
     assert (found.forecast["home"][0], found.actual["away"][0]) == (105.0, 111.0)
     assert [e.value for e in found.errors["home"]] == [10.0, -5.0] and [e.value for e in found.errors["away"]] == [-10.0, 3.0]
     assert [e.value for e in found.errors["total"]] == [0.0, -2.0] and found.prior["home"].seasons == 2
+
+
+def test_the_block_errors_are_actual_minus_forecast_of_each_side():
+    points = np.asarray([[[110.0, 100.0], [114.0, 104.0]]])  # one game, two models: 112 and 102 at equal weights
+    members = SimpleNamespace(block_ids=["a"], block_points=points)
+    present = SimpleNamespace(weights=(np.asarray([0.5, 0.5]), np.asarray([0.5, 0.5])))
+    game = SimpleNamespace(game=SimpleNamespace(home_score=120, away_score=95))
+    found = study.block_errors(members, present, {"a": game})
+    assert (found["home"].tolist(), found["away"].tolist()) == ([8.0], [-7.0])
 
 
 def test_the_weights_of_the_total_are_checked_against_stage_10(tmp_path):
