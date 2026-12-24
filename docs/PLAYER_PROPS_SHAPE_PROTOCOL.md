@@ -42,7 +42,7 @@ The change is reported as CRPS of V3 Known under the new and the old definition,
 
 - For a scored season *k*, V3 is fitted on 2019-20 to *k − 1*. The negative binomial and both corrections are fitted on the V3 forecasts of 2020-21 to *k − 1*. Each of those forecasts was itself made for a season its model had not seen.
 - For 2026-27 this includes the forecasts of 2025-26. That is fitting in date order, not choosing: the corrections, the rule and the decision are fixed before.
-- **2026-27 games** come from the verified result catalogue of the copy, read offline. The season stops before the first date with an unfinished game. Games without a valid player box give no rows, as in Part A.
+- **2026-27 games** come from the verified result catalogue of the copy, read offline. The season stops before the first date with an unfinished game, and at the first gap between the stored result windows. Games without a valid player box give no rows, as in Part A.
 
 ## Step 1: the cause
 
@@ -112,7 +112,7 @@ Gaps use the same weights as the log loss: lines are averaged within a player-ga
 
 1. `develop` loads no game after 2024-25. It first repeats Part A with the old definition and must reproduce its stored score hash bit for bit. Then it runs steps 1 and 2, applies the rule and writes a freeze file with the hashes of the code and of the development scores.
 2. Independent review; confirmed findings are fixed and `develop` is rerun into a new directory.
-3. `clean` refuses to run when the code differs from the freeze or when a scoring was completed before. It reproduces the development scores and then scores 2025-26 and 2026-27 once.
+3. `clean` refuses to run when the code differs from the freeze or when a scoring was completed before. It reproduces the development scores and then scores 2025-26 and 2026-27 once. `clean --check-only` shows how complete the seasons are and scores nothing.
 
 ## Tests
 

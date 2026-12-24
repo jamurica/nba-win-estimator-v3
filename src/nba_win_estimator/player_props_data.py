@@ -441,16 +441,19 @@ def closed_games(data_dir: Path, last_season: int) -> list:
 def current_games(data_dir: Path) -> list:
     """Finished 2026-27 games of the verified result catalogue, read offline.
 
-    The season stops before the first date with an unfinished game, so no game is missing from a history.
+    The season stops before the first date with an unfinished game and at the first gap between the result windows,
+    so no game is missing from a history.
     """
     from .current_data import FINAL, INACTIVE_STATES, SUPPORTED_SEASON
     from .daily_forecast import CURRENT_OUTPUT, _completed
-    from .source_state import merge_windows, read_catalogue
+    from .source_state import covered_through, merge_windows, read_catalogue
 
-    observations = merge_windows(read_catalogue(data_dir, data_dir / CURRENT_OUTPUT), SUPPORTED_SEASON)
+    snapshots = read_catalogue(data_dir, data_dir / CURRENT_OUTPUT)
+    covered = covered_through(snapshots, SUPPORTED_SEASON)
+    observations = merge_windows(snapshots, SUPPORTED_SEASON)
     pending = [row.fixture.game_date for row in observations if row.state not in INACTIVE_STATES | {FINAL}]
-    games = _completed(observations)
-    return [game for game in games if game.game_date < min(pending)] if pending else games
+    return [game for game in _completed(observations)
+            if game.game_date <= covered and (not pending or game.game_date < min(pending))]
 
 
 def is_available(reason: str | None) -> bool:

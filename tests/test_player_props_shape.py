@@ -94,8 +94,13 @@ def test_current_games_stop_before_the_first_unfinished_date(monkeypatch, tmp_pa
     found = [row(18, "final"), row(19, "postponed"), row(20, "final"), row(20, "scheduled"), row(21, "final")]
     monkeypatch.setattr(source_state, "read_catalogue", lambda *a: [])
     monkeypatch.setattr(source_state, "merge_windows", lambda *a: found)
+    monkeypatch.setattr(source_state, "covered_through", lambda *a: date(2026, 12, 25))
     monkeypatch.setattr(daily_forecast, "_completed", lambda rows: [g for r in rows if (g := r.completed_game())])
     assert [g.game_date.day for g in data.current_games(tmp_path)] == [18]
+    found[3] = row(20, "final")
+    assert [g.game_date.day for g in data.current_games(tmp_path)] == [18, 20, 20, 21]
+    monkeypatch.setattr(source_state, "covered_through", lambda *a: date(2026, 12, 20))  # a gap after the 20th
+    assert [g.game_date.day for g in data.current_games(tmp_path)] == [18, 20, 20]
 
 
 # --- Distributions and corrections -----------------------------------------------------------------------------
@@ -275,6 +280,7 @@ def test_stages_reproduce_part_a_freeze_and_score_the_clean_test_once(monkeypatc
     assert shape.main(["develop", *common, "--output", str(first)]) == 0
     assert loaded == [(2025, False), (2025, False)]
     assert "2025-26" not in (first / "primary.csv").read_text()
+    assert all(season in (first / "gaps.csv").read_text() for season in ("2022-23", "2023-24", "2024-25"))
     freeze = first / "freeze.json"
     broken = tmp_path / "b" / "freeze.json"
     broken.parent.mkdir()
@@ -283,12 +289,19 @@ def test_stages_reproduce_part_a_freeze_and_score_the_clean_test_once(monkeypatc
         broken.write_text(json.dumps(json.loads(freeze.read_text()) | change))
         with pytest.raises(ValueError, match=message):
             shape.main(["clean", *common, "--freeze", str(broken), "--output", str(second)])
-    assert not second.exists()
+    assert shape.main(["clean", *common, "--freeze", str(freeze), "--output", str(second), "--check-only"]) == 0
+    assert not second.exists() and not list(tmp_path.rglob("*_scored.json"))
     assert shape.main(["clean", *common, "--freeze", str(freeze), "--output", str(second)]) == 0
     text = (second / "primary.csv").read_text()
     assert "reused holdout" in text and "clean test" in text and "development" not in text
     with pytest.raises(ValueError, match="already been scored"):
         shape.main(["clean", *common, "--freeze", str(freeze), "--output", str(tmp_path / "again")])
+    copy = tmp_path / "copied" / "freeze.json"
+    copy.parent.mkdir()
+    copy.write_text(freeze.read_text())
+    with pytest.raises(ValueError, match="already been scored"):  # neither a copied freeze nor a new cache helps
+        shape.main(["clean", "--data-dir", str(tmp_path / "data"), "--cache", str(tmp_path / "new"), "--part-a",
+                    str(part_a), "--freeze", str(copy), "--output", str(tmp_path / "again")])
     changed = json.loads(part_a.read_text()) | {"development_crps_sha256": "0"}
     part_a.write_text(json.dumps(changed))
     with pytest.raises(ValueError, match="Part A does not reproduce"):

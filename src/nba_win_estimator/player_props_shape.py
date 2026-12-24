@@ -59,7 +59,8 @@ MAX_GROUP_GAP = 0.020
 MAX_CRPS = 0.001
 CLIP = 1e-6
 ROWS_AT_ONCE = 4096
-FILES = (*CODE_FILES, "player_props_shape.py")
+FILES = (*CODE_FILES, "player_props_shape.py", "current_data.py", "daily_forecast.py", "source_state.py", "v40_data.py")
+SPENT = "clean_test_scored.json"  # beside the Part A freeze, whatever cache is used
 
 Shape = tuple[float, float]
 
@@ -490,10 +491,12 @@ def write_output(output: Path, tables: Mapping[str, object]) -> None:
             (_write_json if name.endswith(".json") else _csv)(pending / name, value)
 
 
-def season_tables(rows, means, shapes, fits, seasons, role) -> list[dict]:
-    out = []
+def season_tables(rows, means, shapes, fits, seasons, role) -> dict[str, list[dict]]:
+    out = {"primary": [], "gaps": []}
     for season in seasons:
-        out += period_tables(rows, means, shapes, fits, (season,), period_label(season), role)["primary"]
+        found = period_tables(rows, means, shapes, fits, (season,), period_label(season), role)
+        for name in out:
+            out[name] += found[name]
     return out
 
 
@@ -528,9 +531,10 @@ def develop(data_dir: Path, cache: Path, part_a: Path, output: Path, workers: in
               "code_sha256": code_hash(), "provenance": provenance(__file__), "decision": decision,
               "development_scores_sha256": scores_hash(tables["cells"]), "coverage": coverage,
               "created_utc": datetime.now(UTC).isoformat()}
+    seasons = season_tables(rows, means, shapes, fits, DEVELOPMENT, "development")
     write_output(output, {
-        "primary.csv": tables["primary"] + season_tables(rows, means, shapes, fits, DEVELOPMENT, "development"),
-        "cause.csv": causes, "gaps.csv": tables["gaps"], "secondary.csv": tables["secondary"],
+        "primary.csv": tables["primary"] + seasons["primary"],
+        "cause.csv": causes, "gaps.csv": tables["gaps"] + seasons["gaps"], "secondary.csv": tables["secondary"],
         "reliability.csv": tables["reliability"], "corrections.csv": correction_rows(fits, shapes),
         "definition_change.csv": definition_change(old_rows, rows, old_means, means, old_shapes, shapes, DEVELOPMENT,
                                                    "development pooled"),
@@ -539,8 +543,12 @@ def develop(data_dir: Path, cache: Path, part_a: Path, output: Path, workers: in
     return tables | {"decision": decision}
 
 
-def clean(data_dir: Path, cache: Path, part_a: Path, freeze_path: Path, output: Path, workers: int = 1) -> None:
-    """Score 2025-26 (reused) and 2026-27 (clean) once, with the code and the settings of the freeze."""
+def clean(data_dir: Path, cache: Path, part_a: Path, freeze_path: Path, output: Path, workers: int = 1,
+          check_only: bool = False) -> None:
+    """Score 2025-26 (reused) and 2026-27 (clean) once, with the code and the settings of the freeze.
+
+    ``check_only`` stops before the scoring: it shows how complete the seasons are and no result.
+    """
     from .recalibration_study import provenance
 
     freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
@@ -549,16 +557,21 @@ def clean(data_dir: Path, cache: Path, part_a: Path, freeze_path: Path, output: 
     if freeze["part_a_freeze_sha256"] != hashlib.sha256(part_a.read_bytes()).hexdigest():
         raise ValueError("The Part A freeze differs from the one of the development run")
     if any(json.loads(m.read_text(encoding="utf-8"))["status"] == "completed"
-           for m in (freeze_path.with_name(MARKER), cache / MARKER) if m.exists()):
+           for m in (freeze_path.with_name(MARKER), cache / MARKER, part_a.with_name(SPENT)) if m.exists()):
         raise ValueError("The clean test has already been scored")
     chain = (*DEVELOPMENT_CHAIN, HOLDOUT, CLEAN)
     rows, coverage = cached_rows(cache, data_dir, CLEAN, coach_is_absence=False)
+    print("Coverage:", json.dumps({k: v for k, v in coverage.items() if k not in map(str, DEVELOPMENT_CHAIN)}),
+          "player-games:", {int(s): int((rows["season"] == s).sum()) for s in np.unique(rows["season"])}, flush=True)
+    if check_only:
+        return
     means, shapes, fits = forecasts(rows, freeze["settings"], chain, workers)
     again = period_tables(rows, means, shapes, fits, DEVELOPMENT, "development pooled", "development")
     if scores_hash(again["cells"]) != freeze["development_scores_sha256"]:
         raise ValueError("The development scores do not reproduce; nothing was scored")
     print("Development reproduced; scoring 2025-26 and 2026-27 once", flush=True)
-    markers = claim_holdout(freeze_path, cache, output)
+    markers = [*claim_holdout(freeze_path, cache, output), part_a.with_name(SPENT)]
+    markers[-1].write_text(markers[0].read_text(encoding="utf-8"), encoding="utf-8")
     found = [period_tables(rows, means, shapes, fits, (s,), period_label(s), role)
              for s, role in ((HOLDOUT, "reused holdout"), (CLEAN, "clean test"))]
     write_output(output, {
@@ -583,6 +596,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for argument in ("--data-dir", "--cache", "--part-a", "--output", *(("--freeze",) if name == "clean" else ())):
             stage.add_argument(argument, type=Path, required=True)
         stage.add_argument("--workers", type=int, default=1, help="processes, at most one per target")
+        if name == "clean":
+            stage.add_argument("--check-only", action="store_true", help="show the coverage and score nothing")
     args = parser.parse_args(argv)
     data_dir, output, cache = args.data_dir.resolve(), args.output.resolve(), args.cache.resolve()
     if any(path.is_relative_to(data_dir) for path in (output, cache)):
@@ -595,7 +610,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.stage == "develop":
             develop(data_dir, cache, args.part_a.resolve(), output, args.workers)
         else:
-            clean(data_dir, cache, args.part_a.resolve(), args.freeze.resolve(), output, args.workers)
+            clean(data_dir, cache, args.part_a.resolve(), args.freeze.resolve(), output, args.workers, args.check_only)
+            if args.check_only:
+                return 0
     print("Written to", output, flush=True)
     return 0
 
