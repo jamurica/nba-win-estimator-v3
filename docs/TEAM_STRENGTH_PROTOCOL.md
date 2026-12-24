@@ -156,6 +156,23 @@ These lines only describe what the code already did. They change no definition, 
 - An independent reviewer without prior context checks leakage first, then the definitions, the gate, the rule and Holm. Confirmed findings are fixed and the study is rerun into a new directory; earlier runs are kept.
 - Outputs: new directories under `reports_local/stage11/`. Reports: `reports_local/STAGE11_TEAM_STRENGTH_REPORT_EN.md` and `_PL.md`.
 
+## Decision of the maintainer, 2026-12-24, after the results
+
+**The work continues to Part B with M5b.**
+
+**This departs from the rule above.** Both variants passed, and in that case the rule prefers M5a as the simpler one. Taking M5b is a deliberate change by the maintainer, made after the results were seen. It is not a pre-registered outcome. The reasons:
+
+- The gain on the total is practically equal: −0.12 points of MAE with M5a and −0.11 with M5b.
+- M5b lowers the log loss of the win probability in all four development seasons (pooled −0.0027, Holm p ≤ 0.002). M5a does not (pooled −0.0010, Holm p 0.195).
+- The fitted effects of rest and altitude are plausible.
+- The choice was made before any 2026-27 game was scored with M5a or M5b.
+
+What limits it:
+
+- The reused holdout 2025-26 shows no difference between the two: log loss −0.0087 with M5a and −0.0086 with M5b, total MAE −0.14 and −0.15 points.
+- The advantage of M5b over M5a therefore rests on the same development seasons that suggested the choice.
+- The [ensemble activation gate](ENSEMBLE_GATE_PROTOCOL.md) judges the Candidate on new games. It shows whether the Candidate is not clearly worse than the Active ensemble; it does not prove that M5b is better.
+
 ## Reproduce
 
 ```powershell

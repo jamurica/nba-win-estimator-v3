@@ -95,6 +95,10 @@ Synthetic data only: no result of season *k* or later changes a distribution of 
 - An independent reviewer without prior context checks leakage first, then the definitions, the rule and Holm. Confirmed findings are fixed and the study is rerun into a new directory; earlier runs are kept.
 - Outputs: new directories under `reports_local/stage4/`. Reports: `reports_local/STAGE4_UNCERTAINTY_REPORT_EN.md` and `_PL.md`.
 
+## Decision of the maintainer, 2026-12-24, after the results
+
+**This direction is stopped, as the rule recommends.** No variant passed: the largest CRPS gain was 0.30%, against the required 0.5%, and the constant spread R gained as much. One constant spread for all games stays.
+
 ## Reproduce
 
 ```powershell

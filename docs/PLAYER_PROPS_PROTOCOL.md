@@ -226,6 +226,10 @@ Added on 2026-12-24, after the first development run and the independent review,
 - **Loading.** The development stage now opens no file of 2025-26 at all. The first run read that season's game list during validation and discarded it.
 - **Absences decided by the coach.** The sentence on garbage time under *Information sets* holds for players with e < 15 only. For rotation teammates, being left out by the coach depends on how the game went: it is more frequent in close games. The Known-absences results therefore contain a small amount of information that no injury report would hold. The report gives its size as a post-hoc sensitivity, which does not enter the rule.
 
+## Decision of the maintainer, 2026-12-24, after the results
+
+Part B is not built, and there is no app page for player props. V3 passed the rule above, but P(over) for points and PRA is not honest enough to show; see the decision in [the shape protocol](PLAYER_PROPS_SHAPE_PROTOCOL.md). Later work uses that protocol's definition of a known absence, not the one above.
+
 ## Reproduce
 
 ```powershell

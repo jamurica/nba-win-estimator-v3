@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Research only. Nothing changes in the app, the launcher, the forecasts or the prices.
+
+- **Three pre-registered studies added**, each with its protocol, code and tests:
+  - **Player props** (Stage 8b, `player_props_study`, `player_props_shape`): stopped. The correction of P(over) for points and points + rebounds + assists failed its clean test on 2026–27. There is no app page. The new definition of a known absence stays.
+  - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. M5b is not in production.
+  - **Uncertainty per game** (Stage 4, `game_uncertainty_study`): stopped. No variant passed, and one constant spread stays.
+- Fixed: the provenance record of the research studies always said `git_dirty: false`, and could hold the hash of another study's file. `git_dirty: false` in earlier runs of the recalibration and availability studies is therefore not reliable. Their results are not affected.
+- [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)
+
 ## v4.9.1: current dates first, older dates in an Archive
 
 - **One date rule.** Current dates are NBA today, NBA tomorrow and every date with a game that has not tipped off. A page opens on the earliest date with a game that has not tipped off; the other current dates follow. Every other date is in the archive, newest first. The rule uses the tipoff times of the exports.

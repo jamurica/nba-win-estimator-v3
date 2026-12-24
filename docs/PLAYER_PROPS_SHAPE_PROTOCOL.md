@@ -118,6 +118,13 @@ Gaps use the same weights as the log loss: lines are averaged within a player-ga
 
 Synthetic data only: the new absence definition changes only the Known-absences features; target-game minutes and statistics never enter; date order; the corrections use earlier seasons only; the corrected distributions are proper and P(over) falls with the line; a calibrated forecast stays unchanged; a known distortion is repaired; the rule at its limits; the guard of the clean test.
 
+## Decision of the maintainer, 2026-12-24, after the results
+
+- **P(over) for points and PRA is stopped.** S1 passed the rule on development, but the clean test on 2026-27 did not confirm it: its log loss was higher than that of present V3 and its gap larger, for both targets and in both information sets. Neither the present nor the corrected P(over) is shown.
+- **There is no app page for player props.**
+- **The new definition of a known absence stays.** A coach's decision, or no reason, counts as available. It costs 0.10–0.15% CRPS and is closer to what is known before a game.
+- The 2026-27 games up to 2026-12-21 are used and are no longer a clean test for these targets.
+
 ## Reproduce
 
 ```powershell
