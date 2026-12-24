@@ -86,6 +86,12 @@ def test_the_core_player_trait_reads_only_earlier_boxes():
     assert study.core_missing(without, "BOS", 2023, date(2022, 11, 18)) == 0
 
 
+def test_a_missing_previous_box_falls_back_to_the_last_valid_one():
+    names = ["a", "b", "c", "d", "e", "f"]
+    boxes = [box(date(2022, 11, day), names) for day in range(1, 7)] + [box(date(2022, 11, 8), names[1:])]
+    assert study.core_missing(index_of(*boxes), "BOS", 2023, date(2022, 11, 12)) == 1  # the box of 10 November is absent
+
+
 def test_the_first_game_of_a_season_has_nobody_missing():
     old = index_of(*(box(date(2022, 3, day), ["a", "b", "c", "d", "e"], 2022) for day in range(1, 5)),
                    box(date(2022, 4, 1), ["c", "d", "e"], 2022))
@@ -234,7 +240,7 @@ def test_coverage_of_the_other_target_counts_too():
 
 def test_a_gain_from_the_larger_sample_is_named():
     same = study.decide(rows(outcome(study.U1, "total", -0.02, r=0.0, r_p=1.0), outcome(study.U1, "margin", 0.0)))
-    assert same["choice"] == study.U1 and "larger sample" in same["reading"]
+    assert same["choice"] == study.U1 and "not by telling games apart" in same["reading"]
     better = study.decide(rows(outcome(study.U1, "total", -0.02), outcome(study.U1, "margin", 0.0)))
     assert better["reading"] == f"{study.U1} is worth pursuing"
     large = study.decide(rows(outcome(study.U1, "total", -0.031), outcome(study.U1, "margin", 0.0)))
@@ -254,6 +260,27 @@ def test_a_real_effect_is_found_and_no_effect_is_not():
     none = study.primary_table(pools(0.0), "x", "development", True)
     assert all(abs(row["versus_r"]) < 0.003 for row in none)
     assert "p_holm" not in study.primary_table(pools(0.0), "x", "descriptive", False)[0]
+
+
+@pytest.mark.parametrize("trait", ["early", "missing", "rest"])
+def test_a_planted_effect_of_each_kind_reaches_the_rule(trait):
+    """Errors made 60% (or, for rest, 35% per team) larger by one trait only: the variants that use it must gain.
+
+    The coverage condition is not asked here: a correct model can still miss its limits by chance.
+    """
+    games = world(0.0)
+    for year, value in games.items():
+        size = 1.35 ** value.rest if trait == "rest" else np.where(getattr(value, trait), 1.6, 1.0)
+        games[year] = replace(value, y=value.centre + (value.y - value.centre) * size)
+    block = games[2022]
+    scored = [study.score_season(games, y, present(games[y], block.y - block.forecast))[0] for y in study.DEVELOPMENT]
+    rows = study.primary_table(dict.fromkeys(study.TARGETS, study.pool(scored)), "x", "development", True)
+    found = study.decide(rows)["variants"]
+    using = {"early": (study.U1, study.U2), "missing": (study.U1,), "rest": (study.U2,)}[trait]
+    for variant in study.VARIANTS:
+        gain = next(row["versus_r"] for row in rows if row["variant"] == variant)
+        assert (gain < -0.004) == (variant in using), (variant, gain)
+        assert bool(found[variant]["better_than_r"]) == (variant in using), found[variant]
 
 
 def test_tables_count_every_game_once():

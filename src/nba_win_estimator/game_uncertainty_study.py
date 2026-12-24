@@ -263,7 +263,10 @@ def fit_scale(fit: Sequence[Games], test: Games) -> tuple[Spread, dict]:
 
 
 def core_missing(index, team: str, season: int, day: date) -> int:
-    """Core players of the team who did not play in its previous game of the season ("Day before" of Stage 8a)."""
+    """Core players of the team who did not play in its previous game of the season ("Day before" of Stage 8a).
+
+    The previous game is the last one with a valid player box.
+    """
     position = bisect_left(index.team_dates.get(team, []), day)
     if not position or index.team_games[team][position - 1].season_end_year != season:
         return 0
@@ -381,7 +384,7 @@ def decide(rows: Sequence[Mapping]) -> dict:
     elif found[passing[0]]["better_than_r"]:
         reading = f"{passing[0]} is worth pursuing"
     else:
-        reading = f"{passing[0]} passes, but its gain comes from the larger sample of past errors"
+        reading = f"{passing[0]} passes, but not by telling games apart: R, one spread from more past errors, does as well"
     return {"variants": found, "choice": passing[0] if passing else None, "reading": reading}
 
 
@@ -432,6 +435,8 @@ def fifth_table(pools: Mapping[str, Pool], period: str) -> list[dict]:
                 order = inside[np.lexsort((inside, width[inside]))]
                 fifth[order] = np.arange(len(order)) * 5 // len(order)
             correlation = float(np.corrcoef(_ranks(width), _ranks(data.error))[0, 1])
+            within = float(np.mean([np.corrcoef(_ranks(width[data.season == s]), _ranks(data.error[data.season == s]))[0, 1]
+                                    for s in np.unique(data.season)]))
             for number in range(5):
                 mask = fifth == number
                 rows.append({"period": period, "target": target, "variant": variant, "fifth": number + 1,
@@ -439,7 +444,7 @@ def fifth_table(pools: Mapping[str, Pool], period: str) -> list[dict]:
                              "mean_absolute_error": float(data.error[mask].mean()),
                              "u0_coverage_80": float(data.values[U0]["inside 80"][mask].mean()),
                              "coverage_80": float(data.values[variant]["inside 80"][mask].mean()),
-                             "rank_correlation": correlation})
+                             "rank_correlation_pooled": correlation, "rank_correlation_within_season": within})
     return rows
 
 
