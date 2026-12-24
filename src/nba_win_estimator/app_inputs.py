@@ -1,39 +1,28 @@
 """The app's input store under ``data/inputs``: the input source, settings, typed lines and flags, and final scores.
 
-The launcher reads inputs from one source at a time, chosen by ``inputs/input_source.json``: the workbooks (the
-default) or this store. ``read_app_inputs`` returns the same shapes as the workbook readers in ``workbook_input``, so
-the control panel dispatches exactly as before. Saving reuses the validators of the import pipeline and checks
-identity against the fixture exports; importing still runs ``plan_import``, ``plan_q1_import`` and
-``settle_results`` unchanged. This module does not import Streamlit.
+This store is the only input source. Up to v4.9.1 the Excel workbooks were the other one, and
+``inputs/input_source.json`` names which was chosen; while it does not name the app, the launcher stops and explains how
+to switch. Saving reuses the validators of the import pipeline and checks identity against the fixture exports;
+importing runs ``plan_import``, ``plan_q1_import`` and ``settle_results``. This module does not import Streamlit.
 """
 
 import csv
 import json
 import math
-import os
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
 
-from . import closing_lines
+from . import closing_lines, run_state
 from .current_data import LEAGUE_ZONE, utc_datetime
-from .data import _atomic_write
 from .forecast_ledger import fixture_key, manual_scores, utc_text
 from .q1_absence import CORE_SIZE
 from .q1_comparison import gate_settings
 from .q1_market import flag_value, q1_line, q1_settings
+from .run_state import CURRENT, RUNS
 from .v41_market import market_line, market_settings
-from .workbook_input import (
-    CONTROL_NAMES,
-    MARKET_CONTROLS,
-    Q1_WORKBOOK_CONTROLS,
-    read_market_inputs,
-    read_q1_workbook,
-    read_workbook_inputs,
-)
 
 FORMAT = 1
 INPUTS = "inputs"
@@ -43,20 +32,16 @@ GAMES = "games"
 RESULTS_FILE = "results.json"
 WORKBOOK, APP = "workbook", "app"
 SOURCES = (WORKBOOK, APP)
-CURRENT = Path("exports") / "current"
-RUNS = Path("app") / "runs"
-ACTIVE_FILE = "active.json"
 
-# The settings of each block, with the keys of the workbook controls they replace.
+# The settings of each block, and the values an operation takes from its per-run request.
+TRAINING_KEYS = ("start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family",
+                 "review_after", "train_after", "auto_train")
 OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflict_id", "conflict_preference")
-TRAINING_KEYS = tuple(key for key in CONTROL_NAMES if key not in OPERATION_KEYS)
-MARKET_KEYS = tuple(MARKET_CONTROLS)
+MARKET_KEYS = ("odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level")
+Q1_KEYS = ("odds", "a_ev", "b_ev", "require_confirmed", "bias_min_games", "credible_level", "min_games", "margin")
 Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference")
-Q1_KEYS = tuple(key for key in Q1_WORKBOOK_CONTROLS if key not in Q1_OPERATION_KEYS)
-# App-only settings: no workbook held them, so they are never compared with or copied from a workbook.
 APP_KEYS = ("injury_report_url",)
 SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS, "app": APP_KEYS}
-WORKBOOK_BLOCKS = ("training", "market", "q1")
 # The NBA's injury report page; the season pages of official.nba.com redirect to it. A setting can replace it.
 INJURY_REPORT_URL = "https://www.nba.com/players/injury-report"
 URL_LIMIT = 500
@@ -93,7 +78,6 @@ FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
 FULL_PREFERENCES = ("api", "manual")
 Q1_PREFERENCES = ("BALLDONTLIE", "ESPN")
-ARCHIVED_NAMES = ("_before_", "_with_Q1_v42")
 
 
 class InputError(ValueError):
@@ -131,7 +115,7 @@ def exports_dir(data_dir: Path) -> Path:
 
 def write_json(path: Path, value: Mapping) -> None:
     """Write a whole file at once: a temporary file in the same folder, then a rename over the old one."""
-    _atomic_write(path, (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8"))
+    run_state.write_record(path, value)
 
 
 def _read_json(path: Path) -> dict | None:
@@ -154,7 +138,8 @@ def _now(now: datetime | None) -> str:
 
 
 def source_record(data_dir: Path) -> dict:
-    """The input source file; a missing file means the workbooks. An invalid file is an error, never a default."""
+    """The input source file. A missing file means the workbooks, as it did up to v4.9.1, so it never counts as the
+    app. An invalid file is an error, never a default."""
     record = _read_json(inputs_dir(data_dir) / SOURCE_FILE)
     if record is None:
         return {"format": FORMAT, "input_source": WORKBOOK}
@@ -167,23 +152,22 @@ def input_source(data_dir: Path) -> str:
     return source_record(data_dir)["input_source"]
 
 
-def set_input_source(data_dir: Path, source: str, *, copied_from: Mapping | None = None,
-                     settings: Mapping | None = None, now: datetime | None = None) -> dict:
-    """Switch the input source. Settings copied from the workbooks are written only if none are saved yet."""
-    if source not in SOURCES:
-        raise ValueError('Select "workbook" or "app"')
+def set_input_source(data_dir: Path, source: str, *, now: datetime | None = None) -> dict:
+    """Make the app the input source, on the maintainer's request. Saved settings, lines and scores stay as they are."""
+    if source != APP:
+        raise ValueError("The app is the only input source")
     _refuse_while_running(data_dir)
-    record = {"format": FORMAT, "input_source": source, "changed_at_utc": _now(now),
-              "settings_copied_from": None}
+    return write_source(data_dir, now=now)
+
+
+def write_source(data_dir: Path, *, now: datetime | None = None) -> dict:
+    record = {"format": FORMAT, "input_source": APP, "changed_at_utc": _now(now), "settings_copied_from": None}
     try:
         previous = source_record(data_dir)
     except ValueError:
         previous = {}  # Switching replaces an unreadable file.
     if previous.get("settings_copied_from"):
         record["settings_copied_from"] = previous["settings_copied_from"]
-    if source == APP and settings is not None and not (inputs_dir(data_dir) / SETTINGS_FILE).is_file():
-        save_settings(data_dir, settings, now=now)
-        record["settings_copied_from"] = dict(copied_from or {"workbooks": None})
     write_json(inputs_dir(data_dir) / SOURCE_FILE, record)
     return record
 
@@ -191,80 +175,14 @@ def set_input_source(data_dir: Path, source: str, *, copied_from: Mapping | None
 # --- Running operations ------------------------------------------------------------------------------------------
 
 
-def launcher_running(data_dir: Path) -> bool:
-    """True while a launcher holds its lock file open; it opens the file with no sharing, so a reader fails."""
-    lock = exports_dir(data_dir) / "launcher.lock"
-    if os.name != "nt" or not lock.is_file():
-        return False
-    try:
-        with lock.open("rb"):
-            return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
-def pid_alive(pid: object) -> bool:
-    """Whether a process with this ID is still running. Windows calls are made only on Windows."""
-    if type(pid) is not int or pid <= 0:
-        return False
-    if os.name == "nt":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return False
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return False
-            return code.value == 259  # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
-
-
-def active_run(data_dir: Path) -> dict | None:
-    """The run the app started, as recorded in ``active.json``, or None."""
-    path = runs_dir(data_dir) / ACTIVE_FILE
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return {"run_id": None, "pid": None, "unreadable": True}
-    return value if isinstance(value, dict) else {"run_id": None, "pid": None, "unreadable": True}
-
-
 def operation_running(data_dir: Path) -> str | None:
     """Why inputs cannot be saved now, or None when no operation runs."""
-    if launcher_running(data_dir):
+    if run_state.launcher_running(data_dir):
         return "A launcher operation is running. Wait for it to finish, then save."
-    active = active_run(data_dir)
-    if active and (pid_alive(active.get("pid")) or claimed_recently(active)):
+    active = run_state.active_run(data_dir)
+    if active and run_state.run_alive(data_dir, active):
         return f'{active.get("label") or "An operation"} started from the app is running. Wait for it to finish.'
     return None
-
-
-def claimed_recently(active: Mapping, seconds: float = 60) -> bool:
-    """A run the app has just claimed, before its process ID is recorded."""
-    if active.get("pid") is not None:
-        return False
-    try:
-        claimed = datetime.fromisoformat(str(active.get("claimed_at_utc")))
-    except ValueError:
-        return False
-    return (datetime.now(UTC) - claimed).total_seconds() < seconds
 
 
 def _refuse_while_running(data_dir: Path) -> None:
@@ -316,7 +234,7 @@ def empty_settings() -> dict:
 
 
 def load_settings(data_dir: Path) -> dict:
-    """Saved settings with every key; a blank value means the default, as a blank workbook cell does."""
+    """Saved settings with every key; a blank value means the default."""
     stored = _read_json(inputs_dir(data_dir) / SETTINGS_FILE) or {}
     settings = empty_settings()
     for block, keys in SETTING_BLOCKS.items():
@@ -381,17 +299,6 @@ def _blank(value: object) -> object:
     return value
 
 
-def settings_differences(current: Mapping, other: Mapping) -> list[dict]:
-    """The settings whose values differ between two setting sets, block by block; app-only settings are left out."""
-    rows = []
-    for block in WORKBOOK_BLOCKS:
-        for key in SETTING_BLOCKS[block]:
-            left, right = (current.get(block) or {}).get(key), (other.get(block) or {}).get(key)
-            if _blank(left) != _blank(right):
-                rows.append({"block": block, "setting": key, "app": left, "workbook": right})
-    return rows
-
-
 # --- Lines and flags per NBA date ---------------------------------------------------------------------------------
 
 
@@ -448,7 +355,7 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
                now: datetime | None = None) -> dict:
     """Validate and save the typed values of one NBA date. Any invalid row means nothing is written.
 
-    A blank line or flag keeps the stored value, as in the workbook sheets. Rows with no value are not saved. A
+    A blank line or flag keeps the stored value. Rows with no value are not saved. A
     priced or closing value equal to the saved one is kept when the listing or the closing window no longer holds the
     game, so closing lines can be added to a past date; the import submits listed games only.
     """
@@ -590,7 +497,7 @@ def save_results(data_dir: Path, rows: Iterable[Mapping], *, fixtures: Fixtures 
 
 
 def _cell(value: object) -> object:
-    """A number as a saved workbook cell holds it: whole numbers as int."""
+    """A saved number as the import takes it: whole numbers as int."""
     if isinstance(value, float) and value.is_integer():
         return int(value)
     return value
@@ -615,17 +522,17 @@ def _game_rows(data_dir: Path, fixtures: Mapping[str, dict]) -> list[tuple[dict,
 
 
 def read_app_inputs(data_dir: Path, request: Mapping | None = None) -> tuple[dict, list[dict], dict, dict]:
-    """The saved inputs in the shapes of the workbook readers.
+    """The saved inputs as the control panel dispatches them: ``(controls, entries, market, q1)``.
 
-    Returns ``(controls, entries, market, q1)`` as ``read_workbook_inputs``, ``read_market_inputs`` and
-    ``read_q1_workbook`` return them. Only fixtures the current exports list are submitted, as in the sheets. The
-    per-run parameters of ``request`` fill the operation keys that the workbook kept in cells.
+    ``controls`` holds the training settings, ``entries`` the manual scores, and ``market`` and ``q1`` their settings
+    with one entry per typed row. Only fixtures the current exports list are submitted. The per-run parameters of
+    ``request`` fill the operation keys.
     """
     settings = load_settings(data_dir)
     fixtures = read_fixtures(data_dir)
-    controls = {key: settings["training"].get(key) if key in TRAINING_KEYS else None for key in CONTROL_NAMES}
-    market_controls = {key: settings["market"].get(key) for key in MARKET_CONTROLS}
-    q1_controls = {key: settings["q1"].get(key) if key in Q1_KEYS else None for key in Q1_WORKBOOK_CONTROLS}
+    controls = {**{key: settings["training"].get(key) for key in TRAINING_KEYS}, **dict.fromkeys(OPERATION_KEYS)}
+    market_controls = {key: settings["market"].get(key) for key in MARKET_KEYS}
+    q1_controls = {**{key: settings["q1"].get(key) for key in Q1_KEYS}, **dict.fromkeys(Q1_OPERATION_KEYS)}
     _apply_request(controls, q1_controls, request or {})
 
     market_entries = []
@@ -770,54 +677,3 @@ def validate_request(data_dir: Path, request: Mapping, *, today: date | None = N
     if errors:
         raise InputError(errors)
     return dict(request)
-
-
-# --- The one-time settings copy at the switch ---------------------------------------------------------------------
-
-
-def _sheets(path: Path) -> list[str] | None:
-    import xml.etree.ElementTree as ET
-
-    try:
-        with ZipFile(path) as package:
-            manifest = ET.fromstring(package.read("xl/workbook.xml"))
-    except (OSError, KeyError, BadZipFile, ET.ParseError):
-        return None
-    return [sheet.get("name") or "" for sheet in manifest.iterfind(".//{*}sheets/{*}sheet")]
-
-
-def workbook_candidates(outputs: Path) -> dict[str, list[Path]]:
-    """Workbooks at the top of ``outputs`` that can give settings, best first, as the launcher ranks them."""
-    full, q1 = [], []
-    if not Path(outputs).is_dir():
-        return {"full": [], "q1": []}
-    for path in sorted(Path(outputs).glob("*.xlsx")):
-        if path.name.startswith("~$") or any(part in path.name for part in ARCHIVED_NAMES):
-            continue
-        sheets = _sheets(path)
-        if sheets is None:
-            continue
-        if "Q1 Control Panel" in sheets and "Q1 Sources" in sheets and "V32 Sources" not in sheets:
-            q1.append(path)
-        elif "Q1 Sources" in sheets:
-            continue  # The retired v4.2 layout, which the launcher skips.
-        elif "Control Panel" in sheets and "Results Input" in sheets:
-            rank = 3 if "V41 Sources" in sheets else 2 if "V40 Sources" in sheets else 1 if "V32 Sources" in sheets else 0
-            if rank:
-                full.append((rank, path))
-    return {"full": [path for _, path in sorted(full, key=lambda item: (-item[0], item[1].name))], "q1": q1}
-
-
-def copy_workbook_settings(workbook: Path | None, q1_workbook: Path | None) -> dict:
-    """The settings saved in the workbooks: training, market, Q1 and gate. No lines, flags or scores."""
-    settings = empty_settings()
-    if workbook is not None:
-        controls, _ = read_workbook_inputs(workbook)
-        settings["training"].update({key: controls.get(key) for key in TRAINING_KEYS})
-        market = read_market_inputs(workbook)
-        if market is not None:
-            settings["market"].update({key: market["controls"].get(key) for key in MARKET_KEYS})
-    if q1_workbook is not None:
-        q1 = read_q1_workbook(q1_workbook)
-        settings["q1"].update({key: q1["controls"].get(key) for key in Q1_KEYS})
-    return settings

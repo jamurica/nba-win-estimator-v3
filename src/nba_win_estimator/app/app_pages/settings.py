@@ -1,8 +1,6 @@
-"""Settings: the training, total-line pricing, Q1 pricing and Q1 gate settings the workbook control panels held,
-and the links of the app.
+"""Settings: training, total-line pricing, Q1 pricing and the Q1 gate, and the links of the app.
 
-Each block is saved on its own with the validators the control panel applies; a blank field uses the default, as a
-blank workbook cell did. The values are copied once from the workbooks when the input source is switched to the app.
+Each block is saved on its own with the validators the control panel applies; a blank field uses the default.
 """
 
 import math
@@ -111,8 +109,7 @@ def _field(block: str, field: tuple, saved: Mapping, *, disabled: bool) -> objec
                            key=widget_key, disabled=disabled, placeholder=f"Default {default}", help=hint)
 
 
-current = ui.page_header("Settings", "Training, pricing and Q1 gate settings. The control panels of the workbooks "
-                                     "held them before the switch.")
+current = ui.page_header("Settings", "Training, pricing and Q1 gate settings.")
 state = ui.input_state(current)
 ui.input_banner(state)
 if notice := st.session_state.pop("settings_notice", None):
@@ -129,7 +126,7 @@ except ValueError:
     record = {}
 copied = record.get("settings_copied_from") or {}
 if copied.get("workbooks"):
-    st.caption("Copied once from " + ", ".join(f"`{name}`" for name in copied["workbooks"] if name)
+    st.caption("First copied from " + ", ".join(f"`{name}`" for name in copied["workbooks"] if name)
                + f" when the input source was switched ({record.get('changed_at_utc') or 'time unknown'}).")
 elif not stored:
     st.caption("No settings are saved in the app yet: every value uses its default.")

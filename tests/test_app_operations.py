@@ -1,22 +1,22 @@
 """Operations started from the app: the whitelist, request checks, the exclusive start and the detached runner.
 
-The runner tests replace each step's launcher command with a short Python stub, so they run on Linux CI too.
+Most runner tests replace each step's launcher command with a short Python stub.
 """
 
 import json
 import os
-import re
+import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
 import pytest
 from test_app_inputs import data_dir as data_dir  # noqa: F401 (pytest fixture)
 
-from nba_win_estimator import app_inputs, control_panel
+from nba_win_estimator import app_inputs, control_panel, run_state
 from nba_win_estimator.app import runs
 
-REPOSITORY = Path(__file__).resolve().parents[1]
 TODAY = date(2026, 12, 1)
 
 
@@ -28,9 +28,10 @@ def app_dir(data_dir):  # noqa: F811
 
 @pytest.fixture
 def root(tmp_path):
-    folder = tmp_path / "project"
-    folder.mkdir()
+    folder = tmp_path / "project folder"
+    (folder / runs.LAUNCHER).parent.mkdir(parents=True)
     (folder / runs.LAUNCHER).write_text("# stub launcher\n", encoding="utf-8")
+    (folder / runs.LAUNCHER).with_name("__init__.py").write_text("", encoding="utf-8")
     return folder
 
 
@@ -47,16 +48,12 @@ def _stub(record_dir: Path, codes: list[int]) -> None:
         status = "Success" if code == 0 else "Error"
         step["arguments"] = [sys.executable, "-c",
                              f"print('{status} | {step['operation']} stub | API requests 0'); "
-                             f"print('  Refreshed     Book.xlsx  [V41]  sync_excel_v32.ps1 (view-only refresh)'); "
                              f"raise SystemExit({code})"]
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
-def test_the_whitelist_is_every_launcher_and_control_panel_operation():
+def test_the_whitelist_is_every_operation():
     assert set(runs.OPERATIONS) == set(control_panel.OPERATIONS)
-    script = (REPOSITORY / "update_forecasts.ps1").read_text(encoding="utf-8")
-    validate_set = re.search(r"\[ValidateSet\(([^)]*)\)\]\s*\[string\]\$Operation", script, re.S)[1]
-    assert set(re.findall(r"'([^']+)'", validate_set)) == set(runs.OPERATIONS)
 
 
 def test_an_unknown_operation_and_bad_values_are_refused_before_anything_is_written(app_dir, root):
@@ -83,7 +80,7 @@ def test_an_unknown_operation_and_bad_values_are_refused_before_anything_is_writ
 
 
 def test_runs_start_only_with_the_app_as_the_input_source(data_dir, root):  # noqa: F811
-    with pytest.raises(runs.RunRefused, match="input source is the workbooks"):
+    with pytest.raises(runs.RunRefused, match="not the input source yet"):
         _start(data_dir, root, [runs.Step("evaluate")])
 
 
@@ -98,7 +95,8 @@ def test_a_second_start_is_refused_while_a_run_is_alive_and_a_dead_run_is_closed
     with pytest.raises(app_inputs.InputError):
         app_inputs.save_settings(app_dir, app_inputs.empty_settings())
 
-    active.write_text(json.dumps({**claimed, "pid": os.getpid()}), encoding="utf-8")
+    own = {"pid": os.getpid(), "pid_started": run_state.process_started(os.getpid())}
+    active.write_text(json.dumps({**claimed, **own}), encoding="utf-8")
     with pytest.raises(runs.RunRefused, match="Test job is running"):
         _start(app_dir, root, [runs.Step("backup")])
 
@@ -107,6 +105,38 @@ def test_a_second_start_is_refused_while_a_run_is_alive_and_a_dead_run_is_closed
     second = _start(app_dir, root, [runs.Step("backup")])
     old = json.loads((app_dir / "app" / "runs" / first["run_id"] / "run.json").read_text(encoding="utf-8"))
     assert old["status"] == runs.UNEXPECTED and second["run_id"] != first["run_id"]
+    # The interrupted claim is kept in the folder of its run.
+    kept = json.loads((app_dir / "app" / "runs" / first["run_id"] / "interrupted_active.json").read_text("utf-8"))
+    assert kept["pid"] == 2 ** 30 and json.loads(active.read_text("utf-8"))["run_id"] == second["run_id"]
+
+
+def test_a_process_id_given_to_another_program_does_not_block_a_start(app_dir, root):
+    first = _start(app_dir, root, [runs.Step("evaluate")])
+    active = app_dir / "app" / "runs" / "active.json"
+    claimed = json.loads(active.read_text(encoding="utf-8"))
+    # This process is alive, but it is not the one the record names: after a restart the ID was used again.
+    active.write_text(json.dumps({**claimed, "pid": os.getpid(), "pid_started": 1.0}), encoding="utf-8")
+    assert runs.current_run(app_dir) is None
+    assert _start(app_dir, root, [runs.Step("backup")])["run_id"] != first["run_id"]
+
+
+def test_an_unreadable_claim_does_not_block_and_is_kept(app_dir, root):
+    folder = app_dir / "app" / "runs"
+    folder.mkdir(parents=True)
+    (folder / "active.json").write_text("{half", encoding="utf-8")
+    _start(app_dir, root, [runs.Step("evaluate")])
+    kept, = folder.glob("interrupted_active_*.json")
+    assert kept.read_text(encoding="utf-8") == "{half"
+
+
+def test_a_start_names_the_operation_running_outside_the_app(app_dir, root):
+    with run_state.exclusive_lock(run_state.lock_path(app_dir)):
+        with pytest.raises(runs.RunRefused, match="started outside the app is running. Wait"):
+            _start(app_dir, root, [runs.Step("backup")])
+        run_state.write_mark(app_dir, "daily")
+        with pytest.raises(runs.RunRefused, match=r"started outside the app is running \(daily\)"):
+            _start(app_dir, root, [runs.Step("backup")])
+        assert not (app_dir / "app" / "runs" / "active.json").exists()
 
 
 def test_the_runner_runs_every_step_logs_them_and_releases_the_run(app_dir, root):
@@ -120,7 +150,7 @@ def test_the_runner_runs_every_step_logs_them_and_releases_the_run(app_dir, root
     assert not (app_dir / "app" / "runs" / "active.json").exists()
     result = runs.outcome(app_dir, finished)
     assert result["status_lines"] == ["Error | market stub | API requests 0", "Success | q1 stub | API requests 0"]
-    assert len(result["workbook_lines"]) == 2
+    assert set(result) == {"status_lines", "error_lines"}
     assert "=== Step 2 of 2: q1 ===" in runs.log_text(app_dir, finished)
     assert runs.recent_runs(app_dir)[0]["run_id"] == record["run_id"]
     assert runs.current_run(app_dir) is None
@@ -129,28 +159,22 @@ def test_the_runner_runs_every_step_logs_them_and_releases_the_run(app_dir, root
 def test_launcher_arguments_are_a_list_with_only_the_options_that_apply(app_dir, root, tmp_path):
     model = {"operation": "model", "values": {"model_id": "synthetic-candidate", "reason": "Gate passed"},
              "confirmation": "CONFIRM"}
-    record = _start(app_dir, root, [runs.Step("model", model)], skip_refresh=True)
+    record = _start(app_dir, root, [runs.Step("model", model)])
     arguments = record["steps"][0]["arguments"]
-    assert arguments[arguments.index("-Operation") + 1] == "model"
-    assert arguments[arguments.index("-PythonPath") + 1] == "python-stub"
-    assert arguments[arguments.index("-DataDirectory") + 1] == str(app_dir.resolve())
-    assert "-SkipWorkbookSync" in arguments and "-Confirm" in arguments
-    request = Path(arguments[arguments.index("-Request") + 1])
+    assert arguments[:3] == ["python-stub", "-m", "nba_win_estimator.launcher"]
+    assert arguments[arguments.index("--operation") + 1] == "model"
+    assert arguments[arguments.index("--data-dir") + 1] == str(app_dir.resolve())
+    assert "--confirm" in arguments
+    request = Path(arguments[arguments.index("--request") + 1])
     assert request.parent.name == record["run_id"]
     assert json.loads(request.read_text(encoding="utf-8")) == {"format": 1, **model}
     assert all(isinstance(argument, str) for argument in arguments)
 
     (app_dir / "app" / "runs" / "active.json").unlink()
-    default_root = app_dir.parent  # The data directory is <root>\data: no -DataDirectory.
-    (default_root / runs.LAUNCHER).write_text("# stub\n", encoding="utf-8")
-    data = default_root / "data"
-    data.mkdir(exist_ok=True)
-    app_inputs.set_input_source(data, "app")
-    record = runs.start_run(data, [runs.Step("daily", game_date="2026-12-02"), runs.Step("fit-q1", offline=True)],
-                            label="Two", root=default_root, python="python-stub", today=TODAY, spawn=False)
+    record = _start(app_dir, root, [runs.Step("daily", game_date="2026-12-02"), runs.Step("fit-q1", offline=True)])
     daily, fit = (step["arguments"] for step in record["steps"])
-    assert "-DataDirectory" not in daily and daily[daily.index("-GameDate") + 1] == "2026-12-02"
-    assert "-Offline" in fit and "-Confirm" not in fit and "-Request" not in fit and "-SkipWorkbookSync" not in fit
+    assert daily[daily.index("--date") + 1] == "2026-12-02" and "--offline" not in daily
+    assert "--offline" in fit and "--confirm" not in fit and "--request" not in fit
 
 
 def test_the_runner_is_spawned_detached_from_an_argument_list_without_a_shell(app_dir, root, monkeypatch):
@@ -197,42 +221,66 @@ def test_launcher_steps_start_without_a_console_window(app_dir, root, monkeypatc
 
 
 def test_process_checks_work_on_every_platform():
-    assert app_inputs.pid_alive(os.getpid()) is True
-    assert app_inputs.pid_alive(2 ** 30) is False
-    assert app_inputs.pid_alive(None) is False and app_inputs.pid_alive("12") is False
+    assert run_state.pid_alive(os.getpid()) is True
+    assert run_state.pid_alive(2 ** 30) is False
+    assert run_state.pid_alive(None) is False and run_state.pid_alive("12") is False
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell and detached processes")
-def test_a_detached_run_executes_a_stub_launcher_and_releases_the_run_on_windows(app_dir, root):
-    import time
+STUB_LAUNCHER = """
+import argparse, os, pathlib, sys, time
+parser = argparse.ArgumentParser()
+parser.add_argument("--operation")
+parser.add_argument("--data-dir")
+options = parser.parse_args()
+if os.name == "nt":  # 0 means there is no console window, so nothing pops up.
+    import ctypes
+    print("Console window:", ctypes.windll.kernel32.GetConsoleWindow())
+gate = pathlib.Path(options.data_dir) / "stub_gate"
+while not gate.exists():
+    time.sleep(0.05)
+print(f"Success | {options.operation} stub | API requests 0")
+"""
 
-    # The stub reports its console window: 0 means PowerShell runs without one, so nothing pops up.
-    (root / runs.LAUNCHER).write_text(
-        "param([string]$Operation, [string]$PythonPath, [string]$DataDirectory, [switch]$SkipWorkbookSync)\n"
-        "Add-Type -Namespace Stub -Name Console -MemberDefinition "
-        "'[DllImport(\"kernel32.dll\")] public static extern IntPtr GetConsoleWindow();'\n"
-        "Write-Host \"Console window: $([Stub.Console]::GetConsoleWindow())\"\n"
-        "Write-Host \"Input source: app (stub). Workbook input sheets were not read.\"\n"
-        "Write-Host \"Success | $Operation stub | API requests 0\"\n"
-        "exit 0\n", encoding="utf-8")
-    record = runs.start_run(app_dir, [runs.Step("evaluate")], label="Evaluate", root=root, today=TODAY,
-                            skip_refresh=True)
-    with pytest.raises(runs.RunRefused, match="Evaluate is running"):
-        runs.start_run(app_dir, [runs.Step("backup")], label="Backup", root=root, today=TODAY)
-    deadline = time.monotonic() + 60
-    while runs.current_run(app_dir) is not None and time.monotonic() < deadline:
-        time.sleep(0.5)
+
+def _wait_until(condition, seconds=60):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert condition()
+
+
+def test_a_detached_run_executes_the_launcher_of_the_project_folder_and_releases_the_run(app_dir, root):
+    (root / runs.LAUNCHER).write_text(STUB_LAUNCHER, encoding="utf-8")
+    record = runs.start_run(app_dir, [runs.Step("evaluate")], label="Evaluate", root=root, today=TODAY)
+    try:
+        with pytest.raises(runs.RunRefused, match="Evaluate is running"):
+            runs.start_run(app_dir, [runs.Step("backup")], label="Backup", root=root, today=TODAY)
+    finally:
+        (app_dir / "stub_gate").touch()
+    _wait_until(lambda: runs.current_run(app_dir) is None)
     finished = runs.recent_runs(app_dir)[0]
-    assert finished["run_id"] == record["run_id"] and finished["status"] == runs.SUCCESS, runs.log_text(app_dir, finished)
+    log = runs.log_text(app_dir, finished)
+    assert finished["run_id"] == record["run_id"] and finished["status"] == runs.SUCCESS, log
     assert runs.outcome(app_dir, finished)["status_lines"] == ["Success | evaluate stub | API requests 0"]
-    assert "Console window: 0" in runs.log_text(app_dir, finished), runs.log_text(app_dir, finished)
+    assert os.name != "nt" or "Console window: 0" in log, log
     assert not (app_dir / "app" / "runs" / "active.json").exists()
+
+
+def test_a_run_goes_on_after_the_app_and_its_console_are_gone(app_dir, root):
+    """Closing the browser, or the app itself, does not touch a run: it belongs to neither."""
+    (root / runs.LAUNCHER).write_text(STUB_LAUNCHER, encoding="utf-8")
+    code = ("import sys; from pathlib import Path; from nba_win_estimator.app import runs; "
+            "runs.start_run(Path(sys.argv[1]), [runs.Step('evaluate')], label='Evaluate', root=Path(sys.argv[2]))")
+    environment = {**os.environ, "PYTHONPATH": str(Path(runs.__file__).resolve().parents[2])}
+    subprocess.run([sys.executable, "-c", code, str(app_dir), str(root)], check=True, env=environment, timeout=60)
+    assert runs.current_run(app_dir) is not None  # The process that started it has ended.
+    (app_dir / "stub_gate").touch()
+    _wait_until(lambda: runs.current_run(app_dir) is None)
+    assert runs.recent_runs(app_dir)[0]["status"] == runs.SUCCESS
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows process handles")
 def test_a_finished_child_process_is_not_alive_on_windows():
-    import subprocess
-
     process = subprocess.Popen([sys.executable, "-c", "pass"])
     process.wait()
-    assert app_inputs.pid_alive(process.pid) is False
+    assert run_state.pid_alive(process.pid) is False

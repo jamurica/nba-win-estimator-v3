@@ -1,4 +1,4 @@
-"""The control panel reads one input source: the workbooks by default, or the app's store under data/inputs.
+"""The control panel reads its inputs only from the app's store under data/inputs.
 
 Every fixture and model name here is fictional.
 """
@@ -52,27 +52,17 @@ def _main(*argv):
     return result.value.code
 
 
-def test_workbook_mode_reads_the_workbooks_as_before_and_rejects_a_request(data_dir, calls, monkeypatch, tmp_path):  # noqa: F811
-    read = []
-    monkeypatch.setattr(control_panel, "read_workbook_inputs", lambda path: read.append(path) or ({"window": None}, []))
-    monkeypatch.setattr(control_panel, "read_market_inputs", lambda path: {"controls": {}, "entries": []})
-    monkeypatch.setattr(control_panel, "read_q1_workbook", lambda path: {"controls": {}, "entries": []})
-    monkeypatch.setattr(app_inputs, "read_app_inputs", lambda *_: pytest.fail("app inputs read in workbook mode"))
-    workbook = tmp_path / "book.xlsx"
-    assert _main("daily", "--data-dir", str(data_dir), "--workbook", str(workbook), "--ensemble") == 0
-    call, = calls
-    assert read == [workbook] and call["controls"]["_ensemble"] is True
-    assert call["controls"]["_market"] == {"controls": {}, "entries": []}
-
-    calls.clear()
-    assert _main("daily", "--data-dir", str(data_dir)) == 0
-    assert calls[0]["controls"]["_ensemble"] is False and calls[0]["controls"]["_market"] is None
-
-    code = _main("daily", "--data-dir", str(data_dir), "--request", _request(tmp_path, operation="daily"))
-    assert code == 1 and len(calls) == 1
+def test_no_operation_runs_unless_the_app_is_the_input_source(data_dir, calls, capsys):  # noqa: F811
+    assert _main("daily", "--data-dir", str(data_dir)) == 1
+    path = data_dir / "inputs" / "input_source.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"format": 1, "input_source": "workbook"}), encoding="utf-8")
+    assert _main("daily", "--data-dir", str(data_dir)) == 1
+    assert "Switch it on the app's Data status page" in capsys.readouterr().err
+    assert not calls and json.loads(path.read_text(encoding="utf-8"))["input_source"] == "workbook"
 
 
-def test_app_mode_reads_the_store_forces_ensemble_and_refuses_workbooks(app_dir, calls, capsys, tmp_path):
+def test_the_store_reaches_the_operation(app_dir, calls, capsys):
     first, second, _ = GAMES
     app_inputs.save_games(app_dir, DAY, [_row(first, line=221.5, home_missing="0", away_missing="1"),
                                          _row(second, line=219.0)])
@@ -87,13 +77,9 @@ def test_app_mode_reads_the_store_forces_ensemble_and_refuses_workbooks(app_dir,
     assert call["entries"][0]["home_score"] == 108
     assert "Input source: app (" in capsys.readouterr().out
 
-    code = _main("daily", "--data-dir", str(app_dir), "--workbook", str(tmp_path / "book.xlsx"))
-    assert code == 1 and "workbooks are not read" in capsys.readouterr().err
-    assert len(calls) == 1
-
 
 @pytest.mark.parametrize("operation", ["model", "model-q1", "force", "resolve"])
-def test_app_mode_refuses_parameter_operations_from_the_console(app_dir, calls, capsys, operation):
+def test_the_console_refuses_parameter_operations_from_the_console(app_dir, calls, capsys, operation):
     assert _main(operation, "--data-dir", str(app_dir)) == 1
     assert "start it from the app" in capsys.readouterr().err
     assert not calls

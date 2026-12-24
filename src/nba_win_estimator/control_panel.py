@@ -1,4 +1,7 @@
-"""Run the workbook's saved settings through one serialized local control panel."""
+"""Run one operation with the inputs saved in the app, and record its status.
+
+``launcher.py`` is the entry point: it holds the launcher lock and then calls ``main`` here.
+"""
 
 import argparse
 import hashlib
@@ -7,6 +10,7 @@ import os
 import sqlite3
 import sys
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
@@ -55,12 +59,6 @@ from .source_state import estimate_full_requests, read_catalogue
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
 from .v41_market import market_settings, market_step
-from .workbook_input import (
-    excel_date,
-    read_market_inputs,
-    read_q1_workbook,
-    read_workbook_inputs,
-)
 
 OPERATIONS = {
     "daily": "Daily Update",
@@ -88,10 +86,10 @@ MARKET_OPERATIONS = {"market"}
 Q1_OPERATIONS = {"q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1"}
 Q1_GATE_OPERATIONS = {"evaluate-q1", "model-q1"}
 MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
-NO_Q1_WORKBOOK = ("Import Q1 Inputs needs the Q1 Points Estimator workbook. Build outputs\\NBA_Q1_Estimator_DAILY.xlsx "
-                  "with excel\\build_excel_q1.ps1, or pass -Q1WorkbookPath.")
+NO_MARKET_INPUTS = "Import Market Lines needs the inputs saved in the app"
+NO_Q1_INPUTS = "Import Q1 Inputs needs the inputs saved in the app"
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
-# With the app as the input source, these take their parameters from a per-run request the app writes.
+# These take their parameters from a per-run request the app writes.
 APP_ONLY_OPERATIONS = ("model", "model-q1", "force", "resolve")
 Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 
@@ -103,6 +101,12 @@ def _integer(values: dict, key: str, default: int | None, *, lower: int, upper: 
     if type(value) is not int or not lower <= value <= upper:
         raise ValueError(f"{key.replace('_', ' ').capitalize()} must be an integer from {lower} to {upper}")
     return value
+
+
+def _refresh_date(value: object) -> date:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Enter a complete date")
+    return date.fromisoformat(value.strip())
 
 
 def training_settings(values: dict) -> dict:
@@ -259,7 +263,7 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
     if operation == "model-q1":
         return _change_q1_model(data_dir, day, q1, q1_controls, controls, confirmed=confirmed)
     if q1 is None:
-        raise ValueError(NO_Q1_WORKBOOK)
+        raise ValueError(NO_Q1_INPUTS)
     if q1.get("error"):
         raise ValueError(q1["error"])
     moment = datetime.now(UTC)
@@ -447,7 +451,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
     market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
     if market is not None and controls.get("_closing"):
-        market["closing"] = list(controls["_closing"])  # Closing lines typed in the app; the workbooks have none.
+        market["closing"] = list(controls["_closing"])
     q1 = q1_payload(controls.get("_q1"))
     if market is not None and operation == "daily":
         settings["market"] = market
@@ -459,7 +463,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         return _q1_operation(data_dir, operation, day, q1, controls, confirmed=confirmed)
     if operation in MARKET_OPERATIONS:
         if market is None:
-            raise ValueError("Import Market Lines needs the v4.1 workbook with the Market Lines sheet")
+            raise ValueError(NO_MARKET_INPUTS)
         if market.get("error"):
             raise ValueError(market["error"])
         result = market_step(data_dir, output, market, backup_dir=data_dir / "backups")
@@ -485,8 +489,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             )
         dates = None
         if operation == "force":
-            dates = tuple(date.fromisoformat(excel_date(controls.get(name)))
-                          for name in ("refresh_start", "refresh_end"))
+            dates = tuple(_refresh_date(controls.get(name)) for name in ("refresh_start", "refresh_end"))
         if operation == "full" and not confirmed:
             raise ValueError("Full Data Refresh requires confirmation after the page estimate")
         result = run_pipeline(
@@ -592,8 +595,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     }
 
 
-def _menu_title(ensemble: bool) -> str:
-    title = MENU_TITLE if ensemble else "NBA Win Estimator v3.2"
+def _menu_title() -> str:
+    title = MENU_TITLE
     try:
         title.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
     except (UnicodeEncodeError, LookupError):
@@ -601,12 +604,11 @@ def _menu_title(ensemble: bool) -> str:
     return title
 
 
-def _select_menu(*, ensemble: bool = False, app: bool = False) -> str | None:
-    print(_menu_title(ensemble))
-    choices = [operation for operation in OPERATIONS
-               if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS | Q1_OPERATIONS]
+def _select_menu() -> str | None:
+    print(_menu_title())
+    choices = list(OPERATIONS)
     for index, code in enumerate(choices, start=1):
-        note = " (start it from the app)" if app and code in APP_ONLY_OPERATIONS else ""
+        note = " (start it from the app)" if code in APP_ONLY_OPERATIONS else ""
         print(f"  {index:2}  {OPERATIONS[code]}{note}")
     print("   0  Exit")
     try:
@@ -644,7 +646,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
 
 
 def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple[dict, list[dict]]:
-    """The app's saved inputs in the workbook readers' shapes, with the per-run parameters of the request."""
+    """The app's saved inputs, with the per-run parameters of the request."""
     if operation in APP_ONLY_OPERATIONS and request is None:
         raise ValueError(f"{OPERATIONS[operation]} takes its parameters from the app: start it from the app")
     if request is not None:
@@ -659,46 +661,30 @@ def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple
     return controls, entries
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: None) -> None:
+    """Run the operation of ``argv``. ``chosen`` hears the operation, which a menu choice decides only here."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("menu", *OPERATIONS), nargs="?", default="daily")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--workbook", type=Path)
-    parser.add_argument("--q1-workbook", type=Path, help="The Q1 Points Estimator workbook with Q1 inputs")
     parser.add_argument("--offline", action="store_true",
                         help="Fit Q1 models from the player-box snapshots already saved, without downloading")
-    parser.add_argument("--sync-flag", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
-    parser.add_argument("--ensemble", action="store_true", help="Use the local v4 shadow-forecast workflow")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
-    parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app (app input source)")
+    parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
     args = parser.parse_args(argv)
     try:
-        # The one place where the input source is chosen: the workbooks, or the app's store under data/inputs.
-        app_mode = app_inputs.input_source(args.data_dir) == app_inputs.APP
+        if app_inputs.input_source(args.data_dir) != app_inputs.APP:
+            raise ValueError("The input source is not the app. Switch it on the app's Data status page")
         request = app_inputs.read_request(args.request) if args.request else None
-        if not app_mode and request is not None:
-            raise ValueError("--request is used only when the input source is the app")
-        if app_mode and (args.workbook or args.q1_workbook):
-            raise ValueError("The input source is the app, so workbooks are not read. Run the launcher without "
-                             "-WorkbookPath and -Q1WorkbookPath, or switch the input source back to the workbooks")
-        if args.operation == "menu":
-            operation = _select_menu(ensemble=args.ensemble or app_mode, app=app_mode)
-        else:
-            operation = args.operation
+        operation = _select_menu() if args.operation == "menu" else args.operation
         if operation is None:
             return
+        chosen(operation)
         if operation == "key":
             print("BALLDONTLIE key is configured." if os.environ.get(API_KEY_ENV, "").strip()
                   else "BALLDONTLIE key is missing.")
             return
-        if app_mode:
-            controls, entries = _app_controls(args.data_dir, operation, request)
-        else:
-            controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
-            controls["_ensemble"] = args.ensemble
-            controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
-            controls["_q1"] = read_q1_workbook(args.q1_workbook) if args.q1_workbook else None
+        controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
@@ -729,14 +715,10 @@ def main(argv: list[str] | None = None) -> None:
             return
         result = run_operation(args.data_dir, operation, day=day, controls=controls,
                                entries=entries, confirmed=confirmed)
-        if args.sync_flag is not None:
-            # The launcher reads the operation code to choose which workbooks to refresh, also after a menu choice.
-            with args.sync_flag.open("x", encoding="ascii") as flag:
-                flag.write(operation)
         raise SystemExit(result)
     except (OSError, sqlite3.Error, ValueError, BadZipFile, EOFError) as error:
         parser.exit(1, f"Control Panel error. {_scrub(str(error))}\n")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit("Start operations with: python -m nba_win_estimator.launcher --operation CODE, or --menu")

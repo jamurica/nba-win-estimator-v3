@@ -3,7 +3,7 @@
 One tab per current NBA date, the default date first (``dates.split_dates``), and an Archive tab with the earlier
 dates, which stay listed for closing lines. Each date opens game by game (``input_wizard``); the table shows the same
 saved values and saves to the same file. Save checks every row with the import validators and writes the whole date or
-nothing. Import now runs Import Market Lines and then Import Q1 Inputs as one job, as the workbook import did. The
+nothing. Import now runs Import Market Lines and then Import Q1 Inputs as one job. The
 values the journal holds come from the fixture exports and are shown beside each row.
 """
 
@@ -251,4 +251,3 @@ with tabs[-1]:
     else:
         st.info("No earlier date is listed. Dates with priced games stay here for 7 days, for closing lines.")
 
-ui.skip_refresh_option(disabled=not state.writable)

@@ -7,19 +7,19 @@ every value before anything starts:
 - the input source must be the app.
 
 It then claims ``active.json`` with an exclusive create and spawns ``python -m nba_win_estimator.app.runs <run
-folder>`` detached. That process runs ``update_forecasts.ps1`` once per step from an argument list (never through a
-shell) and without a console window, writes ``output.log`` and ``run.json`` and releases ``active.json`` at the
-end. The launcher keeps its own lock, and Python checks the typed confirmation words again.
+folder>`` detached. That process runs ``python -m nba_win_estimator.launcher`` once per step from an argument list
+(never through a shell) and without a console window, writes ``output.log`` and ``run.json`` and releases
+``active.json`` at the end. The launcher keeps its own lock and checks the typed confirmation words again.
 
-Windows calls are made only on Windows (the process checks live in ``app_inputs.pid_alive``). This module does not
-import Streamlit.
+A run whose process is gone never blocks the next one. Its ``active.json`` stays until then, and is moved into the
+folder of its run (``run_state`` decides whether a process is still the one a record names). This module does not import
+Streamlit.
 """
 
 import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -27,10 +27,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from .. import app_inputs
+from .. import app_inputs, run_state
 from ..forecast_ledger import utc_text
 
-# Every launcher operation code: the ValidateSet of update_forecasts.ps1 and control_panel.OPERATIONS.
+# Every operation code, as in control_panel.OPERATIONS.
 OPERATIONS = (
     "daily", "manual", "force", "full", "rebuild", "train", "evaluate", "model", "backup", "resolve", "key",
     "train-ensemble", "evaluate-ensemble", "market", "q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1",
@@ -39,13 +39,13 @@ OFFLINE_OPERATIONS = ("fit-q1", "train-q1")
 DATED_OPERATIONS = ("daily",)
 # Operations whose parameters come only from a request (app_inputs.REQUEST_FIELDS lists what each may carry).
 REQUEST_OPERATIONS = ("model", "model-q1", "force", "resolve", "full")
-LAUNCHER = "update_forecasts.ps1"
+LAUNCHER = Path("src") / "nba_win_estimator" / "launcher.py"
+OUTSIDE = "A launcher operation started outside the app is running"
 ROOT_ENV = "NBA_APP_LAUNCHER_ROOT"
 STARTING_GRACE_SECONDS = 60
 RUNNING, SUCCESS, FAILED, UNEXPECTED = "running", "Success", "Failed", "Ended unexpectedly"
 _RUN_ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{6}")
 _STATUS_LINE = re.compile(r"^(Success|Review|Error) \| ")
-_WORKBOOK_LINE = re.compile(r"^\s*(Refreshed|Skipped|Failed|Excel stopped|Will refresh)\s")
 
 
 class RunRefused(ValueError):
@@ -68,13 +68,9 @@ class Step:
 
 
 def launcher_root() -> Path:
-    """The project folder with update_forecasts.ps1: the variable NBA_APP_LAUNCHER_ROOT, or this checkout."""
+    """The project folder whose launcher runs: the variable NBA_APP_LAUNCHER_ROOT, or this checkout."""
     configured = os.environ.get(ROOT_ENV)
     return Path(configured).resolve() if configured else Path(__file__).resolve().parents[3]
-
-
-def _powershell() -> str:
-    return shutil.which("powershell.exe") or "powershell.exe"
 
 
 def _now_text(now: datetime | None = None) -> str:
@@ -82,7 +78,7 @@ def _now_text(now: datetime | None = None) -> str:
 
 
 def _write(path: Path, value: Mapping) -> None:
-    app_inputs.write_json(path, value)
+    run_state.write_record(path, value)
 
 
 def _read(path: Path) -> dict | None:
@@ -125,23 +121,18 @@ def step_errors(data_dir: Path, step: Step, *, today: date | None = None) -> lis
     return list(dict.fromkeys(errors))  # Each reason once.
 
 
-def _arguments(root: Path, data_dir: Path, step: Step, *, request_path: Path | None, skip_refresh: bool,
-               python: str) -> list[str]:
+def _arguments(data_dir: Path, step: Step, *, request_path: Path | None, python: str) -> list[str]:
     """The launcher command of one step, as an argument list."""
-    arguments = [_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
-                 "-File", str(root / LAUNCHER), "-Operation", step.operation, "-PythonPath", python]
-    if Path(data_dir).resolve() != (root / "data").resolve():
-        arguments += ["-DataDirectory", str(Path(data_dir).resolve())]
+    arguments = [python, "-m", "nba_win_estimator.launcher", "--operation", step.operation,
+                 "--data-dir", str(Path(data_dir).resolve())]
     if step.game_date:
-        arguments += ["-GameDate", step.game_date]
+        arguments += ["--date", step.game_date]
     if step.offline:
-        arguments.append("-Offline")
-    if skip_refresh:
-        arguments.append("-SkipWorkbookSync")
+        arguments.append("--offline")
     if request_path is not None:
-        arguments += ["-Request", str(request_path)]
+        arguments += ["--request", str(request_path.resolve())]
         if step.operation in app_inputs.CONFIRMATION_WORDS:
-            arguments.append("-Confirm")
+            arguments.append("--confirm")
     return arguments
 
 
@@ -149,7 +140,7 @@ def _arguments(root: Path, data_dir: Path, step: Step, *, request_path: Path | N
 
 
 def _active_path(data_dir: Path) -> Path:
-    return app_inputs.runs_dir(data_dir) / app_inputs.ACTIVE_FILE
+    return app_inputs.runs_dir(data_dir) / run_state.ACTIVE_FILE
 
 
 def _run_dir(data_dir: Path, run_id: str) -> Path:
@@ -158,33 +149,35 @@ def _run_dir(data_dir: Path, run_id: str) -> Path:
     return app_inputs.runs_dir(data_dir) / run_id
 
 
-def _finish_unexpected(data_dir: Path, active: Mapping) -> dict | None:
-    """Mark a run whose process is gone as ended unexpectedly and release active.json."""
-    record = None
+def _record_of(data_dir: Path, active: Mapping) -> tuple[Path, dict | None]:
+    """The run record active.json names; the runs folder and None when it names none."""
     run_id = active.get("run_id")
-    if run_id and _RUN_ID.fullmatch(run_id):
+    if isinstance(run_id, str) and _RUN_ID.fullmatch(run_id):
         path = _run_dir(data_dir, run_id) / "run.json"
-        record = _read(path)
-        if record and record.get("status") in (RUNNING, "starting"):
-            record.update(status=UNEXPECTED, ended_at_utc=_now_text())
-            _write(path, record)
-    _active_path(data_dir).unlink(missing_ok=True)
-    return record
+        return path, _read(path)
+    return app_inputs.runs_dir(data_dir) / "run.json", None
 
 
 def current_run(data_dir: Path) -> dict | None:
-    """The app's running job, or None. A run whose process ended without finishing is closed here."""
-    active = app_inputs.active_run(data_dir)
+    """The app's running job, or None. A run whose process is gone is marked as ended unexpectedly here."""
+    active = run_state.active_run(data_dir)
     if active is None:
         return None
-    run_id = active.get("run_id")
-    record = _read(_run_dir(data_dir, run_id) / "run.json") if run_id and _RUN_ID.fullmatch(run_id) else None
-    # The app records the runner's PID in active.json and the runner records it in run.json.
-    pids = (active.get("pid"), (record or {}).get("pid"))
-    if any(app_inputs.pid_alive(pid) for pid in pids) or app_inputs.claimed_recently(active, STARTING_GRACE_SECONDS):
+    alive = run_state.run_alive(data_dir, active, STARTING_GRACE_SECONDS)
+    path, record = _record_of(data_dir, active)
+    if alive:
         return record or dict(active)
-    _finish_unexpected(data_dir, active)
+    if record and record.get("status") in (RUNNING, "starting"):
+        record.update(status=UNEXPECTED, ended_at_utc=_now_text())
+        _write(path, record)
     return None
+
+
+def _set_aside(data_dir: Path, active: Mapping) -> None:
+    """Move the active.json of a run whose process is gone into the folder of that run, so a new run can start."""
+    path, record = _record_of(data_dir, active)
+    run_state.move_record(_active_path(data_dir), path.with_name(
+        "interrupted_active.json" if record is not None else f"interrupted_active_{secrets.token_hex(3)}.json"))
 
 
 def busy_reason(data_dir: Path) -> str | None:
@@ -192,48 +185,56 @@ def busy_reason(data_dir: Path) -> str | None:
     run = current_run(data_dir)
     if run is not None:
         return f'{run.get("label") or "An operation"} is running. Wait for it to finish.'
-    if app_inputs.launcher_running(data_dir):
-        return "A launcher operation started outside the app is running. Wait for it to finish."
+    if run_state.launcher_running(data_dir):
+        return f"{OUTSIDE}{outside_operation(data_dir)}. Wait for it to finish."
     return None
+
+
+def outside_operation(data_dir: Path) -> str:
+    """What the launcher outside the app runs, when it says so (the launcher of v4.9.1 does not)."""
+    mark = run_state.read_mark(data_dir) or {}
+    if not run_state.owner_alive(mark, since="started_at_utc"):
+        return ""
+    if mark.get("operation") == "menu":
+        return " (its menu window is open)"
+    return f" ({mark.get('operation')})"
 
 
 def _claim(data_dir: Path, run_id: str, label: str) -> None:
     path = _active_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    for _ in range(2):
-        try:
-            handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            reason = busy_reason(data_dir)  # Closes a run whose process has gone.
+    try:
+        # One claim at a time, so that two starts cannot both set the same interrupted run aside.
+        with run_state.exclusive_lock(path.with_name("claim.lock")):
+            reason = busy_reason(data_dir)
             if reason:
-                raise RunRefused([reason]) from None
-            continue
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
-            json.dump({"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "pid": None,
-                       "claimed_at_utc": _now_text()}, stream)
-        return
-    raise RunRefused(["Another run is starting. Try again in a moment."])
+                raise RunRefused([reason])
+            active = run_state.active_run(data_dir)
+            if active is not None:
+                _set_aside(data_dir, active)
+            _write(path, {"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "pid": None,
+                          "claimed_at_utc": _now_text()})
+    except run_state.LockHeld:
+        raise RunRefused(["Another run is starting. Try again in a moment."]) from None
 
 
 # --- Starting a run ---------------------------------------------------------------------------------------------
 
 
-def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, skip_refresh: bool = False,
-              root: Path | None = None, python: str | None = None, today: date | None = None,
-              spawn: bool = True) -> dict:
+def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, root: Path | None = None,
+              python: str | None = None, today: date | None = None, spawn: bool = True) -> dict:
     """Check every step, claim the active run and start the detached runner. Returns the run record."""
     data_dir = Path(data_dir)
     root = root or launcher_root()
     errors = [] if steps else ["Select an operation"]
     try:
         if app_inputs.input_source(data_dir) != app_inputs.APP:
-            errors.append("The input source is the workbooks. Switch to the app on the Data status page first.")
+            errors.append("The app is not the input source yet. Switch to it on the Data status page first.")
     except ValueError as error:
         errors.append(str(error))
     for step in steps:
         errors.extend(step_errors(data_dir, step, today=today))
     if not (root / LAUNCHER).is_file():
-        errors.append(f"{LAUNCHER} was not found in {root}")
+        errors.append(f"{LAUNCHER.as_posix()} was not found in {root}")
     if errors:
         raise RunRefused(errors)
     reason = busy_reason(data_dir)
@@ -253,12 +254,11 @@ def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, skip_refresh
                 _write(request_path, {"format": app_inputs.FORMAT, **step.request})
             planned.append({
                 "operation": step.operation, "values": dict(step.values),
-                "arguments": _arguments(root, data_dir, step, request_path=request_path, skip_refresh=skip_refresh,
-                                        python=python or sys.executable),
+                "arguments": _arguments(data_dir, step, request_path=request_path, python=python or sys.executable),
                 "exit_code": None, "started_at_utc": None, "ended_at_utc": None,
             })
         record = {"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "status": "starting",
-                  "skip_refresh": skip_refresh, "root": str(root), "data_dir": str(data_dir.resolve()),
+                  "root": str(root), "data_dir": str(data_dir.resolve()),
                   "started_at_utc": _now_text(), "ended_at_utc": None, "pid": None, "steps": planned}
         _write(folder / "run.json", record)
         if spawn:
@@ -267,10 +267,11 @@ def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, skip_refresh
             record["pid"] = _spawn(folder, root)
             active = _read(_active_path(data_dir))
             if active and active.get("run_id") == run_id:
-                _write(_active_path(data_dir), {**active, "pid": record["pid"]})
+                _write(_active_path(data_dir), {**active, "pid": record["pid"],
+                                                "pid_started": run_state.process_started(record["pid"])})
         return record
     except BaseException:
-        _active_path(data_dir).unlink(missing_ok=True)
+        run_state.remove_record(_active_path(data_dir))
         raise
 
 
@@ -295,8 +296,8 @@ CREATE_NO_WINDOW = 0x08000000
 def _hidden() -> dict:
     """Options that start a console child without a window.
 
-    The runner itself has no console (DETACHED_PROCESS), so Windows would give each PowerShell step a new console
-    with a window of its own. CREATE_NO_WINDOW gives it a console without one. Nothing changes on other systems.
+    The runner itself has no console (DETACHED_PROCESS), so Windows would give each launcher step a new console with a
+    window of its own. CREATE_NO_WINDOW gives it a console without one. Nothing changes on other systems.
     """
     return {"creationflags": CREATE_NO_WINDOW} if os.name == "nt" else {}
 
@@ -309,10 +310,11 @@ def execute(folder: Path) -> int:
     if record is None:
         return 2
     data_dir = Path(record["data_dir"])
-    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    # Each step runs the code of the project folder, also when another copy is installed in the environment.
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONPATH": str(Path(record["root"]) / "src")}
     worst = 0
     try:
-        record.update(status=RUNNING, pid=os.getpid())
+        record.update(status=RUNNING, pid=os.getpid(), pid_started=run_state.process_started(os.getpid()))
         _write(path, record)
         with (folder / "output.log").open("ab") as log:
             for index, step in enumerate(record["steps"], start=1):
@@ -337,7 +339,7 @@ def execute(folder: Path) -> int:
     finally:
         active = _read(_active_path(data_dir))
         if active and active.get("run_id") == record.get("run_id"):
-            _active_path(data_dir).unlink(missing_ok=True)
+            run_state.remove_record(_active_path(data_dir))
     return worst
 
 
@@ -366,11 +368,10 @@ def log_tail(data_dir: Path, run: Mapping, lines: int = 30) -> str:
 
 
 def outcome(data_dir: Path, run: Mapping) -> dict:
-    """What a finished run reported: the control panel status lines and the workbook refresh lines."""
+    """What a finished run reported: the status lines of the control panel, and why a step stopped."""
     text = log_text(data_dir, run).splitlines()
     return {"status_lines": [line for line in text if _STATUS_LINE.match(line)],
-            "workbook_lines": [line.strip() for line in text if _WORKBOOK_LINE.match(line)],
-            "error_lines": [line.strip() for line in text if line.startswith("Control Panel error.")]}
+            "error_lines": [line.strip() for line in text if line.startswith(("Control Panel error.", "Not started."))]}
 
 
 def elapsed_seconds(run: Mapping) -> float | None:

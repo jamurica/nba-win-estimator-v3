@@ -89,8 +89,7 @@ with lines:
                     "market_ev": "%+.3f", "market_ev_robust": "%+.3f"}, key="today_lines")
         ui.tier_note()
     else:
-        st.info("No total line is stored for this date. Enter lines on the Inputs page, or in the workbook's "
-                "Market Lines sheet while the workbooks are the input source.")
+        st.info("No total line is stored for this date. Enter lines on the Inputs page.")
         ui.tier_note()
 
 with q1_tab:
