@@ -736,7 +736,7 @@ def run(data_dir: Path, forecast_cache: Path, output: Path, as_of: datetime) -> 
         _csv(pending / "encompassing.csv", slope_rows)
         _csv(pending / "journal.csv", journal_rows_out or [{"period": "2026-27 journal", "games": 0}])
         _write_json(pending / "summary.json", {
-            "started_utc": started.isoformat(), "as_of_utc": as_of.isoformat(), "provenance": provenance(),
+            "started_utc": started.isoformat(), "as_of_utc": as_of.isoformat(), "provenance": provenance(__file__),
             "availability_study_sha256": _sha(Path(__file__)), "forecast_cache": str(cache.folder),
             "constants": {"recent_games": RECENT_GAMES, "minutes_games": MINUTES_GAMES, "impact_games": IMPACT_GAMES,
                           "shrink_minutes": SHRINK_MINUTES, "ridge_games": RIDGE_GAMES, "core_cap": CORE_CAP,
