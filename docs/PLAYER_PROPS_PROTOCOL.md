@@ -217,6 +217,15 @@ Synthetic data only. The tests check:
 - Confirmed findings are fixed and the development stage is rerun into a new directory. Earlier runs are kept.
 - Outputs go to new directories under `reports_local/stage8b/`. The reports are `reports_local/STAGE8B_PROPS_REPORT_EN.md` and `_PL.md`.
 
+## Clarifications after the review, before the holdout
+
+Added on 2026-12-24, after the first development run and the independent review, and before 2025-26 was scored. No definition, model, grid, metric or rule changed. The development stage is rerun with the changed code, and 2025-26 is scored only if its scores are bit-identical to the first run.
+
+- **Holdout guard.** The marker of the single scoring is written beside the freeze file and in the cache directory, so a copied or rebuilt freeze cannot score again. If a run stops before it writes its output, no result has been seen, and only the same freeze may start again.
+- **Frozen code.** The code hash also covers `market_history_metrics.py` and `q1_data.py`.
+- **Loading.** The development stage now opens no file of 2025-26 at all. The first run read that season's game list during validation and discarded it.
+- **Absences decided by the coach.** The sentence on garbage time under *Information sets* holds for players with e < 15 only. For rotation teammates, being left out by the coach depends on how the game went: it is more frequent in close games. The Known-absences results therefore contain a small amount of information that no injury report would hold. The report gives its size as a post-hoc sensitivity, which does not enter the rule.
+
 ## Reproduce
 
 ```powershell

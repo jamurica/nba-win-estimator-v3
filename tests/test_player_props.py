@@ -402,10 +402,44 @@ def test_stages_freeze_guard_and_single_holdout(small, monkeypatch, tmp_path):
     assert study.main(["holdout", *arguments, "--freeze", str(freeze), "--output", str(second)]) == 0
     text = (second / "primary.csv").read_text()
     assert "2025-26" in text and "development" not in text
-    with pytest.raises(ValueError, match="already been scored"):
-        study.main(["holdout", *arguments, "--freeze", str(freeze), "--output", str(tmp_path / "again")])
+    # neither the same freeze, nor a copy of it, nor a rebuilt one can score again
+    copied = tmp_path / "copy" / "freeze.json"
+    copied.parent.mkdir()
+    copied.write_text(freeze.read_text())
+    for path in (freeze, copied):
+        with pytest.raises(ValueError, match="already been scored"):
+            study.main(["holdout", *arguments, "--freeze", str(path), "--output", str(tmp_path / "again")])
+    assert not (tmp_path / "again").exists()
     with pytest.raises(ValueError, match="outside the data"):
         study.main(["develop", *arguments, "--output", str(tmp_path / "data" / "x")])
+
+
+def test_a_failed_scoring_can_restart_only_with_the_same_freeze(tmp_path):
+    cache, freeze, other = tmp_path / "cache", tmp_path / "a" / "freeze.json", tmp_path / "b" / "freeze.json"
+    for path in (cache, freeze.parent, other.parent):
+        path.mkdir()
+    freeze.write_text("{}")
+    other.write_text('{"x": 1}')
+    output = tmp_path / "out"
+    study.claim_holdout(freeze, cache, output)
+    study.claim_holdout(freeze, cache, output)  # stopped before writing: nothing was shown
+    with pytest.raises(ValueError, match="already been scored"):
+        study.claim_holdout(other, cache, output)
+    output.mkdir()
+    with pytest.raises(ValueError, match="already been scored"):
+        study.claim_holdout(freeze, cache, tmp_path / "elsewhere")
+
+
+def test_provenance_sees_the_whole_worktree():
+    import subprocess
+    from pathlib import Path
+
+    folder = Path(study.__file__).parent
+    files = subprocess.run(["git", "ls-files", "--", ":/src", ":/tests"], cwd=folder, capture_output=True, text=True)
+    if files.returncode:
+        pytest.skip("not a git checkout")
+    assert "test_backtest.py" in files.stdout
+    assert study.provenance()["git_head"]
 
 
 def test_error_split_adds_up():

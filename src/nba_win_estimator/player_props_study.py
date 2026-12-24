@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -18,7 +19,14 @@ from pathlib import Path
 import numpy as np
 
 from .market_history_metrics import MIN_BLOCKS, holm, interval, two_sided_p
-from .player_props_data import EARLY_GAMES, PRIMARY, STATS, build_rows, load_matches
+from .player_props_data import (
+    EARLY_GAMES,
+    PRIMARY,
+    STATS,
+    build_rows,
+    load_matches,
+    snapshot_hashes,
+)
 from .player_props_models import (
     CHUNK,
     SETS,
@@ -47,7 +55,9 @@ BASELINE = (SETS[0], "Baseline")
 VARIANTS = {SETS[0]: ("V1", "V3"), SETS[1]: ("V2", "V3")}
 REFERENCES = ((SETS[0], "Season average"), (SETS[0], "Last-10 average"))
 ORACLE = ("Oracle", "V1 with actual minutes")
-CODE_FILES = ("player_props_data.py", "player_props_models.py", "player_props_study.py")
+CODE_FILES = ("player_props_data.py", "player_props_models.py", "player_props_study.py", "market_history_metrics.py",
+              "q1_data.py")
+MARKER = "holdout_scored.json"
 LINE_LABEL = "synthetic line around the baseline median, not a market line"
 
 
@@ -324,10 +334,45 @@ def code_hash(folder: Path | None = None) -> str:
     return digest.hexdigest()
 
 
+def provenance() -> dict:
+    """The commit of the study's worktree, and whether its source or tests differ from it."""
+    def git(*arguments: str) -> str | None:
+        try:
+            return subprocess.run(["git", *arguments], cwd=Path(__file__).resolve().parent, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError):
+            return None
+
+    status = git("status", "--porcelain", "--", ":/src", ":/tests")
+    return {"git_head": git("rev-parse", "HEAD"), "git_dirty": None if status is None else bool(status)}
+
+
+def claim_holdout(freeze_path: Path, cache: Path, output: Path) -> list[Path]:
+    """Mark the holdout as started, beside the freeze and in the cache, or refuse.
+
+    One completed scoring blocks every later one, also from a copied or rebuilt freeze. A run that stopped before it
+    wrote its output showed no result, so only the same freeze may start again after it.
+    """
+    digest = hashlib.sha256(freeze_path.read_bytes()).hexdigest()
+    markers = [freeze_path.with_name(MARKER), cache / MARKER]
+    for marker in markers:
+        if not marker.exists():
+            continue
+        found = json.loads(marker.read_text(encoding="utf-8"))
+        if found["status"] != "started" or found["freeze_sha256"] != digest or Path(found["output"]).exists():
+            raise ValueError("The holdout has already been scored")
+    body = {"status": "started", "freeze_sha256": digest, "output": str(output),
+            "started_utc": datetime.now(UTC).isoformat()}
+    for marker in markers:
+        marker.write_text(json.dumps(body), encoding="utf-8")
+    return markers
+
+
 def cached_rows(cache: Path, data_dir: Path, last_season: int) -> tuple[dict[str, np.ndarray], dict]:
-    """Feature rows, cached by the hash of the data module and the last season."""
+    """Feature rows, cached by the hash of the data module, the box snapshots and the last season."""
     module = (Path(__file__).resolve().parent / CODE_FILES[0]).read_bytes().replace(b"\r\n", b"\n")
-    path = cache / f"rows_{last_season}_{hashlib.sha256(module).hexdigest()[:16]}.npz"
+    snapshots = json.dumps(snapshot_hashes(data_dir, last_season), sort_keys=True).encode()
+    path = cache / f"rows_{last_season}_{hashlib.sha256(module + snapshots).hexdigest()[:16]}.npz"
     if path.is_file():
         with np.load(path, allow_pickle=False) as found:
             rows = {key: found[key] for key in found.files}
@@ -386,8 +431,6 @@ def write_output(output: Path, tables: Mapping, extra: Mapping[str, object]) -> 
 
 
 def develop(data_dir: Path, cache: Path, output: Path, workers: int = 1) -> dict:
-    from .recalibration_study import provenance
-
     rows, coverage = cached_rows(cache, data_dir, max(DEVELOPMENT))
     if rows["season"].max() > max(DEVELOPMENT):
         raise ValueError("A season after development was loaded")
@@ -412,15 +455,13 @@ def develop(data_dir: Path, cache: Path, output: Path, workers: int = 1) -> dict
 
 
 def holdout(data_dir: Path, cache: Path, freeze_path: Path, output: Path, workers: int = 1) -> dict:
-    """Score 2025-26 once: the same code and settings as the freeze, and never twice for one freeze."""
-    from .recalibration_study import provenance
-
+    """Score 2025-26 once: the same code and settings as the freeze, and never a second time."""
     freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
-    marker = freeze_path.with_name("holdout_scored.json")
     if freeze["code_sha256"] != code_hash():
         raise ValueError("The code differs from the frozen development run")
-    if marker.exists():
-        raise ValueError("The holdout has already been scored for this freeze")
+    if any(json.loads(m.read_text(encoding="utf-8"))["status"] == "completed"
+           for m in (freeze_path.with_name(MARKER), cache / MARKER) if m.exists()):
+        raise ValueError("The holdout has already been scored")
     rows, coverage = cached_rows(cache, data_dir, HOLDOUT)
     settings = freeze["settings"]
     means, minutes, fits = chronological(rows, settings, (*DEVELOPMENT_CHAIN, HOLDOUT), workers)
@@ -429,8 +470,7 @@ def holdout(data_dir: Path, cache: Path, freeze_path: Path, output: Path, worker
     if again["crps_sha256"] != freeze["development_crps_sha256"]:
         raise ValueError("The development scores do not reproduce; the holdout was not scored")
     print("Development reproduced; scoring 2025-26 once", flush=True)
-    marker.write_text(json.dumps({"scored_utc": datetime.now(UTC).isoformat(), "output": str(output)}),
-                      encoding="utf-8")
+    markers = claim_holdout(freeze_path, cache, output)
     tables = report_period(rows, means, minutes, shapes, (HOLDOUT,), period_label(HOLDOUT), "holdout", False)
     write_output(output, tables, {
         "coefficients.csv": fits, "population.csv": population(rows),
@@ -438,6 +478,10 @@ def holdout(data_dir: Path, cache: Path, freeze_path: Path, output: Path, worker
                            for k, v in shapes.items()],
         "summary.json": {"freeze": str(freeze_path), "code_sha256": freeze["code_sha256"], "provenance": provenance(),
                          "coverage": coverage}})
+    for marker in markers:
+        body = json.loads(marker.read_text(encoding="utf-8"))
+        marker.write_text(json.dumps(body | {"status": "completed", "completed_utc": datetime.now(UTC).isoformat()}),
+                          encoding="utf-8")
     return tables
 
 

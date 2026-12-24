@@ -403,11 +403,43 @@ COLUMNS = ("game_date", "team_id", "team_abbreviation", "athlete_id", "athlete_p
            "free_throws_attempted", "offensive_rebounds", "turnovers")
 
 
+def closed_games(data_dir: Path, last_season: int) -> list:
+    """``daily_forecast.load_closed_history`` without opening any season after ``last_season``."""
+    from .current_data import CALENDARS, CLOSED_SEASONS
+    from .daily_forecast import (
+        SOURCE_CACHE,
+        _archive,
+        _completed,
+        _read_window,
+        validate_final_history,
+    )
+
+    games = [game for game in _archive(data_dir) if game.season_end_year <= last_season]
+    for season in CLOSED_SEASONS:
+        if season > last_season:
+            continue
+        calendar = CALENDARS[season]
+        observations, _ = _read_window(data_dir / SOURCE_CACHE, season, calendar.opening_day, calendar.last_game,
+                                       offline=True)
+        found = _completed(observations)
+        validate_final_history(found, season)
+        games.extend(found)
+    return games
+
+
+def snapshot_hashes(data_dir: Path, last_season: int) -> dict[str, str]:
+    """The recorded SHA-256 of each season's player-box snapshot, for cache keys and the freeze."""
+    from .q1_data import _player_manifest_path, _player_root, _read_player_manifest
+
+    root = _player_root(data_dir)
+    return {str(season): _read_player_manifest(root, season)["asset"]["sha256"]
+            for season in range(FIRST_TARGET - 1, last_season + 1) if _player_manifest_path(root, season).is_file()}
+
+
 def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
-    """Validated matches of 2018-19 to ``last_season``. Later seasons' box files are not opened."""
+    """Validated matches of 2018-19 to ``last_season``. No file of a later season is opened."""
     import duckdb
 
-    from .daily_forecast import load_closed_history
     from .q1_data import (
         _player_asset,
         _player_root,
@@ -421,7 +453,7 @@ def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
 
     if last_season > 2026:
         raise ValueError("2026-27 is reserved for a prospective test")
-    games = [g for g in load_closed_history(data_dir, offline=True).games if g.season_end_year <= last_season]
+    games = closed_games(data_dir, last_season)
     advanced = load_advanced(data_dir, games)
     labels, _ = q1_labels(data_dir, games, advanced)
     boxes, report = load_player_boxes(data_dir, games, advanced, labels)
