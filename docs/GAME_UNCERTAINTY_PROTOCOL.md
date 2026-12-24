@@ -84,7 +84,7 @@ U1 and U2 are fitted separately for total and margin. There are no other variant
 - The primary table per season and for 2025-26, and R against U0.
 - **Example for the report.** The development games of 2024-25 at the 10th and the 90th percentile of U2's width for the total, chosen by that rule alone.
 
-**Q1 total (descriptive).** Honest season-ahead B0 forecasts can be rebuilt: B0 is the league Q1 share on earlier dates times G_k's points, and the Q1 labels are in the local data. U0 for season *k* uses the B0 errors on the last third of the dates of season *k − 1*. U1 and U2 are built as above from the B0 errors of seasons 2020-21 to *k − 1*, with the total's disagreement and the expected Q1 total in place of the expected total. They do not enter the rule. If the labels cover less than 95% of the games of a season from 2020-21 on, Q1 is left out and the reason is given.
+**Q1 total (descriptive).** Honest season-ahead B0 forecasts can be rebuilt: B0 is the league Q1 share on earlier dates times G_k's points, and the Q1 labels are in the local data. U0 for season *k* uses the B0 errors on the last third of the dates of season *k − 1*. U1 and U2 are built as above from the B0 errors of seasons 2020-21 to *k − 1*, with the total's disagreement and the expected Q1 total in place of the expected total. For 2020-21 there is no earlier block, so its mean error c is set to 0. They do not enter the rule. If the labels cover less than 95% of the games of a season from 2020-21 on, Q1 is left out and the reason is given.
 
 ## Tests
 
