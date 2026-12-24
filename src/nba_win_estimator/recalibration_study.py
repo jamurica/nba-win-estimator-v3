@@ -788,12 +788,16 @@ def a5(g, frames, a1_result, a2_choice: str, result_dates, journal: Path, as_of:
 # --- Orchestration ---------------------------------------------------------------------------------------------
 
 
-def provenance() -> dict:
-    """The git commit and a hash of this study file, so the A1-A5 logic can be tied to a commit."""
+def provenance(study_file: str | Path) -> dict:
+    """The git commit, whether src or tests differ from it, and a hash of the calling study's file.
+
+    The pathspecs start at the root of the worktree, because git runs in the folder of ``study_file``. ``git_dirty`` is
+    None when git cannot tell.
+    """
     import hashlib
     import subprocess
 
-    here = Path(__file__).resolve()
+    here = Path(study_file).resolve()
 
     def git(*args: str) -> str | None:
         try:
@@ -802,8 +806,9 @@ def provenance() -> dict:
         except (OSError, subprocess.CalledProcessError):
             return None
 
-    return {"git_head": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain", "--", "src", "tests")),
-            "study_file_sha256": hashlib.sha256(here.read_bytes()).hexdigest()}
+    status = git("status", "--porcelain", "--", ":/src", ":/tests")
+    return {"git_head": git("rev-parse", "HEAD"), "git_dirty": None if status is None else bool(status),
+            "study_file": here.name, "study_file_sha256": hashlib.sha256(here.read_bytes()).hexdigest()}
 
 
 def _csv(path: Path, rows: Sequence[Mapping]) -> None:
@@ -894,7 +899,7 @@ def run(data_dir: Path, output: Path, cache_root: Path | None, as_of: datetime) 
         _csv(pending / "a5_alarms.csv", fifth["rows"])
         _write_json(pending / "summary.json", _plain({
             "started_utc": started.isoformat(), "as_of_utc": as_of.isoformat(), "code_hash": code_hash(),
-            "provenance": provenance(),
+            "provenance": provenance(__file__),
             "input_hash": inputs.input_hash, "cache": None if cache.folder is None else str(cache.folder),
             "gates": gates, "dropped_seasons": dropped,
             "seasons": {s: {"games": len(v.game_ids), "available": int(v.available.sum()), **v.audit,

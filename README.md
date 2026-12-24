@@ -62,6 +62,16 @@ Two pre-registered studies followed the benchmark (Stage 10 and Stage 8a). They 
 
 [Recalibration protocol](docs/RECALIBRATION_PROTOCOL.md) · [Availability protocol](docs/AVAILABILITY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#displayed-total-line-price-t2)
 
+## Player props, team strength and game uncertainty studies
+
+Three more pre-registered studies are finished (Stages 8b, 11 and 4). They are research only: **nothing in the app, the forecasts or the prices has changed**, and none of them shows a betting edge.
+
+- **Player props: stopped.** A boosting model forecasts points, rebounds and assists 1.1% to 2.7% better (CRPS) than a tuned weighted average of the player's earlier games. The probability of going over a line is not reliable for points and for points + rebounds + assists. A correction worked on 2022–23 to 2024–25 but failed its clean test on 5,694 player-games of 2026–27, where its P(over) was 2.4 to 2.8 percentage points too high. There is no app page. The lines were synthetic.
+- **Team strength: continues.** A model that follows each team's attack and defence from game to game, added to the ensemble as a fifth member, lowers the error of the total by about 0.11 points (14.78 to 14.67) and the log loss from 0.6260 to 0.6232 over 4,909 games. This is the version with schedule effects (M5b). The protocol preferred the simpler version without them (M5a); the maintainer chose M5b after seeing the results. The market line is still more accurate, by 0.50 points on the total. M5b is not in the app. It has to be built into a Candidate and pass the ensemble gate first.
+- **Uncertainty per game: stopped.** Neither variant could usefully tell certain from uncertain games before tipoff. The best gain was 0.30% CRPS against the required 0.5%, and one constant spread did as well. All games keep the same spread.
+
+[Player props protocol](docs/PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](docs/PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md) · [Game-uncertainty protocol](docs/GAME_UNCERTAINTY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research)
+
 ## Fair odds and win-probability calibration
 
 The forecast journal and the v4 forecast exports show fair decimal odds for the home and away teams: 1 / P of the issued Champion and ensemble win probability, with no bookmaker margin.

@@ -229,6 +229,40 @@ A total MAE alarm was dropped: it never fired in the study.
 
 The Stage 8a availability study ([protocol](AVAILABILITY_PROTOCOL.md)) stopped: the pre-registered rule passed no correction (Tipoff V3 margin MAE −0.083 points, Holm p = 0.117). Its descriptive table is shown as a note when the stored Q1 flags say one team misses two or more core players and the other none: in 2022–23 to 2024–25, measured with who actually played, the forecast overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note changes no forecast.
 
+## Player props, team strength and game uncertainty research
+
+Three pre-registered studies, finished on 2026-12-24. They change no forecast, price, artifact or export. Differences are new minus present, so negative is better. Intervals are 95% from a paired bootstrap of 14-day blocks, and p values are Holm-adjusted. None of the studies shows a betting edge.
+
+### Player props (Stage 8b): stopped
+
+[Protocol](PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](PLAYER_PROPS_SHAPE_PROTOCOL.md). Every forecast assumes that the player appears, and all lines are synthetic.
+
+- **Mean forecast.** On 47,061 player-games of 2022–23 to 2024–25 the boosting model V3 has a lower CRPS than a tuned weighted average: −1.1% to −1.2% on points, rebounds and assists without absences, and −1.7% to −2.7% when it knows which teammates are out.
+- **P(over).** For points and points + rebounds + assists (PRA) the present model puts P(over) about 2 percentage points too low on development. The correction S1 passed the rule there. On the clean test (5,694 player-games of 2026–27, scored once) it was worse than the present model in all four cells: log loss +0.0012 to +0.0015 and P(over) 2.4 to 2.8 points too high. A likely cause, found after the test, is that the mean forecast was about 0.4 points too high that season.
+- **Decision.** P(over) for points and PRA is not shown, and there is no app page. A teammate listed with a coach's decision, or with no reason, no longer counts as a known absence; this costs 0.10–0.15% CRPS and is closer to what is known before a game.
+
+### Dynamic team strength (Stage 11): continues with M5b
+
+[Protocol](TEAM_STRENGTH_PROTOCOL.md). M5a is a Kalman filter of team attack, defence, scoring level and home advantage. M5b adds rest, schedule density, travel, time zones and altitude. Each was added to the present ensemble as a fifth member, on 4,909 games of 2021–22 to 2024–25.
+
+| Ensemble with | Log loss (present 0.6260) | Holm p | Total MAE (present 14.78) | Holm p |
+|---|---|---|---|---|
+| M5a | −0.0010 [−0.0025, +0.0005] | 0.195 | −0.119 [−0.178, −0.059] | ≤ 0.002 |
+| M5b | −0.0027 [−0.0042, −0.0013] | ≤ 0.002 | −0.108 [−0.151, −0.067] | ≤ 0.002 |
+
+- **Decision, a departure from the protocol.** Both pass, and the protocol then prefers M5a as the simpler one. The maintainer chose M5b after seeing the results: the total is practically equal, M5b improves the win probability in all four development seasons, the effects of rest and altitude are plausible, and no 2026–27 game had been scored with either version.
+- **Reused holdout 2025–26.** It shows no difference between the two: log loss −0.0087 and −0.0086, total MAE −0.14 and −0.15 points.
+- **Against the line.** The ensemble with M5b is still 0.50 points behind the line on the total and adds nothing the line does not contain.
+- **Part of the gain may come from fresher fitting.** Against an ensemble whose models are refitted right up to the season, M5a gains only 0.04 points on the total in development (exploratory, not significant).
+- **Next.** M5b is not in production. It would enter a new Candidate, which the [activation gate](#ensemble-activation-gate) judges on new games. The gate shows that a Candidate is not clearly worse, not that it is better.
+
+### Uncertainty per game (Stage 4): stopped
+
+[Protocol](GAME_UNCERTAINTY_PROTOCOL.md). Two ways to give each game its own spread, conformal intervals by group (U1) and a scale model (U2), were compared with the present constant spread on 3,679 games of 2022–23 to 2024–25. The rule asked for a CRPS at least 0.5% lower.
+
+- The largest gain was 0.30% on the margin and 0.13% on the total (both U2). One constant spread fitted on more past errors gained as much (0.33% and 0.12%), so nothing came from telling games apart.
+- **Decision.** One constant spread stays for all games. Its 80% interval covered 78.7% of the totals and 80.7% of the margins.
+
 ## Q1 points research (Phase A)
 
 Phase A estimates home and away first-quarter points offline. It asks whether a dedicated Q1 model beats B0, the league Q1 share times the v4 ensemble's points. It also measures what absences of core players change. The commands are `python -m nba_win_estimator.q1_experiment develop` and then `holdout`. They write only under `data/q1/exports/`. No forecast, journal entry, registry entry or workbook changes. [Q1 protocol](Q1_PROTOCOL.md) · [Q1 sources](DATA_SOURCES.md#q1-labels-and-player-box-scores)

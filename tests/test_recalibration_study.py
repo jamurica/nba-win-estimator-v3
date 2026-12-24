@@ -147,3 +147,45 @@ def test_inputs_hash_changes_with_a_feature():
             self.game, self.features = Game(score), {"x": feature}
 
     assert inputs_hash([Row(101, 1.0)], {}) != inputs_hash([Row(101, 2.0)], {})
+
+
+def test_provenance_sees_changes_in_src_and_tests_and_hashes_the_callers_file(tmp_path):
+    import hashlib
+    import subprocess
+
+    package = tmp_path / "src" / "package"
+    package.mkdir(parents=True)
+    (tmp_path / "tests").mkdir()
+    caller, check = package / "some_study.py", tmp_path / "tests" / "test_some.py"
+    caller.write_text("A = 1\n")
+    check.write_text("B = 1\n")
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *args], cwd=tmp_path, check=True,
+                       capture_output=True)
+
+    try:
+        git("init")
+        git("add", "src", "tests")
+        git("commit", "-m", "start")
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("git is not available")
+    clean = study.provenance(caller)
+    assert clean["git_dirty"] is False and len(clean["git_head"]) == 40
+    assert clean["study_file"] == "some_study.py"
+    assert clean["study_file_sha256"] == hashlib.sha256(caller.read_bytes()).hexdigest()
+    (tmp_path / "notes.txt").write_text("outside src and tests")
+    assert study.provenance(caller)["git_dirty"] is False
+    check.write_text("B = 2\n")  # a change in tests only
+    assert study.provenance(caller)["git_dirty"] is True
+    check.write_text("B = 1\n")
+    (package / "new_module.py").write_text("C = 1\n")  # an untracked file in src
+    assert study.provenance(caller)["git_dirty"] is True
+
+
+def test_provenance_does_not_call_an_unknown_state_clean(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    caller = tmp_path / "some_study.py"
+    caller.write_text("A = 1\n")
+    found = study.provenance(caller)
+    assert found["git_head"] is None and found["git_dirty"] is None
