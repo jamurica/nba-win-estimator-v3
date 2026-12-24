@@ -209,6 +209,64 @@ def test_effects_and_strengths_are_recovered_from_simulated_scores():
     assert effects == pytest.approx([-1.5, 1.0], abs=0.6)
 
 
+def test_all_twelve_effects_are_recovered_exactly_when_added_to_the_same_scores():
+    """Generalised least squares is linear in the scores: known effects shift the estimates by exactly themselves."""
+    games = calendar((2019, 2020), days=60, seed=5)
+    facts = ts.schedule_facts(games)
+    own, other = np.asarray([-2.0, 1.0, -0.5, -1.5, 0.4, -3.0]), np.asarray([1.0, 0.5, 0.2, 0.7, -0.3, 2.0])
+    moved = [replace(g, home_score=g.home_score + facts[g.game_id][0] @ own + facts[g.game_id][1] @ other,
+                     away_score=g.away_score + facts[g.game_id][1] @ own + facts[g.game_id][0] @ other) for g in games]
+    before, after = (ts.run_filter(PARAMETERS, ts.slates(value, facts))[1] for value in (games, moved))
+    assert after - before == pytest.approx(np.concatenate([own, other]), abs=1e-6)
+
+
+def simulated_scores(p: dict, seasons: int, days: int, seed: int) -> list[ts.Slate]:
+    """Scores drawn from the model itself, written from the protocol and not with the filter's own code."""
+    rng = np.random.default_rng(seed)
+    spread = {"a": p["year_attack"] / math.sqrt(1 - p["phi"] ** 2), "d": p["year_defence"] / math.sqrt(1 - p["phi"] ** 2)}
+    attack, defence = rng.normal(0, spread["a"], ts.N), rng.normal(0, spread["d"], ts.N)
+    level, home, games = 110.0, 2.5, []
+    for season in range(2019, 2019 + seasons):
+        if season > 2019:
+            attack = p["phi"] * attack + rng.normal(0, p["year_attack"], ts.N)
+            defence = p["phi"] * defence + rng.normal(0, p["year_defence"], ts.N)
+            level, home = level + rng.normal(0, p["year_level"]), home + rng.normal(0, p["year_home"])
+        for step in range(days):
+            if step:
+                attack = attack + rng.normal(0, p["day_attack"], ts.N)
+                defence = defence + rng.normal(0, p["day_defence"], ts.N)
+                level += rng.normal(0, p["day_level"])
+            order = rng.permutation(ts.N)
+            for slot in range(10):
+                i, j = order[2 * slot], order[2 * slot + 1]
+                noise = rng.multivariate_normal([0, 0], p["sigma"] ** 2 * np.asarray([[1, p["r"]], [p["r"], 1]]))
+                games.append(Game(f"{season}{step:03d}{slot:02d}", date(season - 1, 11, 1) + timedelta(days=step), season,
+                                  ts.TEAMS[i], ts.TEAMS[j], level + home / 2 + attack[i] - defence[j] + noise[0],
+                                  level - home / 2 + attack[j] - defence[i] + noise[1]))
+    return ts.slates(games)
+
+
+def test_the_likelihood_prefers_the_true_dynamics_of_a_simulation():
+    true = {"sigma": 6.0, "r": 0.4, "day_attack": 0.6, "day_defence": 0.5, "day_level": 0.7, "year_attack": 6.0,
+            "year_defence": 5.0, "year_level": 4.0, "year_home": 0.5, "phi": 0.6}
+    data = simulated_scores(true, 5, 40, 11)
+    best = ts.run_filter(true, data)[0]
+    for name in ("sigma", "day_attack", "day_defence", "day_level", "year_attack", "year_defence"):
+        for factor in (0.4, 2.5):
+            assert ts.run_filter({**true, name: true[name] * factor}, data)[0] < best - 2, (name, factor)
+    for name, values in (("r", (-0.1, 0.8)), ("phi", (0.1, 0.95))):
+        for value in values:
+            assert ts.run_filter({**true, name: value}, data)[0] < best - 2, (name, value)
+
+
+def test_the_start_is_the_one_of_the_protocol():
+    mean, cov = ts._initial(PARAMETERS, 1)
+    assert mean[ts.LEVEL, 0] == 110 and mean[ts.HOME, 0] == 2.5 and not mean[:ts.LEVEL].any()
+    spread = 2.5 ** 2 / (1 - 0.7 ** 2)
+    assert np.diag(cov) == pytest.approx([spread] * (2 * ts.N) + [100, 4])
+    assert np.count_nonzero(cov) == ts.STATES
+
+
 def test_the_likelihood_fit_finds_the_noise_of_a_simulation():
     games = calendar((2019,), days=30, seed=7)
     start = {**ts.START, "sigma": 8.0, "r": 0.0}
@@ -252,9 +310,32 @@ def test_schedule_facts_on_a_hand_made_calendar():
 
 
 def test_games_of_the_date_itself_do_not_count():
+    """An artificial second game of Boston on the same date sees neither the first game nor the trip to it."""
     day = date(2020, 12, 22)
-    games = [Game("1", day, 2021, "BOS", "NYK"), Game("2", day, 2021, "DEN", "LAL")]
-    assert all(np.all(value[:, 2] == 0) for value in ts.schedule_facts(games).values())
+    games = [Game("1", day, 2021, "LAL", "BOS"), Game("2", day, 2021, "BOS", "NYK")]
+    second = dict(zip(ts.FACTS, ts.schedule_facts(games)["2"][0], strict=True))
+    assert (second["Games in 7 days"], second["Travel"], second["Long rest"]) == (0, 0, 1)
+
+
+@pytest.mark.parametrize(("gap", "none", "long"), [(1, 1, 0), (2, 0, 0), (3, 0, 0), (4, 0, 1)])
+def test_long_rest_starts_with_three_days_without_a_game(gap, none, long):
+    first = date(2020, 12, 22)
+    games = [Game("1", first, 2021, "BOS", "NYK"), Game("2", first + timedelta(days=gap), 2021, "BOS", "NYK")]
+    assert ts.schedule_facts(games)["2"][0, :2].tolist() == [none, long]
+
+
+def test_the_seven_days_end_at_the_seventh_date_before_the_game():
+    first = date(2020, 12, 22)
+    games = [Game("1", first, 2021, "BOS", "NYK"), Game("2", first + timedelta(days=1), 2021, "BOS", "NYK"),
+             Game("3", first + timedelta(days=8), 2021, "BOS", "NYK")]
+    assert ts.schedule_facts(games)["3"][0, 2] == 1
+
+
+def test_every_row_holds_the_facts_of_the_scoring_team_and_then_of_its_opponent():
+    game = Game("1", date(2020, 12, 22), 2021, "BOS", "NYK")
+    home, away = np.arange(6.0), np.arange(6.0) + 10
+    slate = ts.slates([game], {"1": np.stack([home, away])})[0]
+    assert slate.x[0].tolist() == [*home, *away] and slate.x[1].tolist() == [*away, *home]
 
 
 def test_time_zones_follow_the_date():
@@ -404,6 +485,73 @@ def test_a_model_missing_in_one_season_is_left_out_of_the_pool():
 
 def points_near(count: int, seed: int) -> np.ndarray:
     return np.random.default_rng(seed).normal(112, 9, (count, 2))
+
+
+def fit_of(season: int, seasons: list[int], **changes) -> ts.Fit:
+    return ts.Fit({**PARAMETERS, **changes}, [], {"season": season, "fit_seasons": seasons})
+
+
+def test_every_season_is_forecast_with_its_own_earlier_parameters():
+    data = {"M5a": ts.slates(GAMES)}
+    fits = {("M5a", 2020): fit_of(2020, [2019], phi=0.2), ("M5a", 2021): fit_of(2021, [2019, 2020], phi=0.9)}
+    found = study.m5_forecasts(data, fits)["M5a"]
+    for season in (2020, 2021):
+        own = ts.forecast(data["M5a"], season, fits["M5a", season])
+        assert len(own) == 400 and all(same(found[i], own[i]) for i in own)
+    for wrong in ({("M5a", 2020): fits["M5a", 2021]}, {("M5a", 2020): fit_of(2020, [2019, 2020])}):
+        with pytest.raises(ValueError, match="fitted on"):
+            study.m5_forecasts(data, wrong)
+
+
+def season_of_members(seed: int = 3) -> tuple[study.Members, dict, dict, dict]:
+    """A fusion block, a calibration block and a season with noisy M1-M4 and an almost perfect M5."""
+    rng = np.random.default_rng(seed)
+    truth, rows, m5, blocks = {}, {}, {}, []
+    for part, count, first in (("fusion", 120, date(2021, 10, 20)), ("block", 150, date(2022, 1, 20)),
+                               ("test", 60, date(2022, 10, 20))):
+        ids = [f"{part}{i}" for i in range(count)]
+        scores = np.round(rng.normal(112, 11, (count, 2))) + np.asarray([0.25, 0])
+        for i, (game_id, score) in enumerate(zip(ids, scores, strict=True)):
+            truth[game_id] = score
+            m5[game_id] = score + rng.normal(0, 0.2, 2)
+            rows[game_id] = SimpleNamespace(
+                game=SimpleNamespace(game_id=game_id, game_date=first + timedelta(days=i // 5), home_score=score[0],
+                                     away_score=score[1], season_end_year=2023 if part == "test" else 2022),
+                features={"home_games_played": i // 2, "away_games_played": i // 2 + 1}, elo_home_win_probability=0.6)
+        blocks += [ids, scores[:, None] + rng.normal(0, 9, (count, 4, 2))]
+    dates = [sorted({rows[i].game.game_date for i in blocks[at]}) for at in (0, 2)]
+    return study.Members(2023, *dates, *blocks), rows, m5, truth
+
+
+def test_the_fifth_member_is_aligned_with_the_games_of_every_block():
+    members, rows, m5, truth = season_of_members()
+    value = study.build_ensemble(members, rows, m5, "M5a")
+    assert value.names == (*MODEL_NAMES, "M5a") and all(w[-1] > 0.95 for w in value.weights)
+    assert np.abs(value.calibration.residual_total).max() < 6  # the block's own games, not shuffled ones
+    assert np.abs(value.points - np.asarray([truth[i] for i in members.test_ids])).mean() < 1
+    present = study.build_ensemble(members, rows)
+    assert present.names == MODEL_NAMES and np.abs(present.calibration.residual_total).max() > 10
+
+
+def test_single_models_and_the_frame_of_a_season():
+    members, rows, m5, truth = season_of_members()
+    forecasts = {"M5a": {i: ts.Forecast(*map(float, v), np.diag([100.0, 90.0])) for i, v in m5.items()}}
+    v3 = {i: SimpleNamespace(home_win_probability=0.5, projected_home_points=110, projected_away_points=108) for i in rows}
+    singles = study.single_models(members, rows, forecasts, v3, 2023)
+    assert "v3" in singles and "v3" not in study.single_models(members, rows, forecasts, v3, 2022)
+    assert singles["M5a own normal"]["margin_sd"] == pytest.approx(math.sqrt(190))
+    frame = study.frame_of(members, rows, {study.PRESENT: study.build_ensemble(members, rows)}, singles, 2023)
+    assert frame["early"].tolist() == [i // 2 < 15 for i in range(60)]  # fewer than 15 games played before this one
+    assert np.abs(frame["total"] - frame["models"]["M5a"]["total"]).max() < 2
+    assert frame["total"].tolist() == [truth[i].sum() for i in frame["ids"]]
+
+
+def test_the_cache_key_of_the_members_follows_features_and_box_scores():
+    rows = [SimpleNamespace(game="a", features={"x": 1.0})]
+    base = study.inputs_hash(rows, {"a": 1})
+    assert base == study.inputs_hash([SimpleNamespace(game="a", features={"x": 1.0})], {"a": 1})
+    assert base != study.inputs_hash([SimpleNamespace(game="a", features={"x": 1.1})], {"a": 1})
+    assert base != study.inputs_hash(rows, {"a": 2})
 
 
 def test_the_gate_stops_on_any_difference():

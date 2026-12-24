@@ -61,7 +61,8 @@ SUSPICIOUS = {"log loss": -0.010, "total MAE": -0.30}
 EARLY_GAMES = 15
 PHASES = (("games 1-15", 0, 15), ("games 16-27", 15, 27), ("games 28-54", 27, 54), ("games 55-82", 54, 999))
 CODE_FILES = ("team_strength.py", "team_strength_study.py", "recalibration_forecasts.py", "v40_experiment.py",
-              "v40_model.py", "modeling.py", "market_history_metrics.py")
+              "v40_model.py", "modeling.py", "market_history_metrics.py", "features.py", "v40_features.py",
+              "v40_data.py", "teams.py")
 
 
 def period_label(season: int) -> str:
@@ -488,7 +489,22 @@ def games_hash(history: Sequence) -> str:
                                 g.home_score, g.away_score, bool(g.neutral_site), g.stage] for g in history]).encode())
 
 
+def inputs_hash(rows: Sequence, labels: Mapping) -> str:
+    """The values M1-M4 are fitted on: every feature row and every box-score label."""
+    return _digest(*(repr(row).encode() for row in rows), *(repr((k, labels[k])).encode() for k in sorted(labels)))
+
+
 # --- Study -----------------------------------------------------------------------------------------------------
+
+
+def m5_forecasts(data: Mapping[str, Sequence], fits: Mapping[tuple[str, int], Fit]) -> dict[str, dict]:
+    """Forecasts of every season with the parameters fitted before that same season, by variant and game ID."""
+    found: dict[str, dict] = {variant: {} for variant in data}
+    for (variant, season), fitted in fits.items():
+        if fitted.audit["season"] != season or max(fitted.audit["fit_seasons"]) >= season:
+            raise ValueError(f"{variant} for {season} was fitted on {fitted.audit['fit_seasons']}")
+        found[variant] |= forecast(data[variant], season, fitted)
+    return found
 
 
 def frame_of(members: Members, by_id: Mapping, ensembles: Mapping[str, Ensemble], singles: Mapping[str, dict],
@@ -584,7 +600,7 @@ def run(data_dir: Path, stage10: Path, cache: Path, output: Path, workers: int) 
     inputs = load_inputs(data_dir)
     by_id = {row.game.game_id: row for row in inputs.rows}
     print("Games:", len(inputs.history), "eligible rows:", len(inputs.rows), flush=True)
-    key = f"{code_hash(CODE_FILES[1:6])}_{games_hash(inputs.history)}"
+    key = f"{code_hash(CODE_FILES[1:6])}_{inputs_hash(inputs.rows, inputs.labels)}"
     members = cached(cache, {s: f"members_{s}_{key}.json" for s in SCORED}, Members.from_json, _members_job,
                      (inputs.rows, inputs.labels), workers)
     present = {s: build_ensemble(members[s], by_id) for s in SCORED}
@@ -598,9 +614,7 @@ def run(data_dir: Path, stage10: Path, cache: Path, output: Path, workers: int) 
     key = f"{code_hash(CODE_FILES[:1])}_{games_hash(inputs.history)}"
     fits = cached(cache, {(v, s): f"{v}_{s}_{key}.json" for v in VARIANTS for s in reversed(M5_SEASONS)},
                   lambda body: Fit(**body), _fit_job, (data,), workers)
-    m5 = {v: {} for v in VARIANTS}
-    for (variant, season), value in fits.items():
-        m5[variant] |= forecast(data[variant], season, value)
+    m5 = m5_forecasts(data, fits)
     points = {v: {i: np.asarray([f.home, f.away]) for i, f in m5[v].items()} for v in VARIANTS}
     print("M5 forecasts:", {v: len(m5[v]) for v in VARIANTS}, flush=True)
     v3 = dict(zip([r.game.game_id for r in inputs.rows], load_frozen_model(data_dir).predict_many(inputs.rows),

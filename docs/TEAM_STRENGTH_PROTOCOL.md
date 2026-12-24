@@ -142,6 +142,15 @@ If both variants pass, M5a is preferred as the simpler one. If none passes, the 
 
 Synthetic data only: a game's own score and later games never change its forecast; games of one date do not see each other; parameters and coefficients of season *s* ignore season *s* and later; the filter equals a direct Gaussian computation; simulated parameters and effects are recovered; schedule facts on hand-made calendars; the general fusion equals production for four members; the rule at its limits.
 
+## Clarifications of 2026-12-24, after the first run and the review
+
+These lines only describe what the code already did. They change no definition, number or decision.
+
+- At a neutral site the time-zone fact is 0, like the travel, for the same reason: the venue is not named.
+- R1 is applied to the stored G_2026. R0 shows that the rebuilt ensemble equals it.
+- The suspicion limits apply to the pooled primary table. Single seasons and subgroups that pass them are named in the report.
+- The cached forecasts of M1–M4 are keyed by the feature values and box-score labels themselves, not only by the code and the games.
+
 ## Review and outputs
 
 - An independent reviewer without prior context checks leakage first, then the definitions, the gate, the rule and Holm. Confirmed findings are fixed and the study is rerun into a new directory; earlier runs are kept.
