@@ -197,6 +197,22 @@ def test_start_command_listens_locally_without_telemetry(tmp_path):
     assert arguments[arguments.index("--browser.gatherUsageStats") + 1] == "false"
     # Without exports the command stops before starting a server.
     assert main(["--data-dir", str(tmp_path)]) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_app_starts_on_copied_backups_so_that_the_source_can_be_chosen(tmp_path, monkeypatch):
+    from streamlit.web import cli
+
+    from nba_win_estimator.app.__main__ import main
+
+    monkeypatch.setattr(cli, "main", lambda: 0)
+    monkeypatch.setattr("sys.argv", ["app"])
+    monkeypatch.setenv(DATA_DIR_ENV, "")
+    monkeypatch.setenv(DEMO_ENV, "")
+    (tmp_path / "backups").mkdir()
+    assert main(["--data-dir", str(tmp_path)]) == 0
+    assert (tmp_path / "exports" / "current").is_dir()
+
 
 def test_training_backtest_rows_are_labelled_apart_from_live_forecasts(demo):
     assert notes.source_label("retrospective_2025_26") == notes.TRAINING_BACKTEST

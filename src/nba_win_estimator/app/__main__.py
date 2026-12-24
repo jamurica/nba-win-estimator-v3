@@ -45,8 +45,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         data_dir = args.data_dir.resolve()
         if not (data_dir / "exports" / "current").is_dir():
-            print(f"No exports under {data_dir}. Run Daily Update first, or start with --demo.", file=sys.stderr)
-            return 2
+            # Only a copied backup or saved inputs, for example. The app has to start, because the input source is
+            # chosen there and the launcher waits for that choice.
+            if not any((data_dir / name).is_dir() for name in ("inputs", "backups")):
+                print(f"No exports under {data_dir}. Run Daily Update first, or start with --demo.", file=sys.stderr)
+                return 2
+            (data_dir / "exports" / "current").mkdir(parents=True)
         os.environ.update({DATA_DIR_ENV: str(data_dir), DEMO_ENV: "0"})
     print(f"Open http://127.0.0.1:{args.port} in a browser. Press Ctrl+C here to stop the app.")
     sys.argv = ["streamlit", "run", str(MAIN), *server_arguments(args.port)]

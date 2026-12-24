@@ -28,6 +28,7 @@ MARK = Path("app") / "launcher.json"
 INTERRUPTED = Path("app") / "interrupted"
 RUNS = Path("app") / "runs"
 ACTIVE_FILE = "active.json"
+MENU = "menu"  # The operation of a launcher whose menu is open.
 JOURNAL = CURRENT / "forecast_ledger.sqlite3"
 LOCK_WAIT_SECONDS = 2.0  # The app looks at the lock file for an instant; that must not refuse a launcher.
 CLAIM_SECONDS = 60
@@ -175,7 +176,7 @@ def process_started(pid: object) -> float | None:
 def _seconds(value: object) -> float | None:
     try:
         return datetime.fromisoformat(str(value)).timestamp()
-    except ValueError:
+    except (ValueError, OSError, OverflowError):  # Windows refuses years outside 1970-3000.
         return None
 
 
@@ -237,6 +238,13 @@ def write_record(path: Path, value: Mapping) -> None:
     _patiently(lambda: _atomic_write(path, content))
 
 
+def create_record(path: Path, value: Mapping) -> None:
+    """Write a small JSON record that must not exist yet; FileExistsError when it does."""
+    content = (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+    with path.open("xb") as stream:
+        stream.write(content)
+
+
 def move_record(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     _patiently(lambda: source.replace(target))
@@ -287,9 +295,12 @@ def clear_mark(data_dir: Path) -> None:
 
 
 def keep_old_mark(data_dir: Path) -> Path | None:
-    """Move the mark of an interrupted launcher to ``data/app/interrupted``. Call it only while holding the lock."""
+    """Move the mark of an interrupted launcher to ``data/app/interrupted``. Call it only while holding the lock.
+
+    A mark of the menu is left for the next one to replace: no operation had been chosen, so nothing was interrupted.
+    """
     source = Path(data_dir) / MARK
-    if not source.is_file():
+    if not source.is_file() or (read_mark(data_dir) or {}).get("operation") == MENU:
         return None
     target = Path(data_dir) / INTERRUPTED / f"launcher_{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.json"
     move_record(source, target)
@@ -303,7 +314,7 @@ def keep_old_mark(data_dir: Path) -> Path | None:
 class Leftover:
     """Something an interrupted run left, what it means and what to do about it."""
 
-    kind: str  # "launcher", "run", "journal", "temporary", "download" or "workbook"
+    kind: str  # "launcher", "run", "journal", "temporary", "backup", "download" or "workbook"
     path: Path
     text: str
 
@@ -338,17 +349,18 @@ def leftovers(data_dir: Path, outputs: Path | None = None) -> list[Leftover]:
     outputs = data_dir.parent / "outputs" if outputs is None else outputs
     found = []
     mark = read_mark(data_dir)
-    if mark is not None and not (mark.get("pid") == os.getpid() or owner_alive(mark, since="started_at_utc")):
+    if mark is not None and mark.get("operation") != MENU and not (
+            mark.get("pid") == os.getpid() or owner_alive(mark, since="started_at_utc")):
         found.append(Leftover("launcher", data_dir / MARK, (
             f"A launcher run did not finish: {mark.get('operation') or 'unknown operation'}, started "
             f"{_when(mark.get('started_at_utc'))}. Its process is gone and it blocks nothing. Run the operation again. "
-            "The next launcher start moves this record to data/app/interrupted.")))
+            "A launcher start moves this record to data/app/interrupted.")))
     active = active_run(data_dir)
     if active is not None and not run_alive(data_dir, active) and not _run_finished(data_dir, active):
         found.append(Leftover("run", data_dir / RUNS / ACTIVE_FILE, (
             f"A run started from the app did not finish: {active.get('label') or 'unknown operation'}, started "
             f"{_when(active.get('claimed_at_utc'))}. Its process is gone and it blocks nothing. Read its log on the "
-            "Operations page and run it again. The next start from the app moves this record to the folder of its run.")))
+            "Operations page and run it again. A start from the app moves this record to the folder of its run.")))
     hot = data_dir / JOURNAL.with_name(JOURNAL.name + "-journal")
     if hot.is_file() and _age(hot) > TEMPORARY_SECONDS:
         found.append(Leftover("journal", hot, (
@@ -359,6 +371,11 @@ def leftovers(data_dir: Path, outputs: Path | None = None) -> list[Leftover]:
             if path.is_file() and _age(path) > TEMPORARY_SECONDS:
                 found.append(Leftover("temporary", path, (
                     "An unfinished temporary file. No program reads it; you may delete it.")))
+    for path in sorted((data_dir / "backups").glob("journal_and_models_*")):
+        if path.is_dir() and not (path / "receipt.json").is_file() and _age(path) > TEMPORARY_SECONDS:
+            found.append(Leftover("backup", path, (
+                "An incomplete backup: it has no receipt.json. Do not restore from it. Run Backup Database again; "
+                "you may delete this folder.")))
     for path in sorted((data_dir / "cache").glob("*/v32-refresh-*")):
         if _age(path) > TEMPORARY_SECONDS:
             found.append(Leftover("download", path, (

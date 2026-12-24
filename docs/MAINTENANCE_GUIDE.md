@@ -337,6 +337,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 4. With nothing running, these leftovers are not read and may be removed:
    - `*.tmp` files from an interrupted file write in `data/exports`, `data/inputs` or `data/models`;
    - the records of interrupted runs in `data/app/interrupted`;
+   - a `data/backups/journal_and_models_*` folder without `receipt.json`: an incomplete backup, never to be restored;
    - `data/cache/balldontlie-nba-v1/v32-refresh-*` from an interrupted Force or Full Data Refresh; the live cache is changed only after the download validates.
 5. A folder `outputs/.excel-*` is a staging folder of a workbook refresh by version 4. **If it holds `previous.xlsx`, that is your workbook as it was before the refresh**: open the workbook in `outputs` first, and keep `previous.xlsx` if that one does not open. Otherwise the folder can be removed.
 6. Run the operation again. Daily Update verifies the sources and journal again; the journal is append-only, so a repeated issuance with the same inputs reuses the saved forecast.

@@ -103,6 +103,25 @@ def test_wrong_arguments_stop_before_the_lock(data, panel, capsys, arguments, me
     assert not panel.seen and not run_state.lock_path(data).exists()
 
 
+def test_an_installed_copy_needs_the_data_folder_named(tmp_path, panel, capsys, monkeypatch):
+    monkeypatch.setattr(launcher, "project_root", lambda: tmp_path)
+    assert launcher.main([]) == 1
+    assert "Name the data folder with --data-dir" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == [] and not panel.seen
+
+
+@pytest.mark.parametrize("used", [*launcher.USED, None])
+def test_only_an_unused_data_folder_starts_with_the_app_as_its_source(tmp_path, panel, used):
+    fit = tmp_path / "exports" / "current" / "model.json"  # The frozen fit comes before the first Daily Update.
+    fit.parent.mkdir(parents=True)
+    fit.write_text("{}", encoding="utf-8")
+    if used is not None:
+        (tmp_path / used).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / used).write_text("{}", encoding="utf-8")
+    assert launcher.main(["--data-dir", str(tmp_path)]) == (0 if used is None else 1)
+    assert len(panel.seen) == (used is None)
+
+
 def test_a_missing_data_folder_is_refused_and_not_created(tmp_path, panel, capsys):
     assert launcher.main(["--data-dir", str(tmp_path / "typo")]) == 1
     assert "does not exist" in capsys.readouterr().err
@@ -223,19 +242,40 @@ def test_a_short_look_at_the_lock_file_does_not_refuse_a_start(data, panel):
 def test_a_killed_launcher_frees_the_lock_is_reported_and_blocks_nothing(data, panel, capsys):
     first = _process(data, "--menu")
     _wait_until(lambda: run_state.read_mark(data) is not None or first.poll() is not None)
-    interrupted = run_state.read_mark(data)
+    menu = run_state.read_mark(data)
     first.kill()
     first.communicate(timeout=60)
-    _wait_until(lambda: not run_state.pid_alive(interrupted["pid"]))
+    _wait_until(lambda: not run_state.pid_alive(menu["pid"]))
     assert run_state.lock_path(data).is_file() and not run_state.launcher_running(data)
+    # Only the menu was open: nothing had been chosen, so nothing was interrupted.
+    assert menu["operation"] == "menu" and run_state.leftovers(data) == []
+    interrupted = {**menu, "operation": "evaluate"}
+    run_state.write_record(data / run_state.MARK, interrupted)
     leftover, = run_state.leftovers(data)
-    assert leftover.kind == "launcher" and "did not finish: menu" in leftover.text
+    assert leftover.kind == "launcher" and "did not finish: evaluate" in leftover.text
 
     assert launcher.main(["--operation", "daily", "--data-dir", str(data)]) == 0
     assert "Left by an earlier run" in capsys.readouterr().out and len(panel.seen) == 1
     kept, = (data / run_state.INTERRUPTED).glob("launcher_*.json")  # Moved aside, not deleted.
-    assert json.loads(kept.read_text(encoding="utf-8"))== interrupted
+    assert json.loads(kept.read_text(encoding="utf-8")) == interrupted
     assert run_state.leftovers(data) == []
+
+
+@pytest.mark.parametrize("started", ["2026-12-01T00:00:00+00:00", "0001-01-01T00:00:00", "9999-12-31T23:59:59", "?"])
+def test_an_old_record_that_cannot_be_moved_does_not_stop_the_operation(data, panel, capsys, monkeypatch, started):
+    run_state.write_record(data / run_state.MARK, {"operation": "daily", "pid": DEAD, "started_at_utc": started})
+    (data / run_state.INTERRUPTED).write_text("a file where the folder should be", encoding="utf-8")
+    assert launcher.main(["--data-dir", str(data)]) == 0
+    assert len(panel.seen) == 1 and "The operation runs all the same" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Only Windows refuses to move a file another program reads")
+def test_an_old_record_held_by_another_program_does_not_stop_the_operation(data, panel, monkeypatch):
+    monkeypatch.setattr(run_state, "LOCK_WAIT_SECONDS", 0.1)
+    run_state.write_record(data / run_state.MARK, {"operation": "daily", "pid": DEAD})
+    with (data / run_state.MARK).open("rb"):
+        assert launcher.main(["--data-dir", str(data)]) == 0
+    assert len(panel.seen) == 1
 
 
 def test_leftovers_are_named_in_plain_words_and_nothing_is_deleted(data):
@@ -245,6 +285,10 @@ def test_leftovers_are_named_in_plain_words_and_nothing_is_deleted(data):
     (outputs / ".excel-1").mkdir(parents=True)
     (outputs / ".excel-1" / "previous.xlsx").write_bytes(b"workbook")
     (outputs / ".excel-2").mkdir()
+    for name, files in (("journal_and_models_1", ["receipt.json"]), ("journal_and_models_2", [])):
+        (data / "backups" / name).mkdir(parents=True)
+        for file in files:
+            (data / "backups" / name / file).write_text("{}", encoding="utf-8")
     (data / "cache" / "nba" / "v32-refresh-x").mkdir(parents=True)
     runs = data / run_state.RUNS
     runs.mkdir(parents=True)
@@ -254,12 +298,13 @@ def test_leftovers_are_named_in_plain_words_and_nothing_is_deleted(data):
     (out / "old.csv.tmp").write_text("half", encoding="utf-8")
     (out / "forecast_ledger.sqlite3-journal").write_bytes(b"undo")
     (out / "saving_now.csv.tmp").write_text("half", encoding="utf-8")
-    for path in (out / "old.csv.tmp", out / "forecast_ledger.sqlite3-journal", data / "cache" / "nba" / "v32-refresh-x"):
+    for path in (out / "old.csv.tmp", out / "forecast_ledger.sqlite3-journal", data / "cache" / "nba" / "v32-refresh-x",
+                 data / "backups" / "journal_and_models_1", data / "backups" / "journal_and_models_2"):
         os.utime(path, (0, 0))
     before = sorted(data.parent.rglob("*"))
     found = {(item.kind, item.path.name): item.text for item in run_state.leftovers(data)}
     assert set(found) == {("run", "active.json"), ("journal", "forecast_ledger.sqlite3-journal"),
-                          ("temporary", "old.csv.tmp"), ("download", "v32-refresh-x"),
+                          ("temporary", "old.csv.tmp"), ("backup", "journal_and_models_2"), ("download", "v32-refresh-x"),
                           ("workbook", ".excel-1"), ("workbook", ".excel-2")}
     assert "Do NOT delete" in found["journal", "forecast_ledger.sqlite3-journal"]
     assert "previous.xlsx, your workbook" in found["workbook", ".excel-1"]

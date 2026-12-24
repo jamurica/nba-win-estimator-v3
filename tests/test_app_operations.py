@@ -129,6 +129,33 @@ def test_an_unreadable_claim_does_not_block_and_is_kept(app_dir, root):
     assert kept.read_text(encoding="utf-8") == "{half"
 
 
+def test_a_run_that_started_keeps_its_claim_when_the_record_cannot_be_written(app_dir, root, monkeypatch):
+    active = app_dir / "app" / "runs" / "active.json"
+    write = run_state.write_record
+
+    def held(path, value):  # Another program reads active.json for longer than the app waits.
+        if path == active:
+            raise PermissionError("held")
+        write(path, value)
+
+    monkeypatch.setattr(run_state, "write_record", held)
+    monkeypatch.setattr(runs, "_spawn", lambda folder, root: os.getpid())
+    first = runs.start_run(app_dir, [runs.Step("evaluate")], label="Test job", root=root)
+    assert first["pid"] == os.getpid() and json.loads(active.read_text("utf-8"))["run_id"] == first["run_id"]
+    with pytest.raises(runs.RunRefused, match="Test job is running"):
+        runs.start_run(app_dir, [runs.Step("backup")], label="Second", root=root)
+
+
+def test_a_claim_made_by_another_app_in_the_same_instant_is_not_overwritten(app_dir, root, monkeypatch):
+    active = app_dir / "app" / "runs" / "active.json"
+    active.parent.mkdir(parents=True, exist_ok=True)
+    active.write_text("other", encoding="utf-8")
+    monkeypatch.setattr(run_state, "active_run", lambda data_dir: None)  # It appeared just after the check.
+    with pytest.raises(runs.RunRefused, match="Another run is starting"):
+        _start(app_dir, root, [runs.Step("evaluate")])
+    assert active.read_text(encoding="utf-8") == "other"
+
+
 def test_a_start_names_the_operation_running_outside_the_app(app_dir, root):
     with run_state.exclusive_lock(run_state.lock_path(app_dir)):
         with pytest.raises(runs.RunRefused, match="started outside the app is running. Wait"):

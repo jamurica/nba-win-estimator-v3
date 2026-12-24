@@ -23,6 +23,7 @@ import secrets
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -211,9 +212,10 @@ def _claim(data_dir: Path, run_id: str, label: str) -> None:
             active = run_state.active_run(data_dir)
             if active is not None:
                 _set_aside(data_dir, active)
-            _write(path, {"format": app_inputs.FORMAT, "run_id": run_id, "label": label, "pid": None,
-                          "claimed_at_utc": _now_text()})
-    except run_state.LockHeld:
+            # The app of v4.9.1 does not know claim.lock, so the file itself must be new as well.
+            run_state.create_record(path, {"format": app_inputs.FORMAT, "run_id": run_id, "label": label,
+                                           "pid": None, "claimed_at_utc": _now_text()})
+    except (run_state.LockHeld, FileExistsError):
         raise RunRefused(["Another run is starting. Try again in a moment."]) from None
 
 
@@ -262,17 +264,20 @@ def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, root: Path |
                   "started_at_utc": _now_text(), "ended_at_utc": None, "pid": None, "steps": planned}
         _write(folder / "run.json", record)
         if spawn:
-            # The runner records its own PID in run.json; the app records it in active.json unless the run has
-            # already finished and released it.
             record["pid"] = _spawn(folder, root)
+    except BaseException:
+        run_state.remove_record(_active_path(data_dir))
+        raise
+    if spawn:
+        # The runner is alive from here on, so the claim stays whatever happens: without it a second run could start.
+        # The runner records its own PID in run.json; the app records it in active.json unless the run has already
+        # finished and released it, or another program holds the file.
+        with suppress(OSError):
             active = _read(_active_path(data_dir))
             if active and active.get("run_id") == run_id:
                 _write(_active_path(data_dir), {**active, "pid": record["pid"],
                                                 "pid_started": run_state.process_started(record["pid"])})
-        return record
-    except BaseException:
-        run_state.remove_record(_active_path(data_dir))
-        raise
+    return record
 
 
 def _spawn(folder: Path, root: Path) -> int:

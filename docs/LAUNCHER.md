@@ -40,7 +40,7 @@ The behaviour of `update_forecasts.ps1` was written down first, from its code an
 | `BALLDONTLIE_API_KEY` of the process first, then of the Windows user environment, for this run only | Same; the key is never printed |
 | Status line `Success`, `Review` or `Error`, with the message and the number of API requests | Same: the control panel prints it |
 | The run is recorded in `operation_log.csv`, `operations_log.json` and the control status files | Same |
-| `data/inputs/input_source.json` names the input source; a missing file means the workbooks | Only the app is accepted. Anything else stops the run with instructions, and changes nothing. A data folder that is still empty starts with the app |
+| `data/inputs/input_source.json` names the input source; a missing file means the workbooks | Only the app is accepted. Anything else stops the run with instructions, and changes nothing. A data folder in which no operation has run yet starts with the app |
 | Reads the input workbooks and refreshes the workbooks in `outputs` | Removed |
 | `-WorkbookPath`, `-Q1WorkbookPath`, `-ListWorkbooks`, `-PythonPath` | Refused, with the reason |
 | `-SkipWorkbookSync`, `-Ensemble` | Accepted and ignored, with a notice |
@@ -54,10 +54,11 @@ While it runs, the launcher keeps `data/app/launcher.json` with the operation, t
 - a launcher record or `active.json` whose process is gone. Windows can give the number of a finished process to another program, so the start time of the process is compared too;
 - `.tmp` files older than a minute in `data/exports`, `data/inputs` and `data/models`;
 - `forecast_ledger.sqlite3-journal`, which must **not** be deleted;
+- a backup folder without `receipt.json`: it is incomplete, so do not restore from it;
 - an unfinished refresh, `data/cache/*/v32-refresh-*`;
 - `.excel-*` folders in `outputs`, left by a workbook refresh of version 4.
 
-Nothing is deleted, and none of these stops a run. The next start moves the launcher record to `data/app/interrupted` and `active.json` into the folder of its run.
+Nothing is deleted, and none of these stops a run. The next start moves the launcher record to `data/app/interrupted` and `active.json` into the folder of its run. If another program holds the launcher record, the launcher says so and runs the operation. Closing the menu before a choice is not an interrupted run and is not reported.
 
 ## The two locks
 

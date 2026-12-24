@@ -18,7 +18,6 @@ from pathlib import Path
 from . import app_inputs, control_panel, run_state
 from .balldontlie import API_KEY_ENV
 
-MENU = "menu"
 CONFIRMED = tuple(app_inputs.CONFIRMATION_WORDS)  # full, model, model-q1
 # The options of update_forecasts.ps1, which PowerShell matched without regard to case.
 OLD_NAMES = {"datadirectory": "--data-dir", "gamedate": "--date", "operation": "--operation", "menu": "--menu",
@@ -31,6 +30,9 @@ OLD_REFUSED = {
     "listworkbooks": "-ListWorkbooks was removed in version 5: no workbook is refreshed.",
     "pythonpath": "-PythonPath was removed in version 5: the launcher runs in the Python that starts it.",
 }
+# Any of these shows that a data folder was used before.
+USED = (run_state.JOURNAL, run_state.CURRENT / "operations_log.json", run_state.CURRENT / "control_status.csv",
+        Path("models") / "v32" / "registry.json", app_inputs.INPUTS, "backups")
 RUNNING = "A launcher operation is already running. Wait for it to finish."
 SWITCH_HELP = (
     "Version 5 reads its inputs only from the app, so nothing was run and nothing was changed.\n"
@@ -97,7 +99,10 @@ def _options(argv: list[str]) -> argparse.Namespace:
 
 def _data_dir(value: str | None) -> Path:
     if value is None:
-        return project_root() / "data"
+        root = project_root()
+        if not (root / "pyproject.toml").is_file():  # An installed copy has no project folder around it.
+            raise LauncherError(f"{root} is not the project folder. Name the data folder with --data-dir.")
+        return root / "data"
     folder = Path(os.path.abspath(value))
     if not folder.is_dir():
         raise LauncherError(f"The data folder does not exist: {folder}")
@@ -105,8 +110,9 @@ def _data_dir(value: str | None) -> Path:
 
 
 def _is_new(data_dir: Path) -> bool:
-    """A data folder nothing was recorded in yet, so there is no earlier input source to switch from."""
-    return not any((data_dir / name).exists() for name in (run_state.JOURNAL, app_inputs.INPUTS, "backups"))
+    """A data folder no operation was recorded in yet, so there is no earlier input source to switch from. The frozen
+    v3 fit may be there already: it is built before the first Daily Update."""
+    return not any((data_dir / name).exists() for name in USED)
 
 
 def _check_source(data_dir: Path) -> bool:
@@ -148,6 +154,16 @@ def _busy(data_dir: Path) -> str:
             f"process {mark.get('pid')}.")
 
 
+def _report_leftovers(data_dir: Path) -> None:
+    """Say what an earlier run left. It only informs, so a file that cannot be read or moved never stops a run."""
+    try:
+        for leftover in run_state.leftovers(data_dir):
+            print(f"Left by an earlier run: {leftover.path}\n  {leftover.text}")
+        run_state.keep_old_mark(data_dir)
+    except (OSError, ValueError, OverflowError) as error:
+        print(f"The records of an earlier run could not be read or moved: {error}\n  The operation runs all the same.")
+
+
 def _run_panel(arguments: list[str], data_dir: Path) -> int:
     """Run the control panel here and turn every way it can end into 0 or 1."""
     try:
@@ -169,15 +185,13 @@ def run(options: argparse.Namespace) -> int:
     own_key = os.environ.get(API_KEY_ENV)
     try:
         with run_state.exclusive_lock(run_state.lock_path(data_dir)):
-            for leftover in run_state.leftovers(data_dir):
-                print(f"Left by an earlier run: {leftover.path}\n  {leftover.text}")
-            run_state.keep_old_mark(data_dir)
+            _report_leftovers(data_dir)
             if new:
                 app_inputs.write_source(data_dir)
                 print(f"New data folder: the input source is the app ({app_inputs.inputs_dir(data_dir)}).")
             if not own_key and (key := user_api_key()):
                 os.environ[API_KEY_ENV] = key
-            operation = MENU if options.menu else options.operation
+            operation = run_state.MENU if options.menu else options.operation
             arguments = [operation, "--data-dir", str(data_dir)]
             arguments += ["--date", options.date] if options.date else []
             arguments += ["--offline"] if options.offline else []
