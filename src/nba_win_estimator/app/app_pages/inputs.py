@@ -1,18 +1,18 @@
-"""Inputs: the lines, missing-core flags and closing lines of each game, one tab per NBA date, saved under data/inputs.
+"""Inputs: the lines, missing-core flags and closing lines of each game, saved under data/inputs.
 
-Each date opens game by game (``input_wizard``); the table shows the same saved values and saves to the same file.
-Save checks every row with the import validators and writes the whole date or nothing. Import now runs Import Market
-Lines and then Import Q1 Inputs as one job, as the workbook import did. The values the journal holds come from the
-fixture exports and are shown beside each row.
+One tab per current NBA date, the default date first (``dates.split_dates``), and an Archive tab with the earlier
+dates, which stay listed for closing lines. Each date opens game by game (``input_wizard``); the table shows the same
+saved values and saves to the same file. Save checks every row with the import validators and writes the whole date or
+nothing. Import now runs Import Market Lines and then Import Q1 Inputs as one job, as the workbook import did. The
+values the journal holds come from the fixture exports and are shown beside each row.
 """
-
-from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
 
 from nba_win_estimator import app_inputs
 from nba_win_estimator.app import input_wizard, runs, ui
+from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.app.input_wizard import number, show, text
 from nba_win_estimator.q1_market import BUCKET_LABELS
 
@@ -29,6 +29,7 @@ READ_ONLY = ("Game", "Tipoff (Poland)", "Not imported yet", "Stored line", "Odds
              "Stored flags", "Stored Q1 lines", "Q1 odds", "Q1 status", "Stored closing lines", "Issues",
              "Home core players", "Away core players")
 MODES = ("Game by game", "Table")
+ARCHIVE_DATE, WANTED_DATE = "inputs_archive_date", "inputs_archive_wanted"
 
 
 def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
@@ -60,7 +61,8 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
             "Home core players": (q1 or {}).get("home_core_players"),
             "Away core players": (q1 or {}).get("away_core_players"),
         })
-    frame = pd.DataFrame(table, columns=["Game", "Tipoff (Poland)", *EDITABLE.values(), *READ_ONLY[2:]])
+    frame = pd.DataFrame(table, columns=["Game", "Tipoff (Poland)", *EDITABLE.values(), *READ_ONLY[2:]],
+                         index=[row["fixture_id"] for row in identities])  # Typed values follow the games.
     for name in NUMBERS:
         frame[EDITABLE[name]] = pd.to_numeric(frame[EDITABLE[name]], errors="coerce")
     return identities, frame
@@ -144,45 +146,109 @@ def _table(day: str, saved_rows: dict) -> None:
             st.rerun()
 
 
+def _date(day: str) -> None:
+    """One NBA date, game by game or as a table."""
+    try:
+        saved_rows = app_inputs.load_games(current.data_dir, day)
+    except ValueError as error:
+        st.error(f"The saved inputs of {day} could not be read: {error}")
+        saved_rows = {}
+    mode = st.radio("Entry", MODES, horizontal=True, key=f"inputs_mode_{day}", label_visibility="collapsed",
+                    persist_state="page")
+    if mode == MODES[0]:
+        input_wizard.render(input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds,
+                                                 issues, moment))
+    else:
+        _table(day, saved_rows)
+
+
+def _unsaved(day: str) -> bool:
+    table = st.session_state.get(f"inputs_{day}_{st.session_state.get(f'inputs_version_{day}', 0)}") or {}
+    return bool(table.get("edited_rows")) or input_wizard.unsaved(day)
+
+
+def _discard(day: str, wanted: str) -> None:
+    input_wizard.discard(day)
+    st.session_state[f"inputs_version_{day}"] = st.session_state.get(f"inputs_version_{day}", 0) + 1
+    st.session_state[ARCHIVE_DATE] = wanted
+
+
+def _archive_date(days: list[str]) -> str:
+    """The chosen archive date. Only that date is drawn, and Streamlit drops the values of fields it does not draw, so
+    a date with unsaved values stays open until they are saved or discarded."""
+    chosen = st.session_state.get(ARCHIVE_DATE, days[0])
+    held = next((day for day in days if _unsaved(day)), None)
+    if held is None:
+        st.session_state.pop(WANTED_DATE, None)
+    elif chosen != held:
+        st.session_state[ARCHIVE_DATE], st.session_state[WANTED_DATE] = held, chosen
+    with st.container():
+        day = st.selectbox("Archive date", days, key=ARCHIVE_DATE)
+        wanted = st.session_state.get(WANTED_DATE)
+        if held and wanted in days:
+            st.warning(f"{held} has values you have not saved. Save them first, or discard them to open {wanted}.",
+                       title="Unsaved values", icon=":material/edit_off:")
+            st.button(f"Discard and open {wanted}", key="inputs_archive_discard", on_click=_discard,
+                      args=(held, wanted))
+    return day
+
+
+def _without_closing(days: list[str]) -> str:
+    """How many priced games of these dates have no closing line, saved or stored, that can still be entered."""
+    counts = {}
+    for day in days:
+        try:
+            saved_rows = app_inputs.load_games(current.data_dir, day)
+        except ValueError:
+            saved_rows = {}
+        counts[day] = sum(
+            app_inputs.closing_open(fixture, moment) is None and not input_wizard.stored_closing(fixture)
+            and all(input_wizard.saved_of(saved_rows, fixture).get(name) is None for name in app_inputs.CLOSING_FIELDS)
+            for fixture in fixtures.closing.values() if fixture.get("game_date") == day)
+    total = sum(counts.values())
+    if not total:
+        return "No priced game in the archive is missing a closing line."
+    return (f"{total} priced {'game' if total == 1 else 'games'} in the archive still without a closing line: "
+            + ", ".join(f"{day} ({count})" for day, count in counts.items() if count) + ".")
+
+
 current = ui.page_header("Inputs", "The total line, missing-core flags and Q1 lines of each game for today and "
                                    "tomorrow, and the closing lines from tipoff. Save keeps them in data/inputs; "
                                    "Import now records them in the journal.")
 state = ui.input_state(current)
-ui.input_banner(state)
-if notice := st.session_state.pop("inputs_notice", None):
-    st.success(notice, icon=":material/check_circle:")
+# The messages that come and go have one fixed place: an element added above the tabs would close the open tab.
+messages = st.container()
+with messages:
+    ui.input_banner(state)
+    if notice := st.session_state.pop("inputs_notice", None):
+        st.success(notice, icon=":material/check_circle:")
 
 fixtures = app_inputs.read_fixtures(current.data_dir)
-dates = app_inputs.input_dates(fixtures)
-if not dates:
+moment = ui.now()
+dates, archive = split_dates([*fixtures.market.values(), *fixtures.q1.values(), *fixtures.closing.values()], moment)
+if not dates and not archive:
     st.info("No game is listed for input yet. Daily Update lists today's and tomorrow's games.")
     st.stop()
-today = ui.league_today()
-names = {today.isoformat(): "today", (today + timedelta(days=1)).isoformat(): "tomorrow"}
-if not current.demo and not set(dates) & set(names):
-    st.warning("The listed games are not today's or tomorrow's. Run Daily Update to list the current games.",
-               title="Games are out of date")
+if not dates:
+    messages.warning("The listed games are not today's or tomorrow's. Run Daily Update to list the current games.",
+                     title="Games are out of date")
 market_odds, q1_odds = input_wizard.default_odds(current.data_dir)
 market_issues, q1_issues = input_wizard.issues("market_issues"), input_wizard.issues("q1_issues")
 issues = {key: [*market_issues.get(key, []), *q1_issues.get(key, [])] for key in {*market_issues, *q1_issues}}
-moment = ui.now()
 st.caption(f"Total lines are stored at the default odds {show(market_odds)} and Q1 lines at {show(q1_odds)}, set "
            "on the Settings page; no odds are entered per game. A blank line or flag keeps the value the journal "
            "holds. Flags count the missing core players: 0, 1 or 2+.")
 
-tabs = st.tabs([f"{day} ({names[day]})" if day in names else day for day in dates])
-for day, tab in zip(dates, tabs, strict=True):
+# The Archive label never changes: a changed label would close the open tab as well.
+tabs = st.tabs([*(date_label(day, moment) for day in dates), ARCHIVE])
+for day, tab in zip(dates, tabs[:-1], strict=True):
     with tab:
-        try:
-            saved_rows = app_inputs.load_games(current.data_dir, day)
-        except ValueError as error:
-            st.error(f"The saved inputs of {day} could not be read: {error}")
-            saved_rows = {}
-        mode = st.radio("Entry", MODES, horizontal=True, key=f"inputs_mode_{day}", label_visibility="collapsed")
-        if mode == MODES[0]:
-            input_wizard.render(input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds,
-                                                     issues, moment))
-        else:
-            _table(day, saved_rows)
+        _date(day)
+with tabs[-1]:
+    if archive:
+        st.caption(_without_closing(archive))
+        _date(_archive_date(archive))
+    else:
+        st.info("No earlier date is listed. Dates with priced games stay here for 7 days, for closing lines.")
 
 ui.skip_refresh_option(disabled=not state.writable)

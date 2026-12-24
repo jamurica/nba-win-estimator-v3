@@ -62,7 +62,8 @@ def test_today_shows_the_honesty_notes_tier_label_and_stale_flag(demo):
     assert notes.STALE_TEXT not in texts
     lines = next(frame.value for frame in app.dataframe if notes.TIER_LABEL in frame.value.columns)
     assert set(lines[notes.TIER_LABEL].dropna()) <= {"A", "B", "PASS"}
-    app.selectbox[0].select("2026-01-15").run()
+    app.radio(key="today_date").set_value("Archive").run()
+    assert app.selectbox(key="today_archive_date").value == "2026-01-15"
     assert notes.STALE_TEXT in _texts(app)
 
 
@@ -126,7 +127,7 @@ def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo)
 
     app = _render("today")
     shown = next(frame.value for frame in app.dataframe if "Total EV robust" in frame.value.columns)
-    day = app.selectbox[0].value
+    day = app.radio(key="today_date").value
     exported = {row["matchup"]: row for row in data.read_table(AppPaths(demo, True), "q1_forecasts").rows
                 if row.get("row_type") == "game" and row.get("game_date") == day}
     assert sorted(shown["Game"]) == sorted(exported)
@@ -207,3 +208,31 @@ def test_training_backtest_rows_are_labelled_apart_from_live_forecasts(demo):
                  and "Total MAE" in frame.value.columns)
     assert set(table["Source"]) == {notes.TRAINING_BACKTEST}
     assert notes.TRAINING_BACKTEST_TEXT in _texts(app)
+
+
+def test_today_opens_on_the_default_date_and_keeps_older_dates_in_the_archive(demo, monkeypatch):
+    from datetime import datetime
+
+    from nba_win_estimator.app import ui
+
+    app = _render("today")
+    choice = app.radio(key="today_date")
+    assert choice.options == ["2026-01-17 (today)", "Archive"] and choice.value == "2026-01-17"
+    assert "today_archive_date" not in [box.key for box in app.selectbox]  # The date box is in Archive only.
+    assert list(app.dataframe[0].value["Game"]) == ["DAL @ DEN", "MIA @ CHI"]
+    choice.set_value("Archive").run()
+    assert app.selectbox(key="today_archive_date").value == "2026-01-15"
+    assert list(app.dataframe[0].value["Game"]) == ["NYK @ BOS", "GSW @ LAL"]
+
+    # Only past dates: the newest one is shown, without a choice of current dates.
+    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-01-20T18:00:00+00:00"))
+    app = _render("today")
+    assert "today_date" not in [radio.key for radio in app.radio]
+    archive = app.selectbox(key="today_archive_date")
+    assert archive.options == ["2026-01-17", "2026-01-15"] and archive.value == "2026-01-17"
+
+
+def test_the_journal_lists_results_newest_first(demo):
+    app = _render("journal")
+    queue = next(frame.value for frame in app.dataframe if "Can report" in frame.value.columns)
+    assert list(queue["Date"]) == ["2026-01-17", "2026-01-17", "2026-01-15", "2026-01-15"]

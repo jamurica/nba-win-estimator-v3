@@ -3,6 +3,7 @@
 import streamlit as st
 
 from nba_win_estimator.app import notes, ui
+from nba_win_estimator.app.dates import newest_first
 
 ui.page_header("Journal", "Every saved pregame forecast and line revision, as the append-only journal keeps them.")
 forecasts, market, q1, results = st.tabs(["Forecasts", "Total lines", "Q1", "Results and conflicts"])
@@ -65,7 +66,7 @@ with results:
     conflicts = ui.table("result_conflicts")
     if ui.available(conflicts, quiet=True):
         st.error(f"{len(conflicts.rows)} result conflicts wait for a decision (operation 10 Resolve Result Conflict).")
-        ui.show(conflicts.rows, {"conflict_id": "Conflict", "game_date": "Date", "away_team_id": "Away",
+        ui.show(newest_first(conflicts.rows), {"conflict_id": "Conflict", "game_date": "Date", "away_team_id": "Away",
                                  "home_team_id": "Home", "api_home_score": "API home", "api_away_score": "API away",
                                  "manual_home_score": "Manual home", "manual_away_score": "Manual away"},
                 key="journal_conflicts")
@@ -79,7 +80,7 @@ with results:
     queue = ui.table("results_queue")
     if ui.available(queue, quiet=True):
         st.subheader("Results")
-        ui.show(queue.rows, {"game_date": "Date", "away_team_id": "Away", "home_team_id": "Home",
+        ui.show(newest_first(queue.rows), {"game_date": "Date", "away_team_id": "Away", "home_team_id": "Home",
                              "fixture_state": "Fixture state", "result_status": "Result status",
                              "can_report": "Can report", "actual_home_score": "Home score",
                              "actual_away_score": "Away score", "result_source": "Source"}, key="journal_queue")

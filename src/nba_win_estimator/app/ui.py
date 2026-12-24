@@ -182,7 +182,7 @@ def errors_box(title: str, errors: Sequence[str]) -> None:
 
 
 def now() -> datetime:
-    """The time the input pages measure the closing-line window against: the Demo's own time on the Demo."""
+    """The time that decides the current NBA dates and the closing-line window: the Demo's own time on the Demo."""
     if paths().demo:
         from .demo import AS_OF
 

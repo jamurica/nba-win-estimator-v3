@@ -12,6 +12,7 @@ import streamlit as st
 
 from nba_win_estimator import app_inputs
 from nba_win_estimator.app import notes, runs, ui
+from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
 from nba_win_estimator.source_state import estimate_full_requests, read_catalogue
 
@@ -110,7 +111,7 @@ def operation_dialog(operation: str) -> None:
         end = right.date_input("End date", value=today, max_value=today, key="dialog_end")
         values = {"refresh_start": start.isoformat() if start else "", "refresh_end": end.isoformat() if end else ""}
     elif operation == "resolve":
-        conflicts = [("full", row) for row in _rows("result_conflicts") if row.get("conflict_id")]
+        conflicts = [("full", row) for row in newest_first(_rows("result_conflicts")) if row.get("conflict_id")]
         conflicts += [("q1", row) for row in _rows("q1_results") if row.get("conflict_id")]
         if not conflicts:
             st.info("No result conflict is open.")

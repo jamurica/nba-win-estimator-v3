@@ -333,6 +333,8 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
                 row[f"{side}_missing"], row[f"{side}_out"] = None, None  # Unchecked again: blank, as untouched.
     if closing_enabled:
         row.update({name: values[name] for name in CLOSING})
+    st.session_state[f"wizard_opened_{context.day}"] = {key(name): value for name, value in _opened(
+        saved, {side: core.get((identifier, side), []) for side in SIDES}).items()}
 
     with st.container(horizontal=True):
         back = st.button("Back", key=key("back"), icon=":material/arrow_back:", disabled=index == 0)
@@ -356,10 +358,35 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         _go(context.day, index + 1)
 
 
+def _opened(saved: Mapping, core: Mapping[str, list[dict]]) -> dict[str, object]:
+    """The value each field of a step opens with, by field name."""
+    fields: dict[str, object] = {name: number(saved.get(name))
+                                 for name in ("line", *(f"{name}_line" for name in Q1_LINES), *CLOSING)}
+    fields.update({name: saved.get(name) or "" for name in ("notes", "q1_notes")})
+    for side in SIDES:
+        out = set(saved.get(f"{side}_out") or [])
+        fields[f"{side}_checked"] = bool(saved.get(f"{side}_checked"))
+        fields.update({f"{side}_out_{index}": player["athlete_name"] in out
+                       for index, player in enumerate(core[side])})
+    return fields
+
+
+def unsaved(day: str) -> bool:
+    """Whether the open step of a date holds a value that differs from the saved one."""
+    state = st.session_state
+    return any(key in state and state[key] != value for key, value in state.get(f"wizard_opened_{day}", {}).items())
+
+
+def discard(day: str) -> None:
+    """Create the open step of a date again from the saved values."""
+    st.session_state.pop(f"wizard_opened_{day}", None)
+    st.session_state[f"wizard_version_{day}"] = st.session_state.get(f"wizard_version_{day}", 0) + 1
+
+
 def _go(day: str, step: int) -> None:
     """Move to a step; the fields are created again from the saved values, so unsaved edits are dropped."""
     st.session_state[f"wizard_step_{day}"] = max(step, 0)
-    st.session_state[f"wizard_version_{day}"] = st.session_state.get(f"wizard_version_{day}", 0) + 1
+    discard(day)
     st.rerun()
 
 

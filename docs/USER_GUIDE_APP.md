@@ -61,7 +61,12 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 ### View
 
-**Today** shows one NBA date, the latest by default. A banner gives the slate status from the last Daily Update. Four tabs follow:
+**Today** shows one NBA date. Choose between the current dates and **Archive**:
+
+- **Current dates** are NBA today, NBA tomorrow and any date with a game that has not tipped off yet. The page opens on the earliest date with a game that has not tipped off; once every game of today has started, that is tomorrow, if its forecasts are issued.
+- **Archive** holds every other date. A date box appears there, newest first. With no current date the page shows the newest date with the box.
+
+The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belongs to the NBA date of the evening before. A banner gives the slate status from the last Daily Update. Four tabs follow:
 
 - **Forecasts.** One row per game:
   - tipoff in Poland time;
@@ -90,7 +95,7 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 ![Game detail on the Demo data: the T2 price, the T2 ladder and a lineup note](user-guide-assets/app-today-detail.png)
 
-**Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict.
+**Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict, newest date first.
 
 **Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
 
@@ -157,7 +162,7 @@ They are warnings only: nothing changes by itself, and the data status is not af
 
 ### Enter
 
-**Inputs** has one tab per NBA date that the last Daily Update listed: today and tomorrow, plus the earlier dates with a priced game whose closing lines can still be entered. Each tab opens **Game by game**; the switch above it changes to **Table**. Both save the same values to the same file, `data/inputs/games/<date>.json`, with the same checks, so you can mix them.
+**Inputs** has one tab per current NBA date that the last Daily Update listed, marked *today* or *tomorrow*, by the same rule as [Today](#view): it opens on the earliest date with a game that has not tipped off. The last tab, [Archive](#archive), holds the earlier dates. Each date opens **Game by game**; the switch above it changes to **Table**. Both save the same values to the same file, `data/inputs/games/<date>.json`, with the same checks, so you can mix them.
 
 **Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
 
@@ -213,17 +218,27 @@ A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 va
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
 
+#### Archive
+
+The **Archive** tab holds the earlier dates that are still listed, mostly for their closing lines. Choose one in the date box, newest first; below it are the same Game by game and Table modes.
+
+- The line at the top says how many priced games still have no closing line, and on which dates. A game counts while it has no closing line in any market, neither saved nor in the journal, and its 7 days have not passed.
+- If the open date has values you have not saved, choosing another date keeps it open and asks you to save them first, or to press **Discard and open** the other date.
+- When no listed game is today's, tomorrow's or still to come, Archive is the only tab, and a message asks you to run Daily Update.
+
+![Inputs, the Archive tab, on the Demo data](user-guide-assets/app-inputs-archive.png)
+
 #### Closing lines
 
 The closing line is **the last pregame line, the one offered just before tipoff, not a live (in-game) line**. Enter it for the games you priced, in the closing fields of the game-by-game mode or the closing columns of the table: the closing total and, for Q1, the closing Q1 total, home and away.
 
-- They are accepted **from tipoff until 7 days after it**. Before tipoff the fields are locked; after 7 days the game leaves the list.
+- They are accepted **from tipoff until 7 days after it**. Before tipoff the fields are locked; after 7 days the game leaves the list. Once a date is over, its games are in the [Archive](#archive) tab.
 - Saving keeps them in `data/inputs`; **Import now** records them in the journal with the time and the source *manual*. A corrected value is recorded as a new revision; the earlier one stays.
 - The lines themselves keep their rules: a total or Q1 line typed after tipoff is still stored as late, PASS, and left out of evaluation.
 
 The Evaluation page turns them into [closing line value](#view).
 
-**Results** lists the games the results queue can take a manual score for, games with an open result conflict, and games you saved a score for. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
+**Results** lists the games the results queue can take a manual score for, games with an open result conflict, and games you saved a score for, newest date first. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
 **Settings** holds what the control panels of the workbooks held:
 
@@ -246,7 +261,7 @@ With the app as the input source:
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
-3. **Enter the lines and flags.** On Inputs, open today's tab. It opens game by game:
+3. **Enter the lines and flags.** Inputs opens on today's games, game by game:
    1. Open the injury report with the link. For each team, tick the players who are out and tick **Absences checked**, also when nobody is out.
    2. Enter the total line and the Q1 lines of the game.
    3. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
@@ -255,7 +270,7 @@ With the app as the input source:
 4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
 5. **Read the forecasts.** On Today, the Total lines tab shows the T2 price of each line, and below it the unproven model signal; the Q1 tab shows the Q1 lines with their model signal.
 6. **Before tipoff, when something changes** (a new line or an injury), correct the game, save and press Import now again. Each import records a new revision.
-7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now. You have 7 days; Daily Update also imports saved closing lines.
+7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
 8. **Next day.** Daily Update settles yesterday's games. If a game has no result after its tipoff, or the API and a saved score disagree, it appears on Results. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
 9. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 

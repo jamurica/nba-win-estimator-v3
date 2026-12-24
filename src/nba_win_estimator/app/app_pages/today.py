@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from nba_win_estimator.app import notes, ui
+from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
 
 RANGE_LABELS = {"home": "home", "away": "away", "total": "total", "margin": "margin", "home_win": "home win"}
@@ -17,13 +18,17 @@ if not ui.available(daily):
     st.stop()
 status = next((row for row in daily.rows if row.get("row_type") == "status"), None)
 games = [row for row in daily.rows if row.get("row_type") == "game"]
-dates = sorted({row["game_date"] for row in games if row.get("game_date")}, reverse=True)
-if status and status.get("game_date") and status["game_date"] not in dates:
-    dates.insert(0, status["game_date"])
-if not dates:
+moment = ui.now()
+dates, archive = split_dates([*games, *([status] if status else [])], moment)
+if not dates and not archive:
     st.info("No forecast has been issued yet. Run Daily Update.")
     st.stop()
-day = st.selectbox("NBA date", dates, index=0)
+day = ARCHIVE  # With no current date there is nothing to choose between: the archive opens on its newest date.
+if dates:
+    day = st.radio("NBA date", [*dates, *([ARCHIVE] if archive else [])], horizontal=True, key="today_date",
+                   format_func=lambda value: date_label(value, moment))
+if day == ARCHIVE:
+    day = st.selectbox("Archive date", archive, key="today_archive_date")
 if status and status.get("game_date") == day:
     ui.status_box((status.get("state") or "").capitalize(), status.get("message") or "")
     if status.get("box_scores_through"):

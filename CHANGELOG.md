@@ -1,5 +1,16 @@
 # Changelog
 
+## v4.9.1: current dates first, older dates in an Archive
+
+- **One date rule.** Current dates are NBA today, NBA tomorrow and every date with a game that has not tipped off. A page opens on the earliest date with a game that has not tipped off; the other current dates follow. Every other date is in the archive, newest first. The rule uses the tipoff times of the exports.
+- **Inputs** has one tab per current date, marked *today* or *tomorrow*, and a last tab, **Archive**, with the earlier dates that stay listed for closing lines. Archive opens on the newest one and says how many priced games still have no closing line, and on which dates. With no current date only Archive is shown, with the message that asks for Daily Update.
+- **Unsaved values in Archive** hold the date: choosing another one asks to save them first or to discard them.
+- Fixed: after a save on Inputs, the open tab could close and the first one open, because the confirmation appeared above the tabs.
+- **Today** chooses between the current dates and Archive; the date box appears only in Archive. With no current date it shows the newest date.
+- **Newest date first** on Results, in the result conflicts and results on Journal, and in the conflict list of Resolve Result Conflict. In the tables on Inputs and Results, typed values are tied to their games, not to row numbers.
+- What is saved, checked, priced and imported is unchanged.
+- [App guide](docs/USER_GUIDE_APP.md)
+
 ## v4.9.0: ensemble activation gate
 
 - **A trained ensemble never goes live by itself.** 12 Train Ensemble Candidate now registers the new ensemble as the **Candidate**. The **Active ensemble**, which prices the total lines and is the base of Q1, changes only through 8 Change Active Model, with a dated reason and CONFIRM, after the Candidate passed its gate. Upgrading changes no forecast: the ensemble the earlier rule used stays Active. One Candidate at a time; a newer one supersedes it. [Ensemble activation gate protocol](docs/ENSEMBLE_GATE_PROTOCOL.md)

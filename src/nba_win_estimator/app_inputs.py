@@ -295,13 +295,6 @@ def read_fixtures(data_dir: Path) -> Fixtures:
     return Fixtures(market, q1, results, closing)
 
 
-def input_dates(fixtures: Fixtures) -> list[str]:
-    """The NBA dates the fixture exports list, oldest first: today and tomorrow at the last run, and the dates of
-    priced games still open for closing lines."""
-    return sorted({row["game_date"] for row in (*fixtures.market.values(), *fixtures.q1.values(),
-                                                *fixtures.closing.values()) if row.get("game_date")})
-
-
 def closing_open(fixture: Mapping, moment: datetime) -> str | None:
     """Why closing lines of a listed fixture cannot be typed at ``moment``, or None when they can."""
     try:

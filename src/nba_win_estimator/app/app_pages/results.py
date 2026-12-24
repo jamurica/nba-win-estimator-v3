@@ -11,6 +11,7 @@ import streamlit as st
 
 from nba_win_estimator import app_inputs
 from nba_win_estimator.app import runs, ui
+from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.forecast_ledger import MANUAL_MAX_SCORE
 
 READ_ONLY = ("NBA date", "Game", "Tipoff UTC", "Status", "Recorded score", "Source", "Conflict", "Issue")
@@ -50,9 +51,9 @@ if ui.available(manual_issues, quiet=True):
         if row.get("fixture_key") and row.get("message"):
             issues.setdefault(row["fixture_key"], []).append(row["message"])
 
-queue = sorted((row for key, row in fixtures.results.items()
-                if _true(row.get("can_report")) or row.get("conflict_id") or key in saved or key in issues),
-               key=lambda row: (row.get("game_date") or "", row.get("tipoff_utc") or "", row["fixture_key"]))
+queue = newest_first(sorted((row for key, row in fixtures.results.items() if _true(row.get("can_report"))
+                             or row.get("conflict_id") or key in saved or key in issues),
+                            key=lambda row: (row.get("tipoff_utc") or "", row["fixture_key"])))
 orphans = [row for key, row in saved.items() if key not in fixtures.results]
 if not queue:
     st.info("No game needs a manual score now. Games appear here when the API has not settled them after tipoff "
@@ -70,7 +71,7 @@ else:
                            if row.get("actual_home_score") and row.get("actual_away_score") else ""),
         "Source": row.get("result_source"), "Conflict": row.get("conflict_id"),
         "Issue": "; ".join(issues.get(row["fixture_key"], [])),
-    } for row in queue])
+    } for row in queue], index=[row["fixture_key"] for row in queue])  # Typed scores follow the games.
     for column in ("Home score", "Away score"):
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     score = st.column_config.NumberColumn(min_value=0, max_value=MANUAL_MAX_SCORE, step=1, format="%d")

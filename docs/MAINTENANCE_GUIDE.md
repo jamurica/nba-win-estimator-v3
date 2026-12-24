@@ -16,7 +16,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
 | ☐ | Check the slate banner and that no row says *Stale* | Today | – |
 | ☐ | Enter the total lines, Q1 lines and missing-core flags, then import | Inputs | Import now (14 + 15) |
-| ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs | Import now |
+| ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
 
 ### Weekly
@@ -320,7 +320,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again; for the last two run 12 or 16 first |
 | A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
 | A line is **late** | It was recorded at or after tipoff | Nothing; it is stored as PASS and left out of evaluation |
-| A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
+| A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update; earlier dates are in its Archive tab. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
 | **The app shows old data** | Pages read the exports of the last run | Data status → Exports: check **Modified UTC**. After an Error, run Daily Update again. *Lacks newer columns* goes away after the next Daily Update |
 | Leftover **Excel processes** | A refresh stops only an Excel process it started that did not exit (log line *Excel stopped*). It never touches other Excel processes | With no operation running and no workbook of yours open, end the leftover `EXCEL.EXE` in Task Manager |
 | *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |

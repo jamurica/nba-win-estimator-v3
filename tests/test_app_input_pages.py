@@ -4,6 +4,7 @@ They save only with the app as the input source, outside the Demo and while no o
 the validators of app_inputs, and starting an operation goes through runs.start_run.
 """
 
+import csv
 import json
 from datetime import datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from nba_win_estimator import app_inputs  # noqa: E402
 from nba_win_estimator.app import notes, runs, ui  # noqa: E402
-from nba_win_estimator.app.demo import CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
+from nba_win_estimator.app.demo import AS_OF, CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
@@ -35,6 +36,10 @@ def _open(page: str) -> AppTest:
     return app
 
 
+def _clock(monkeypatch, moment: str) -> None:
+    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat(moment))
+
+
 def _button(app: AppTest, key: str):
     return next(button for button in app.button if button.key == key)
 
@@ -50,11 +55,12 @@ NAVIGATION = ("_back", "_skip")  # Moving between games saves nothing, so it sta
 
 @pytest.fixture
 def app_dir(tmp_path, monkeypatch):
-    """The fictional data set with the app as the input source, opened as private data (not the Demo)."""
+    """The fictional data set with the app as the input source, opened as private data (not the Demo) at its own time."""
     folder = tmp_path / "data"
     write_demo(folder)
     monkeypatch.setenv(DATA_DIR_ENV, str(folder))
     monkeypatch.setenv(DEMO_ENV, "0")
+    _clock(monkeypatch, AS_OF)
     return folder
 
 
@@ -191,8 +197,8 @@ def test_the_wizard_sets_flags_from_ticked_players_and_moves_back_and_skips(app_
     # The table shows the values the wizard saved, and a flag typed there replaces the ticks.
     app = _table(app)
     shown = app.dataframe[0].value
-    assert shown.loc[1, "Total line"] == 214.5 and shown.loc[1, "Away missing"] == "0"
-    assert shown.loc[1, "Home missing"] is None
+    assert shown.loc["SYNTH-04", "Total line"] == 214.5 and shown.loc["SYNTH-04", "Away missing"] == "0"
+    assert shown.loc["SYNTH-04", "Home missing"] is None
     editor = f"inputs_{SLATE_DAY}_0"
     app.session_state[editor] = {"edited_rows": {1: {"Away missing": "1"}}, "added_rows": [], "deleted_rows": []}
     app.run()
@@ -202,7 +208,7 @@ def test_the_wizard_sets_flags_from_ticked_players_and_moves_back_and_skips(app_
 
 
 def test_the_wizard_takes_closing_lines_from_tipoff_only(app_dir, monkeypatch):
-    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-01-16T03:00:00+00:00"))
+    _clock(monkeypatch, "2026-01-16T03:00:00+00:00")
     day = "2026-01-15"
     app = _open("inputs")
     closing = app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "closing_line"))
@@ -214,8 +220,9 @@ def test_the_wizard_takes_closing_lines_from_tipoff_only(app_dir, monkeypatch):
     assert not app.exception and not app.error
     assert app_inputs.load_games(app_dir, day)[CLOSED_FIXTURE]["closing_line"] == 228.5
 
-    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-01-23T01:00:00+00:00"))
+    _clock(monkeypatch, "2026-01-23T01:00:00+00:00")
     app = _open("inputs")
+    app.selectbox(key="inputs_archive_date").select(day).run()
     assert app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "closing_line")).disabled
     assert "up to 7 days after tipoff" in _texts(app)
 
@@ -359,3 +366,193 @@ def test_switching_back_without_any_workbook_says_so(app_dir):
     app = _open("status")
     assert any("No input workbook" in str(warning.proto.title) for warning in app.warning) or \
         "No input workbook was found" in _texts(app)
+
+
+# --- Current dates and the archive ----------------------------------------------------------------------------------
+
+NEWEST, OLDER = "2026-01-15", "2026-01-13"  # Archive dates at the time of the data set.
+
+
+def _tabs(app: AppTest) -> list[str]:
+    return [tab.label for tab in app.tabs]
+
+
+def _priced(app_dir, *games: tuple[str, str]) -> None:
+    """Add priced games to the closing listing: a fixture ID and its NBA date, tipped off at 00:30 UTC the next day."""
+    path = app_inputs.exports_dir(app_dir) / "closing_fixtures.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        rows, columns = list(reader), reader.fieldnames
+    for fixture, day in games:
+        following = f"{day[:8]}{int(day[8:]) + 1:02d}"
+        rows.append({"fixture_id": fixture, "game_date": day, "away_team_id": "NYK", "home_team_id": "MIA",
+                     "tipoff_utc": f"{following}T00:30:00+00:00", "tipoff_pl": f"{following}T01:30:00",
+                     "total_line": "220.5", "total_side": "OVER", "status": "No closing line stored"})
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, columns, restval="")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_inputs_opens_on_the_default_date_with_the_older_dates_in_the_archive(app_dir):
+    _priced(app_dir, ("SYNTH-90", OLDER))
+    app = _open("inputs")
+    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive"]
+    archive = app.selectbox(key="inputs_archive_date")
+    assert archive.options == [NEWEST, OLDER] and archive.value == NEWEST
+    assert "Games are out of date" not in [str(warning.proto.title) for warning in app.warning]
+
+
+def test_inputs_puts_the_next_slate_first_once_every_game_of_today_started(app_dir, monkeypatch):
+    _priced(app_dir, ("SYNTH-91", "2026-01-18"))
+    assert _tabs(_open("inputs")) == [f"{SLATE_DAY} (today)", "2026-01-18 (tomorrow)", "Archive"]
+    _clock(monkeypatch, "2026-01-18T02:00:00+00:00")
+    assert _tabs(_open("inputs")) == ["2026-01-18 (tomorrow)", f"{SLATE_DAY} (today)", "Archive"]
+
+
+def test_inputs_with_only_past_dates_opens_the_archive_and_asks_for_daily_update(app_dir, monkeypatch):
+    _clock(monkeypatch, "2026-01-19T18:00:00+00:00")
+    app = _open("inputs")
+    assert _tabs(app) == ["Archive"]
+    assert app.selectbox(key="inputs_archive_date").value == SLATE_DAY
+    assert "Run Daily Update to list the current games" in _texts(app)
+
+
+def test_the_archive_counts_priced_games_without_a_closing_line(app_dir):
+    assert "No priced game in the archive is missing a closing line." in _texts(_open("inputs"))
+    # The 9 January game is listed, but its seven days are over.
+    _priced(app_dir, ("SYNTH-90", OLDER), ("SYNTH-92", OLDER), ("SYNTH-93", NEWEST), ("SYNTH-94", "2026-01-09"))
+    app = _open("inputs")
+    assert f"3 priced games in the archive still without a closing line: {NEWEST} (1), {OLDER} (2)." in _texts(app)
+    app.selectbox(key="inputs_archive_date").select(OLDER).run()
+    app.number_input(key=_wizard(OLDER, 0, "SYNTH-90", "closing_line")).set_value(221.5).run()
+    _button(app, _wizard(OLDER, 0, "SYNTH-90", "save")).click().run()
+    assert f"2 priced games in the archive still without a closing line: {NEWEST} (1), {OLDER} (1)." in _texts(app)
+    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive"]  # The labels stay, so the open tab stays open.
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_closing_line_saved_from_the_archive_goes_to_its_own_date(app_dir, mode):
+    _priced(app_dir, ("SYNTH-90", OLDER), ("SYNTH-92", OLDER))
+    games = app_inputs.inputs_dir(app_dir) / "games"
+    before = {path.name: path.read_bytes() for path in games.iterdir()}
+    app = _open("inputs")
+    app.selectbox(key="inputs_archive_date").select(OLDER).run()
+    if mode == "Table":
+        _table(app, OLDER)
+        app.session_state[f"inputs_{OLDER}_0"] = {"edited_rows": {1: {"Closing total": 222.5}}, "added_rows": [],
+                                                  "deleted_rows": []}
+        app.run()
+        _button(app, f"save_{OLDER}").click().run()
+    else:
+        _button(app, _wizard(OLDER, 0, "SYNTH-90", "skip")).click().run()
+        app.number_input(key=_wizard(OLDER, 1, "SYNTH-92", "closing_line")).set_value(222.5).run()
+        _button(app, _wizard(OLDER, 1, "SYNTH-92", "save")).click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, OLDER)
+    assert {key: row["closing_line"] for key, row in saved.items()} == {"SYNTH-92": 222.5}
+    assert app.selectbox(key="inputs_archive_date").value == OLDER
+    assert {path.name: path.read_bytes() for path in games.iterdir() if path.name != f"{OLDER}.json"} == before
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_unsaved_archive_values_hold_the_date_until_saved_or_discarded(app_dir, mode):
+    _priced(app_dir, ("SYNTH-90", OLDER))
+    before = app_inputs.load_games(app_dir, NEWEST)
+
+    def edit(version: int) -> None:
+        if mode == "Table":
+            app.session_state[f"inputs_{NEWEST}_{version}"] = {"edited_rows": {0: {"Closing total": 229.5}},
+                                                               "added_rows": [], "deleted_rows": []}
+        else:
+            app.number_input(key=_wizard(NEWEST, version, CLOSED_FIXTURE, "closing_line")).set_value(229.5)
+        app.run()
+        app.selectbox(key="inputs_archive_date").select(OLDER).run()
+        assert not app.exception
+
+    def held() -> bool:
+        return "inputs_archive_discard" in [button.key for button in app.button]
+
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app, NEWEST)
+    edit(0)
+    assert held() and app.selectbox(key="inputs_archive_date").value == NEWEST
+    assert f"{NEWEST} has values you have not saved" in _texts(app)
+    assert app_inputs.load_games(app_dir, NEWEST) == before
+
+    _button(app, "inputs_archive_discard").click().run()
+    assert not app.exception and not held() and app.selectbox(key="inputs_archive_date").value == OLDER
+    app.selectbox(key="inputs_archive_date").select(NEWEST).run()
+    assert not held() and app_inputs.load_games(app_dir, NEWEST) == before
+
+    edit(1)
+    assert held()
+    _button(app, f"save_{NEWEST}" if mode == "Table" else _wizard(NEWEST, 1, CLOSED_FIXTURE, "save")).click().run()
+    assert not app.exception and not held()
+    assert app_inputs.load_games(app_dir, NEWEST)[CLOSED_FIXTURE]["closing_line"] == 229.5
+    app.selectbox(key="inputs_archive_date").select(OLDER).run()
+    assert not held() and app.selectbox(key="inputs_archive_date").value == OLDER
+
+
+def test_ticked_players_count_as_unsaved_when_a_date_moves_to_the_archive(app_dir, monkeypatch):
+    app = _open("inputs")
+    app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).check().run()
+    _clock(monkeypatch, "2026-01-18T18:00:00+00:00")  # The slate is over; its unsaved step is kept open.
+    app.run()
+    assert _tabs(app) == ["Archive"] and app.selectbox(key="inputs_archive_date").value == SLATE_DAY
+    assert app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).value
+    assert f"{SLATE_DAY} has values you have not saved" in _texts(app)
+
+
+def test_results_list_the_newest_date_first_and_save_each_score_to_its_game(app_dir):
+    path = app_inputs.exports_dir(app_dir) / "results_queue.csv"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("False", "True"), encoding="utf-8")  # Every game can take a manual score.
+    app = _open("results")
+    shown = app.dataframe[0].value
+    assert list(shown["NBA date"]) == [SLATE_DAY, SLATE_DAY, NEWEST, NEWEST]
+    typed = {game: (100 + index, 90 + index) for index, game in enumerate(shown["Game"])}
+    app.session_state["results_0"] = {"edited_rows": {
+        index: {"Home score": typed[game][0], "Away score": typed[game][1]}
+        for index, game in enumerate(shown["Game"])}, "added_rows": [], "deleted_rows": []}
+    app.run()
+    next(button for button in app.button if button.label == "Save").click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_results(app_dir).values()
+    assert {f"{row['away_team_id']} @ {row['home_team_id']}": (row["home_score"], row["away_score"])
+            for row in saved} == typed
+
+
+def test_a_saved_notice_does_not_move_the_tabs(app_dir):
+    """The browser rebuilds the tabs, and opens the first one, when an element is added above them."""
+    def above(app: AppTest) -> int:
+        blocks = list(app.main.children.values())
+        return next(index for index, block in enumerate(blocks) if block.type == "tab_container")
+
+    app = _open("inputs")
+    before = above(app)
+    _button(app, _wizard(NEWEST, 0, CLOSED_FIXTURE, "save")).click().run()
+    assert "Import now records it in the journal" in "".join(str(element.value) for element in app.success)
+    assert above(app) == before
+
+
+def test_an_unsaved_score_never_moves_to_another_game_when_the_queue_changes(app_dir):
+    path = app_inputs.exports_dir(app_dir) / "results_queue.csv"
+    header, first, second, *_ = path.read_text(encoding="utf-8").replace("False", "True").splitlines()
+    path.write_text("\n".join([header, first, second]) + "\n", encoding="utf-8")
+    app = _open("results")
+    assert list(app.dataframe[0].value["Game"]) == ["NYK @ BOS", "GSW @ LAL"]
+    app.session_state["results_0"] = {"edited_rows": {1: {"Home score": 120, "Away score": 101}}, "added_rows": [],
+                                      "deleted_rows": []}
+    app.run()
+    assert not next(button for button in app.button if button.label == "Save").disabled
+    # A run settles GSW @ LAL and lists a newer game: as many rows as before, other games.
+    newer = second.replace("GSW", "MIA").replace("LAL", "CHI").replace("SYNTH-02", "SYNTH-04").replace(
+        NEWEST, SLATE_DAY).replace("2026-01-16", "2026-01-18")
+    path.write_text("\n".join([header, first, newer]) + "\n", encoding="utf-8")
+    app.run()
+    shown = app.dataframe[0].value
+    assert list(shown["Game"]) == ["MIA @ CHI", "NYK @ BOS"]
+    assert list(shown["Home score"].fillna(0)) == [0, 112]  # NYK @ BOS keeps its own saved score.
+    assert next(button for button in app.button if button.label == "Save").disabled  # The typed row is gone.
