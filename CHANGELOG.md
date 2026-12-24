@@ -1,5 +1,17 @@
 # Changelog
 
+## v5.0.0: no Excel, one launcher in Python
+
+- **The app is the only place for inputs.** No workbook is read, opened or refreshed, so an operation ends when its Python step ends: in the maintainer's logs, a Daily Update took 4 to 5 minutes, of which all but about 15 to 20 seconds was Excel.
+- **If the input source is still the workbooks, nothing runs** and nothing switches by itself. The launcher says how to switch: Data status → *Use the app as the input source*. Settings already copied into the app stay. To copy settings that exist only in a workbook, switch in v4.9.1 first.
+- **New launcher** `python -m nba_win_estimator.launcher` replaces `update_forecasts.ps1` for the app and for `update_forecasts.cmd`, with the same operation codes, checks, lock, key lookup, status lines, log and exit codes. The old option names still work. It and the launcher of v4.9.1 exclude each other. [The launcher](docs/LAUNCHER.md)
+- **Interrupted runs.** The launcher, Data status and Operations list what an interrupted run left behind, in plain words, and delete nothing. A process number that Windows has given to another program no longer blocks the app: before, a run cut off by a crash or a restart could block it until that program ended.
+- **Removed from the app:** *Skip workbook refresh*, the workbook lines of a run, the switch back to the workbooks and the copy of settings from workbooks.
+- **Removed from the code:** `workbook_input.py`, `--workbook`, `--q1-workbook`, `--ensemble` and `--sync-flag` of the control panel, which now runs only through the launcher, and the `excel_com` test marker.
+- **Archived in [excel/archive](excel/archive/README.md):** the Excel scripts, the Demo workbooks, the old launcher and their tests.
+- Forecasts, pricing, the journal, the input files and every export are unchanged, also the exports that only the workbooks read. Old and new gave the same files, journal rows and exit codes on two copies of the same data.
+- **Going back** to v4.9.1 needs no change to the data. [Going back to v4.9.1](docs/MAINTENANCE_GUIDE.md#going-back-to-v491)
+
 ## v4.9.1: current dates first, older dates in an Archive
 
 - **One date rule.** Current dates are NBA today, NBA tomorrow and every date with a game that has not tipped off. A page opens on the earliest date with a game that has not tipped off; the other current dates follow. Every other date is in the archive, newest first. The rule uses the tipoff times of the exports.

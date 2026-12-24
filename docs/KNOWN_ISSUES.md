@@ -21,6 +21,8 @@ The archived prediction logs contain 24 ATS hits and 21 points hits in 34 rows. 
 
 ## Excel integration status
 
+This section describes the archived workbooks of v3 to v4.9.1. Nothing reads or refreshes them since v5.0.0. [Archive](../excel/archive/README.md)
+
 The public workbook uses eight sheets with five visible tabs. Desktop Excel recalculated the dashboard and refreshed its local CSV query using a synthetic file. Forecasts agreed with Python, including a missing predictor and a genuine zero.
 
 The private build keeps the 61 legacy sheets hidden. It retains all 72 legacy Power Queries, 74 connections, 47 tables, 16 pivot tables, and four data model tables. The corrected weighted mean and its deviation return a blank for missing inputs. The away ATS lookup uses the away favorite or away underdog split and preserves numeric zero.

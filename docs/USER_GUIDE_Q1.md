@@ -1,5 +1,7 @@
 # Q1 Points Estimator v1.0 user guide
 
+> **Archived.** This guide describes a workbook that is no longer updated. Since v5.0.0 the [local app](USER_GUIDE_APP.md) replaces it; v4.9.1 is the last version that supports it. The files named here are in [excel/archive](../excel/archive/README.md).
+
 The Q1 Points Estimator forecasts first-quarter (Q1) points for NBA regular-season games at a home venue. It has its own workbook, its own launcher operations and its own model registry. It shares the local data with the full-game NBA Win Estimator: the SQLite journal, schedules, results, Elo ratings and box scores.
 
 - **B0** is the league's Q1 share of game points times the full-game ensemble's home and away points.
@@ -8,7 +10,7 @@ The Q1 Points Estimator forecasts first-quarter (Q1) points for NBA regular-seas
 
 When you type a Q1 line, the active Q1 model prices it: probabilities of over, under and push, the expected value at a default price, and a provisional tier. The tiers are hypotheses that the workbook measures over time. They are not betting advice.
 
-Use the [public Q1 workbook](../excel/NBA_Q1_Estimator_v1.0.xlsx) to explore the fictional Demo in Microsoft 365 Excel for Windows. For real games, use `outputs/NBA_Q1_Estimator_DAILY.xlsx`. Both workbooks are macro-free. The [methodology](METHODOLOGY.md#q1-points-estimator-v10) defines every model, metric and the promotion gate, and lists the limitations.
+Use the [public Q1 workbook](../excel/archive/NBA_Q1_Estimator_v1.0.xlsx) to explore the fictional Demo in Microsoft 365 Excel for Windows. For real games, use `outputs/NBA_Q1_Estimator_DAILY.xlsx`. Both workbooks are macro-free. The [methodology](METHODOLOGY.md#q1-points-estimator-v10) defines every model, metric and the promotion gate, and lists the limitations.
 
 ## Try the Demo
 

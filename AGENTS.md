@@ -19,7 +19,7 @@ Never do these without asking: delete or overwrite anything in `data/` or `outpu
 
 ### Language
 
-- Everything committed to the repository is in English: code, comments, documentation, guides, CHANGELOG, README, workbook text, test names and commit messages.
+- Everything committed to the repository is in English: code, comments, documentation, guides, CHANGELOG, README, test names and commit messages.
 - Local, git-ignored reports and notes in `reports_local/` are written in Polish and English: one file per language with the same content (`*_PL.md` and `*_EN.md`), or one file with an English section followed by a Polish section.
 
 ### App guide
@@ -39,11 +39,12 @@ Never do these without asking: delete or overwrite anything in `data/` or `outpu
 
 ## Excel
 
-- Keep the original workbook under `legacy/`. Inspect it read-only and use disposable copies for native Excel save tests.
-- Check the source and purpose of external connections before any refresh. Compare queries, connections, pivot tables, and the data model after changes to an integrated copy.
-- Keep published workbook content and sample data suitable for redistribution. Use synthetic fixtures for automated tests that need a spreadsheet input.
+- Nothing in `src/` reads, opens or refreshes a workbook since v5.0.0. The last version with Excel is v4.9.1 (`d001f4a`).
+- `excel/archive/` keeps the old scripts, Demo workbooks and their tests. Do not change or run them there.
+- Keep the original workbook under `legacy/`. Inspect it read-only. The maintainer's workbooks in `outputs/` are private: never open, move or delete them.
+- Keep published sample data suitable for redistribution.
 
 ## Checks and commits
 
-- Run `python -m ruff check src tests` and `python -m pytest -m "not excel_com"` after installing the development dependencies. The `excel_com` tests require Windows, desktop Excel, and a COM-capable session.
+- Run `python -m ruff check src tests` and `python -m pytest` after installing the development dependencies.
 - Stage named files and review the staged diff for private files. Follow the maintainer's approval workflow for commits and publication.

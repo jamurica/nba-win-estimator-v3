@@ -1,10 +1,12 @@
 # NBA Win Estimator v4.1 user guide
 
+> **Archived.** This guide describes a workbook that is no longer updated. Since v5.0.0 the [local app](USER_GUIDE_APP.md) replaces it; v4.9.1 is the last version that supports it. The files named here are in [excel/archive](../excel/archive/README.md).
+
 v4.1 adds a market totals (over/under) evaluation to the v4.0 workbook. You type the bookmaker's main total line for a game. The ensemble then gives the probability of over, under and push, the expected value at a default price, and a provisional tier. After the game, the line is settled against the final score. The tiers are hypotheses that the workbook measures over time. They are not betting advice.
 
 First-quarter (Q1) points have their own workbook, the Q1 Points Estimator. Its forecasts, flags, lines and settings are no longer part of the v4.1 workbook. See the [Q1 user guide](USER_GUIDE_Q1.md), which also explains how to move a workbook with the v4.2 Q1 sheets to the new layout.
 
-Use the [public v4.1 workbook](../excel/NBA_Win_Estimator_v4.1.xlsx) to explore the fictional Demo in Microsoft 365 Excel for Windows. For real games, use `outputs/NBA_Win_Estimator_V41_DAILY.xlsx`. Both workbooks are macro-free. The [v4.0 user guide](USER_GUIDE_V40.md) covers the ensemble forecasts, model ranges and Model Comparison. The [methodology](METHODOLOGY.md#v41-market-totals-evaluation) defines every market metric and lists the limitations.
+Use the [public v4.1 workbook](../excel/archive/NBA_Win_Estimator_v4.1.xlsx) to explore the fictional Demo in Microsoft 365 Excel for Windows. For real games, use `outputs/NBA_Win_Estimator_V41_DAILY.xlsx`. Both workbooks are macro-free. The [v4.0 user guide](USER_GUIDE_V40.md) covers the ensemble forecasts, model ranges and Model Comparison. The [methodology](METHODOLOGY.md#v41-market-totals-evaluation) defines every market metric and lists the limitations.
 
 ## Try the Demo
 

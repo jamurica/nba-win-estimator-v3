@@ -54,7 +54,7 @@ Ridge reduced margin MAE by 0.70 points [0.50, 0.96] and total MAE by 1.22 point
 
 The historical archive supplies scores and dates. Exact pregame power rankings, smoothed opponent buckets, pace, efficiency and the original PPG splits are unavailable for this benchmark. Legacy A/B/C therefore have no historical comparison on the common cohort. Their verified formula reproduction is documented separately. Calendar-day cutoffs approximate result availability when tipoff and observation timestamps are absent. [Legacy findings](KNOWN_ISSUES.md)
 
-## Excel exports
+## Evaluation exports
 
 `data/exports/modeling/holdout/games.csv` carries matchup identifiers, dates and exclusive cutoffs, observed scores, model probabilities, margin, total, projected scores, and four raw pregame predictors. Blank predictors represent missing inputs. `model_parameters.json` gives the fitted medians, centers, scales, intercepts and ordered coefficients, plus the margin residual sigma and the SHA-256 of the frozen selection. A spreadsheet can recover a fitted linear score by imputing from the exported medians, applying `(value - center) / scale` to each input, and appending the corresponding missing indicators before the coefficient product. Observed outcomes in the file support evaluation and display.
 
@@ -372,7 +372,7 @@ The market evaluation reports each window, market (all, total, team) and flag gr
 
 ## Q1 Points Estimator v1.0
 
-The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. The Q1 workbook is the only source of Q1 settings, flags, lines, model selections and Q1 conflict decisions.
+The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. Q1 settings, flags, lines, model selections and Q1 conflict decisions come from the app; up to v4.9.1 they could come from the Q1 workbook.
 
 ### Challenger
 

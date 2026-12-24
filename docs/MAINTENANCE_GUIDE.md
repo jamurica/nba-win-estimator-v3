@@ -1,9 +1,10 @@
 # Maintenance guide
 
-This guide says what to check and run to keep the estimator healthy: daily, weekly, monthly and through the season. It is written for the local app with the app as the input source. Where the workbooks are the input source, the differences are marked **Workbook mode**.
+This guide says what to check and run to keep the estimator healthy: daily, weekly, monthly and through the season. It is written for the local app, which is the only place for inputs since v5.0.0.
 
 - How to use each page: [App guide](USER_GUIDE_APP.md).
 - Why the rules are what they are: [Methodology](METHODOLOGY.md).
+- What the launcher does and checks: [The launcher](LAUNCHER.md).
 
 Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data status page uses them too, for example "Operation 9 Backup Database". Every operation is started on the **Operations** page.
 
@@ -70,8 +71,6 @@ What the status of a run means:
 | `Success` | Everything ran and nothing needs attention | Nothing |
 | `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, or stale team box scores | Read the message, then section 6 |
 | `Error` | The operation stopped. Data refreshes keep the last verified journal, and `daily_forecasts_last_good.csv` keeps the last good slate | Read the message, then section 6 |
-
-**Workbook mode.** Enter lines and flags in **Market Lines** and **Q1 Inputs**, save and close Excel, then run the operations from `update_forecasts.cmd`.
 
 ## 3. Weekly checks
 
@@ -295,8 +294,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 3. Refit the T2 weight once after the regular season, by the rule in `src/nba_win_estimator/total_shrink.json`: the weight on a grid from 0.00 to 1.00 with the highest no-push log likelihood on all earlier seasons with lines, ties to the smaller weight. The Stage 10 study code (`python -m nba_win_estimator.recalibration_study`) computes it. The new value is a methodology decision and a code update of that file; nothing refits it automatically. Until then a later season keeps the committed w, and its lines show *Refit due*.
 4. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
 5. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
-6. Archive old workbooks by renaming them with `_before_` in the name; the launcher skips such names.
-7. Get the code update with the next season's calendar.
+6. Get the code update with the next season's calendar.
 
 ## 6. If … then …
 
@@ -309,10 +307,10 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *Resolve the earlier score conflict before issuing forecasts* | An open full-game result conflict | Results shows it. **10 Resolve Result Conflict**: choose the conflict, the source to keep (API or manual) and a reason |
 | Q1 result conflict | BALLDONTLIE and ESPN Q1 scores disagree. The game's Q1 lines stay pending; forecasts are not blocked | **10 Resolve Result Conflict**: choose the Q1 conflict, BALLDONTLIE or ESPN, and a reason |
 | A start is refused: *… is running* or *A launcher operation started outside the app is running* | One operation at a time | Wait; the sidebar follows the run. A console run of `update_forecasts.cmd` blocks the app too |
-| *A workbook operation is already running* (console) | The launcher lock is held by another run | Wait for it to finish |
+| *Not started. A launcher operation is already running* (console) | Another run holds the launcher lock. The message names it, or gives no name when it is a v4.9.1 launcher | Wait for it to finish |
+| *Not started. The input source is still the workbooks*, or *No input source is chosen* | `data/inputs/input_source.json` names the workbooks or is missing | Data status → *Use the app as the input source*. [Switching from the workbooks](USER_GUIDE_APP.md#switching-from-the-workbooks) |
+| *Left by an interrupted run* (app) or *Left by an earlier run* (console) | A crash, a restart or a closed console cut an operation off | It blocks nothing. Read what it says about each file, then run the operation again; see below |
 | *Timed out waiting for a BALLDONTLIE cache lock* | Another operation held the update lock for 20 minutes | Wait for that operation, then retry |
-| **Workbook mode:** *Save and close … in Excel, then retry the operation* | An input workbook is open | Save, close Excel, run again |
-| A workbook line says *Skipped … open in Excel* | A view-only workbook was open during the refresh | Close it; the next operation refreshes it. Or tick **Skip workbook refresh** while you work in Excel |
 | *BALLDONTLIE key is missing* or *Set a valid BALLDONTLIE_API_KEY* | The Windows user variable `BALLDONTLIE_API_KEY` is not set | Set it, restart the app, run **11 Check API Key**. Operation 11 checks only that the key is set, with no request |
 | HTTP 401 | The key is wrong or expired | Check the key at the provider |
 | HTTP 429, or *cooldown exceeds the automatic retry limit* | Too many requests. Requests are spaced at least 15 seconds apart and retried up to 3 times, waiting at most 120 seconds | Wait a few minutes. Close other programs that use the same key. Check **HTTP 429** in the operation log |
@@ -322,7 +320,6 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A line is **late** | It was recorded at or after tipoff | Nothing; it is stored as PASS and left out of evaluation |
 | A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update; earlier dates are in its Archive tab. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
 | **The app shows old data** | Pages read the exports of the last run | Data status → Exports: check **Modified UTC**. After an Error, run Daily Update again. *Lacks newer columns* goes away after the next Daily Update |
-| Leftover **Excel processes** | A refresh stops only an Excel process it started that did not exit (log line *Excel stopped*). It never touches other Excel processes | With no operation running and no workbook of yours open, end the leftover `EXCEL.EXE` in Task Manager |
 | *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |
 | **PC crash or shutdown during an operation** | The run never finished | See below |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
@@ -334,14 +331,14 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 
 **After a crash or shutdown during an operation:**
 
-1. Start the app. The interrupted run shows *Ended unexpectedly* and its claim is released by itself. Read its log under `data/app/runs/<run ID>/output.log`.
+1. Start the app. The interrupted run shows *Ended unexpectedly*, and the box *Left by an interrupted run* on Data status and Operations lists what it left. Nothing there blocks a new run and nothing is deleted for you. Read the log under `data/app/runs/<run ID>/output.log`.
 2. Leave `launcher.lock` and `update.lock` in `data/exports/current`. They are operating-system locks that end with the process; the files themselves are harmless.
 3. **Never delete `forecast_ledger.sqlite3-journal`** if one is beside the journal. It holds what SQLite needs to undo the interrupted write. While it is there, everything that only reads the journal fails with *attempt to write a readonly database*: the Journal block of Data status, **9 Backup Database** and the evaluations. Run **5 Rebuild Team Ratings** (offline) or Daily Update: the first operation that writes the journal rolls the interrupted write back and removes the file. This was tested on a copy of real data: the committed rows stayed, the unfinished write was gone and the integrity check passed.
 4. With nothing running, these leftovers are not read and may be removed:
-   - `data/exports/current/<random ID>.tmp`, the launcher's refresh flag;
-   - `*.tmp` files from an interrupted file write;
+   - `*.tmp` files from an interrupted file write in `data/exports`, `data/inputs` or `data/models`;
+   - the records of interrupted runs in `data/app/interrupted`;
    - `data/cache/balldontlie-nba-v1/v32-refresh-*` from an interrupted Force or Full Data Refresh; the live cache is changed only after the download validates.
-5. A folder `outputs/.excel-v32-<ID>` is a refresh staging folder. **If it holds `previous.xlsx`, that is your workbook as it was before the refresh**: open the workbook in `outputs` first, and keep `previous.xlsx` if that one does not open. Otherwise the folder can be removed.
+5. A folder `outputs/.excel-*` is a staging folder of a workbook refresh by version 4. **If it holds `previous.xlsx`, that is your workbook as it was before the refresh**: open the workbook in `outputs` first, and keep `previous.xlsx` if that one does not open. Otherwise the folder can be removed.
 6. Run the operation again. Daily Update verifies the sources and journal again; the journal is append-only, so a repeated issuance with the same inputs reuses the saved forecast.
 
 ## 7. Backups and recovery
@@ -352,14 +349,13 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 |---|---|---|---|
 | **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); and `receipt.json` with the SHA-256 of every file |
 | Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code |
-| Workbook layout upgrade | Automatically, when a refresh rebuilt an older workbook layout | `outputs/backups/<name>_before_robust_pricing_<UTC time>.xlsx` | The workbook before the change |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
-Inside a Backup Database folder the journal is in a **subfolder named `forecast_ledger.sqlite3`**, as `forecast_ledger.sqlite3\forecast_ledger_pre_v32_<UTC time>.sqlite3`. The file name keeps an old label; it is the full current journal. A data folder without `data/inputs`, as in workbook mode, is backed up without it.
+Inside a Backup Database folder the journal is in a **subfolder named `forecast_ledger.sqlite3`**, as `forecast_ledger.sqlite3\forecast_ledger_pre_v32_<UTC time>.sqlite3`. The file name keeps an old label; it is the full current journal. A data folder without `data/inputs` is backed up without it.
 
 If Backup Database fails, it removes the folder it had started (from v4.7.1), so every `journal_and_models_*` folder with a `receipt.json` is complete. Data status → **Backups** lists the folders in `data/backups` and whether each has a receipt. The journal copies of migrations are files, not folders, so they are not in that list.
 
-**Not in any backup:** the API cache, the box-score and player-box snapshots, the exports, the app's run logs and the workbooks. Backups made before v4.7.1 do not contain `data/inputs`.
+**Not in any backup:** the API cache, the box-score and player-box snapshots, the exports, the app's run logs and the old workbooks. Backups made before v4.7.1 do not contain `data/inputs`.
 
 ### Restoring safely
 
@@ -393,7 +389,7 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    else { Copy-Item "$aside\inputs" "$data\inputs" -Recurse }   # a backup made before v4.7.1
    ```
 
-   Model files trained after the backup stay in `data/models/v32/artifacts` but are not in the restored `registry.json`, so they are neither listed nor used. Leave them. Without `data/inputs` the launcher would fall back to the workbooks as input source, which is why an older backup takes the current inputs back.
+   Model files trained after the backup stay in `data/models/v32/artifacts` but are not in the restored `registry.json`, so they are neither listed nor used. Leave them. Without `data/inputs` no operation runs, because no input source is chosen; that is why an older backup takes the current inputs back.
 5. **Check every file against the receipt**, before anything opens the journal:
 
    ```powershell
@@ -415,6 +411,37 @@ Keep the `before_restore_*` folder until you are sure the restore is what you wa
 
 Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
 
+### Going back to v4.9.1
+
+v5.0.0 changed neither the journal, the models, the inputs nor any export, so v4.9.1 runs on the same data and nothing has to be restored. It keeps the app as its input source and refreshes the workbooks again.
+
+1. Stop the app (Ctrl+C) and wait until no operation runs.
+2. Make a backup with **9 Backup Database**, as before every change of version.
+3. In PowerShell in the project folder, take the code of v4.9.1. Your branches, `data` and `outputs` stay as they are:
+
+   ```powershell
+   git status --short          # must print nothing
+   git switch --detach d001f4a
+   ```
+
+4. Start the app as before and run Daily Update. If you moved your workbooks to `outputs\archive`, move them back to `outputs` first; otherwise v4.9.1 has nothing to refresh. The first refresh brings them up to date.
+5. To return to v5: stop the app, then `git switch main`.
+
+A `data/app/launcher.json` or `data/app/interrupted` left by v5 is ignored by v4.9.1.
+
+### Old workbooks in outputs
+
+Nothing updates the files in `outputs` any more: `NBA_Win_Estimator_V41_DAILY.xlsx`, `NBA_Q1_Estimator_DAILY.xlsx`, older `NBA_Win_Estimator_*` workbooks and the copies in `outputs/backups`. They show the state of the last refresh by version 4, and what you type there is not read. `launcher_workbooks.json` in the project folder has no effect either.
+
+The app never moves or deletes them. When you no longer need them at hand, move them yourself, with Excel closed:
+
+```powershell
+New-Item -ItemType Directory -Force outputs\archive | Out-Null
+Move-Item outputs\*.xlsx outputs\archive
+```
+
+Keep them until you are sure you will not go back. Lines, flags and settings that you typed in a workbook but never imported exist only there.
+
 ### Never delete
 
 - `data/exports/current/forecast_ledger.sqlite3`, and a `forecast_ledger.sqlite3-journal` beside it;
@@ -429,11 +456,11 @@ Once the ensemble Candidate has journal rows, code before v4.9.0 would read them
 
 ### Operations
 
-Durations are from the operation log on the maintainer's PC in December 2026. They cover the Python step; the workbook refresh comes on top: about 2 minutes for a V41 workbook and 30 seconds for the Q1 workbook in a logged run.
+Durations are from the operation log on the maintainer's PC in December 2026. Up to v4.9.1 the workbook refresh came on top, about 4 to 5 minutes for a Daily Update; since v5.0.0 the operation ends here.
 
 | # | Operation | Code | What it does | API | Typical duration | Start | When |
 |---:|---|---|---|---|---|---|---|
-| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, closing lines and scores | About 1 request | 10–25 s + every workbook | One click, today or tomorrow | Every day |
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, closing lines and scores | About 1 request | 10–25 s | One click, today or tomorrow | Every day |
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
@@ -443,36 +470,34 @@ Durations are from the operation log on the maintainer's PC in December 2026. Th
 | 8 | Change Active Model | `model` | Activates a Ridge candidate that passes the promotion gate, or an ensemble Candidate whose gate passed; `ROLLBACK`; `ROLLBACK SHADOW`; `ROLLBACK SHADOW WITHOUT Q1` | None | Not logged | Model, reason, CONFIRM | Gate passes |
 | 9 | Backup Database | `backup` | Verified copy of the journal, models and inputs, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
-| 11 | Check API Key | `key` | Says whether the key is set; no request, no refresh | None | Instant | One click | Key problems, new season |
+| 11 | Check API Key | `key` | Says whether the key is set; no request | None | Instant | One click | Key problems, new season |
 | 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: optional reason | Ensemble threshold reached; back up first |
 | 13 | Evaluate Ensemble Models | `evaluate-ensemble` | Refreshes the ensemble comparison | None | Not logged | One click | Monthly, after 12 |
-| 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s + full-game workbook | One click (part of Import now) | After entering lines |
-| 15 | Import Q1 Inputs | `q1` | Records flags and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s + Q1 workbook | One click (part of Import now) | After entering flags |
+| 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s | One click (part of Import now) | After entering lines |
+| 15 | Import Q1 Inputs | `q1` | Records flags and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s | One click (part of Import now) | After entering flags |
 | 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline* | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
 
-"Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd` while the app is the input source; Full Data Refresh still asks for FULL in the console.
-
-**Workbook refresh after each operation:** 1–5 and 10 refresh every enabled workbook; 15–19 the Q1 workbook; 11 none; the others the primary full-game workbook. [Which workbooks the launcher refreshes](USER_GUIDE_Q1.md#which-workbooks-the-launcher-refreshes)
+"Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd`; Full Data Refresh asks for FULL in the console.
 
 ### Key files and folders
 
 | Path | Content |
 |---|---|
 | `data/exports/current/forecast_ledger.sqlite3` | The journal: forecasts, results, lines, Q1, closing lines. Append-only, schema 5 |
-| `data/exports/current/*.csv`, `*.json` | Exports the app and workbooks read, including `control_status.csv`, `q1_control_status.csv`, `operations_log.json` (last 50 operations), `learning_status.json`, `model_registry.csv`, `promotion_gate.csv`, `q1_model_registry.csv`, `q1_promotion.csv` |
-| `data/exports/current/launcher.lock`, `update.lock` | Operation locks |
+| `data/exports/current/*.csv`, `*.json` | Exports the app reads, including `control_status.csv`, `q1_control_status.csv`, `operations_log.json` (last 50 operations), `learning_status.json`, `model_registry.csv`, `promotion_gate.csv`, `q1_model_registry.csv`, `q1_promotion.csv`. `elo_games.csv` and `learning_calibration.csv` were read only by the workbooks; they are still written |
+| `data/exports/current/launcher.lock`, `update.lock` | Operation locks. The files stay between runs; a lock is held only while its process runs |
 | `data/exports/modeling/holdout/model_parameters.json` | The frozen v3 Champion |
 | `data/models/v32/` | `registry.json` (models and decisions) and `artifacts/` (`v32-ridge-*`, `v40-ensemble-*`, `q1-b0-*`, `q1-ridge-*`) |
 | `data/cache/balldontlie-nba-v1/` | Verified API snapshots |
 | `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
 | `data/inputs/` | App input source, settings, lines and flags per date, manual scores |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
+| `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
 | `data/backups/` | Backups (section 7) |
-| `outputs/` | Workbooks; `outputs/backups/` keeps pre-upgrade copies |
-| `launcher_workbooks.json` | Optional list of workbooks to leave out |
+| `outputs/` | Your workbooks from version 4, no longer updated; see [Old workbooks in outputs](#old-workbooks-in-outputs) |
 | `src/nba_win_estimator/season_bias.json` | The committed season bias prior |
 | `src/nba_win_estimator/total_shrink.json` | The committed T2 weight w = 0.03 for 2026–27, its fitting rule and provenance |
 | `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |

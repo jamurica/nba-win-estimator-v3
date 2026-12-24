@@ -1,6 +1,8 @@
 # NBA Win Estimator v4.0 user guide
 
-Use the [public v4.0 workbook](../excel/NBA_Win_Estimator_v4.0.xlsx) to explore Demo in Microsoft 365 Excel for Windows. For real games, open `outputs/NBA_Win_Estimator_V40_DAILY.xlsx` after running the launcher. Both workbooks are macro-free. The [v3.2 user guide](USER_GUIDE.md) covers the shared journal, rating tracker, manual results, and Power Query controls.
+> **Archived.** This guide describes a workbook that is no longer updated. Since v5.0.0 the [local app](USER_GUIDE_APP.md) replaces it; v4.9.1 is the last version that supports it. The files named here are in [excel/archive](../excel/archive/README.md).
+
+Use the [public v4.0 workbook](../excel/archive/NBA_Win_Estimator_v4.0.xlsx) to explore Demo in Microsoft 365 Excel for Windows. For real games, open `outputs/NBA_Win_Estimator_V40_DAILY.xlsx` after running the launcher. Both workbooks are macro-free. The [v3.2 user guide](USER_GUIDE.md) covers the shared journal, rating tracker, manual results, and Power Query controls.
 
 ## First use
 
