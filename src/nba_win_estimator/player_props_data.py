@@ -55,6 +55,7 @@ class PlayerGame:
 class TeamBox:
     team: str
     players: tuple[PlayerGame, ...]  # positive minutes only
+    available: frozenset[str] = frozenset()  # listed without minutes: a coach's decision, or no reason given
 
     @property
     def names(self) -> frozenset[str]:
@@ -299,8 +300,12 @@ def _move(player: PlayerState, team: str, season: int) -> int:
     return 1 if player.seasons[-1 - stint] == season else 2
 
 
-def team_rows(state: State, match: Match, team: str, participants: frozenset[str]) -> list[dict]:
-    """Pregame rows of the team's eligible participants. ``participants`` are names only."""
+def team_rows(state: State, match: Match, team: str, participants: frozenset[str],
+              available: frozenset[str] = frozenset()) -> list[dict]:
+    """Pregame rows of the team's eligible participants. ``participants`` are names only.
+
+    ``available`` names teammates who did not play but do not count as absent (Part A2). Part A leaves it empty.
+    """
     prior, season = state.prior, match.season
     own = state.team(team)
     other = state.team(match.away if team == match.home else match.home)
@@ -312,7 +317,7 @@ def team_rows(state: State, match: Match, team: str, participants: frozenset[str
         if player.seasons[-1] >= season - 1 and player.expected >= TEAMMATE_EXPECTED:
             mates.append((athlete, player))
     mate_expected = np.asarray([p.expected for _, p in mates])
-    mate_plays = np.asarray([float(a in participants) for a, _ in mates])
+    mate_plays = np.asarray([float(a in participants or a in available) for a, _ in mates])
     mate_position = np.asarray([p.position for _, p in mates], dtype=object)
     # teammate rate above the league average, (teammate, rate half-life, statistic)
     surplus = np.asarray([shrunk_rates(p, prior) - prior.overall for _, p in mates]).reshape(
@@ -368,8 +373,13 @@ def team_rows(state: State, match: Match, team: str, participants: frozenset[str
     return rows
 
 
-def build_rows(matches: Sequence[Match], first_target: int = FIRST_TARGET) -> dict[str, np.ndarray]:
-    """All population rows in date order, with the target values ``y`` and ``minutes`` attached afterwards."""
+def build_rows(matches: Sequence[Match], first_target: int = FIRST_TARGET, *,
+               coach_is_absence: bool = True) -> dict[str, np.ndarray]:
+    """All population rows in date order, with the target values ``y`` and ``minutes`` attached afterwards.
+
+    ``coach_is_absence`` keeps the Part A definition: every rotation teammate without minutes is absent. Part A2
+    counts the box's ``available`` names as playing.
+    """
     ordered = sorted(matches, key=lambda m: (m.day, m.game_id))
     first = ordered[0].season
     first_pace = float(np.mean([game_pace(m.boxes.values()) for m in ordered if m.season == first and m.boxes]))
@@ -386,7 +396,8 @@ def build_rows(matches: Sequence[Match], first_target: int = FIRST_TARGET) -> di
                 if box is None:
                     continue
                 outcome = {p.athlete: p for p in box.players}
-                for row in team_rows(state, match, team, box.names):
+                available = frozenset() if coach_is_absence else box.available
+                for row in team_rows(state, match, team, box.names, available):
                     item = outcome[row["athlete"]]
                     rows.append(row | {"y": np.asarray(item.stats), "minutes": item.minutes})
         state.add_day(today)
@@ -427,6 +438,27 @@ def closed_games(data_dir: Path, last_season: int) -> list:
     return games
 
 
+def current_games(data_dir: Path) -> list:
+    """Finished 2026-27 games of the verified result catalogue, read offline.
+
+    The season stops before the first date with an unfinished game, so no game is missing from a history.
+    """
+    from .current_data import FINAL, INACTIVE_STATES, SUPPORTED_SEASON
+    from .daily_forecast import CURRENT_OUTPUT, _completed
+    from .source_state import merge_windows, read_catalogue
+
+    observations = merge_windows(read_catalogue(data_dir, data_dir / CURRENT_OUTPUT), SUPPORTED_SEASON)
+    pending = [row.fixture.game_date for row in observations if row.state not in INACTIVE_STATES | {FINAL}]
+    games = _completed(observations)
+    return [game for game in games if game.game_date < min(pending)] if pending else games
+
+
+def is_available(reason: str | None) -> bool:
+    """Whether a listed player without minutes counts as available: a coach's decision, or no reason given."""
+    text = str(reason or "").strip().upper()
+    return not text or text.startswith("COACH")
+
+
 def snapshot_hashes(data_dir: Path, last_season: int) -> dict[str, str]:
     """The recorded SHA-256 of each season's player-box snapshot, for cache keys and the freeze."""
     from .q1_data import _player_manifest_path, _player_root, _read_player_manifest
@@ -436,8 +468,11 @@ def snapshot_hashes(data_dir: Path, last_season: int) -> dict[str, str]:
             for season in range(FIRST_TARGET - 1, last_season + 1) if _player_manifest_path(root, season).is_file()}
 
 
-def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
-    """Validated matches of 2018-19 to ``last_season``. No file of a later season is opened."""
+def load_matches(data_dir: Path, last_season: int, *, prospective: bool = False) -> tuple[list[Match], dict]:
+    """Validated matches of 2018-19 to ``last_season``. No file of a later season is opened.
+
+    ``prospective`` unlocks 2026-27, which is reserved for the single clean test of Part A2.
+    """
     import duckdb
 
     from .q1_data import (
@@ -451,15 +486,18 @@ def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
     )
     from .v40_data import load_advanced
 
-    if last_season > 2026:
+    if last_season > 2026 and not prospective:
         raise ValueError("2026-27 is reserved for a prospective test")
     games = closed_games(data_dir, last_season)
+    if last_season > 2026:
+        games = games + current_games(data_dir)
     advanced = load_advanced(data_dir, games)
     labels, _ = q1_labels(data_dir, games, advanced)
     boxes, report = load_player_boxes(data_dir, games, advanced, labels)
     root = _player_root(data_dir)
     settings = {"autoinstall_known_extensions": "false", "autoload_known_extensions": "false", "threads": "1"}
     raw: dict[tuple[str, str, str], dict] = {}
+    listed: dict[tuple[str, str], set[str]] = defaultdict(set)
     snapshots = {}
     for season in sorted({g.season_end_year for g in games}):
         manifest = _read_player_manifest(root, season)
@@ -468,6 +506,9 @@ def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
         with duckdb.connect(":memory:", config=settings) as connection:
             found = connection.execute(
                 f"SELECT {', '.join(COLUMNS)} FROM read_parquet(?) WHERE minutes > 0", [str(path)]).fetchall()
+            idle = connection.execute(
+                "SELECT game_date, team_id, team_abbreviation, athlete_id, reason FROM read_parquet(?) "
+                "WHERE coalesce(minutes, 0) = 0 AND athlete_id IS NOT NULL", [str(path)]).fetchall()
         for values in found:
             row = dict(zip(COLUMNS, values, strict=True))
             try:
@@ -475,6 +516,13 @@ def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
             except ValueError:
                 continue
             raw[(str(row["game_date"])[:10], team, str(row["athlete_id"]))] = row
+        for day, number, abbreviation, athlete, reason in idle:
+            try:
+                team = _row_team({"team_id": number, "team_abbreviation": abbreviation})
+            except ValueError:
+                continue
+            if is_available(reason):
+                listed[(str(day)[:10], team)].add(str(athlete))
     matches = []
     for game in games:
         valid = {}
@@ -498,7 +546,7 @@ def load_matches(data_dir: Path, last_season: int) -> tuple[list[Match], dict]:
                     raise ValueError(f"Missing statistics in {game.game_id}")
                 players.append(PlayerGame(line.athlete_id, position_group(row["athlete_position_abbreviation"]),
                                           float(line.minutes), bool(line.starter), stats, float(possessions)))
-            valid[team] = TeamBox(team, tuple(players))
+            valid[team] = TeamBox(team, tuple(players), frozenset(listed[(game.game_date.isoformat(), team)]))
         matches.append(Match(game.game_id, game.game_date, game.season_end_year, game.home_team_id, game.away_team_id,
                              game.stage == "regular" and not game.neutral_site, valid))
     coverage = {}
