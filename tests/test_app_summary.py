@@ -1,0 +1,418 @@
+"""The Summary calculations: which lines count, what each strategy bets, what it earned and what the verdict says."""
+
+import ast
+import math
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nba_win_estimator import v41_market
+from nba_win_estimator.app import data, summary
+from nba_win_estimator.app.demo import AS_OF, write_demo
+from nba_win_estimator.app.summary import (
+    BEST_DAY,
+    BEST_GAME,
+    EVERY,
+    LOST,
+    REFUNDED,
+    WON,
+    Book,
+    Fixture,
+    Line,
+    View,
+    choose,
+    rank,
+    track,
+)
+
+DAY = "2026-12-01"
+TODAY = date(2026, 12, 20)
+EQUAL = {"A": 1, "B": 1, "PASS": 1}
+MAIN = {"A": 100, "B": 100, "PASS": 0}
+
+
+def _tip(day: str, hour: float = 24.5) -> datetime:
+    return datetime.fromisoformat(day).replace(tzinfo=UTC) + timedelta(hours=hour)
+
+
+def _line(fixture="G1", market="full", grade="A", ev=0.05, result=None, *, day=DAY, odds=1.85, away="BOS", home="NYK",
+          side="OVER", value=220.5, hour=24.5, stored=15.0, flags="confirmed") -> Line:
+    moment = _tip(day, stored)
+    return Line(fixture, day, away, home, market, value, side, odds, grade, ev, _tip(day, hour), moment, moment, result,
+                None if result is None else 221.0, flags)
+
+
+def _bets(lines, strategy, stakes=MAIN, first=None):
+    first = first if first is not None else Book(tuple(lines)).first_tipoffs
+    return [(line.fixture_id, line.market) for line in choose(lines, stakes, strategy, first)]
+
+
+# --- Strategies -----------------------------------------------------------------------------------------------
+
+
+def test_every_pick_bets_each_line_with_a_stake():
+    lines = [_line(), _line(market="q1_total", grade="B"), _line(market="q1_home", grade="PASS")]
+    assert _bets(lines, EVERY) == [("G1", "full"), ("G1", "q1_total")]
+    assert len(_bets(lines, EVERY, EQUAL)) == 3
+    assert _bets(lines, EVERY, {"A": 0, "B": 0, "PASS": 0}) == []
+
+
+def test_best_per_game_takes_the_grade_then_the_robust_ev_then_the_market_order():
+    lines = [_line(market="full", grade="B", ev=0.9), _line(market="q1_total", ev=0.05), _line(market="q1_away", ev=0.07),
+             _line("G2", "q1_away", ev=0.06), _line("G2", "q1_home", ev=0.06), _line("G2", "q1_total", grade="B", ev=0.2)]
+    assert _bets(lines, BEST_GAME) == [("G1", "q1_away"), ("G2", "q1_home")]
+    # A grade without a stake does not take part, however good it is.
+    assert _bets(lines, BEST_GAME, {"A": 0, "B": 50, "PASS": 0}) == [("G1", "full"), ("G2", "q1_total")]
+    # An older line without a robust EV comes after one that has it, and two of them follow the market order.
+    old = [_line(market="full", ev=None), _line(market="q1_total", ev=None), _line(market="q1_away", ev=0.05)]
+    assert _bets(old, BEST_GAME) == [("G1", "q1_away")]
+    assert _bets(old[:2][::-1], BEST_GAME) == [("G1", "full")]
+
+
+def test_best_per_day_bets_once_per_date_among_lines_stored_before_the_first_tipoff():
+    lines = [_line("G1", ev=0.05, hour=24.5), _line("G2", ev=0.09, hour=27, stored=25), _line("G3", ev=0.07, hour=28),
+             _line("G4", day="2026-12-02", grade="B")]
+    # G2 is the best line, but it was stored after the first game of the night had started.
+    assert _bets(lines, BEST_DAY) == [("G3", "full"), ("G4", "full")]
+    assert _bets(lines, BEST_GAME) == [("G1", "full"), ("G2", "full"), ("G3", "full"), ("G4", "full")]
+    # Exactly at the first tipoff is too late.
+    edge = [_line("G1", stored=24.5, hour=26)]
+    assert _bets(edge, BEST_DAY, first={DAY: _tip(DAY, 24.5)}) == []
+
+
+def test_the_first_tipoff_counts_games_without_a_line_and_leaves_out_postponed_ones():
+    line = _line("G2", hour=27, stored=25)
+    games = {"G1": Fixture("G1", DAY, "LAL", "DEN", _tip(DAY, 24.5), "final"),
+             "G2": Fixture("G2", DAY, "BOS", "NYK", _tip(DAY, 27), "scheduled")}
+    book = Book((line,), fixtures=games)
+    assert book.first_tipoffs[DAY] == _tip(DAY, 24.5)
+    assert choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs) == []
+    book = Book((line,), fixtures={**games, "G1": replace(games["G1"], state="postponed")})
+    assert choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs) == [line]
+
+
+def test_the_same_evidence_always_gives_the_same_choice_between_games():
+    lines = [_line("G2"), _line("G1"), _line("G3", hour=24)]
+    assert _bets(lines, BEST_DAY) == _bets(lines[::-1], BEST_DAY) == [("G3", "full")]
+    assert _bets(lines[:2], BEST_DAY) == [("G1", "full")]
+
+
+@pytest.mark.parametrize("strategy", [EVERY, BEST_GAME, BEST_DAY])
+def test_a_result_never_changes_a_choice(strategy):
+    lines = [_line("G1", "full", "A", 0.06), _line("G1", "q1_total", "A", 0.05), _line("G1", "q1_home", "B", 0.03),
+             _line("G2", "full", "B", 0.02), _line("G2", "q1_away", "B", 0.04), _line("G3", "full", "PASS", -0.02)]
+    expected = _bets(lines, strategy, {"A": 100, "B": 50, "PASS": 10})
+    for shift in range(4):
+        # Every mix of won, lost, refunded and still waiting, on every line.
+        marked = [replace(line, result=(None, WON, LOST, REFUNDED)[(index + shift) % 4], points=200.0 + index)
+                  for index, line in enumerate(lines)]
+        assert _bets(marked, strategy, {"A": 100, "B": 50, "PASS": 10}) == expected
+    # The best line of G1 still waits for its result, so the game has no settled bet; the finished one is not taken.
+    marked = [replace(lines[0], result=None), replace(lines[1], result=WON)]
+    result = track(choose(marked, MAIN, BEST_GAME, {}), MAIN)
+    assert (result.settled, result.waiting) == (0, 1)
+
+
+def test_rank_ignores_the_result():
+    assert rank(_line(result=WON)) == rank(_line(result=LOST)) == rank(_line())
+
+
+# --- Filters --------------------------------------------------------------------------------------------------
+
+
+def test_a_team_has_the_totals_of_its_games_and_its_own_q1_line_at_home_or_away():
+    at_home = [_line("G1", market, home="NYK", away="BOS") for market in ("full", "q1_total", "q1_home", "q1_away")]
+    away = [_line("G2", market, home="LAL", away="NYK", day="2026-12-02")
+            for market in ("full", "q1_total", "q1_home", "q1_away")]
+    other = [_line("G3", home="LAL", away="BOS", day="2026-12-03")]
+    chosen = summary.select([*at_home, *away, *other], View(team="NYK"), TODAY)
+    assert [(line.fixture_id, line.market) for line in chosen] == [
+        ("G1", "full"), ("G1", "q1_total"), ("G1", "q1_home"), ("G2", "full"), ("G2", "q1_total"), ("G2", "q1_away")]
+    assert at_home[2].team == "NYK" and away[3].team == "NYK" and away[2].team == "LAL"
+    assert at_home[2].pick == "NYK Over 220.5" and at_home[0].pick == "Over 220.5"
+
+
+def test_market_filter_and_the_number_of_bets_a_game_can_give():
+    lines = [_line(market=market) for market in ("full", "q1_total", "q1_home", "q1_away")]
+    assert [line.market for line in summary.select(lines, View(product="full"), TODAY)] == ["full"]
+    assert len(summary.select(lines, View(product="q1"), TODAY)) == 3
+    assert "up to 4 bets: full-game total, Q1 total, Q1 home, Q1 away" in summary.strategy_text(View(EVERY))
+    assert "one bet: full-game total" in summary.strategy_text(View(EVERY, product="full"))
+    assert "up to 3 bets: full-game total, Q1 total, Q1 NYK" in summary.strategy_text(View(EVERY, team="NYK"))
+    assert "up to 2 bets: Q1 total, Q1 NYK" in summary.strategy_text(View(EVERY, team="NYK", product="q1"))
+
+
+def test_periods_count_nba_dates_up_to_today_and_the_season_is_that_of_the_newest_line():
+    lines = [_line(day=day) for day in ("2026-04-01", "2026-11-20", "2026-11-21", "2026-12-13", "2026-12-14", "2026-12-20")]
+    picked = lambda period: [line.game_date for line in summary.in_period(lines, period, TODAY)]  # noqa: E731
+    assert picked("season") == ["2026-11-20", "2026-11-21", "2026-12-13", "2026-12-14", "2026-12-20"]
+    assert picked("d30") == ["2026-11-21", "2026-12-13", "2026-12-14", "2026-12-20"]
+    assert picked("d7") == ["2026-12-14", "2026-12-20"]
+    # In the summer the finished season stays; without lines it is the season of today.
+    assert summary.season(lines, date(2027, 8, 20)) == 2027 and summary.season([], date(2027, 8, 20)) == 2028
+
+
+# --- Money ----------------------------------------------------------------------------------------------------
+
+
+def test_profit_uses_the_stored_odds_and_a_push_returns_the_stake():
+    lines = [_line("G1", result=WON, odds=2.0), _line("G2", result=LOST), _line("G3", result=REFUNDED, odds=3.0),
+             _line("G4", grade="B", result=WON, odds=1.5), _line("G5")]
+    result = track(lines, {"A": 100, "B": 40, "PASS": 0})
+    assert (result.won, result.lost, result.refunded, result.waiting, result.settled) == (2, 1, 1, 1, 4)
+    assert result.profit == pytest.approx(100 - 100 + 20) and result.staked == 240
+    assert result.per_100 == pytest.approx(100 * 20 / 240) and result.win_rate == pytest.approx(2 / 3)
+    assert not result.equal_stakes and "Your stakes differ" in summary.result_sentence(result)
+    # Break-even with equal stakes: wins x mean odds = bets.
+    even = track(lines, EQUAL)
+    assert even.equal_stakes and even.break_even == pytest.approx(3 / (2.0 + 1.85 + 1.5))
+    assert even.coin == pytest.approx((2.0 + 1.85 + 1.5) / 2 - 3)
+
+
+def test_the_biggest_drop_counts_from_the_best_point_day_by_day_and_from_the_start():
+    results = (LOST, WON, WON, LOST, LOST, LOST, WON)
+    lines = [_line(f"G{index}", result=result, day=f"2026-12-{index + 1:02d}", odds=2.0)
+             for index, result in enumerate(results)]
+    result = track(lines, EQUAL)
+    assert [day.profit for day in result.days] == [-1, 0, 1, 0, -1, -2, -1] and result.drop == 3
+    # Two bets of one date are netted before the drop is taken.
+    assert track([_line("G1", result=LOST, odds=2.0), _line("G2", result=WON, odds=2.0)], EQUAL).drop == 0
+
+
+def test_the_coin_flip_range_adds_the_bets_of_one_game_before_squaring():
+    apart = track([_line("G1", result=WON), _line("G2", result=LOST)], MAIN)
+    together = track([_line("G1", result=WON), _line("G1", "q1_total", result=LOST)], MAIN)
+    assert apart.coin == together.coin == pytest.approx(2 * 100 * (1.85 / 2 - 1))
+    assert apart.variance == pytest.approx(2 * 92.5 ** 2) and together.variance == pytest.approx(185 ** 2)
+    assert together.high - together.coin == pytest.approx(2.576 * 185)
+    assert apart.days[-1].low == apart.low and apart.days[-1].high == apart.high
+    refund = track([_line("G1", result=REFUNDED)], MAIN)
+    assert refund.variance == 0 and refund.per_100 is None and refund.win_rate is None
+    assert summary.result_sentence(refund) == "Every stake came back."
+
+
+def test_sentences_and_amounts():
+    won = track([_line(result=WON)], MAIN)
+    assert summary.result_sentence(won) == "1 of 1 bet won. That was enough to make money at these odds."
+    lines = [_line(f"G{index}", result=WON if index < 5 else LOST) for index in range(10)]
+    assert "5 of 10 bets won. That was too few to make money: at these odds about 6 wins" in summary.result_sentence(
+        track(lines, MAIN))
+    assert summary.money(1234.5) == "+1\u00a0234.50\u00a0PLN" and summary.money(-85.00000001) == "\u221285\u00a0PLN"
+    assert summary.money(0.001) == "0\u00a0PLN" and summary.plain(300) == "300\u00a0PLN"
+    assert "one bet" not in summary.strategy_text(View(BEST_GAME)).lower().replace("one bet per game", "")
+
+
+def test_empty_data():
+    book = summary.read_book(lambda key: [])
+    now = datetime(2026, 12, 20, 18, tzinfo=UTC)
+    assert book == Book() and book.teams == [] and book.first_tipoffs == {}
+    assert summary.select(book.lines, View(), TODAY) == [] and choose([], MAIN, BEST_DAY, {}) == []
+    result = track([], MAIN)
+    assert (result.settled, result.profit, result.per_100, result.break_even, result.days) == (0, 0, None, None, ())
+    assert summary.result_sentence(result).startswith("No settled bet")
+    assert summary.main_verdict(book, TODAY).state == summary.TOO_EARLY
+    night = summary.tonight(book, View(), now)
+    assert (night.games, night.rows, night.stake, night.all_win, night.shared_games) == (0, (), 0, 0, [])
+    assert all(cell.rate is None for cells in summary.grade_table([], View()).values() for cell in cells)
+
+
+# --- The verdict ----------------------------------------------------------------------------------------------
+
+
+def _run(results) -> list[Line]:
+    start = date(2026, 11, 1)
+    return [_line(f"G{index:04d}", result=result, day=(start + timedelta(days=index // 10)).isoformat())
+            for index, result in enumerate(results)]
+
+
+def test_the_verdict_is_read_only_at_every_hundredth_settled_bet():
+    assert summary.read_verdict(_run([WON] * 99), MAIN).state == summary.TOO_EARLY
+    first = summary.read_verdict(_run([WON] * 100), MAIN)
+    assert (first.state, first.read_at, first.next_reading) == (summary.BETTER, 100, 200) and first.supports
+    # The bets after a reading do not move it, however they end.
+    later = summary.read_verdict(_run([WON] * 100 + [LOST] * 99), MAIN)
+    assert replace(later, settled=100) == first
+    assert summary.read_verdict(_run([WON] * 100 + [LOST] * 100), MAIN).read_at == 200
+    assert summary.read_verdict(_run([WON, LOST] * 50), MAIN).state == summary.INSIDE
+    assert summary.read_verdict(_run([LOST] * 100), MAIN).state == summary.WORSE
+    # Refunds count as settled, as on the Evaluation page; waiting bets do not.
+    assert summary.read_verdict(_run([WON] * 90 + [REFUNDED] * 10), MAIN).read_at == 100
+    assert summary.read_verdict(_run([WON] * 99 + [None] * 5), MAIN).state == summary.TOO_EARLY
+
+
+def test_the_verdict_needs_more_wins_than_the_999_in_1000_range_allows():
+    n, sd = 100, 100 * 1.85 / 2 * math.sqrt(100)
+    limit = 100 * n * (1.85 / 2 - 1) + 2.576 * sd
+    wins = next(wins for wins in range(n + 1) if 185 * wins - 100 * n > limit)
+    assert summary.read_verdict(_run([WON] * wins + [LOST] * (n - wins)), MAIN).state == summary.BETTER
+    assert summary.read_verdict(_run([WON] * (wins - 1) + [LOST] * (n - wins + 1)), MAIN).state == summary.INSIDE
+
+
+def test_better_than_luck_with_a_loss_does_not_support_real_money():
+    verdict = summary.Verdict(summary.BETTER, 2000, 2000, -500.0, -30000.0, -700.0)
+    assert not verdict.supports
+    assert summary.real_money_sentence(verdict).startswith("Past tests do not support betting real money")
+    assert "still lost money" in summary.verdict_sentence(verdict)
+    for state in (summary.TOO_EARLY, summary.INSIDE, summary.WORSE):
+        assert "do not support betting real money" in summary.real_money_sentence(summary.Verdict(state, 50))
+    assert "luck alone can do that too" in summary.real_money_sentence(replace(verdict, profit=500.0))
+
+
+def test_only_the_main_view_is_the_main_view():
+    assert View().is_main and View().main_rules
+    for changed in (View(strategy=EVERY), View(stakes={"A": 100, "B": 90, "PASS": 0}), View(team="BOS"),
+                    View(product="q1"), View(period="d30")):
+        assert not changed.is_main
+    assert View(team="BOS").main_rules and not View(strategy=BEST_DAY).main_rules
+    # The verdict does not depend on what is chosen: it takes the season's lines of all teams and markets.
+    lines = _run([WON] * 60) + _run([LOST] * 60)
+    assert summary.main_verdict(Book(tuple(lines)), TODAY) == summary.read_verdict(
+        choose(lines, MAIN, BEST_GAME, {}), MAIN)
+
+
+# --- Reading the exports --------------------------------------------------------------------------------------
+
+
+def _full_row(**changes) -> dict:
+    row = {"fixture_id": "G1", "game_date": DAY, "away_team_id": "BOS", "home_team_id": "NYK",
+           "tipoff_pl": "2026-12-02T01:30:00", "revision": "1", "recorded_pl": "2026-12-01T16:00:00", "late": "No",
+           "line": "220.5", "odds_over": "1.85", "odds_under": "1.95", "status": "Priced", "side": "UNDER", "tier": "A",
+           "ev_robust": "0.06", "final_total": None, "result": None, "profit": None, "used_in_evaluation": "No",
+           "evaluation_note": "Awaiting final"}
+    return {**row, **changes}
+
+
+def _read(*rows, **others) -> Book:
+    tables = {"market_journal": rows, **others}
+    return summary.read_book(lambda key: tables.get(key, []))
+
+
+def test_only_the_last_valid_fresh_line_counts():
+    old = _full_row(line="219.5", evaluation_note="Superseded by revision 2")
+    valid = _full_row(revision="2", recorded_pl="2026-12-01T20:00:00")
+    late = _full_row(revision="3", line="230.5", late="Yes", side="OVER", tier="PASS",
+                     evaluation_note="Recorded at or after tipoff", recorded_pl="2026-12-02T02:00:00")
+    book = _read(late, valid, old)
+    line, = book.lines
+    assert (line.line, line.side, line.odds, line.grade, line.result) == (220.5, "UNDER", 1.95, "A", None)
+    assert line.tipoff == datetime(2026, 12, 2, 0, 30, tzinfo=UTC) and not book.uncounted
+    # A line entered only after tipoff, a stale one and one without a side are no bets, and the page can say why.
+    for row, reason in ((late, "Recorded at or after tipoff"),
+                        (_full_row(evaluation_note="Awaiting final. Stale team box scores: reported separately"), "Stale data"),
+                        (_full_row(side=None, evaluation_note="No eligible ensemble forecast"), "No eligible ensemble forecast")):
+        book = _read(row)
+        assert not book.lines and [item.reason for item in book.uncounted] == [reason]
+    settled, = _read(_full_row(used_in_evaluation="Yes", evaluation_note="Settled", result="PUSH", profit="0.0",
+                               final_total="220")).lines
+    assert settled.result == REFUNDED and settled.points == 220
+
+
+def test_the_age_of_a_line_starts_when_its_value_was_entered_not_when_it_was_priced_again():
+    first = _full_row(evaluation_note="Superseded by revision 2", line="219.5", recorded_pl="2026-12-01T09:00:00")
+    typed = _full_row(revision="2", evaluation_note="Superseded by revision 3", recorded_pl="2026-12-01T10:00:00")
+    repriced = _full_row(revision="3", recorded_pl="2026-12-01T18:00:00")
+    line, = _read(repriced, typed, first).lines
+    assert (line.entered, line.stored) == (datetime(2026, 12, 1, 9, tzinfo=UTC), datetime(2026, 12, 1, 17, tzinfo=UTC))
+
+
+# --- Tonight --------------------------------------------------------------------------------------------------
+
+NOW = datetime(2026, 12, 1, 22, tzinfo=UTC)
+
+
+def _night(lines, view=None, **book) -> summary.Tonight:
+    return summary.tonight(Book(tuple(lines), **book), view or View(), NOW)
+
+
+def test_tonight_lists_the_bets_first_then_the_graded_lines_that_were_not_chosen():
+    lines = [_line("G1", "full", "B"), _line("G1", "q1_total", "A", odds=2.0), _line("G1", "q1_home", "PASS"),
+             _line("G2", "q1_away", "B", hour=27), _line("G9", day="2026-12-02")]
+    night = _night(lines)
+    assert [(row.line.fixture_id, row.line.market, row.chosen) for row in night.rows] == [
+        ("G1", "q1_total", True), ("G2", "q1_away", True), ("G1", "full", False)]
+    assert night.stake == 200 and night.all_win == pytest.approx(100 + 85) and night.graded == 4
+    assert night.shared_games == []
+    night = _night(lines, View(EVERY, {"A": 100, "B": 50, "PASS": 10}))
+    assert len(night.bets) == 4 and night.stake == 210 and night.shared_games == ["BOS @ NYK"]
+    assert _night(lines, View(stakes={"A": 0, "B": 0, "PASS": 0})).bets == []
+
+
+def test_tonight_names_only_facts_the_exports_have():
+    flags = {"G1": {"home_missing": "2+", "away_missing": "0", "flag_status": "confirmed"}}
+    texts = lambda *args, **book: "; ".join(_night(*args, **book).rows[0].checks)  # noqa: E731
+    fresh = texts([_line(stored=21.5)], flags=flags)
+    assert "core players of the home team are missing" in fresh and "Line entered 30 min ago" in fresh
+    assert "check it again" not in fresh
+    assert "Line entered 7 hours ago, check it again" in texts([_line()], flags=flags)
+    # The lineup note is about the full-game forecast; the Q1 forecast uses the flags.
+    assert "core players" not in texts([_line(market="q1_total")], flags=flags)
+    assert "Missing players were not entered for both teams" in texts([_line()])
+    assert "Missing players were not entered" in texts([_line(market="q1_total", flags="partial")], flags=flags)
+    assert "stale data" in texts([_line()], stale=frozenset({"G1"}))
+    assert "The game has started" in texts([_line(hour=21, stored=20)])
+
+
+def test_tonight_leaves_out_postponed_games_and_finished_bets_from_the_totals():
+    postponed = {"G1": Fixture("G1", DAY, "BOS", "NYK", _tip(DAY), "postponed")}
+    night = _night([_line("G1"), _line("G2", result=LOST), _line("G3")], fixtures=postponed)
+    assert night.games == 2 and [row.line.fixture_id for row in night.bets] == ["G2", "G3"]
+    assert night.stake == 100 and [row.line.fixture_id for row in night.open_bets] == ["G3"]
+    moved = {"G1": Fixture("G1", "2026-12-05", "BOS", "NYK", _tip("2026-12-05"), "scheduled")}
+    assert _night([_line("G1")], fixtures=moved).games == 0
+
+
+# --- Parity with the Evaluation exports -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    paths = write_demo(tmp_path_factory.mktemp("summary") / "demo")
+    return lambda key: data.read_table(paths, key).rows
+
+
+@pytest.mark.parametrize(("export", "group", "markets"), [
+    ("market_evaluation", None, ("full",)), ("q1_market_evaluation", "Total", ("q1_total",)),
+    ("q1_market_evaluation", "Team", ("q1_home", "q1_away")),
+    ("q1_market_evaluation", "All", ("q1_total", "q1_home", "q1_away")),
+])
+def test_every_pick_with_stake_one_equals_the_evaluation_exports(demo, export, group, markets):
+    book = summary.read_book(demo)
+    today = summary.nba_today(datetime.fromisoformat(AS_OF))
+    picked = [line for line in choose(summary.select(book.lines, View(EVERY, EQUAL), today), EQUAL, EVERY,
+                                      book.first_tipoffs) if line.market in markets]
+    rows = [row for row in demo(export) if (row["data_status"], row["method"], row["window"]) == (
+        "Fresh", "As recorded", "all") and row.get("market") == group and row.get("flag_group") in (None, "All")]
+    assert len(rows) == len(v41_market.SEGMENTS)
+    for row in rows:
+        grades = {"All lines": summary.GRADES, "A+B": ("A", "B")}.get(row["segment"], (row["segment"],))
+        result = track([line for line in picked if line.grade in grades], EQUAL)
+        assert result.settled > 10
+        assert (result.settled, result.won, result.lost, result.refunded, result.waiting) == tuple(
+            int(row[name]) for name in ("settled", "wins", "losses", "pushes", "pending"))
+        assert result.win_rate == pytest.approx(float(row["hit_rate"]), abs=1e-12)
+        assert result.profit == pytest.approx(float(row["profit_units"]), abs=1e-9)
+        assert result.per_100 == pytest.approx(100 * float(row["roi"]), abs=1e-9)
+
+
+def test_the_demo_fills_every_tab(demo):
+    book, now = summary.read_book(demo), datetime.fromisoformat(AS_OF)
+    today = summary.nba_today(now)
+    assert summary.main_verdict(book, today).read_at == 100
+    assert any(line.result == REFUNDED for line in book.lines) and book.uncounted
+    for strategy in summary.STRATEGIES:
+        view = View(strategy)
+        chosen = choose(summary.select(book.lines, view, today), view.stakes, strategy, book.first_tipoffs)
+        assert track(chosen, view.stakes).settled > 50
+    night = summary.tonight(book, View(), now)
+    assert len(night.bets) == 2 and len(night.rows) > len(night.bets)
+    assert summary.tonight(book, View(EVERY), now).shared_games
+    assert any("core players" in check for row in night.rows for check in row.checks)
+
+
+def test_the_calculations_do_not_import_streamlit():
+    tree = ast.parse(Path(summary.__file__).read_text(encoding="utf-8"))
+    names = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    names |= {node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert not any(name.startswith("streamlit") for name in names)
