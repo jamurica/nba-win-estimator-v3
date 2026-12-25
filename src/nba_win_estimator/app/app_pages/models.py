@@ -3,6 +3,7 @@
 import streamlit as st
 
 from nba_win_estimator.app import data, notes, ui
+from nba_win_estimator.members import listed_members, recipe_label
 
 current = ui.page_header("Models", "The Champion issues the production forecast; Challengers and the Active "
                                    "ensemble run in the shadow, and an ensemble Candidate is journaled beside them "
@@ -12,9 +13,13 @@ full, q1 = st.tabs(["Full game", "Q1"])
 
 with full:
     registry = ui.table("model_registry")
+    recipes: dict[str, str] = {}
     if ui.available(registry):
-        ui.show(registry.rows, {
-            "model_version": "Model", "status": "Status", "is_active": "Active", "trained_at_utc": "Trained UTC",
+        recipes = {row.get("model_version") or "": recipe_label(listed_members(row.get("features")))
+                   for row in registry.rows}
+        ui.show([{**row, "recipe": recipes[row.get("model_version") or ""]} for row in registry.rows], {
+            "model_version": "Model", "status": "Status", "is_active": "Active", "recipe": "Ensemble recipe",
+            "trained_at_utc": "Trained UTC",
             "training_start": "Training start", "training_end": "Training end", "observations": "Games",
             "elo_variant": "Elo", "validation_log_loss": "Validation log loss", "validation_brier": "Validation Brier",
             "reason": "Reason",
@@ -24,8 +29,12 @@ with full:
     if ui.available(ensemble, quiet=ensemble.state == data.MISSING) and ensemble.rows:
         row = ensemble.rows[0]
         state, verdict = row.get("state") or "–", row.get("verdict") or "–"
-        st.markdown(f"**Active ensemble:** `{row.get('active_model_version') or '–'}` · "
-                    f"**Candidate:** `{row.get('candidate_model_version') or '–'}`")
+        def version(column: str) -> str:
+            name = row.get(column) or ""
+            return f"`{name or '–'}`" + (f" ({recipes[name]})" if recipes.get(name) else "")
+
+        st.markdown(f"**Active ensemble:** {version('active_model_version')} · "
+                    f"**Candidate:** {version('candidate_model_version')}")
         cols = st.columns(4)
         cols[0].metric("State", state)
         cols[1].metric("Common games", f"{row.get('common_games') or 0} / {row.get('needed_games') or '–'}")
@@ -46,6 +55,9 @@ with full:
         else:
             st.info(f"**{state}.** {verdict}: the Candidate is journaled beside the Active and judged once its "
                     "sample is complete.", icon=":material/hourglass_top:")
+            if row.get("reasons"):
+                st.warning(f"**The last update did not journal the Candidate.** {row['reasons']}",
+                           icon=":material/warning:")
         ui.show(ensemble.rows, {
             "active_model_version": "Active ensemble", "candidate_model_version": "Candidate", "state": "State",
             "verdict": "Verdict", "common_games": "Common games", "needed_games": "Needed",

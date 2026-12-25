@@ -11,9 +11,12 @@ import numpy as np
 from sklearn.metrics import roc_auc_score
 
 from .current_model import FrozenV3Model
+from .data import Game
 from .features import FeatureRow
 from .forecast_ledger import write_csv
+from .members import STRENGTH_MEMBER, check_members
 from .modeling import Vector, reliability_bins
+from .strength_member import FACT_KEYS, StrengthMember, closed_games_sha256
 from .v31_experiment import _new_directory, _write_json
 from .v40_live import TOTAL_CALIBRATION_COLUMNS
 from .v40_model import (
@@ -32,6 +35,7 @@ from .v40_model import (
     eligible,
     has_possession_target,
     make_artifact,
+    member_points,
     score_coordinates,
 )
 
@@ -158,7 +162,8 @@ def _features() -> tuple[tuple[str, ...], dict[str, set[str]]]:
     return full, groups
 
 
-def _weight_profiles(rows: Sequence[FeatureRow], predictions: Vector) -> list[dict]:
+def _weight_profiles(rows: Sequence[FeatureRow], predictions: Vector,
+                     names: tuple[str, ...] = MODEL_NAMES) -> list[dict]:
     seasons = sorted({row.game.season_end_year for row in rows})
     actual = _observed(rows)
     profiles = []
@@ -167,7 +172,7 @@ def _weight_profiles(rows: Sequence[FeatureRow], predictions: Vector) -> list[di
         games = int(included.sum())
         if games >= MIN_CALIBRATION_GAMES:
             profiles.append({"season_end_year": season, "games": games, **{
-                strategy: Fusion.fit(strategy, predictions[included], actual[included]).parameters()
+                strategy: Fusion.fit(strategy, predictions[included], actual[included], names).parameters()
                 for strategy in ("shared", "separate")
             }})
     return profiles
@@ -245,34 +250,36 @@ def _fusion_samples(
     return selected, np.concatenate(matrices), audit
 
 
-def _choose_fusion(rows: Sequence[FeatureRow], predictions: Vector, weights_dates: Sequence[date]) -> tuple[dict[str, Fusion], str, dict]:
+def _choose_fusion(rows: Sequence[FeatureRow], predictions: Vector, weights_dates: Sequence[date],
+                   names: tuple[str, ...] = MODEL_NAMES) -> tuple[dict[str, Fusion], str, dict]:
     split_day = weights_dates[2 * len(weights_dates) // 3]
     first = np.asarray([row.game.game_date < split_day for row in rows])
     actual = _observed(rows)
     if min(int(first.sum()), int((~first).sum())) < 20:
         raise ValueError("Fusion selection requires distinct earlier fit and later score blocks")
     nested = {
-        strategy: Fusion.fit(strategy, predictions[first], actual[first]) for strategy in STRATEGIES
+        strategy: Fusion.fit(strategy, predictions[first], actual[first], names) for strategy in STRATEGIES
     }
     losses = {name: float(np.abs(weights.combine(predictions[~first]) - actual[~first]).mean())
               for name, weights in nested.items()}
     best_score = min(losses.values())
     winner = next(name for name in STRATEGIES if losses[name] <= best_score + FUSION_TIE_POINTS)
-    fusions = {strategy: Fusion.fit(strategy, predictions, actual) for strategy in STRATEGIES}
+    fusions = {strategy: Fusion.fit(strategy, predictions, actual, names) for strategy in STRATEGIES}
     errors = predictions - actual[:, None, :]
     correlations = {}
     for index, name in enumerate(PAIR_METRICS):
-        error = np.stack([score_coordinates(errors[:, model, :])[:, index] for model in range(len(MODEL_NAMES))], axis=1)
+        error = np.stack([score_coordinates(errors[:, model, :])[:, index] for model in range(len(names))], axis=1)
         correlations[name] = [[float(item) if np.isfinite(item) else None for item in row] for row in np.corrcoef(error.T)]
     return fusions, winner, {"strategy": winner, "nested_selection_mean_score_mae": losses,
                             "nested_selection_start": split_day.isoformat(), "selection_games": int((~first).sum()),
                             "weight_fit_games": len(rows),
                             "weights": {strategy: value.parameters() for strategy, value in fusions.items()},
                             "early_weights": {strategy: value.parameters() for strategy, value in nested.items()},
-                            "late_weights": {strategy: Fusion.fit(strategy, predictions[~first], actual[~first]).parameters()
+                            "late_weights": {strategy: Fusion.fit(strategy, predictions[~first], actual[~first],
+                                                                        names).parameters()
                                              for strategy in STRATEGIES},
-                            "diagnostic_yearly_weights": _weight_profiles(rows, predictions),
-                            "residual_correlation_order": list(MODEL_NAMES),
+                            "diagnostic_yearly_weights": _weight_profiles(rows, predictions, names),
+                            "residual_correlation_order": list(names),
                             "residual_correlations": correlations}
 
 
@@ -311,16 +318,16 @@ def _calibrate(rows: Sequence[FeatureRow], forecasts: Vector, dates: Sequence[da
 
 def _calibrate_all(
     rows: Sequence[FeatureRow], models: dict[str, BaseModel], weights: Mapping[str, Fusion],
-    dates: Sequence[date], selected_strategy: str,
+    dates: Sequence[date], selected_strategy: str, history: Sequence[Game] | None = None,
 ) -> tuple[dict[str, ScoreCalibration], dict[str, ScoreCalibration], dict]:
     common = [row for row in rows if advanced_ready(row)]
-    predictions = {name: models[name].predict(common) for name in MODEL_NAMES}
+    predictions = member_points(models, common, history)
     matrix = np.stack(list(predictions.values()), axis=1)
     predictions.update({strategy: fusion.combine(matrix) for strategy, fusion in weights.items()})
     fitted, audit = {}, {}
     for name, values in predictions.items():
         fitted[name], audit[name] = _calibrate(common, values, dates)
-    live = {name: fitted[name] for name in MODEL_NAMES} | {"ensemble": fitted[selected_strategy]}
+    live = {name: fitted[name] for name in models} | {"ensemble": fitted[selected_strategy]}
     alternatives = {name: fitted[name] for name in STRATEGIES}
     return live, alternatives, audit
 
@@ -441,9 +448,12 @@ def evaluate_existing(
     model: V40Ensemble, rows: Sequence[FeatureRow], frozen: FrozenV3Model, *,
     alternatives: Mapping[str, Fusion] | None = None,
     calibrations: Mapping[str, ScoreCalibration] | None = None,
-    as_of: datetime | None = None,
+    as_of: datetime | None = None, history: Sequence[Game] | None = None,
 ) -> tuple[list[dict], dict]:
-    """Score pinned parameters on later matchups, without updating models or calibration."""
+    """Score pinned parameters on later matchups, without updating models or calibration.
+
+    ``history`` holds the finished games M5b replays; an ensemble without M5b does not need it.
+    """
     snapshot = as_of or datetime.now(UTC)
     if snapshot.utcoffset() is None:
         raise ValueError("Evaluation requires a timezone-aware timestamp")
@@ -453,7 +463,7 @@ def evaluate_existing(
     if not tested:
         return [], {"games": 0, "paired_games": 0, "coverage": None, "confidence_intervals": {}, "calibration_curves": {},
                     "total_calibration": {}}
-    points = {name: regressor.predict(tested) for name, regressor in model.models.items()}
+    points = model.member_points(tested, history)
     stack = np.stack(list(points.values()), axis=1)
     points["ensemble"] = model.fusion.combine(stack)
     batches = {name: _batch(prediction, model.calibrations[name]) for name, prediction in points.items()}
@@ -490,9 +500,9 @@ def evaluate_existing(
                                     "games": len(indices), "eligible_games": int(subset.sum()), "available_games": available_count,
                                     "coverage": available_count / int(subset.sum()), "common_coverage": len(indices) / int(subset.sum()),
                                     **metrics})
-                if phase == "all" and variant in (*MODEL_NAMES, "ensemble", "v3", "elo"):
+                if phase == "all" and variant in (*model.members, "ensemble", "v3", "elo"):
                     reliability[f"{cohort}|{variant}"] = bins
-                if phase == "all" and variant in (*MODEL_NAMES, "v3"):
+                if phase == "all" and variant in (*model.members, "v3"):
                     deltas = np.abs(points["ensemble"] - actual).mean(axis=1) - np.abs(batch.points - actual).mean(axis=1)
                     uncertainty[f"{cohort}|ensemble_minus_{variant}"] = _block_interval(tested, deltas, indices)
     return comparisons, {"games": len(tested), "paired_games": int(common.sum()), "coverage": float(common.mean()),
@@ -513,9 +523,21 @@ def fit_run(
     output_dir: Path, *, as_of: datetime | None = None, provenance: Mapping | None = None,
     train_window_seasons: int | None = None, protocol: str = "v40-fixed",
     progress: Callable[[str], None] | None = None,
+    members: Sequence[str] = MODEL_NAMES, history: Sequence[Game] | None = None,
 ) -> V40Ensemble:
-    """Fit four models, select fusion and calibrate before opening the retrospective evaluation cohort."""
+    """Fit M1-M4, select fusion and calibrate before opening the retrospective evaluation cohort.
+
+    With M5b in ``members`` it joins the same fusion and calibration windows. It is not fitted here: its frozen
+    parameters come from seasons before the season of each game, and its state from ``history``, the finished games of
+    every stage and venue, on earlier dates only.
+    """
     timestamp = as_of or datetime.now(UTC)
+    names = check_members(members)
+    if names[:len(MODEL_NAMES)] != MODEL_NAMES:
+        raise ValueError("An ensemble is trained with M1-M4, with or without M5b")
+    strength = StrengthMember.packaged() if STRENGTH_MEMBER in names else None
+    if strength is not None and history is None:
+        raise ValueError("Training with M5b requires the finished games it replays")
     ordered = _sort_rows(rows)
     spec = _protocol(ordered, timestamp, protocol, train_window_seasons)
     prior = [row for row in ordered if row.game.game_date <= spec.cutoff]
@@ -526,14 +548,18 @@ def fit_run(
     if progress:
         progress("Creating out-of-sample forecasts for the fusion weights.")
     fusion_rows, fusion_points, fusion_folds = _fusion_samples(prior, labels, spec, tuning, features)
-    fusions, selected, fusion_summary = _choose_fusion(fusion_rows, fusion_points, spec.weights_dates)
+    if strength is not None:
+        fusion_points = np.concatenate([fusion_points, strength.predict(fusion_rows, history)[:, None, :]], axis=1)
+    fusions, selected, fusion_summary = _choose_fusion(fusion_rows, fusion_points, spec.weights_dates, names)
     model_fit = _train_rows(prior, spec.calibration_dates[0], spec.train_window_seasons)
     models = _fit_models(model_fit, labels, tuning, features)
+    if strength is not None:
+        models[STRENGTH_MEMBER] = strength
     calibration_rows = _on_dates(prior, spec.calibration_dates)
     if progress:
         progress("Calibrating win probabilities and prediction intervals on separate dates.")
     calibrations, alternatives, calibration_summary = _calibrate_all(calibration_rows, models, fusions,
-                                                                    spec.calibration_dates, selected)
+                                                                    spec.calibration_dates, selected, history)
     summary = calibration_summary[selected]
     m3_count = sum(advanced_ready(row) and has_possession_target(labels.get(row.game.game_id)) for row in model_fit)
     completed_at = as_of or datetime.now(UTC)
@@ -547,13 +573,22 @@ def fit_run(
                      "cutoff": spec.cutoff.isoformat(), "observations": len(model_fit),
                      "possession_observations": m3_count, "start_season": model_fit[0].game.season_end_year,
                      "end_season": model_fit[-1].game.season_end_year, "rolling_seasons": spec.train_window_seasons},
-        "features": {name: [list(term.names) for term in model.terms] for name, model in models.items()},
+        "features": {name: [list(FACT_KEYS)] if name == STRENGTH_MEMBER else [list(term.names) for term in model.terms]
+                     for name, model in models.items()},
         "validation": {**summary["selection_metrics"][summary["method"]], "games": summary["probability_selection_games"],
                        "summary_scope": "Held-back tail of the calibration period. Used to select the probability method.",
                        "mean_score_mae": fusion_summary["nested_selection_mean_score_mae"][selected],
                        "score_scope": "Held-back tail of the fusion period. Used to select the weighting strategy."},
         "provenance": dict(provenance or {}),
     }
+    if strength is not None:
+        windows = {row.game.season_end_year for row in (*fusion_rows, *calibration_rows)}
+        metadata["strength"] = {
+            "parameters_sha256": strength.sha256,
+            "production_fit_seasons": strength.season_fit(max(strength.fits)).audit["fit_seasons"],
+            "window_fit_seasons": {str(year): strength.season_fit(year).audit["fit_seasons"] for year in sorted(windows)},
+            "same_closed_games_as_the_fit": closed_games_sha256(history) == strength.body["closed_games_sha256"],
+        }
     artifact = make_artifact(metadata, models, fusions[selected], calibrations)
     digest = hashlib.sha256(artifact).hexdigest()
     fitted = V40Ensemble.from_bytes(artifact, expected_sha256=digest)
@@ -562,7 +597,7 @@ def fit_run(
         if progress:
             progress("Evaluating the frozen parameters on later fixtures.")
         comparison, evaluation = evaluate_existing(fitted, ordered, frozen_model, alternatives=fusions,
-                                                   calibrations=alternatives, as_of=timestamp)
+                                                   calibrations=alternatives, as_of=timestamp, history=history)
         write_csv(pending / "model_comparison.csv", COMPARISON_COLUMNS, comparison)
         write_csv(pending / TOTAL_CALIBRATION_FILE, TOTAL_CALIBRATION_COLUMNS,
                   total_calibration_rows(evaluation["total_calibration"], fitted.model_version))

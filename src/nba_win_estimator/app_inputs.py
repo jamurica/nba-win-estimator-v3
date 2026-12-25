@@ -18,6 +18,7 @@ from pathlib import Path
 from . import closing_lines, run_state
 from .current_data import LEAGUE_ZONE, utc_datetime
 from .forecast_ledger import fixture_key, manual_scores, utc_text
+from .members import RECIPES
 from .q1_absence import CORE_SIZE
 from .q1_comparison import gate_settings
 from .q1_market import flag_value, q1_line, q1_settings
@@ -68,7 +69,7 @@ REQUEST_FIELDS = {
     "resolve": ("target", "conflict_id", "conflict_preference", "reason"),
     "full": (),
     "train": ("reason",),
-    "train-ensemble": ("reason",),
+    "train-ensemble": ("reason", "recipe"),
     "fit-q1": ("reason",),
     "train-q1": ("reason",),
 }
@@ -626,6 +627,8 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
         errors.append(f"The reason must be at most {REASON_LIMIT} characters")
     if operation in ("model", "model-q1", "resolve") and not reason.strip():
         errors.append("Enter a reason")
+    if "recipe" in values and operation == "train-ensemble" and values["recipe"] not in RECIPES:
+        errors.append("Select the five-member or the four-member recipe")
     today = today or datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
     if operation == "force":
         try:

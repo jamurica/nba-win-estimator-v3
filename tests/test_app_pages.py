@@ -1,5 +1,6 @@
 """Every app page renders on the Demo data and on an empty data directory, without writing anything."""
 
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -252,3 +253,50 @@ def test_the_journal_lists_results_newest_first(demo):
     app = _render("journal")
     queue = next(frame.value for frame in app.dataframe if "Can report" in frame.value.columns)
     assert list(queue["Date"]) == ["2026-01-17", "2026-01-17", "2026-01-15", "2026-01-15"]
+
+
+def test_the_recipe_of_every_ensemble_is_shown_and_a_missed_candidate_is_named(demo):
+    from nba_win_estimator.ensemble_gate import GATE_COLUMNS, GATE_FILE
+    from nba_win_estimator.forecast_ledger import write_csv
+
+    app = _render("models")
+    texts = _texts(app)
+    assert "(4 members: M1–M4)" in texts and "(5 members: M1–M4 and M5b)" in texts
+    assert "did not journal the Candidate" not in texts
+    table = next(frame.value for frame in app.dataframe if "Ensemble recipe" in frame.value.columns)
+    assert list(table["Ensemble recipe"].fillna("")) == ["", "", "4 members: M1–M4", "5 members: M1–M4 and M5b"]
+    path = demo / "exports" / "current" / GATE_FILE
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    write_csv(path, GATE_COLUMNS, [{**rows[0], "reasons": "M5b could not be computed."}])
+    assert "**The last update did not journal the Candidate.** M5b could not be computed." in _texts(_render("models"))
+
+
+def test_today_shows_a_five_member_ensemble_without_a_fixed_number_of_members(demo):
+    from nba_win_estimator.forecast_ledger import write_csv
+    from nba_win_estimator.members import KNOWN_MEMBERS
+    from nba_win_estimator.v40_daily_view import (
+        DAILY_ENSEMBLE_COLUMNS,
+        DAILY_ENSEMBLE_FILE,
+        STRENGTH_COLUMNS,
+        model_ranges,
+    )
+
+    def models():
+        app = _render("today")
+        return _texts(app), next(list(frame.value["Model"]) for frame in app.dataframe if "Model" in frame.value.columns)
+
+    texts, listed = models()
+    assert "Range of M1–M4 (Complete)" in texts and listed == ["Champion", "M1", "M2", "M3", "M4", "ensemble"]
+    path = demo / "exports" / "current" / DAILY_ENSEMBLE_FILE
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    five = {"m5b_home": 131.0, "m5b_away": 101.0, "m5b_margin": 30.0, "m5b_total": 232.0, "m5b_home_win": 0.9,
+            "m5b_version": "demo-ensemble-v5-m5b"}
+    for row in rows[1:]:
+        row.update(five)
+        row.update(model_ranges(row, KNOWN_MEMBERS))
+    write_csv(path, (*DAILY_ENSEMBLE_COLUMNS, *STRENGTH_COLUMNS), rows)
+    texts, listed = models()
+    assert "Range of M1–M4 and M5b (Complete)" in texts
+    assert listed == ["Champion", "M1", "M2", "M3", "M4", "M5b", "ensemble"]

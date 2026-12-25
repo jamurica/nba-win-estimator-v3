@@ -23,8 +23,9 @@ from .forecast_ledger import (
     write_csv,
 )
 from .freshness import FreshnessIndex, assess, warning
+from .members import BASE_MEMBERS, STRENGTH_MEMBER, StrengthError, forecast_members
 from .modeling import predictor_values
-from .v40_daily_view import COMPONENTS, SLATE_FILE, VARIANTS, mark_daily_ensemble_stale
+from .v40_daily_view import COMPONENTS, SLATE_FILE, mark_daily_ensemble_stale
 
 if TYPE_CHECKING:
     from .v40_data import AdvancedData
@@ -82,6 +83,11 @@ class EnsembleSlate:
     gate_roles: object = None
     gate_message: str = ""
     gate_forecasts: dict[str, tuple[FeatureRow[Fixture], "V40Forecast"]] = field(default_factory=dict)
+
+    @property
+    def variants(self) -> tuple[str, ...]:
+        """The forecast rows of the Active ensemble: its own members, then the ensemble."""
+        return (*(self.candidate.members if self.candidate is not None else BASE_MEMBERS), "ensemble")
 
     def metadata(self) -> dict:
         return {
@@ -164,8 +170,11 @@ def predict_slate(
 
     try:
         rows = build_fixture_rows(history, [item.fixture for item in upcoming], advanced, model.elo_config)
-        predictions = model.predict_many(rows)
+        predictions = model.predict_many(rows, history)
         slate.forecasts = {row.game.game_id: (row, value) for row, value in zip(rows, predictions, strict=True)}
+    except StrengthError as error:
+        # Never a four-member forecast under a five-member version: the Champion stays, as without an ensemble.
+        slate.message = f"{error} No ensemble forecast was issued. Showing the scores-only fallback."
     except (OSError, ValueError):
         slate.message = "The ensemble prediction could not be verified. Showing the scores-only fallback."
     gate = slate.gate
@@ -174,7 +183,9 @@ def predict_slate(
         try:
             rows = build_fixture_rows(history, [item.fixture for item in upcoming], advanced, gate.elo_config)
             slate.gate_forecasts = {row.game.game_id: (row, value)
-                                    for row, value in zip(rows, gate.predict_many(rows), strict=True)}
+                                    for row, value in zip(rows, gate.predict_many(rows, history), strict=True)}
+        except StrengthError as error:
+            slate.gate_forecasts, slate.gate_message = {}, f"{error} The Candidate is not journaled in this update."
         except (OSError, ValueError):
             slate.gate_forecasts, slate.gate_message = {}, "The Candidate prediction failed; it is not journaled."
 
@@ -196,7 +207,7 @@ def issue_shadow_rows(
         legacy_inputs = predictor_values(row)
         for variant, prediction in value.predictions.items():
             version = model.model_version if variant == "ensemble" else f"{model.model_version}-{variant.lower()}"
-            if variant not in VARIANTS:
+            if variant not in slate.variants:
                 raise ValueError("Unknown ensemble component in live forecast")
             role = "challenger" if variant == "ensemble" else "component"
             raw = prediction.raw_predictors
@@ -246,7 +257,7 @@ def issue_candidate_rows(
         if bundle is None or active is None or item.tipoff_utc <= issued_at:
             continue
         row, value = bundle
-        prediction = value.predictions["ensemble"]
+        prediction, strength = value.predictions["ensemble"], value.predictions.get(STRENGTH_MEMBER)
         rows.append({
             **forecast_envelope(item, role=CANDIDATE_ROLE, version=model.model_version,
                                 parameters_sha256=model.parameters_sha256, input_sha256=source_hash,
@@ -260,6 +271,14 @@ def issue_candidate_rows(
             "projected_margin": prediction.projected_margin, "projected_total": prediction.projected_total,
             "prediction_intervals": prediction.intervals, "strategy": value.strategy,
             "advanced_source_references": slate.source_references, **slate.metadata(),
+            # M5b alone, for a description after the verdict. Nothing reads or exports it.
+            **({"member_forecasts": {STRENGTH_MEMBER: {
+                "p_selected_home": strength.home_win_probability,
+                "projected_home_points": strength.projected_home_points,
+                "projected_away_points": strength.projected_away_points,
+                "projected_margin": strength.projected_margin, "projected_total": strength.projected_total,
+                "raw_predictors": strength.raw_predictors,
+            }}} if strength is not None else {}),
         })
     return rows
 
@@ -295,7 +314,7 @@ def write_slate_view(
         values.append({**primary, **fair_odds_fields(primary), "variant": "Champion",
                        "state": "Production" if has_ensemble else "Fallback",
                        "message": "" if has_ensemble else slate.message or unavailable.get("ensemble", "Ensemble unavailable")})
-        for variant in VARIANTS:
+        for variant in slate.variants:
             issued = stored.get((fixture_id, variant))
             if issued:
                 values.append({**_view_row(issued), "state": "Shadow"})
@@ -385,7 +404,9 @@ def write_comparison_view(output: Path, snapshot: LedgerSnapshot, *, champion: s
                     if row.get("ensemble_model_version") == version)
         opportunities = {row["fixture_id"] for row in finals if row.get("tipoff_utc") and utc_datetime(row["tipoff_utc"]) >= first}
         variants = {"Champion": (champion, primary)}
-        for variant in VARIANTS:
+        members = forecast_members(next((row for row in snapshot.forecasts if row.get("variant") == "ensemble"
+                                         and row.get("ensemble_model_version") == version), None))
+        for variant in (*members, "ensemble"):
             model_id = version if variant == "ensemble" else f"{version}-{variant.lower()}"
             variants[variant] = (model_id, by_version.get(model_id, {}))
         common = opportunities.intersection(*(paired for _, paired in variants.values()))

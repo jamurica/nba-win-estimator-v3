@@ -14,6 +14,7 @@ from nba_win_estimator import app_inputs
 from nba_win_estimator.app import notes, runs, ui
 from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
+from nba_win_estimator.members import DEFAULT_RECIPE, RECIPES
 from nba_win_estimator.source_state import estimate_full_requests, read_catalogue
 
 DIRECT = {
@@ -101,6 +102,10 @@ def operation_dialog(operation: str) -> None:
         if operation in runs.OFFLINE_OPERATIONS:
             step_options["offline"] = st.checkbox("Offline", key=f"dialog_offline_{operation}",
                                                   help="Use the stored data only; no API request is made.")
+        if operation == "train-ensemble":
+            values["recipe"] = st.radio("Recipe", tuple(RECIPES), format_func=notes.RECIPE_LABELS.get,
+                                        index=tuple(RECIPES).index(DEFAULT_RECIPE), key="dialog_recipe")
+            st.caption(notes.RECIPE_TEXT)
         reason = _reason(f"dialog_reason_{operation}", required=False)
         if reason:
             values["reason"] = reason

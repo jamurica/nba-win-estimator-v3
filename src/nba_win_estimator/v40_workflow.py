@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .daily_forecast import CURRENT_OUTPUT, history_for_learning, load_frozen_model
 from .forecast_ledger import read_snapshot, write_csv
+from .members import DEFAULT_RECIPE, STRENGTH_MEMBER, recipe_label, recipe_members
 from .model_registry import (
     BENCHMARK,
     ensemble_versions,
@@ -15,7 +16,6 @@ from .model_registry import (
 )
 from .v40_live import (
     COMPARISON_COLUMNS,
-    COMPONENTS,
     TOTAL_CALIBRATION_COLUMNS,
     write_comparison_view,
     write_total_calibration_view,
@@ -33,7 +33,7 @@ def register_run(data_dir: Path, run: Path, *, reason: str) -> "V40Ensemble":
         comparison = list(csv.DictReader(stream))
     candidate = register_ensemble(data_dir, run / "artifact.json", reason=reason)
     versions = {"v3": BENCHMARK, "elo": "E0", **{
-        name: f"{candidate.model_version}-{name.lower()}" for name in COMPONENTS
+        name: f"{candidate.model_version}-{name.lower()}" for name in candidate.members
     }}
     for row in comparison:
         row["model_version"] = versions.get(row["variant"], candidate.model_version)
@@ -61,11 +61,15 @@ def ensemble_protocol(data_dir: Path) -> str:
     return "v40-fixed"
 
 
-def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = None) -> str:
+def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = None,
+                   recipe: str = DEFAULT_RECIPE) -> str:
+    """Train with five members (M1-M4 and M5b), or with four when that recipe is chosen."""
     from .v40_data import download_releases, load_advanced
     from .v40_experiment import fit_run
     from .v40_features import build_matrix
 
+    members = recipe_members(recipe)
+    print(f"Recipe: {recipe_label(members)}", flush=True)
     history, _, provenance = history_for_learning(data_dir)
     history = [game for game in history if game.game_date < day]
     download_releases(data_dir, {game.season_end_year for game in history})
@@ -78,14 +82,18 @@ def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = No
     periodic = protocol == "v40-periodic"
     output = data_dir / RESEARCH / "runs" / now.strftime("%Y%m%dT%H%M%S%fZ")
     rows = build_matrix(history, data.games, baseline.elo_config)
-    fit_run(rows, data.games, baseline, output, protocol=protocol,
+    fitted = fit_run(rows, data.games, baseline, output, protocol=protocol, members=members, history=history,
             progress=lambda message: print(message, flush=True),
             train_window_seasons=window_seasons if periodic else None, provenance={
                 **provenance, "team_boxscores": data.summary["snapshots"], "coverage": data.summary["seasons"],
             })
+    if STRENGTH_MEMBER in members and not fitted.metadata["strength"]["same_closed_games_as_the_fit"]:
+        print("Note: the finished seasons differ from those M5b was fitted on, for example by a corrected score. "
+              "Its parameters stay as they are.", flush=True)
     candidate = register_run(data_dir, output, reason=f"{protocol} shadow candidate")
     write_total_calibration_view(data_dir / CURRENT_OUTPUT, data_dir / TOTAL_CALIBRATION_RESEARCH)
-    return f"Registered {candidate.model_version} for shadow forecasts. Report in {output.relative_to(data_dir)}"
+    return (f"Registered {candidate.model_version} ({recipe_label(candidate.members)}) for shadow forecasts. "
+            f"Report in {output.relative_to(data_dir)}")
 
 
 def evaluate_ensemble(data_dir: Path, *, champion: str = BENCHMARK) -> str:

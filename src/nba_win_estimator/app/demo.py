@@ -44,6 +44,7 @@ from ..journal_views import (
 from ..learning_monitor import CALIBRATION_COLUMNS as LEARNING_CALIBRATION_COLUMNS
 from ..learning_monitor import COMPARISON_COLUMNS as LEARNING_COMPARISON_COLUMNS
 from ..learning_monitor import LEARNING_COLUMNS
+from ..members import BASE_MEMBERS, KNOWN_MEMBERS
 from ..model_registry import (
     PROMOTION_GATE_COLUMNS,
     PROMOTION_GATE_FILE,
@@ -424,9 +425,11 @@ def write_demo(data_dir: Path) -> AppPaths:
         {"model_version": CANDIDATE, "status": "Candidate", "is_active": 0, "trained_at_utc": "2026-01-10T12:00:00+00:00",
          "training_start": "2023-10-24", "training_end": "2026-01-09", "observations": 2900, "elo_variant": "E0",
          "validation_log_loss": 0.6421, "validation_brier": 0.2251, "reason": "Demo candidate"},
-        {"model_version": ENSEMBLE, "status": "Active ensemble", "is_active": 0, "reason": "Demo Active ensemble"},
+        {"model_version": ENSEMBLE, "status": "Active ensemble", "is_active": 0, "reason": "Demo Active ensemble",
+         "features": ", ".join(BASE_MEMBERS)},
         {"model_version": GATE_CANDIDATE, "status": "Candidate", "is_active": 0,
-         "trained_at_utc": "2025-12-28T09:00:00+00:00", "reason": "Demo ensemble Candidate"},
+         "trained_at_utc": "2025-12-28T09:00:00+00:00", "reason": "Demo ensemble Candidate",
+         "features": ", ".join(KNOWN_MEMBERS)},
     ])
     write_csv(out / ensemble_gate.GATE_FILE, ensemble_gate.GATE_COLUMNS, [{
         "active_model_version": ENSEMBLE, "candidate_model_version": GATE_CANDIDATE, "state": "Counting",

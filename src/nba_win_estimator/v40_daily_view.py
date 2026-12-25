@@ -17,13 +17,14 @@ from .forecast_ledger import (
     write_csv,
 )
 from .freshness import FRESH_DATA, STALE_DATA, FreshnessIndex
+from .members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, forecast_members
 from .v41_market import MARKET_COLUMNS, daily_market_fields
 
 SLATE_FILE = "ensemble_forecasts.csv"
 DAILY_ENSEMBLE_FILE = "daily_ensemble_forecasts.csv"
-COMPONENTS = ("M1", "M2", "M3", "M4")
+COMPONENTS = KNOWN_MEMBERS  # Every member a version can have; a four-member version has no M5b rows.
 VARIANTS = (*COMPONENTS, "ensemble")
-BASE_MODELS = ("Champion", *COMPONENTS)
+BASE_MODELS = ("Champion", *BASE_MEMBERS)
 WARSAW = ZoneInfo("Europe/Warsaw")
 METRICS = {
     "home": "projected_home_points",
@@ -33,7 +34,7 @@ METRICS = {
     "home_win": "p_selected_home",
     "version": "model_version",
 }
-# A spread between the lowest and highest M1-M4 value at or above these widths is flagged, as the V40 sheet did.
+# A spread between the lowest and highest member value at or above these widths is flagged, as the V40 sheet did.
 RANGE_THRESHOLDS = {"home": 10.0, "away": 10.0, "total": 15.0, "margin": 10.0, "home_win": 0.15}
 RANGE_METRICS = tuple(RANGE_THRESHOLDS)
 DAILY_ENSEMBLE_COLUMNS = (
@@ -52,6 +53,13 @@ DAILY_ENSEMBLE_COLUMNS = (
     *(f"range_wide_{metric}" for metric in RANGE_METRICS),
     "forecast_data_status",
 )
+# Written after every other column, and only when a five-member ensemble issued a forecast.
+STRENGTH_COLUMNS = tuple(f"{STRENGTH_MEMBER.lower()}_{metric}" for metric in METRICS)
+
+
+def _columns(records: Iterable[Mapping]) -> tuple[str, ...]:
+    used = any(row.get(name) not in (None, "") for row in records for name in STRENGTH_COLUMNS)
+    return (*DAILY_ENSEMBLE_COLUMNS, *(STRENGTH_COLUMNS if used else ()))
 
 
 def _poland(timestamp: str | None) -> str:
@@ -95,13 +103,21 @@ def _matched_components(rows: list[dict], champion: dict, *, current: bool) -> d
     return {row["variant"]: row for row in sorted(candidates, key=_issue_order) if _bundle_key(row) == latest}
 
 
+def _members(ensemble: dict, components: Mapping) -> tuple[str, ...]:
+    """The members of the forecast's version: from its stored weights, or from the slate CSV's member rows."""
+    if ensemble.get("ensemble_weights"):
+        return forecast_members(ensemble)
+    return KNOWN_MEMBERS if STRENGTH_MEMBER in components else BASE_MEMBERS
+
+
 def _weights(ensemble: dict, components: dict, kind: str) -> str:
+    members = _members(ensemble, components)
     weights = ensemble.get("ensemble_weights", {}).get(kind) or {
-        model: components.get(model, {}).get(f"{kind}_weight") for model in COMPONENTS
+        model: components.get(model, {}).get(f"{kind}_weight") for model in members
     }
-    if not all(weights.get(model) not in ("", None) for model in COMPONENTS):
+    if not all(weights.get(model) not in ("", None) for model in members):
         return ""
-    return ", ".join(f"{model} {float(weights[model]):.1%}" for model in COMPONENTS)
+    return ", ".join(f"{model} {float(weights[model]):.1%}" for model in members)
 
 
 def _number(value: object) -> float | None:
@@ -113,8 +129,8 @@ def _number(value: object) -> float | None:
         return None
 
 
-def model_ranges(row: Mapping) -> dict:
-    """The lowest and highest M1-M4 value of each metric, their coverage and the wide-spread flags.
+def model_ranges(row: Mapping, members: tuple[str, ...] = BASE_MEMBERS) -> dict:
+    """The lowest and highest member value of each metric, their coverage and the wide-spread flags.
 
     These are the rules of the V40 Daily Ensemble Forecasts sheet: a model counts towards ``Complete`` only when it
     has every metric, and a range is wide when its rounded width reaches the metric's threshold.
@@ -122,20 +138,20 @@ def model_ranges(row: Mapping) -> dict:
     output: dict = {}
     complete = sum(
         all(_number(row.get(f"{model.lower()}_{metric}")) is not None for metric in RANGE_METRICS)
-        for model in COMPONENTS
+        for model in members
     )
     for metric, threshold in RANGE_THRESHOLDS.items():
-        scores = [value for model in COMPONENTS
+        scores = [value for model in members
                   if (value := _number(row.get(f"{model.lower()}_{metric}"))) is not None]
         low, high = (min(scores), max(scores)) if scores else (None, None)
         output[f"range_min_{metric}"], output[f"range_max_{metric}"] = low, high
         output[f"range_wide_{metric}"] = None if low is None else int(round(high - low, 10) >= threshold)
-    if complete == len(COMPONENTS):
+    if complete == len(members):
         output["range_inputs"] = "Complete"
     elif all(output[f"range_min_{metric}"] is None for metric in RANGE_METRICS):
         output["range_inputs"] = "Unavailable"
     else:
-        output["range_inputs"] = f"Partial ({complete}/{len(COMPONENTS)})"
+        output["range_inputs"] = f"Partial ({complete}/{len(members)})"
     return output
 
 
@@ -160,14 +176,14 @@ def _fixture_row(champion: dict, components: dict, *, current: bool) -> dict:
         output.update({f"{model}_fair_odds_{side}": odds[f"fair_odds_{side}"] for side in ("home", "away")})
     if any(output[f"{model}_fair_odds_home"] is not None for model in ("ensemble", "champion")):
         output["fair_odds_note"] = FAIR_ODDS_NOTE
-    output.update(model_ranges(output))
+    output.update(model_ranges(output, _members(ensemble, components)))
     return output
 
 
 def _data_status(ensemble: Mapping | None, stored: Mapping[str, dict], freshness: FreshnessIndex) -> str | None:
     """Fresh or Stale for the team box scores behind the ensemble forecast; blank without an ensemble forecast.
 
-    Only the M1-M4 models and the ensemble read team box scores; a Champion fallback row has no status.
+    Only M1-M4 and the ensemble read team box scores; a Champion fallback row has no status.
     The forecast is looked up in the journal by its ID, because the slate CSV does not carry the freshness fields.
     A forecast that is not in the journal has no status.
     """
@@ -225,7 +241,7 @@ def write_daily_ensemble_view(output: Path, snapshot: LedgerSnapshot) -> None:
             "row_type": "status", "game_date": status["game_date"], "state": status["state"],
             "message": status["message"], "box_scores_through": status["advanced_through_nba_date"],
         })
-    write_csv(output / DAILY_ENSEMBLE_FILE, DAILY_ENSEMBLE_COLUMNS, records)
+    write_csv(output / DAILY_ENSEMBLE_FILE, _columns(records), records)
 
 
 def mark_daily_ensemble_stale(output: Path, day: date, message: str) -> None:
@@ -234,7 +250,7 @@ def mark_daily_ensemble_stale(output: Path, day: date, message: str) -> None:
     records = [
         {**row, "state": "Issued history"} for row in _read_csv(path) if row["row_type"] == "game"
     ]
-    write_csv(path, DAILY_ENSEMBLE_COLUMNS, [
+    write_csv(path, _columns(records), [
         {"row_type": "status", "game_date": day.isoformat(), "state": "Stale", "message": message},
         *records,
     ])

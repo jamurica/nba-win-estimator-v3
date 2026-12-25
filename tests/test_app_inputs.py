@@ -250,6 +250,8 @@ def test_a_request_fills_the_operation_keys_of_the_right_block(data_dir):
     ({"operation": "daily", "values": {"model_id": "v3"}}, "does not take"),
     ({"operation": "full", "confirmation": "yes"}, "Type FULL"),
     ({"operation": "train", "values": {"reason": 5}}, "must be text"),
+    ({"operation": "train", "values": {"recipe": "four"}}, "does not take recipe"),
+    ({"operation": "train-ensemble", "values": {"recipe": "six"}}, "five-member or the four-member recipe"),
 ])
 def test_requests_are_rejected_before_a_run_starts(data_dir, request_value, message):
     request = {"format": 1, **request_value}
@@ -271,6 +273,9 @@ def test_valid_requests_pass(data_dir):
         {"operation": "force", "values": {"refresh_start": "2026-11-20", "refresh_end": "2026-11-30"}},
         {"operation": "full", "confirmation": "FULL"},
         {"operation": "daily"},
+        {"operation": "train-ensemble"},
+        {"operation": "train-ensemble", "values": {"recipe": "five"}},
+        {"operation": "train-ensemble", "values": {"recipe": "four", "reason": "M5b has a problem"}},
     ):
         app_inputs.validate_request(data_dir, {"format": 1, **request}, today=date(2026, 12, 1))
 

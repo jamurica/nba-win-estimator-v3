@@ -611,9 +611,12 @@ def run_pipeline(
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
         try:
-            status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC)))
+            status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
+                                    problem=ensemble_slate.gate_message))
         except (OSError, ValueError, KeyError, TypeError) as error:
             status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
+        if ensemble_slate.gate_message:
+            status["ensemble_candidate_problem"] = ensemble_slate.gate_message
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")

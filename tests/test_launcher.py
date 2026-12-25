@@ -87,6 +87,12 @@ def test_the_option_names_of_the_powershell_launcher_still_work(data, panel, cap
     assert len(panel.seen) == 1
 
 
+def test_the_recipe_of_a_new_ensemble_is_passed_only_when_it_was_chosen(data, panel):
+    assert launcher.main(["--operation", "train-ensemble", "--data-dir", str(data)]) == 0
+    assert launcher.main(["--operation", "train-ensemble", "--data-dir", str(data), "--recipe", "four"]) == 0
+    assert [call["arguments"][3:] for call in panel.seen] == [[], ["--recipe", "four"]]
+
+
 @pytest.mark.parametrize(("arguments", "message"), [
     (["--operation", "dayly"], "Unknown operation 'dayly'"),
     (["--operation"], "expected one argument"),
@@ -95,6 +101,9 @@ def test_the_option_names_of_the_powershell_launcher_still_work(data, panel, cap
     (["--confirm"], "--confirm applies only"),
     (["--operation", "daily", "--confirm", "--request", __file__], "--confirm applies only"),
     (["--operation", "full", "--request", "missing.json"], "existing request file"),
+    (["--operation", "train-ensemble", "--recipe", "six"], "invalid choice: 'six'"),
+    (["--operation", "daily", "--recipe", "four"], "--recipe applies only to train-ensemble"),
+    (["--operation", "train-ensemble", "--recipe", "four", "--request", __file__], "--recipe applies only"),
 ])
 def test_wrong_arguments_stop_before_the_lock(data, panel, capsys, arguments, message):
     assert launcher.main(["--data-dir", str(data), *arguments]) == 1

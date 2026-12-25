@@ -203,8 +203,12 @@ def evaluate(games: Sequence[GateGame]) -> tuple[dict, dict | None]:
     return {**counts, "sample_end_date": end.isoformat()}, evidence
 
 
-def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, *, now: datetime) -> dict:
-    """Evaluate the counting Candidate once its sample is complete, freeze the verdict and export the progress."""
+def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, *, now: datetime,
+              problem: str = "") -> dict:
+    """Evaluate the counting Candidate once its sample is complete, freeze the verdict and export the progress.
+
+    ``problem`` says why this update could not journal the Candidate; it is shown until the verdict.
+    """
     from .model_registry import (
         NO_LONGER_VALID,
         PASS_NO_LONGER_VALID,
@@ -236,6 +240,8 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
             row.update(reasons="No Active ensemble to compare with")
         if verdict is None:
             row.update(verdict=TOO_EARLY)
+            if problem:
+                row.update(reasons=problem)
         else:
             row.update(
                 verdict="Pass" if verdict["passed"] else "Fail", common_games=verdict["games"],

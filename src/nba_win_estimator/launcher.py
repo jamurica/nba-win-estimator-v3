@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import app_inputs, control_panel, run_state
 from .balldontlie import API_KEY_ENV
+from .members import RECIPES
 
 CONFIRMED = tuple(app_inputs.CONFIRMATION_WORDS)  # full, model, model-q1
 # The options of update_forecasts.ps1, which PowerShell matched without regard to case.
@@ -78,6 +79,8 @@ def _options(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--data-dir", help="the data folder (default: data in the project folder)")
     parser.add_argument("--date", help="NBA Eastern date, today or tomorrow, as YYYY-MM-DD")
     parser.add_argument("--offline", action="store_true", help="fit Q1 models from the snapshots already saved")
+    parser.add_argument("--recipe", choices=tuple(RECIPES),
+                        help="train-ensemble only: five members (M1-M4 and M5b, the default) or four (M1-M4)")
     parser.add_argument("--request", help="the values of one run, a file the app writes")
     parser.add_argument("--confirm", action="store_true", help="full, model and model-q1, only with --request")
     options = parser.parse_args(_translate(argv))
@@ -92,6 +95,8 @@ def _options(argv: list[str]) -> argparse.Namespace:
             raise LauncherError(f"The date {options.date!r} is not valid. Write it as YYYY-MM-DD.") from None
     if options.confirm and (options.menu or not options.request or options.operation not in CONFIRMED):
         raise LauncherError("--confirm applies only to full, model and model-q1 started from the app with --request.")
+    if options.recipe and (options.menu or options.request or options.operation != "train-ensemble"):
+        raise LauncherError("--recipe applies only to train-ensemble started without --request.")
     if options.request and not Path(options.request).is_file():
         raise LauncherError(f"--request must name an existing request file: {options.request}")
     return options
@@ -195,6 +200,7 @@ def run(options: argparse.Namespace) -> int:
             arguments = [operation, "--data-dir", str(data_dir)]
             arguments += ["--date", options.date] if options.date else []
             arguments += ["--offline"] if options.offline else []
+            arguments += ["--recipe", options.recipe] if options.recipe else []
             arguments += ["--request", options.request] if options.request else []
             arguments += ["--confirm"] if options.confirm else []
             run_state.write_mark(data_dir, operation)

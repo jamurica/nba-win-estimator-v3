@@ -363,7 +363,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
             replay = recorded_replay(data_dir, ensemble, inputs.history, inputs.rows)
             if not replay["identical"]:
                 raise ValueError("The ensemble replay does not reproduce its stored residuals. Q1 fit stopped.")
-            points = v4_points(ensemble, rows)
+            points = v4_points(ensemble, rows, inputs.history)
             points[[not advanced_ready(row) for row in rows]] = np.nan
             sources.append(BasePoints("ensemble", ensemble.model_version, ensemble.parameters_sha256, points,
                                       "replayed v4 ensemble from its out-of-sample start, verified team box scores"))

@@ -132,3 +132,10 @@ REPLAY_TEXT = (
     "games the teams have no scoring history yet, so that input is filled with the training median and every such "
     "game gets the same forecast total, about 223 to 224 points. Those rows are marked Imputed in Total input."
 )
+
+RECIPE_LABELS = {"five": "Five members: M1–M4 and M5b (default)", "four": "Four members: M1–M4"}
+RECIPE_TEXT = (
+    "M5b is the dynamic team-strength model of docs/TEAM_STRENGTH_PROTOCOL.md. Its parameters are fixed; training only "
+    "fits its fusion weight and calibration with those of M1–M4. Choose four members only when M5b has a problem. The "
+    "recipe cannot be changed after training."
+)
