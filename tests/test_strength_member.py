@@ -19,7 +19,13 @@ from test_v41_model_totals import (
     _with_version,
 )
 
-from nba_win_estimator import q1_experiment, strength_member, v40_experiment, v41_market
+from nba_win_estimator import (
+    q1_experiment,
+    strength_member,
+    v40_experiment,
+    v40_workflow,
+    v41_market,
+)
 from nba_win_estimator import team_strength as ts
 from nba_win_estimator.bias_pricing import Posterior
 from nba_win_estimator.data import Game
@@ -127,6 +133,115 @@ def test_changed_or_leaking_parameters_are_refused(change):
     body.pop("sha256")
     with pytest.raises((ValueError, KeyError)):
         StrengthMember.restore({**body, "sha256": fingerprint(body)})
+
+
+# --- The finished games behind the fit ----------------------------------------------------------------------------
+
+
+def test_the_committed_fingerprints_cover_every_game_of_the_fit_and_are_pinned(monkeypatch):
+    found = strength_member.fitted_games()
+    assert list(found) == list(range(2019, 2027))
+    assert sum(map(len, found.values())) == StrengthMember.packaged().body["closed_games"]
+    monkeypatch.setattr(strength_member, "GAMES_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="pinned checksum"):
+        strength_member.fitted_games()
+
+
+@pytest.fixture
+def fitted(monkeypatch):
+    """The synthetic calendar as the games of the fit, plus one game of the season to forecast."""
+    games = [game for game in GAMES if game.season_end_year == GAMES[0].season_end_year]
+    stored = strength_member.game_fingerprints(games)
+    monkeypatch.setattr(strength_member, "fitted_games", lambda: {
+        int(season): {text[i:i + 8]: text[i + 8:i + 16] for i in range(0, len(text), 16)}
+        for season, text in stored.items()})
+    return games, [*games, Game("new", 2027, date(2026, 12, 1), "BOS", "NYK", 120, 90)]
+
+
+def _corrected(history, count):
+    return [replace(game, home_score=game.home_score + 1) if index < count else game
+            for index, game in enumerate(history)]
+
+
+def test_corrected_missing_and_added_games_are_told_apart_and_named(fitted):
+    games, history = fitted
+    first = games[0]
+    name = f"{first.game_date} {first.away_team_id} at {first.home_team_id}"
+    assert strength_member.game_changes(history) == strength_member.GameChanges()  # The present season does not count.
+    assert strength_member.game_changes([replace(first, game_id="other"), *history[1:]]).corrected == ()
+    change = strength_member.game_changes(_corrected(history, 1))
+    assert change.corrected == (f"{name}, now {first.away_team_id} {first.away_score}, "
+                                f"{first.home_team_id} {first.home_score + 1}",) and change.allowed
+    assert strength_member.game_changes([replace(first, neutral_site=True), *history[1:]]).corrected
+    change = strength_member.game_changes(history[1:])
+    assert (change.corrected, change.missing, change.added, change.allowed) == ((), (name,), (), False)
+    extra = replace(first, game_id="extra", game_date=first.game_date - timedelta(days=1))
+    change = strength_member.game_changes([extra, *history])
+    assert (change.missing, change.added, change.allowed) == (
+        (), (f"{extra.game_date} {first.away_team_id} at {first.home_team_id}",), False)
+    moved = strength_member.game_changes([extra, *history[1:]])
+    assert len(moved.missing) == len(moved.added) == 1 and not moved.corrected
+    with pytest.raises(ValueError, match="twice"):
+        strength_member.game_changes([first, *history])
+
+
+@pytest.mark.parametrize(("count", "allowed"), [(0, True), (1, True), (5, True), (6, False), (12, False)])
+def test_training_continues_with_a_note_only_up_to_five_corrected_games(fitted, capsys, count, allowed):
+    games, history = fitted
+    changed = _corrected(history, count)
+    names = [f"{game.game_date} {game.away_team_id} at {game.home_team_id}" for game in games[:count]]
+    if allowed:
+        assert len(v40_workflow.check_closed_games(changed)) == count
+    else:
+        with pytest.raises(ValueError, match="stopped before it began") as stopped:
+            v40_workflow.check_closed_games(changed)
+        message = str(stopped.value)
+        assert f"Corrected since the fit ({count})" in message and "--recipe four" in message
+        assert sum(name in message for name in names) == min(count, 10) and ("2 more" in message) == (count == 12)
+    printed = capsys.readouterr().out
+    assert all(name in printed for name in names)  # The run log names every game.
+    assert printed.startswith("Note: training continues") if allowed and count else True
+    assert bool(printed) == bool(count)
+
+
+@pytest.mark.parametrize("change", ["missing", "added"])
+def test_a_missing_or_added_finished_game_stops_a_five_member_training_before_it_starts(
+        fitted, monkeypatch, tmp_path, capsys, change):
+    from nba_win_estimator import v40_data
+
+    games, history = fitted
+    extra = replace(games[0], game_id="extra", game_date=games[0].game_date - timedelta(days=1))
+    changed = history[1:] if change == "missing" else [extra, *history]
+
+    class Reached(Exception):
+        pass
+
+    def reached(*args, **kwargs):
+        raise Reached
+
+    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (changed, None, {}))
+    monkeypatch.setattr(v40_data, "download_releases", reached)
+    day = date(2027, 2, 20)
+    with pytest.raises(ValueError, match="Missing now \\(1\\)" if change == "missing" else "Added since the fit \\(1\\)"):
+        v40_workflow.train_ensemble(tmp_path, day)
+    assert list(tmp_path.iterdir()) == []
+    with pytest.raises(Reached):  # Four members do not use M5b, so its games do not matter.
+        v40_workflow.train_ensemble(tmp_path, day, recipe="four")
+    assert "(the default)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("recipe", ["five", "four"])
+def test_the_recipe_and_the_way_to_four_members_are_printed_before_anything_else(monkeypatch, tmp_path, capsys, recipe):
+    def stop(data_dir):
+        raise RuntimeError("the history")
+
+    monkeypatch.setattr(v40_workflow, "history_for_learning", stop)
+    with pytest.raises(RuntimeError, match="the history"):
+        v40_workflow.train_ensemble(tmp_path, DAY, **({} if recipe == "five" else {"recipe": recipe}))
+    first, second = capsys.readouterr().out.splitlines()
+    assert first == ("Recipe: 5 members: M1–M4 and M5b (the default)" if recipe == "five"
+                     else "Recipe: 4 members: M1–M4 (chosen instead of the default five)")
+    assert "Four members" in second and second.endswith("--operation train-ensemble --recipe four")
 
 
 # --- Leakage, dates and unusual games ------------------------------------------------------------------------------

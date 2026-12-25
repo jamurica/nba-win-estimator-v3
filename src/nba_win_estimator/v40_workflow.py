@@ -1,13 +1,20 @@
 """Run versioned ensemble training from the existing Control Panel."""
 
 import csv
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .daily_forecast import CURRENT_OUTPUT, history_for_learning, load_frozen_model
 from .forecast_ledger import read_snapshot, write_csv
-from .members import DEFAULT_RECIPE, STRENGTH_MEMBER, recipe_label, recipe_members
+from .members import (
+    DEFAULT_RECIPE,
+    STRENGTH_MEMBER,
+    recipe_label,
+    recipe_members,
+    recipe_notice,
+)
 from .model_registry import (
     BENCHMARK,
     ensemble_versions,
@@ -22,10 +29,12 @@ from .v40_live import (
 )
 
 if TYPE_CHECKING:
+    from .data import Game
     from .v40_model import V40Ensemble
 
 RESEARCH = Path("exports/v40")
 TOTAL_CALIBRATION_RESEARCH = RESEARCH / "total_calibration"
+NAMED_IN_ERROR = 10  # Games of each kind in the status message; the run log names all of them.
 
 
 def register_run(data_dir: Path, run: Path, *, reason: str) -> "V40Ensemble":
@@ -61,6 +70,29 @@ def ensemble_protocol(data_dir: Path) -> str:
     return "v40-fixed"
 
 
+def check_closed_games(history: Sequence["Game"]) -> list[str]:
+    """Compare the finished seasons with those M5b was fitted on, before a five-member training.
+
+    The maintainer's rule: up to MAX_CORRECTED_GAMES corrected games give a note and are returned. More of them, or a
+    game that is missing or was added, stop the training.
+    """
+    from .strength_member import MAX_CORRECTED_GAMES, game_changes
+
+    changes = game_changes(history)
+    if changes.allowed:
+        if changes.corrected:
+            print("Note: training continues, and the parameters of M5b stay as they are. Finished games corrected since "
+                  f"M5b was fitted ({len(changes.corrected)}, at most {MAX_CORRECTED_GAMES} are allowed): "
+                  f"{'; '.join(changes.corrected)}.", flush=True)
+        return list(changes.corrected)
+    print("The finished seasons differ from those M5b was fitted on:", *changes.lines(), sep="\n", flush=True)
+    raise ValueError(
+        f"Training stopped before it began: the finished seasons differ too much from those M5b was fitted on. "
+        f"{'. '.join(changes.lines(NAMED_IN_ERROR))}. At most {MAX_CORRECTED_GAMES} corrected games are allowed, and none "
+        "missing or added. Check the game data first. Four members can be trained without this check: --recipe four"
+    )
+
+
 def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = None,
                    recipe: str = DEFAULT_RECIPE) -> str:
     """Train with five members (M1-M4 and M5b), or with four when that recipe is chosen."""
@@ -69,9 +101,11 @@ def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = No
     from .v40_features import build_matrix
 
     members = recipe_members(recipe)
-    print(f"Recipe: {recipe_label(members)}", flush=True)
+    print(recipe_notice(recipe), flush=True)
     history, _, provenance = history_for_learning(data_dir)
     history = [game for game in history if game.game_date < day]
+    if STRENGTH_MEMBER in members:
+        provenance = {**provenance, "corrected_closed_games": check_closed_games(history)}
     download_releases(data_dir, {game.season_end_year for game in history})
     data = load_advanced(data_dir, history)
     if not data.games:
@@ -82,14 +116,11 @@ def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = No
     periodic = protocol == "v40-periodic"
     output = data_dir / RESEARCH / "runs" / now.strftime("%Y%m%dT%H%M%S%fZ")
     rows = build_matrix(history, data.games, baseline.elo_config)
-    fitted = fit_run(rows, data.games, baseline, output, protocol=protocol, members=members, history=history,
+    fit_run(rows, data.games, baseline, output, protocol=protocol, members=members, history=history,
             progress=lambda message: print(message, flush=True),
             train_window_seasons=window_seasons if periodic else None, provenance={
                 **provenance, "team_boxscores": data.summary["snapshots"], "coverage": data.summary["seasons"],
             })
-    if STRENGTH_MEMBER in members and not fitted.metadata["strength"]["same_closed_games_as_the_fit"]:
-        print("Note: the finished seasons differ from those M5b was fitted on, for example by a corrected score. "
-              "Its parameters stay as they are.", flush=True)
     candidate = register_run(data_dir, output, reason=f"{protocol} shadow candidate")
     write_total_calibration_view(data_dir / CURRENT_OUTPUT, data_dir / TOTAL_CALIBRATION_RESEARCH)
     return (f"Registered {candidate.model_version} ({recipe_label(candidate.members)}) for shadow forecasts. "

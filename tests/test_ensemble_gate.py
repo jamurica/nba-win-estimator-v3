@@ -622,15 +622,17 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
     monkeypatch.setattr(v40_data, "load_advanced", lambda data_dir, history: SimpleNamespace(
         games={"g": 1}, summary={"snapshots": {}, "seasons": {}}))
     monkeypatch.setattr(v40_features, "build_matrix", lambda history, labels, config: seen.setdefault("history", history))
-    monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: seen.update(kwargs) or SimpleNamespace(
-        metadata={"strength": {"same_closed_games_as_the_fit": True}}))
+    monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: seen.update(kwargs))
+    monkeypatch.setattr(v40_workflow, "check_closed_games", lambda history: ["a corrected game"])
     monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(run) or
                         SimpleNamespace(model_version=FIRST, members=seen["members"]))
     monkeypatch.setattr(v40_workflow, "write_total_calibration_view", lambda *args: None)
     assert "(5 members: M1–M4 and M5b)" in v40_workflow.train_ensemble(tmp_path, day)
+    assert seen["provenance"]["corrected_closed_games"] == ["a corrected game"]
     assert [game.game_date for game in seen["history"]] == [day - timedelta(days=1)]
     assert len(written) == 1
     assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four")
+    assert "corrected_closed_games" not in seen["provenance"]
     with pytest.raises(ValueError, match="recipe"):
         v40_workflow.train_ensemble(tmp_path, day, recipe="six")
     assert len(written) == 2

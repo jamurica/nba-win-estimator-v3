@@ -284,7 +284,7 @@ Two of the one-click operations, as their help says:
 The steps ask for:
 
 - **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
-  - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training.
+  - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training. The run log starts with the recipe that is trained. With five members it also names up to 5 finished games whose score was corrected since M5b was fitted. If there are more, or a finished game is missing or was added, training stops before it begins and names them. [What to do then](MAINTENANCE_GUIDE.md#6-if--then-)
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
 - **Force API Refresh:** a start and an end date, the end no later than today.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.

@@ -177,7 +177,8 @@ What limits it:
 
 M5b is built into training and the Daily Update as this protocol defines it, with no new features and no tuning. [M5b in the ensemble](METHODOLOGY.md#m5b-in-the-ensemble)
 
-- **Parameters.** The fits for 2024-25 and 2025-26 repeat the study's fits exactly. The production fit is the same procedure on 2018-19 to 2025-26. `python -m nba_win_estimator.strength_member --data-dir <copy of data> --output <new file>` repeats all three.
+- **Parameters.** The fits for 2024-25 and 2025-26 repeat the study's fits exactly. The production fit is the same procedure on 2018-19 to 2025-26. `python -m nba_win_estimator.strength_member --data-dir <copy of data> --output <new file>` repeats all three and writes the checksums of the finished games beside it.
+- **Finished games.** Training with M5b compares the finished seasons with those of the fit: up to 5 corrected games give a note, more or a missing or added game stop it. A new fit would be a new methodology decision.
 - **Proof.** Asked date by date, the production model gives the study's forecast for all 1,230 games of 2025-26, and the production training gives the study's five-member ensemble of that season: points, win probabilities, fusion weights and calibration residuals. Every difference is 0.
 - **No 2026-27 game** was scored with M5b while it was built. The first ones enter at the training of the Candidate, which fits the fusion weights and the calibration of all members on the latest games before its cutoff. The gate counts only games journaled after the registration.
 

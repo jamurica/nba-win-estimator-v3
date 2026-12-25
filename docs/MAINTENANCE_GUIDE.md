@@ -203,7 +203,7 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 
 1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
 2. **Back up.** **9 Backup Database** before the first **12** under v4.9.0; see [Going back to older code](#going-back-to-older-code).
-3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The step asks for the **Recipe**: five members (M1–M4 and M5b, the default) or four (M1–M4). The Training block on Settings applies to M1–M4: a rolling window needs 2 to 8 seasons. M5b keeps its fixed parameters. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
+3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The step asks for the **Recipe**: five members (M1–M4 and M5b, the default) or four (M1–M4). The Training block on Settings applies to M1–M4: a rolling window needs 2 to 8 seasons. M5b keeps its fixed parameters. The run log starts with the recipe and with how to choose four members. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
 4. **Counting.** From the next Daily Update the Candidate is journaled beside the Active, one row per game. Models → **Ensemble gate** shows the progress: common games against 300 and NBA dates against 20. No metric from the Candidate's live forecasts is shown before the verdict.
 5. **Verdict.** Daily Update evaluates the gate once, on the first 300 common settled games with fresh forecasts of both, extended to the end of that NBA date and to at least 20 NBA dates. It passes when the upper ends of the 95% intervals (bootstrap by NBA date) of the Candidate-minus-Active differences are at most **+0.010 log loss** and **+0.30 points total MAE**, and the Candidate's log loss is not above Elo's. The verdict is frozen in the registry and never recomputed. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted, so they never hold the verdict back.
 6. **If it passed** (state *Eligible*): **16 Fit Q1 Model** fits B0 on the Active base and on the Candidate base. Then **8 Change Active Model**: choose the Candidate, give a reason, type CONFIRM. Activation is refused without a B0 on the Candidate's base. Then run Daily Update; the new Active prices from that update on, and Q1 uses the B0 of its base.
@@ -245,9 +245,10 @@ Train:
 
 | ✓ | Step | Check |
 |---|---|---|
-| ☐ | **12 Train Ensemble Candidate**, recipe **Five members: M1–M4 and M5b** | The run log says `Recipe: 5 members: M1–M4 and M5b` and ends with `Registered v40-ensemble-… (5 members: M1–M4 and M5b)` |
+| ☐ | **12 Train Ensemble Candidate**, recipe **Five members: M1–M4 and M5b** | The run log starts with `Recipe: 5 members: M1–M4 and M5b (the default)` and ends with `Registered v40-ensemble-… (5 members: M1–M4 and M5b)` |
 | ☐ | Models | The Active is the same version as before. The new version is the Candidate with *5 members: M1–M4 and M5b*, state *Counting* |
-| ☐ | Read a `Note: the finished seasons differ …` if the log shows one | An old score was corrected after M5b was fitted. It changes little; training is still valid |
+| ☐ | Read `Finished games corrected since M5b was fitted` if the log shows it | At most 5 old games were corrected; the log names them. The parameters of M5b stay as they are and the training is valid |
+| ☐ | If it says `Training stopped before it began` | More than 5 old games were corrected, or one is missing or was added. No Candidate was registered. See [If … then …](#6-if--then-) |
 
 Choose **four members** only if training with five fails, or M5b fails again and again in the first days. Then train again with four members by 2027-02-24, so that its count can still finish. A four-member Candidate replaces the five-member one.
 
@@ -368,6 +369,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
 | Status **Review** with `Candidate: M5b could not be computed …`, or the warning *The last update did not journal the Candidate* on Models with that reason | M5b failed for the five-member Candidate. Nothing else is affected | Run Daily Update again before tipoff. If it stays, [If M5b fails](#ensemble) and the February checklist |
 | `Candidate: The team box scores are not available …` or `… no verified Active ensemble …` | The Candidate is journaled only beside a full forecast of the Active ensemble | Solve the problem of the Active ensemble, named in the same status line, then run Daily Update again |
+| `Training stopped before it began: the finished seasons differ too much from those M5b was fitted on` after 12 | More than 5 games of 2018–19 to 2025–26 were corrected since M5b was fitted, or a finished game is missing or was added. The message names them. Nothing was trained | Compare the named games with the official results. If the stored data is wrong, repair it with **3 Force API Refresh** for the dates of those games and train again. If the source really changed, a new fit of M5b is a methodology decision; until then only four members can be trained (recipe **Four members**, or `--recipe four`) |
 | *M5b could not be computed … No ensemble forecast was issued* on Today | The Active ensemble has five members and M5b failed; the Champion fallback is shown | Run Daily Update again. If it stays, `ROLLBACK SHADOW` with 8 |
 | Activation refused: *Fit Q1 Model (16) has not fitted a B0 on the Candidate yet* | No B0 was fitted on the Candidate's base | **16 Fit Q1 Model**, then 8 again |
 | Activation refused: *The Candidate is Counting* or *… Failed* | Only an Eligible Candidate can be activated | Wait for the verdict; a failed Candidate stays inactive |
@@ -568,6 +570,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `outputs/` | Your workbooks from version 4, no longer updated; see [Old workbooks in outputs](#old-workbooks-in-outputs) |
 | `src/nba_win_estimator/season_bias.json` | The committed season bias prior |
 | `src/nba_win_estimator/team_strength_m5b.json` | The committed parameters of M5b, fitted on 2018–19 to 2025–26, with a pinned checksum |
+| `src/nba_win_estimator/team_strength_m5b_games.json` | Checksums of the finished games M5b was fitted on, for the check before training; no scores |
 | `src/nba_win_estimator/total_shrink.json` | The committed T2 weight w = 0.03 for 2026–27, its fitting rule and provenance |
 | `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |
 | `data/exports/current/ensemble_gate.csv` | The ensemble gate: Active, Candidate, progress and, after the verdict, its evidence. The frozen verdicts are in `registry.json` (`ensemble_gate_verdicts`), the activations and rollbacks in `ensemble_decisions` |

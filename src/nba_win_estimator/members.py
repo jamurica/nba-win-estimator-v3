@@ -27,6 +27,14 @@ def recipe_members(recipe: str) -> tuple[str, ...]:
     return RECIPES[recipe]
 
 
+def recipe_notice(recipe: str) -> str:
+    """What operation 12 is about to train, and how to choose four members. Printed before every training."""
+    chosen = " (the default)" if recipe == DEFAULT_RECIPE else " (chosen instead of the default five)"
+    return (f"Recipe: {recipe_label(recipe_members(recipe))}{chosen}\n"
+            "To train four members (M1–M4): in the app select Four members under Recipe; in the console run "
+            "python -m nba_win_estimator.launcher --operation train-ensemble --recipe four")
+
+
 def span(names: Iterable[str]) -> str:
     """The members in words: "M1–M4", or "M1–M4 and M5b"."""
     names = tuple(names)

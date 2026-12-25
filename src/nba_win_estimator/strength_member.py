@@ -7,6 +7,10 @@ checksum. Nothing is fitted during training or a Daily Update.
 A game of season *s* uses parameters fitted on seasons before *s*, as in the study. The production fit, on 2018-19 to
 2025-26, therefore serves 2026-27 and every later season. The two older fits are needed only where a training window
 or a backtest reaches back into 2024-25 or 2025-26.
+
+``team_strength_m5b_games.json`` holds a short fingerprint of every finished game of the production fit, without its
+teams, date or score. Operation 12 compares the finished seasons with it: a few corrected games are allowed and named,
+anything more stops the training before it starts.
 """
 
 import argparse
@@ -16,7 +20,8 @@ import math
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from itertools import groupby
+from datetime import date, timedelta
+from itertools import groupby, permutations
 from pathlib import Path
 
 import numpy as np
@@ -35,11 +40,15 @@ from .team_strength import (
     schedule_facts,
     slates,
 )
+from .teams import TEAM_IDS
 
 FORMAT = 1
 KIND = "team-strength-m5b"
 PARAMETERS_FILE = "team_strength_m5b.json"
 PARAMETERS_SHA256 = "cff2e3731658ee10e031404404cdcbe6335792316b227ea195ad69b8929d0fc1"
+GAMES_FILE = "team_strength_m5b_games.json"
+GAMES_SHA256 = "56e8cfe736c0b0ff238caf7d83f7a5fcff24239b64c232609af24f32f1fd83b3"
+MAX_CORRECTED_GAMES = 5  # The maintainer's limit of 2026-12-25 for training on corrected finished games.
 FIT_SEASONS = (2025, 2026, 2027)  # Each is fitted on the seasons before it; the last one is the production fit.
 FIRST_SEASON = 2019
 FACT_KEYS = tuple(name.lower().replace(" ", "_") for name in FACTS)
@@ -57,6 +66,100 @@ def closed_games_sha256(games: Iterable[Game]) -> str:
     rows = sorted([g.game_id, g.game_date.isoformat(), g.season_end_year, g.home_team_id, g.away_team_id, g.home_score,
                    g.away_score, bool(g.neutral_site), g.stage] for g in games if g.season_end_year < FIT_SEASONS[-1])
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def _digest(*parts: object) -> str:
+    return hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:8]
+
+
+def _identity(season: int, day: date, away: str, home: str) -> str:
+    return _digest(season, day.isoformat(), away, home)
+
+
+def _result(game: Game) -> str:
+    return _digest(game.season_end_year, game.game_date.isoformat(), game.away_team_id, game.home_team_id,
+                   game.away_score, game.home_score, int(game.neutral_site), game.stage)
+
+
+def _finished(games: Iterable[Game]) -> dict[int, dict[str, Game]]:
+    """The games of the seasons the production fit used, by season and identity: date, visitor and home team."""
+    seasons: dict[int, dict[str, Game]] = {}
+    for game in games:
+        if game.season_end_year < FIT_SEASONS[-1]:
+            key = _identity(game.season_end_year, game.game_date, game.away_team_id, game.home_team_id)
+            if key in seasons.setdefault(game.season_end_year, {}):
+                raise ValueError(f"The finished games hold {_named(game)} twice")
+            seasons[game.season_end_year][key] = game
+    return seasons
+
+
+def _named(game: Game) -> str:
+    return f"{game.game_date} {game.away_team_id} at {game.home_team_id}"
+
+
+def _missing_names(season: int, identities: set[str]) -> list[str]:
+    """The games behind fingerprints, found by trying every date and pair of teams of their season."""
+    found, day = {}, date(season - 1, 9, 1)
+    while len(found) < len(identities) and day < date(season, 12, 1):  # 2019-20 ended in October.
+        for away, home in permutations(sorted(TEAM_IDS), 2):
+            key = _identity(season, day, away, home)
+            if key in identities:
+                found[key] = f"{day} {away} at {home}"
+        day += timedelta(days=1)
+    unknown = f"an unknown game of {season - 1}-{season % 100:02d}"
+    return [found.get(key, unknown) for key in identities]
+
+
+def game_fingerprints(games: Iterable[Game]) -> dict[str, str]:
+    """By season, one string of 16 characters per game: 8 for its date and teams, 8 for these with the result."""
+    return {str(season): "".join(sorted(key + _result(game) for key, game in found.items()))
+            for season, found in sorted(_finished(games).items())}
+
+
+def fitted_games() -> dict[int, dict[str, str]]:
+    """The committed fingerprints of the production fit's games, checked against their pinned checksum."""
+    payload = Path(__file__).with_name(GAMES_FILE).read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(payload).hexdigest() != GAMES_SHA256:
+        raise ValueError(f"{GAMES_FILE} differs from its pinned checksum")
+    return {int(season): {text[i:i + 8]: text[i + 8:i + 16] for i in range(0, len(text), 16)}
+            for season, text in json.loads(payload)["games"].items()}
+
+
+@dataclass(frozen=True, slots=True)
+class GameChanges:
+    """How the finished seasons differ from the games M5b was fitted on, as names of games in date order."""
+
+    corrected: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    added: tuple[str, ...] = ()
+
+    @property
+    def allowed(self) -> bool:
+        return not self.missing and not self.added and len(self.corrected) <= MAX_CORRECTED_GAMES
+
+    def lines(self, limit: int | None = None) -> list[str]:
+        """One line for each kind of change, with the names of all its games or of the first ``limit``."""
+        return [f"{title} ({len(names)}): {'; '.join(names[:limit])}"
+                + (f" and {len(names) - limit} more, all in the run log" if limit and len(names) > limit else "")
+                for title, names in (("Corrected since the fit", self.corrected), ("Missing now", self.missing),
+                                     ("Added since the fit", self.added)) if names]
+
+
+def game_changes(games: Iterable[Game]) -> GameChanges:
+    """Compare the finished seasons with the games of the production fit.
+
+    A game is its date, visitor and home team. With another score, venue flag or stage it is corrected; with another
+    date or team it counts as one game missing and one added.
+    """
+    now, fitted = _finished(games), fitted_games()
+    corrected, missing, added = [], [], []
+    for season in sorted(fitted.keys() | now.keys()):
+        old, new = fitted.get(season, {}), now.get(season, {})
+        missing += _missing_names(season, old.keys() - new.keys())
+        added += [_named(new[key]) for key in new.keys() - old.keys()]
+        corrected += [f"{_named(game)}, now {game.away_team_id} {game.away_score}, {game.home_team_id} {game.home_score}"
+                      for key, game in new.items() if key in old and _result(game) != old[key]]
+    return GameChanges(tuple(sorted(corrected)), tuple(sorted(missing)), tuple(sorted(added)))
 
 
 def _checked_fit(season: int, body: Mapping) -> Fit:
@@ -215,12 +318,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--output", type=Path, required=True, help="A new file; compare it before replacing the old one")
     parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args(argv)
-    if args.output.exists():
-        parser.exit(1, f"{args.output} already exists\n")
-    body = fit_parameters(load_closed_history(args.data_dir, offline=True).games, workers=args.workers)
-    payload = (json.dumps(json.loads(canonical_json(body)), indent=1, sort_keys=True) + "\n").encode()
-    args.output.write_bytes(payload)
-    print(f"{args.output}: SHA-256 {hashlib.sha256(payload).hexdigest()}")
+    outputs = args.output, args.output.with_name(f"{args.output.stem}_games.json")
+    for path in outputs:
+        if path.exists():
+            parser.exit(1, f"{path} already exists\n")
+    games = load_closed_history(args.data_dir, offline=True).games
+    fingerprints = {"format": FORMAT, "kind": f"{KIND}-games", "games": game_fingerprints(games)}
+    for path, body in zip(outputs, (fit_parameters(games, workers=args.workers), fingerprints), strict=True):
+        payload = (json.dumps(json.loads(canonical_json(body)), indent=1, sort_keys=True) + "\n").encode()
+        path.write_bytes(payload)
+        print(f"{path}: SHA-256 {hashlib.sha256(payload).hexdigest()}")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ app = ["streamlit>=1.68,<2"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-nba_win_estimator = ["season_bias.json", "total_shrink.json", "drift_reference.json", "team_strength_m5b.json"]
+nba_win_estimator = ["season_bias.json", "total_shrink.json", "drift_reference.json", "team_strength_m5b.json", "team_strength_m5b_games.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
