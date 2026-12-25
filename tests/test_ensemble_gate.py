@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
+from nba_win_estimator.app_inputs import request_errors
+from nba_win_estimator.daily_forecast import CURRENT_OUTPUT
 from nba_win_estimator.ensemble_gate import (
     DROP_AFTER,
     GATE_FILE,
@@ -24,8 +26,14 @@ from nba_win_estimator.ensemble_gate import (
     log_losses,
     sample_end,
 )
-from nba_win_estimator.forecast_ledger import LedgerSnapshot, read_snapshot, utc_text
+from nba_win_estimator.forecast_ledger import (
+    LedgerSnapshot,
+    read_snapshot,
+    utc_text,
+    write_csv,
+)
 from nba_win_estimator.model_registry import (
+    REGISTRY_COLUMNS,
     activate_ensemble,
     active_ensemble,
     ensemble_roles,
@@ -52,7 +60,11 @@ def registry(tmp_path, monkeypatch):
     def load(path, *, expected_sha256):
         version, trained = path.read_text(encoding="utf-8").split("|")
         return SimpleNamespace(model_version=version, training_cutoff=date(2026, 12, 13),
-                               trained_at_utc=datetime.fromisoformat(trained))
+                               trained_at_utc=datetime.fromisoformat(trained), parameters_sha256="a" * 64,
+                               members=("M1", "M2", "M3", "M4"),
+                               metadata={"features": ["M1", "M2", "M3", "M4"], "validation": {},
+                                         "training": {"start": "2018-10-16", "end": "2026-04-12", "observations": 9000,
+                                                      "start_season": 2019, "end_season": 2026}})
 
     monkeypatch.setattr(V40Ensemble, "load", load)
     bases = {}
@@ -339,6 +351,32 @@ def test_the_reason_for_missing_candidate_rows_stays_until_the_next_update_with_
     gate_step(registry.path, tmp_path, few, DAY, now=moment, problem=None)
     row = _gate_row(tmp_path)
     assert (row["candidate_model_version"], row["reasons"]) == (SECOND, "")  # Never the reason of another Candidate.
+
+
+def test_the_app_can_activate_the_candidate_right_after_the_update_that_gave_the_verdict(
+        registry, tmp_path, monkeypatch):
+    moment = datetime(2027, 1, 25, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    monkeypatch.setattr(daily_forecast, "datetime", Clock)
+    monkeypatch.setattr(model_registry, "datetime", Clock)
+    registry.add(FIRST, NOW)
+    output = tmp_path / CURRENT_OUTPUT
+    start = date(2026, 12, 20)
+    games = _snapshot([(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)])
+    for row in games.results:
+        row["home_score"] = 112  # Every home win suits the Candidate best, so the gate passes.
+    output.mkdir(parents=True)
+    write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, model_registry.registry_rows(tmp_path))
+    ask = {"operation": "model", "values": {"model_id": FIRST, "reason": "The gate passed"}, "confirmation": "CONFIRM"}
+    assert request_errors(tmp_path, ask)
+    status = daily_forecast._gate_status(tmp_path, output, games, DAY, SimpleNamespace(gate_message=""), forecasting=True)
+    assert status["ensemble_gate_verdict"] == "Pass"
+    assert request_errors(tmp_path, ask) == []
 
 
 def test_log_losses_clip_certain_probabilities():

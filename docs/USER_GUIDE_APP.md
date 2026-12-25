@@ -123,7 +123,7 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 **Ensemble gate** shows the **Active ensemble**, which prices the total lines and is the base of Q1, and the **Candidate**, a newly trained ensemble journaled beside it. Tiles give the progress: **Common games** against 300 and **NBA dates** against 20. The box below says what the state means:
 
-- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason; those games do not count.
+- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason. Those games do not count, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
 - *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.

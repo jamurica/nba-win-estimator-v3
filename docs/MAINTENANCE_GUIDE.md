@@ -224,7 +224,7 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 
 **If M5b fails.** Only a five-member ensemble needs M5b.
 
-- *Five-member Candidate:* the Daily Update ends in **Review** with `Candidate: M5b could not be computed: … The Candidate is not journaled in this update.` Models shows the same warning. The Active ensemble, prices and Q1 are not affected. The games of that update do not count for the gate.
+- *Five-member Candidate:* the Daily Update ends in **Review** with `Candidate: M5b could not be computed: … The Candidate is not journaled in this update.` Models shows the same warning. The Active ensemble, prices and Q1 are not affected. The games of that update do not count for the gate, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
 - *Five-member Active:* no ensemble forecast is issued. Today shows the Champion as the fallback, with the reason, and lines and Q1 are priced as with any fallback. If the failure stays, go back to the four-member ensemble with `ROLLBACK SHADOW`.
 - A forecast of only four members is never issued under a five-member version.
 
@@ -366,7 +366,8 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |
 | **PC crash or shutdown during an operation** | The run never finished | See below |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
-| Status **Review** with `Candidate: M5b could not be computed …`, or the warning *The last update did not journal the Candidate* on Models | M5b failed for the five-member Candidate. Nothing else is affected | Run Daily Update again before tipoff. If it stays, [If M5b fails](#ensemble) and the February checklist |
+| Status **Review** with `Candidate: M5b could not be computed …`, or the warning *The last update did not journal the Candidate* on Models with that reason | M5b failed for the five-member Candidate. Nothing else is affected | Run Daily Update again before tipoff. If it stays, [If M5b fails](#ensemble) and the February checklist |
+| `Candidate: The team box scores are not available …` or `… no verified Active ensemble …` | The Candidate is journaled only beside a full forecast of the Active ensemble | Solve the problem of the Active ensemble, named in the same status line, then run Daily Update again |
 | *M5b could not be computed … No ensemble forecast was issued* on Today | The Active ensemble has five members and M5b failed; the Champion fallback is shown | Run Daily Update again. If it stays, `ROLLBACK SHADOW` with 8 |
 | Activation refused: *Fit Q1 Model (16) has not fitted a B0 on the Candidate yet* | No B0 was fitted on the Candidate's base | **16 Fit Q1 Model**, then 8 again |
 | Activation refused: *The Candidate is Counting* or *… Failed* | Only an Eligible Candidate can be activated | Wait for the verdict; a failed Candidate stays inactive |
