@@ -22,7 +22,7 @@ The app listens on 127.0.0.1 only. It writes `data/inputs` and its run records i
 ## Forecasts and models
 
 - The frozen v3 fit is the **Champion** and supplies the production forecast. A retrained Ridge candidate runs beside it and can replace it only after prospective evidence, comparative thresholds and explicit confirmation. [Forecast journal and periodic learning](docs/METHODOLOGY.md#v32-forecast-journal-and-periodic-learning)
-- The **score ensemble** issues shadow forecasts and is the base of the total prices and Q1. A newly trained ensemble is a Candidate, journaled beside the Active one, until it passes a one-time gate. [Training, evaluation and fallback](docs/V40_PROTOCOL.md) · [Ensemble activation gate](docs/ENSEMBLE_GATE_PROTOCOL.md)
+- The **score ensemble** issues shadow forecasts and is the base of the total prices and Q1. It combines four models; from v5.1.0 a new one can also contain **M5b**, which follows team strength from game to game. A newly trained ensemble is a Candidate, journaled beside the Active one, until it passes a one-time gate. [Training, evaluation and fallback](docs/V40_PROTOCOL.md) · [Ensemble activation gate](docs/ENSEMBLE_GATE_PROTOCOL.md)
 - The **forecast journal** is a local SQLite database that keeps every issued projection with its version, inputs and time. Results are appended, never overwritten.
 
 ## Q1 Points Estimator
@@ -64,10 +64,10 @@ Two pre-registered studies followed the benchmark (Stage 10 and Stage 8a). They 
 
 ## Player props, team strength and game uncertainty studies
 
-Three more pre-registered studies are finished (Stages 8b, 11 and 4). They are research only: **nothing in the app, the forecasts or the prices has changed**, and none of them shows a betting edge.
+Three more pre-registered studies are finished (Stages 8b, 11 and 4). None of them shows a betting edge, and none has changed the forecasts or the prices in use. One result, M5b, can enter the next ensemble Candidate.
 
 - **Player props: stopped.** A boosting model forecasts points, rebounds and assists 1.1% to 2.7% better (CRPS) than a tuned weighted average of the player's earlier games. The probability of going over a line is not reliable for points and for points + rebounds + assists. A correction worked on 2022–23 to 2024–25 but failed its clean test on 5,694 player-games of 2026–27, where its P(over) was 2.4 to 2.8 percentage points too high. There is no app page. The lines were synthetic.
-- **Team strength: continues.** A model that follows each team's attack and defence from game to game, added to the ensemble as a fifth member, lowers the error of the total by about 0.11 points (14.78 to 14.67) and the log loss from 0.6260 to 0.6232 over 4,909 games. This is the version with schedule effects (M5b). The protocol preferred the simpler version without them (M5a); the maintainer chose M5b after seeing the results. The market line is still more accurate, by 0.50 points on the total. M5b is not in the app. It has to be built into a Candidate and pass the ensemble gate first.
+- **Team strength: continues.** A model that follows each team's attack and defence from game to game, added to the ensemble as a fifth member, lowers the error of the total by about 0.11 points (14.78 to 14.67) and the log loss from 0.6260 to 0.6232 over 4,909 games. This is the version with schedule effects (M5b). The protocol preferred the simpler version without them (M5a); the maintainer chose M5b after seeing the results. The market line is still more accurate, by 0.50 points on the total. Since v5.1.0 a new ensemble Candidate can contain M5b. It has to pass the ensemble gate on new games before it can be used.
 - **Uncertainty per game: stopped.** Neither variant could usefully tell certain from uncertain games before tipoff. The best gain was 0.30% CRPS against the required 0.5%, and one constant spread did as well. All games keep the same spread.
 
 [Player props protocol](docs/PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](docs/PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md) · [Game-uncertainty protocol](docs/GAME_UNCERTAINTY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research)

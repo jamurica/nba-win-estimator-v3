@@ -173,6 +173,14 @@ What limits it:
 - The advantage of M5b over M5a therefore rests on the same development seasons that suggested the choice.
 - The [ensemble activation gate](ENSEMBLE_GATE_PROTOCOL.md) judges the Candidate on new games. It shows whether the Candidate is not clearly worse than the Active ensemble; it does not prove that M5b is better.
 
+## Part B: M5b in the ensemble (v5.1.0)
+
+M5b is built into training and the Daily Update as this protocol defines it, with no new features and no tuning. [M5b in the ensemble](METHODOLOGY.md#m5b-in-the-ensemble)
+
+- **Parameters.** The fits for 2024-25 and 2025-26 repeat the study's fits exactly. The production fit is the same procedure on 2018-19 to 2025-26. `python -m nba_win_estimator.strength_member --data-dir <copy of data> --output <new file>` repeats all three.
+- **Proof.** Asked date by date, the production model gives the study's forecast for all 1,230 games of 2025-26, and the production training gives the study's five-member ensemble of that season: points, win probabilities, fusion weights and calibration residuals. Every difference is 0.
+- **No 2026-27 game** was scored with M5b while it was built. The first ones are those the Candidate journals after its registration.
+
 ## Reproduce
 
 ```powershell

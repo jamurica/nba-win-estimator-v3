@@ -17,6 +17,7 @@ $env:PYTHONPATH = 'src'
 | `--data-dir DIR` | The data folder; `data` in the project folder when left out. It must exist |
 | `--date YYYY-MM-DD` | The NBA Eastern date: today or tomorrow |
 | `--offline` | Fit Q1 models from the box-score snapshots already saved |
+| `--recipe five` or `four` | Only with `train-ensemble`: the members of the new ensemble, M1–M4 and M5b (`five`, the default) or M1–M4 (`four`) |
 | `--request FILE`, `--confirm` | Used by the app: the values of one run, and that the typed word was checked |
 
 `update_forecasts.cmd` passes its own options on after `--menu`. The option names of the PowerShell script (`-Operation`, `-GameDate`, `-DataDirectory`, `-Offline`, `-Menu`, `-Request`, `-Confirm`) still work, in any case.

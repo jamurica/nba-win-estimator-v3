@@ -73,7 +73,7 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
 
   EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the model signal.
 - **Game detail.** For one game:
-  - each model's projection, the M1–M4 range and the ensemble's 80% and 95% intervals;
+  - each model's projection, the range of the ensemble's members and the ensemble's 80% and 95% intervals. The members are M1–M4, and M5b when the Active ensemble has five members; the page names them;
   - the T2 price of the stored line and, below it, the model signal;
   - the line ladder: with a stored line, alternative lines priced with T2 around it; without one, the model ladder, marked unproven;
   - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
@@ -119,9 +119,11 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 **Models** lists both model registries. Under the full-game registry it shows the ensemble gate, the evidence of the promotion gate for each full-game candidate against the active model, the training readiness, the drift warnings and, on the Q1 tab, the Q1 promotion gate.
 
+**Ensemble recipe**, a column of the registry, says which members an ensemble has: *4 members: M1–M4* or *5 members: M1–M4 and M5b*. The ensemble gate shows it beside the Active and the Candidate. M5b is the dynamic team-strength model. [M5b in the ensemble](METHODOLOGY.md#m5b-in-the-ensemble)
+
 **Ensemble gate** shows the **Active ensemble**, which prices the total lines and is the base of Q1, and the **Candidate**, a newly trained ensemble journaled beside it. Tiles give the progress: **Common games** against 300 and **NBA dates** against 20. The box below says what the state means:
 
-- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown.
+- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason; those games do not count.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
 - *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.
@@ -282,6 +284,7 @@ Two of the one-click operations, as their help says:
 The steps ask for:
 
 - **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
+  - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training.
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
 - **Force API Refresh:** a start and an end date, the end no later than today.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
@@ -312,6 +315,8 @@ Saving inputs is refused as well until the run ends.
 **Logs.** Each run has a folder `data/app/runs/<run ID>` with `run.json` (the steps, their exit codes and times) and `output.log` (everything the launcher printed). *Recent runs* on Operations lists them and shows a log. A run whose process disappeared, for example after a restart of the computer, is marked *Ended unexpectedly*.
 
 ![Operations page on the Demo data](user-guide-assets/app-operations.png)
+
+![The step of Train Ensemble Candidate with the recipe, on the Demo data](user-guide-assets/app-operations-recipe.png)
 
 **After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 

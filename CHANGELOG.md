@@ -1,12 +1,23 @@
 # Changelog
 
-## Unreleased
+## v5.1.0: M5b in the next ensemble Candidate
 
-Research only. Nothing changes in the app, the launcher, the forecasts or the prices.
+- **Training can add a fifth member.** 12 Train Ensemble Candidate now asks for a recipe: five members (M1–M4 and M5b, the default) or four (M1–M4, as before). M5b is the dynamic team-strength model of the Stage 11 study: its parameters are fixed and committed, and training fits only its fusion weight and calibration, in the same windows as the others. In the console: `--operation train-ensemble --recipe four`.
+- **Nothing changes until you train.** With the present models, forecasts, prices, journal rows and exports are the same as in v5.0.0. A five-member ensemble starts as the Candidate and has to pass the unchanged ensemble gate.
+- **Daily Update** computes M5b only when the Candidate or the Active ensemble contains it, from games finished before the forecast date. If M5b fails, the five-member ensemble issues nothing: the Active falls back to the Champion, the Candidate is not journaled, and the status line and Models say why. It is never replaced by a forecast of the other four.
+- **App.** Models shows the recipe of each ensemble and warns when the last update did not journal the Candidate. The ranges and texts on Today follow the members of the Active ensemble.
+- **Artifact schema 3** stores the list of members, the M5b parameters with a checksum, and the calibration residuals of home and away points, paired by game, for later use. Schema 1 and 2 artifacts load and forecast as before.
+- **Unchanged:** the gate and its thresholds, the T2 price, the model signal (its range and agreement rule still use the Champion and M1–M4), the closing-line reading and the journal schema.
+- `daily_ensemble_forecasts.csv` gains `m5b_*` columns at the end, only while a five-member ensemble is Active. A five-member Candidate's journal rows also keep the forecast of M5b alone; nothing shows it.
+- [M5b in the ensemble](docs/METHODOLOGY.md#m5b-in-the-ensemble) · [February checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate) · [App guide](docs/USER_GUIDE_APP.md)
+
+### Research in this release
+
+These studies change nothing in the app, the launcher, the forecasts or the prices.
 
 - **Three pre-registered studies added**, each with its protocol, code and tests:
   - **Player props** (Stage 8b, `player_props_study`, `player_props_shape`): stopped. The correction of P(over) for points and points + rebounds + assists failed its clean test on 2026–27. There is no app page. The new definition of a known absence stays.
-  - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. M5b is not in production.
+  - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. It is the fifth member described above.
   - **Uncertainty per game** (Stage 4, `game_uncertainty_study`): stopped. No variant passed, and one constant spread stays.
 - Fixed: the provenance record of the research studies always said `git_dirty: false`, and could hold the hash of another study's file. `git_dirty: false` in earlier runs of the recalibration and availability studies is therefore not reliable. Their results are not affected.
 - [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)

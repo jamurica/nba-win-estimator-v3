@@ -125,23 +125,43 @@ The score models use the same NBA Eastern cutoff for training and live inference
 - **M2, opponent-adjusted scoring** uses separate offense and defense team effects with Ridge regularization. It estimates the two scores using points for and against by venue, recent form, opponent strength and league scoring.
 - **M3, possessions and efficiency** estimates team possessions as `FGA + 0.44 * FTA - OREB + TOV` using verified total turnovers. The average across both teams estimates game possessions. Pace scales that estimate to 48 minutes using the verified game duration. The scoring-efficiency target uses 100 times a team's points divided by the shared estimate. The historical rating features use the previous team's and opponent's separate estimated possessions for offense and defense. A fitted full-game possession component and the two scoring-efficiency estimates yield both projected scores. The model also uses eFG, turnover rate, offensive rebounding and free throw rate from earlier dates. The target game's box score supplies the postgame labels.
 - **M4, gradient boosting** fits bounded-depth regressors with a small, predetermined search, using the earlier score, context, strength, pace and efficiency features.
+- **M5b, dynamic team strength** (optional, from v5.1.0) follows each team's attack and defence from game to game and adds the effects of the schedule. [M5b in the ensemble](#m5b-in-the-ensemble)
+
+An ensemble names its own members. Artifacts trained before v5.1.0 have M1–M4; a new one has M1–M4 and M5b, or M1–M4 when that recipe is chosen.
 
 The fusion compares a selected single model, equal weights and constrained common or separate weights for margin and total. Both sets of learned weights are nonnegative and sum to one. The final score pair determines the signed margin and total. Normal, empirical and sigmoid win estimates are compared using later calibration data. The central 80% and 95% score intervals use paired residuals so both score errors contribute to the joint margin and total uncertainty.
 
 ### Issuance and evaluation
 
-The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the four-model fusion unavailable and the workbook displays the production fallback.
+The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the fusion unavailable, and the production fallback is shown.
 
 Use the retrospective and prospective comparison cohorts separately. The latter uses actual issued forecasts, joins finalized results by identity, and evaluates the earliest valid entries per version on common games. The published v3 and v3.1 experiments remain available alongside the v4 reports. A new periodic candidate uses a separate version and an earlier-date fitting, fusion and calibration sequence. The first operational release uses the frozen v3 Champion and allows v4 artifacts for shadow evaluation.
 
 From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 workbook computed in Power Query, so other readers such as the local app need no formula of their own. The new columns follow every earlier column:
 
-- `range_min_*` and `range_max_*`: the lowest and highest M1–M4 value of the home, away, total and margin points and the home win probability.
-- `range_inputs`: `Complete` when all four models have every metric, otherwise `Partial (n/4)` or `Unavailable`.
+- `range_min_*` and `range_max_*`: the lowest and highest value of the ensemble's members (M1–M4, and M5b in a five-member ensemble) for the home, away, total and margin points and the home win probability.
+- `range_inputs`: `Complete` when all members have every metric, otherwise `Partial (n/4)`, or `(n/5)` with five members, or `Unavailable`.
 - `range_wide_*`: 1 when the range, rounded to ten decimals, is at least 10 points for a team score or the margin, 15 for the total or 0.15 for the probability.
 - `forecast_data_status`: `Fresh` or `Stale` for the team box scores behind the ensemble forecast, from the journal; blank for a Champion fallback row.
+- `m5b_*`: the values of M5b. These columns come last and exist only when a five-member ensemble issued a forecast (from v5.1.0).
 
 `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
+
+### M5b in the ensemble
+
+M5b is the model of the [team-strength study](TEAM_STRENGTH_PROTOCOL.md): a Kalman filter of each team's attack, defence, the scoring level and home advantage, with 12 schedule effects (rest, schedule density, travel, time zones and altitude, for the home and the away side). From v5.1.0 it can be the fifth member of an ensemble. The study's decision was made by the maintainer after its results; see [Dynamic team strength](#dynamic-team-strength-stage-11-continues-with-m5b).
+
+- **Fixed parameters.** The 10 filter parameters and 12 effects were fitted once and are committed in `src/nba_win_estimator/team_strength_m5b.json` with a pinned SHA-256. A game of season *s* uses the parameters fitted on the seasons before *s*. The production fit covers 2018–19 to 2025–26 (9,519 games) and serves 2026–27 and later seasons. Two older fits, through 2023–24 and through 2024–25, are used only where a training window or a backtest reaches back into 2024–25 or 2025–26. Neither training nor a Daily Update fits or tunes them.
+- **State.** For every forecast the filter replays the finished regular-season games of earlier NBA dates. Nothing of the state is stored, so a corrected score takes effect with the next update. Games of the forecast date never enter, also when they are already final.
+- **Schedule facts** use only games finished before the forecast date, and the date and venue of the game itself. They count all stages, as in the study.
+- **Neutral site.** As before, no ensemble forecasts a neutral-site game, so M5b does not either. The finished game does enter the state, with home advantage, travel, time zones and altitude at zero, because the source does not name the venue. After it, each team is taken to be back home.
+- **Postponed and cancelled games** are not in the history. They count neither for the strength nor for the rest of a team. The game is forecast again on its new date.
+- **A missing result of an earlier date** follows the existing rule: no new forecasts are issued until the result arrives. When only the box scores are late, the forecast of a five-member ensemble is marked *Stale* like any other, although M5b itself needs only the scores.
+- **Failure.** If M5b cannot be computed, a five-member ensemble issues nothing. For the Active ensemble the Champion fallback is shown with the reason; a Candidate is not journaled in that update and the update ends in *Review*. A forecast of the other four members never appears under a five-member version.
+- **Training.** M1–M4 are trained as before. M5b enters the same windows for the fusion weights, the calibration and the backtest, forecast date by date.
+- **What an ensemble stores.** Artifact schema 3 holds the list of members, the parameters of M5b with their checksum, and the calibration residuals of the home and away points, paired by game. Nothing uses these paired residuals yet. Schema 1 and 2 artifacts load and forecast as before.
+- **Unchanged.** The range and agreement rule of the model signal still use the Champion and M1–M4, so the signal's definition does not depend on the recipe. The gate, its thresholds, T2 and the closing-line reading are the same.
+- **M5b alone.** A five-member Candidate's journal row also keeps the forecast of M5b alone, with its schedule facts, in `member_forecasts`. It is for a description after the verdict; no page or export reads it.
 
 ### Ensemble activation gate
 
@@ -254,7 +274,7 @@ Three pre-registered studies, finished on 2026-12-24. They change no forecast, p
 - **Reused holdout 2025–26.** It shows no difference between the two: log loss −0.0087 and −0.0086, total MAE −0.14 and −0.15 points.
 - **Against the line.** The ensemble with M5b is still 0.50 points behind the line on the total and adds nothing the line does not contain.
 - **Part of the gain may come from fresher fitting.** Against an ensemble whose models are refitted right up to the season, M5a gains only 0.04 points on the total in development (exploratory, not significant).
-- **Next.** M5b is not in production. It would enter a new Candidate, which the [activation gate](#ensemble-activation-gate) judges on new games. The gate shows that a Candidate is not clearly worse, not that it is better.
+- **Next.** From v5.1.0 a new ensemble Candidate can contain [M5b as its fifth member](#m5b-in-the-ensemble). The [activation gate](#ensemble-activation-gate) judges it on new games. The gate shows that a Candidate is not clearly worse, not that it is better.
 
 ### Uncertainty per game (Stage 4): stopped
 
