@@ -26,7 +26,9 @@ INK = "#e8e6e1" if DARK else "#2b2a27"
 GREY, GRID = ("#a3a19b", "#8b8881") if DARK else ("#62605b", "#8b8881")
 BAND = "#2c4a66" if DARK else "#c9dcf0"
 GAIN, LOSS = ("#5fa3ea", "#e0834a") if DARK else ("#1f5fa8", "#b0591f")
-STRATEGY_LOOK = {"every": (GAIN, [6, 3]), "game": (INK, [1, 0]), "day": (LOSS, [2, 2])}
+# Not the colours of a gain and a loss: the strategies are not ranked. The dashes tell them apart too.
+STRATEGY_LOOK = {"every": ("#2fb3a3" if DARK else "#008573", [6, 3]), "game": (INK, [1, 0]),
+                 "day": ("#a583e0" if DARK else "#7a4bb8", [2, 2])}
 CHART_HEIGHT = 300
 
 
@@ -241,13 +243,17 @@ if tonight.open:
             st.caption("No game of this NBA date is in the exports. Daily Update reads the schedule.")
         else:
             count = len(night.open_bets)
-            st.markdown(f"## {f'{summary.plural(count, "bet")} tonight' if count else 'No bet tonight'}")
+            st.markdown("## " + (f"{summary.plural(count, 'bet')} tonight" if count
+                                 else "No open bet left tonight" if night.bets else "No bet tonight"))
         st.markdown(summary.real_money_sentence(verdict))
         if night.games and no_stake:
             st.info("Every stake is 0, so nothing is bet. Set a stake above.", icon=":material/payments:")
         elif night.games and not night.graded:
             st.info("No graded line for tonight with these filters. Enter lines on the Inputs page and import them.",
                     icon=":material/edit_note:")
+        elif night.games and not night.bets:
+            st.info(f"{summary.plural(night.graded, 'graded line')} tonight, but none that your rules bet. PASS means "
+                    "the model sees no reason to bet.", icon=":material/do_not_disturb_on:")
         if night.open_bets:
             for column, (label, value) in zip(st.columns(3), (
                     ("At stake", summary.plain(night.stake)), ("If all win", summary.money(night.all_win)),
@@ -292,7 +298,8 @@ if results.open:
             left, middle, right = st.columns(3)
             with left:
                 st.metric("Win rate", summary.percent(result.win_rate))
-                st.caption(f"needs about {summary.percent(result.break_even)} to break even" if result.equal_stakes
+                st.caption(f"needs about {summary.percent(result.break_even)} to break even"
+                           f"{'' if result.equal_odds else ', on average: the odds differ'}" if result.equal_stakes
                            else "your stakes differ, so there is no single rate to break even")
             with middle:
                 st.metric(f"Return per 100 {CURRENCY} staked", _per_100(result.per_100))

@@ -8,7 +8,7 @@ prices a line or changes a grade, and no choice looks at a result. This module d
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
 from ..current_data import INACTIVE_STATES, LEAGUE_ZONE, utc_datetime
@@ -59,6 +59,8 @@ PERIODS = {"season": "Season", "d30": "30 days", "d7": "7 days"}
 PERIOD_DAYS = {"d30": 30, "d7": 7}
 # The notes the two journals write for a valid line that waits for its result.
 WAITING = ("Awaiting final", "Awaiting Q1 result")
+MOVED = "fixture_revised"  # The state the forecast journal gives a game whose date or teams changed.
+OFF_STATES = INACTIVE_STATES | {MOVED}
 
 
 # --- Lines -----------------------------------------------------------------------------------------------------
@@ -84,6 +86,7 @@ class Line:
     result: str | None = None  # Won, Lost or Refunded; None while it waits.
     points: float | None = None
     flags: str = ""  # Q1 lines: confirmed, partial or unconfirmed.
+    off: bool = False  # The game was postponed or moved to another date, so this line is no bet of its date.
 
     @property
     def game(self) -> str:
@@ -125,6 +128,10 @@ class Fixture:
     tipoff: datetime | None
     state: str = ""
 
+    def off(self, game_date: str) -> bool:
+        """Not played on this date: postponed, or moved after a line was stored."""
+        return self.state in OFF_STATES or self.game_date != game_date
+
 
 @dataclass(frozen=True, slots=True)
 class Book:
@@ -141,7 +148,7 @@ class Book:
         """The first tipoff of each NBA date, over every known game of it, with or without a line. A postponed game
         does not count."""
         first: dict[str, datetime] = {}
-        games = [(row.game_date, row.tipoff) for row in self.fixtures.values() if row.state not in INACTIVE_STATES]
+        games = [(row.game_date, row.tipoff) for row in self.fixtures.values() if row.state not in OFF_STATES]
         games += [(row.game_date, row.tipoff) for row in self.lines if row.fixture_id not in self.fixtures]
         for day, tipoff in games:
             if tipoff is not None and (day not in first or tipoff < first[day]):
@@ -162,7 +169,8 @@ def _number(value: object) -> float | None:
 
 
 def _poland(value: str | None) -> datetime | None:
-    """The moment of an exported Poland time, in UTC, so that ages and orders are right across a clock change."""
+    """The moment of an exported Poland time, in UTC. The exports carry no offset, so a time in the hour that the
+    autumn clock change repeats is read as the first of the two."""
     try:
         return datetime.fromisoformat(value).replace(tzinfo=WARSAW).astimezone(UTC) if value else None
     except ValueError:
@@ -231,16 +239,16 @@ def _journal_lines(rows: Iterable[Mapping], markets: Sequence[Market]) -> tuple[
     return lines, uncounted
 
 
-def _schedule(summary: Iterable[Mapping], upcoming: Iterable[Mapping]) -> dict[str, Fixture]:
-    """Every known game: the forecast journal has the past ones, the line listing has the present schedule."""
+def _schedule(*sources: Iterable[Mapping]) -> dict[str, Fixture]:
+    """Every known game, as the last source that has it describes it."""
     fixtures = {}
-    for row in (*summary, *upcoming):
-        if not (row.get("fixture_id") and row.get("game_date")) or row.get("result_status") == "fixture_revised":
+    for row in (row for source in sources for row in source):
+        if not (row.get("fixture_id") and row.get("game_date")):
             continue
         fixtures[row["fixture_id"]] = Fixture(
             row["fixture_id"], row["game_date"], row.get("away_team_id") or "", row.get("home_team_id") or "",
             utc_datetime(row["tipoff_utc"]) if row.get("tipoff_utc") else None,
-            row.get("fixture_state") or row.get("result_status") or "")
+            MOVED if row.get("result_status") == MOVED else row.get("fixture_state") or row.get("result_status") or "")
     return fixtures
 
 
@@ -251,9 +259,13 @@ def read_book(rows: Callable[[str], Iterable[Mapping]]) -> Book:
         found, left = _journal_lines(rows(source), [market for market in MARKETS if market.source == source])
         lines += found
         uncounted += left
+    # The forecast journal knows only the games with a forecast, as they were then. The results queue has every game
+    # whose tipoff has passed, and the line listing the coming ones, both with the present date, tipoff and state.
+    fixtures = _schedule(rows("journal_summary"), rows("results_queue"), rows("market_fixtures"))
+    lines = [replace(line, off=line.fixture_id in fixtures and fixtures[line.fixture_id].off(line.game_date))
+             for line in lines]
     return Book(
-        tuple(sorted(lines, key=_time_order)), tuple(uncounted),
-        _schedule(rows("journal_summary"), rows("market_fixtures")),
+        tuple(sorted(lines, key=_time_order)), tuple(uncounted), fixtures,
         {row["fixture_id"]: row for row in rows("q1_forecasts") if row.get("row_type") == "game"},
         frozenset(row["fixture_id"] for row in rows("daily_ensemble")
                   if row.get("fixture_id") and row.get("forecast_data_status") == STALE_DATA))
@@ -341,13 +353,14 @@ def rank(line: Line) -> tuple:
 def choose(lines: Iterable[Line], stakes: Mapping[str, float], strategy: str,
            first_tipoffs: Mapping[str, datetime]) -> list[Line]:
     """The bets a strategy places among ``lines``, in time order. It never looks at a result: lines that still wait
-    for theirs compete too, so a missing score cannot move a bet to another line."""
+    for theirs compete too, so a missing score cannot move a bet to another line. A game that is not played on its
+    date takes no place in Best per day; in the other strategies it only waits, as on the Evaluation page."""
     staked = [line for line in lines if stakes.get(line.grade, 0) > 0]
     if strategy == EVERY:
         return sorted(staked, key=_time_order)
     if strategy == BEST_DAY:
         staked = [line for line in staked
-                  if line.stored < min(line.tipoff, first_tipoffs.get(line.game_date, line.tipoff))]
+                  if not line.off and line.stored < min(line.tipoff, first_tipoffs.get(line.game_date, line.tipoff))]
     best: dict[tuple, Line] = {}
     for line in sorted(staked, key=rank):
         best.setdefault((line.game_date,) if strategy == BEST_DAY else (line.game_date, line.fixture_id), line)
@@ -413,6 +426,7 @@ class Track:
     drop: float = 0.0  # The biggest fall from the best point so far, counted day by day.
     break_even: float | None = None  # The win rate at which equal stakes at these odds earn nothing.
     equal_stakes: bool = True
+    equal_odds: bool = True
     days: tuple[Day, ...] = ()
 
     @property
@@ -477,7 +491,8 @@ def track(bets: Iterable[Line], stakes: Mapping[str, float]) -> Track:
         refunded=len(finished) - len(decided), waiting=len(bets) - len(finished), profit=profit,
         staked=sum(stakes[line.grade] for line in decided), coin=coin, variance=variance, drop=drop,
         break_even=len(decided) / sum(line.odds for line in decided) if decided else None,
-        equal_stakes=len({stakes[line.grade] for line in decided}) < 2, days=tuple(days))
+        equal_stakes=len({stakes[line.grade] for line in decided}) < 2,
+        equal_odds=len({line.odds for line in decided}) < 2, days=tuple(days))
 
 
 # --- The verdict -----------------------------------------------------------------------------------------------
@@ -651,14 +666,9 @@ def tonight(book: Book, view: View, now: datetime) -> Tonight:
     """The bets of the current NBA date by the chosen rules, and the graded lines that were not chosen."""
     day = nba_today(now).isoformat()
 
-    def off(fixture_id: str) -> bool:
-        """Postponed, or moved to another date after the line was stored."""
-        fixture = book.fixtures.get(fixture_id)
-        return fixture is not None and (fixture.state in INACTIVE_STATES or fixture.game_date != day)
-
-    games = {row.fixture_id for row in book.fixtures.values() if row.game_date == day and not off(row.fixture_id)}
-    games |= {row.fixture_id for row in (*book.lines, *book.uncounted) if row.game_date == day
-              and not off(row.fixture_id)}
+    games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)}
+    games |= {row.fixture_id for row in (*book.lines, *book.uncounted)
+              if row.game_date == day and row.fixture_id not in book.fixtures}
     lines = [line for line in book.lines if line.fixture_id in games and line.game_date == day
              and in_scope(line, view.team, view.product)]
     chosen = set(choose(lines, view.stakes, view.strategy, book.first_tipoffs))
@@ -719,11 +729,14 @@ def result_sentence(result: Track) -> str:
         return "Every stake came back."
     if not result.equal_stakes:
         return text + "Your stakes differ, so the profit depends on which bets won."
+    needed = math.ceil(result.break_even * result.decided - 1e-9)
+    if not result.equal_odds and (result.won >= needed) != (result.profit > -0.005):
+        return text + "The odds differ, so the profit depends on which bets won."
     if result.profit > 0.005:
         return text + "That was enough to make money at these odds."
     if result.profit < -0.005:
-        needed = math.ceil(result.break_even * result.decided - 1e-9)
-        return text + f"That was too few to make money: at these odds about {needed} wins were needed."
+        return (text + f"That was too few to make money: at these odds about {plural(needed, 'win')} "
+                       f"{'was' if needed == 1 else 'were'} needed.")
     return text + "That was just enough to break even."
 
 

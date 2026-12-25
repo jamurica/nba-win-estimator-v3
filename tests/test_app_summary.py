@@ -199,6 +199,13 @@ def test_sentences_and_amounts():
     lines = [_line(f"G{index}", result=WON if index < 5 else LOST) for index in range(10)]
     assert "5 of 10 bets won. That was too few to make money: at these odds about 6 wins" in summary.result_sentence(
         track(lines, MAIN))
+    # With different odds the number of wins alone can mislead: then the sentence does not name one.
+    mixed = track([_line(f"G{i}", result=WON, odds=1.8) for i in range(53)]
+                  + [_line(f"L{i}", result=LOST, odds=1.95) for i in range(43)], MAIN)
+    assert mixed.profit < 0 and "The odds differ" in summary.result_sentence(mixed)
+    mixed = track([_line(f"G{i}", result=WON if i < 5 else LOST, odds=1.8 + i % 2 / 10) for i in range(20)], MAIN)
+    assert "at these odds about 11 wins were needed" in summary.result_sentence(mixed)
+    assert "about 1 win was needed" in summary.result_sentence(track([_line(result=LOST)], MAIN))
     assert summary.money(1234.5) == "+1\u00a0234.50\u00a0PLN" and summary.money(-85.00000001) == "\u221285\u00a0PLN"
     assert summary.money(0.001) == "0\u00a0PLN" and summary.plain(300) == "300\u00a0PLN"
     assert "one bet" not in summary.strategy_text(View(BEST_GAME)).lower().replace("one bet per game", "")
@@ -242,7 +249,7 @@ def test_the_verdict_is_read_only_at_every_hundredth_settled_bet():
     assert summary.read_verdict(_run([WON] * 99 + [None] * 5), MAIN).state == summary.TOO_EARLY
 
 
-def test_the_verdict_needs_more_wins_than_the_999_in_1000_range_allows():
+def test_the_verdict_needs_more_wins_than_the_coin_flip_range_allows():
     n, sd = 100, 100 * 1.85 / 2 * math.sqrt(100)
     limit = 100 * n * (1.85 / 2 - 1) + 2.576 * sd
     wins = next(wins for wins in range(n + 1) if 185 * wins - 100 * n > limit)
@@ -315,6 +322,41 @@ def test_the_age_of_a_line_starts_when_its_value_was_entered_not_when_it_was_pri
     repriced = _full_row(revision="3", recorded_pl="2026-12-01T18:00:00")
     line, = _read(repriced, typed, first).lines
     assert (line.entered, line.stored) == (datetime(2026, 12, 1, 9, tzinfo=UTC), datetime(2026, 12, 1, 17, tzinfo=UTC))
+
+
+def _game(fixture="G1", day=DAY, tipoff="2026-12-02T00:30:00+00:00", **changes) -> dict:
+    return {"fixture_id": fixture, "game_date": day, "tipoff_utc": tipoff, "away_team_id": "BOS",
+            "home_team_id": "NYK", "fixture_state": "scheduled", **changes}
+
+
+def test_a_postponed_game_takes_no_place_in_best_per_day_before_or_after_it_is_played_again():
+    best, second = _full_row(ev_robust="0.09"), _full_row(fixture_id="G2")
+    won = {"used_in_evaluation": "Yes", "evaluation_note": "Settled", "result": "WIN", "final_total": "210"}
+    later = "2026-12-20T00:30:00+00:00"
+    moved = {"evaluation_note": "Fixture date, teams or tipoff changed"}
+    nights = {
+        "that evening": _read(best, second, market_fixtures=[_game(fixture_state="postponed"), _game("G2")]),
+        "the next day": _read(best, {**second, **won}, results_queue=[_game(fixture_state="postponed"), _game("G2")]),
+        "a new date set": _read(best, {**second, **won}, journal_summary=[_game(result_status="fixture_revised")],
+                                results_queue=[_game("G2")]),
+        "played again": _read({**best, **moved}, {**second, **won},
+                              results_queue=[_game(day="2026-12-19", tipoff=later, fixture_state="final"), _game("G2")]),
+    }
+    for when, book in nights.items():
+        assert [line.fixture_id for line in choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs)] == ["G2"], when
+    # On the Evaluation page the postponed line still waits, so Every pick keeps it too.
+    book = nights["the next day"]
+    assert track(choose(book.lines, MAIN, EVERY, book.first_tipoffs), MAIN).waiting == 1
+
+
+def test_the_first_tipoff_of_a_past_night_counts_a_game_that_had_no_forecast():
+    late = _full_row(recorded_pl="2026-12-01T20:00:00")
+    early = _game("G0", tipoff="2026-12-01T17:30:00+00:00")
+    evening = _read(late, journal_summary=[_game()], market_fixtures=[early, _game()])
+    past = _read({**late, "used_in_evaluation": "Yes", "evaluation_note": "Settled", "result": "WIN"},
+                 journal_summary=[_game()], results_queue=[{**early, "fixture_state": "final"}, _game()])
+    for book in (evening, past):
+        assert book.lines and choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs) == []
 
 
 # --- Tonight --------------------------------------------------------------------------------------------------

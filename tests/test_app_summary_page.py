@@ -102,6 +102,16 @@ def test_tonight_says_that_tests_do_not_support_real_money_and_names_games_with_
     assert "## No bet tonight" in _texts(app) and "Every stake is 0" in _texts(_fine(app))
 
 
+def test_tonight_says_why_there_is_no_bet(demo):
+    paths = AppPaths(demo, True)
+    for key in ("market_journal", "q1_journal"):
+        rows = [{name: "PASS" if name.endswith("tier") and value else value for name, value in row.items()}
+                for row in data.read_table(paths, key).rows]
+        write_csv(data.path_of(paths, key), data.EXPORTS[key].columns, rows)
+    texts = _texts(_open("Tonight"))
+    assert "## No bet tonight" in texts and "graded lines tonight, but none that your rules bet" in texts
+
+
 def test_strategies_are_a_scoreboard_without_a_winner(demo):
     app = _open("Strategies")
     texts = _texts(app)
