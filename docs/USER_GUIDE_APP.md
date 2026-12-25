@@ -85,6 +85,42 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
 
 ![Game detail on the Demo data: the T2 price, the T2 ladder and a lineup note](user-guide-assets/app-today-detail.png)
 
+**Summary** shows in plain words what the model's picks would have earned if you had followed them. Nothing on it was really bet, and it changes nothing: the page only reads the exports. It counts the same lines, results and odds as the Evaluation page: the last valid line before tipoff, at its stored odds, without stale data. A refunded bet (a push) gives the stake back. There is no tax.
+
+A game has up to four lines: the full-game total, the Q1 total, Q1 home and Q1 away. Above the tabs you choose:
+
+- **Team**: the full-game and Q1 totals of the team's games and its own Q1 line, home or away as it played, never the opponent's line.
+- **Market**: all, full game or first quarter.
+- **Period**: the season of the newest line, or the last 30 or 7 NBA dates up to today. Tonight does not use it.
+- **How you bet**:
+  - *Every pick*: each line with a stake is a separate bet.
+  - *Best per game*: one bet per game, the highest grade, then the highest robust EV, then a fixed order of markets (full-game total, Q1 total, Q1 home, Q1 away). A line stored before v4.4.0 has no robust EV and comes after those that have one.
+  - *Best per day*: one bet per NBA date in the same order, only among lines stored before the first tipoff of that night. A postponed or moved game does not take part.
+
+  The choice is made among the lines that pass the filters and have a stake. It never looks at a result.
+- **Stake** on each grade, with the slider, the number field or the buttons 0 and 100.
+
+The **main rules** are *Best per game* with 100 PLN on A, 100 PLN on B and nothing on PASS. *Best per game* is the main strategy only because it places fewer bets. With another strategy or other stakes the page warns that a better number proves nothing, and **Back to main rules** restores them. Your choices last until you close or reload the browser tab.
+
+The four tabs:
+
+- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and the graded lines that were not chosen. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, missing players not entered, stale data, a game that has started, and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together.
+- **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
+- **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation.
+- **Every bet.** All finished picks, newest first. *not bet* marks those that your strategy or your stakes skipped.
+
+**Can this be trusted yet?** Only one view gets a verdict: the main rules with all teams, all markets and the whole season. It is read at 100, 200, 300 and so on settled bets, and stays the same in between. Before 100 it says *Too early to say*; then the result was better than luck usually gives, no sign of skill, or worse than luck usually gives. Every other view only describes. Even without any skill, *Better than luck usually gives* would appear at some reading in about 1 season in 80 with 300 settled bets, and in about 1 in 40 with 1,200.
+
+**Past tests do not support betting real money.** On full-game lines of 2022–23 to 2024–25 each of the three strategies, and a graded line picked at random, lost about 8 PLN per 100 PLN staked at odds of 1.85; coin flips lose 7.50 PLN. Q1 lines were not tested. A and B are the model's own labels, and in those seasons they did not win more often than PASS.
+
+![Summary, the Results tab, on the Demo data](user-guide-assets/app-summary-results.png)
+
+![Summary, the Tonight tab, on the Demo data](user-guide-assets/app-summary-tonight.png)
+
+![Summary, the Strategies tab, on the Demo data](user-guide-assets/app-summary-strategies.png)
+
+![Summary, the Every bet tab, on the Demo data](user-guide-assets/app-summary-bets.png)
+
 **Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict, newest date first.
 
 **Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
