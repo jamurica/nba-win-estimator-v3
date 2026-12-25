@@ -11,6 +11,7 @@
 - **Fixed:** on a date with a neutral-site game, which no ensemble forecasts, the Candidate was not journaled for the other games either. This affected every Candidate since v4.9.0.
 - **The warning that the Candidate was not journaled** now also names missing box scores and a missing Active ensemble as the cause, and an operation that issues no forecasts no longer clears it.
 - **Fixed:** after the update that gave the gate's verdict, 8 Change Active Model still refused the Candidate until the next Daily Update, because the registry export was written before the verdict. This affected every version since v4.9.0.
+- **Going back:** v5.0.0 and older versions cannot read an ensemble trained under v5.1.0, with either recipe. [Going back to v5.0.0](docs/MAINTENANCE_GUIDE.md#going-back-to-v500)
 - `daily_ensemble_forecasts.csv` gains `m5b_*` columns at the end, only while a five-member ensemble is Active. A five-member Candidate's journal rows also keep the forecast of M5b alone; nothing shows it.
 - [M5b in the ensemble](docs/METHODOLOGY.md#m5b-in-the-ensemble) · [February checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate) · [App guide](docs/USER_GUIDE_APP.md)
 

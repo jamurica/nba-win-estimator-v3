@@ -225,7 +225,7 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 **If M5b fails.** Only a five-member ensemble needs M5b.
 
 - *Five-member Candidate:* the Daily Update ends in **Review** with `Candidate: M5b could not be computed: … The Candidate is not journaled in this update.` Models shows the same warning. The Active ensemble, prices and Q1 are not affected. The games of that update do not count for the gate, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
-- *Five-member Active:* no ensemble forecast is issued. Today shows the Champion as the fallback, with the reason, and lines and Q1 are priced as with any fallback. If the failure stays, go back to the four-member ensemble with `ROLLBACK SHADOW`.
+- *Five-member Active:* no ensemble forecast is issued. Today shows the Champion as the fallback, with the reason, and Q1 uses the Champion's points. A total line gets no price (*No eligible ensemble forecast*, PASS), unless an ensemble forecast of that game was issued earlier the same day; the line then keeps using that forecast. The next successful Daily Update prices the lines again. If the failure stays, go back to the four-member ensemble with `ROLLBACK SHADOW`.
 - A forecast of only four members is never issued under a five-member version.
 
 ### February: the five-member Candidate
@@ -458,9 +458,30 @@ Keep the `before_restore_*` folder until you are sure the restore is what you wa
 
 Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
 
+### Going back to v5.0.0
+
+v5.1.0 changes neither the journal nor the inputs. Until you train an ensemble under v5.1.0, v5.0.0 runs on the same data and nothing has to be restored.
+
+An ensemble trained under v5.1.0, with five or with four members, has a newer file format that v5.0.0 and older versions cannot read:
+
+| The ensemble trained under v5.1.0 is | What v5.0.0 does | What to do |
+|---|---|---|
+| the **Candidate** | Everything else works, but the Candidate is not journaled **and nothing says so**; the gate still reads *Counting* | Return to v5.1.0 soon. The count continues from where it stopped; the days in between are lost |
+| the **Active** ensemble | *The registered ensemble artifact could not be verified*: the Champion fallback and no prices for total lines | **8 Change Active Model** with `ROLLBACK SHADOW`, best before you change the code. It also works in v5.0.0 |
+
+1. Stop the app (Ctrl+C), wait until no operation runs, and make a backup with **9 Backup Database**.
+2. In PowerShell in the project folder:
+
+   ```powershell
+   git status --short          # must print nothing
+   git switch --detach 3140444
+   ```
+
+3. Start the app and run Daily Update. To return to v5.1.0: stop the app, then `git switch main`.
+
 ### Going back to v4.9.1
 
-v5.0.0 changed neither the journal, the models, the inputs nor any export, so v4.9.1 runs on the same data and nothing has to be restored. It keeps the app as its input source and refreshes the workbooks again.
+If you trained an ensemble under v5.1.0, the table above applies to v4.9.1 too. v5.0.0 changed neither the journal, the models, the inputs nor any export, so otherwise v4.9.1 runs on the same data and nothing has to be restored. It keeps the app as its input source and refreshes the workbooks again.
 
 1. Stop the app (Ctrl+C) and wait until no operation runs.
 2. Make a backup with **9 Backup Database**, as before every change of version.
