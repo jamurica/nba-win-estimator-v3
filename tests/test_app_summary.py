@@ -212,7 +212,7 @@ def test_sentences_and_amounts():
 def test_empty_data():
     book = summary.read_book(lambda key: [])
     now = datetime(2026, 12, 20, 18, tzinfo=UTC)
-    assert book == Book() and book.teams == [] and book.first_tipoffs == {}
+    assert book == Book(opening=()) and book.teams == [] and book.first_tipoffs == {}
     assert summary.select(book.lines, View(), TODAY) == [] and choose([], MAIN, BEST_DAY, {}) == []
     result = track([], MAIN)
     assert (result.settled, result.profit, result.per_100, result.break_even, result.days) == (0, 0, None, None, ())
@@ -400,6 +400,122 @@ def test_a_later_postponement_does_not_open_the_night_for_a_line_that_came_too_l
     assert _day_bets(_read(late, results_queue=[{**early, "source_observed_at_utc": AFTER}, _game()])) == []
     known = _read(late, results_queue=[{**early, "source_observed_at_utc": "2026-12-01T12:00:00+00:00"}, _game()])
     assert _day_bets(known) == [("G1", False, None)]
+
+
+def test_the_first_time_a_status_was_seen_shows_the_next_day_that_a_postponement_was_known_in_time():
+    best, second = _full_row(ev_robust="0.09"), {**_full_row(fixture_id="G2"), **WIN}
+    off = _game(fixture_state="postponed", source_observed_at_utc=AFTER)
+    moved = _game(day="2026-12-19", tipoff="2026-12-20T00:30:00+00:00", source_observed_at_utc="2026-12-20T09:00:00+00:00",
+                  fixture_state="final")
+    for game in (off, moved):
+        for seen, expected in ((BEFORE, "G2"), (AFTER, "G1"), (None, "G1")):  # None: an export without the column.
+            row = {**game, "status_first_seen_utc": seen} if seen else game
+            book = _read(best, second, control_status=_verified(AFTER), results_queue=[row, _game("G2")])
+            assert [bet[0] for bet in _day_bets(book)] == [expected], (game["game_date"], seen)
+            assert summary.main_verdict(book, TODAY).settled == 1  # G2, whatever the export can show about G1.
+
+
+# G1 starts at 23:00 UTC and G2 at 00:30. The line of G2 was changed at 23:30, after the first tipoff.
+EARLY = _game("G1", tipoff="2026-12-01T23:00:00+00:00", fixture_state="final")
+OPENED = _full_row(fixture_id="G2", line="215.5", side="OVER", odds_over="1.80", tier="A", ev_robust="0.07",
+                   evaluation_note="Superseded by revision 2", recorded_pl="2026-12-01T20:00:00")
+CHANGED = _full_row(fixture_id="G2", revision="2", tier="B", ev_robust="0.03", recorded_pl="2026-12-02T00:30:00",
+                    **{**WIN, "final_total": "212", "used_in_evaluation": "Yes"})
+FIRST = _full_row(tipoff_pl="2026-12-02T00:00:00", tier="B", ev_robust="0.02", **WIN)
+
+
+def _views(book: Book) -> dict[str, list[tuple]]:
+    return {strategy: [(line.fixture_id, line.line, line.side, line.odds, line.grade, line.result, line.earlier)
+                       for line in summary.bets(book, View(strategy), TODAY)] for strategy in summary.STRATEGIES}
+
+
+def test_best_per_day_uses_a_line_as_it_stood_at_the_first_tipoff():
+    book = _read(CHANGED, OPENED, FIRST, results_queue=[EARLY, _game("G2", fixture_state="final")])
+    first, final = ("G1", 220.5, "UNDER", 1.95, "B", WON, False), ("G2", 220.5, "UNDER", 1.95, "B", WON, False)
+    views = _views(book)
+    # The earlier version was an A pick for more points, so it is chosen, and 212 points make it a loss.
+    assert views[BEST_DAY] == [("G2", 215.5, "OVER", 1.80, "A", LOST, True)]
+    assert views[EVERY] == views[BEST_GAME] == [first, final]
+    # Without the change the same bet is no earlier version, and the other strategies follow the line of Evaluation.
+    kept = _read({**OPENED, **WIN, "result": "LOSS", "final_total": "212"}, FIRST, results_queue=[EARLY])
+    assert _views(kept)[BEST_DAY] == [("G2", 215.5, "OVER", 1.80, "A", LOST, False)]
+    # The verdict reads the lines of Evaluation: an earlier version changes nothing in it.
+    plain = _read(CHANGED, FIRST, results_queue=[EARLY, _game("G2", fixture_state="final")])
+    assert summary.main_verdict(book, TODAY) == summary.main_verdict(plain, TODAY)
+    # Every bet shows the line once: the version that was bet stands in for the one of Evaluation.
+    listed = summary.with_bets(book.lines, summary.bets(book, View(BEST_DAY), TODAY))
+    assert [(line.fixture_id, line.earlier) for line in listed] == [("G1", False), ("G2", True)]
+    assert summary.with_bets(book.lines, summary.bets(book, View(), TODAY)) == list(book.lines)
+
+
+def test_the_latest_version_in_time_counts_and_one_stored_at_the_first_tipoff_does_not():
+    older = {**OPENED, "line": "210.5"}
+    in_time = {**OPENED, "revision": "2", "line": "216.5", "recorded_pl": "2026-12-01T23:59:59"}
+    at_tipoff = {**OPENED, "revision": "3", "line": "217.5", "recorded_pl": "2026-12-02T00:00:00"}
+    changed = {**CHANGED, "revision": "4"}
+    book = _read(changed, at_tipoff, in_time, older, results_queue=[EARLY])
+    assert [(line.line, line.result) for line in summary.bets(book, View(BEST_DAY), TODAY)] == [(216.5, LOST)]
+    # A line first stored after the first tipoff has no version in time.
+    assert summary.bets(_read(CHANGED, results_queue=[EARLY]), View(BEST_DAY), TODAY) == []
+
+
+@pytest.mark.parametrize(("points", "side", "result"), [
+    ("216", "OVER", WON), ("215", "OVER", LOST), ("216", "UNDER", LOST), ("215", "UNDER", WON), ("215.5", "OVER", REFUNDED)])
+def test_an_earlier_version_settles_by_the_rule_of_evaluation(points, side, result):
+    opened = {**OPENED, "side": side}
+    book = _read({**CHANGED, "final_total": points}, opened, results_queue=[EARLY])
+    line, = summary.bets(book, View(BEST_DAY), TODAY)
+    kind, _ = v41_market._outcome(float(points), 215.5, side, line.odds)
+    assert line.result == result == summary.RESULTS[kind] and line.points == float(points)
+
+
+def test_an_earlier_version_waits_is_refunded_or_drops_out_like_any_line():
+    def bet(changed, *games, opened=OPENED, **others):
+        book = _read({**CHANGED, "used_in_evaluation": "No", "result": None, "final_total": None, **changed}, opened,
+                     results_queue=[EARLY, *games], **others)
+        return [(line.line, line.result, line.void, line.points) for line in summary.bets(book, View(BEST_DAY), TODAY)]
+
+    waiting = {"evaluation_note": "Awaiting final"}
+    assert bet(waiting) == [(215.5, None, False, None)]
+    assert bet(waiting, _game("G2", fixture_state="postponed", source_observed_at_utc=AFTER)) == [(215.5, None, True, None)]
+    # The last revision has no side or used stale data, so Evaluation has no result; the score is in the results queue.
+    final = _game("G2", fixture_state="final", actual_home_score="110", actual_away_score="108")
+    assert bet({"side": None, "evaluation_note": "No eligible ensemble forecast"}, final) == [(215.5, WON, False, 218)]
+    stale = {"evaluation_note": "Settled. Stale team box scores: reported separately", "final_total": "218"}
+    assert bet({**stale, "forecast_issued_pl": "2026-12-01T23:00:00"}, final) == [(215.5, WON, False, 218)]
+    # The earlier version used the same stale forecast, or has the mark itself, or the teams of the game changed.
+    issued = {"forecast_issued_pl": "2026-12-01T12:00:00"}
+    assert bet({**stale, **issued}, final, opened={**OPENED, **issued}) == []
+    assert bet(waiting, final, opened={**OPENED, "status": "Stale team box scores"}) == []
+    assert bet(waiting, {**final, "home_team_id": "LAL"}) == []
+
+
+def test_an_earlier_q1_version_settles_each_market_with_its_own_points():
+    row = {"fixture_id": "G2", "game_date": DAY, "away_team_id": "BOS", "home_team_id": "NYK", "late": "No",
+           "tipoff_pl": "2026-12-02T01:30:00", "odds": "1.85", "flag_status": "confirmed", "used_in_evaluation": "No"}
+    opened = {**row, "revision": "1", "recorded_pl": "2026-12-01T20:00:00", "evaluation_note": "Superseded by revision 2",
+              "total_line": "55.5", "total_side": "OVER", "total_tier": "B", "total_ev_robust": "0.02",
+              "home_line": "28.5", "home_side": "UNDER", "home_tier": "A", "home_ev_robust": "0.05"}
+    changed = {**opened, "revision": "2", "recorded_pl": "2026-12-02T00:30:00", "used_in_evaluation": "Yes",
+               "evaluation_note": "Settled", "total_line": "57.5", "total_actual": "57", "total_result": "LOSS",
+               "home_side": None}
+    book = summary.read_book(lambda key: {"q1_journal": [changed, opened], "results_queue": [EARLY],
+                                          "q1_results": [{"fixture_id": "G2", "home_q1": "30", "away_q1": "27",
+                                                          "total_q1": "57"}]}.get(key, []))
+    assert [(line.market, line.line, line.result, line.points) for line in book.opening] == [
+        ("q1_total", 55.5, WON, 57), ("q1_home", 28.5, LOST, 30)]
+    assert [(line.market, line.earlier) for line in summary.bets(book, View(BEST_DAY), TODAY)] == [("q1_home", True)]
+
+
+def test_tonight_keeps_the_best_per_day_bet_when_its_line_changes_after_the_first_tipoff():
+    waiting = {"used_in_evaluation": "No", "result": None, "final_total": None, "evaluation_note": "Awaiting final"}
+    book = _read({**CHANGED, **waiting}, OPENED, {**FIRST, **waiting}, market_fixtures=[EARLY, _game("G2")])
+    now = datetime(2026, 12, 1, 23, 45, tzinfo=UTC)
+    night = summary.tonight(book, View(BEST_DAY), now)
+    assert [(row.line.fixture_id, row.line.line, row.chosen) for row in night.rows] == [("G2", 215.5, True), ("G1", 220.5, False)]
+    assert any("Earlier version of the line" in check for check in night.rows[0].checks)
+    main = summary.tonight(book, View(), now)
+    assert not any(row.line.earlier for row in main.rows) and len(main.bets) == 2
 
 
 def test_a_line_that_evaluation_has_settled_is_never_a_postponement():

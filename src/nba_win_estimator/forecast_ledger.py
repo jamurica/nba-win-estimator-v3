@@ -222,6 +222,7 @@ class LedgerSnapshot:
     # Rows of an ensemble Candidate under the gate protocol. They are never in ``forecasts``, so no view, price,
     # Q1 base or evaluation can read them; only the ensemble gate does.
     candidate_forecasts: list[dict] = field(default_factory=list)
+    status_first_seen: dict[str, str] = field(default_factory=dict)  # By fixture, see _status_first_seen.
 
 
 @dataclass(frozen=True, slots=True)
@@ -541,6 +542,41 @@ def _latest_fixtures(
     return fixtures
 
 
+def _status_first_seen(
+    connection: sqlite3.Connection, now: str, forecasts: Iterable[dict], stored_results: Iterable[dict],
+    fixtures: Mapping[str, dict],
+) -> dict[str, str]:
+    """When the journal first saw each game with its present date and status.
+
+    A game that goes from scheduled to live to final keeps its status, and a postponement and the new date that
+    follows it are one change. So this is the first read after the last one that still planned the game for another
+    date, or, for a game that is off now, that still planned it at all. An unknown state proves no change.
+    """
+    reads: dict[str, list[tuple[str, str, bool]]] = {}
+    for row in (*(row for row in forecasts if row.get("forecast_kind", "prospective") == "prospective"),
+                *(row for row in stored_results if row["result_source"] == API_RESULT)):
+        seen = (row.get("source_observed_at_utc") or row.get("observed_at_utc") or row["generated_at_utc"])
+        reads.setdefault(row["fixture_id"], []).append((seen, row["game_date"], True))
+    version, = connection.execute("PRAGMA user_version").fetchone()
+    if version >= JOURNAL_SCHEMA:
+        for fixture_id, seen, day, state in connection.execute(
+            """SELECT fixture_id, observed_at, json_extract(payload, '$.game_date'),
+            json_extract(payload, '$.fixture_state') FROM fixture_observations WHERE observed_at <= ?""", (now,),
+        ):
+            reads.setdefault(fixture_id, []).append((seen, day, state not in INACTIVE_STATES))
+    first_seen = {}
+    for fixture_id, fixture in fixtures.items():
+        day, off = fixture["game_date"], fixture["fixture_state"] in INACTIVE_STATES
+        since = None
+        for seen, planned, on in sorted(reads.get(fixture_id, ()), key=lambda read: utc_datetime(read[0])):
+            if on and (off or planned != day):
+                since = None
+            elif since is None:
+                since = seen
+        first_seen[fixture_id] = utc_text(utc_datetime(since or fixture["source_observed_at_utc"]))
+    return first_seen
+
+
 type _OutcomeSourceKey = tuple[str, ...]
 
 
@@ -839,6 +875,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         model_forecasts,
         closing_rows,
         [row for row in every if is_candidate(row)],
+        _status_first_seen(connection, now, forecasts, stored, fixtures),
     )
 
 

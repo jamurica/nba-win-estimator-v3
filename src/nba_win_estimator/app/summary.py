@@ -6,6 +6,7 @@ prices a line or changes a grade, and no choice looks at a result. This module d
 
 A choice uses only what was known before the first tipoff of its NBA date. A game postponed or moved later keeps its
 bet, which is then a refund. Its line gives way to another only if the exports show that the change was known by then.
+Best per day takes each line as it stood at that moment, so a revision stored later does not change its bet either.
 """
 
 import math
@@ -91,6 +92,13 @@ class Line:
     flags: str = ""  # Q1 lines: confirmed, partial or unconfirmed.
     off: bool = False  # The game was postponed or moved to another date: a bet on it is a refund.
     known_off: bool = False  # And that was known before the first tipoff of the date: no bet at all.
+    revision: int = 1
+    earlier: bool = False  # Best per day only: Evaluation uses a revision stored after the night's first tipoff.
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """The line, whatever its revision."""
+        return self.fixture_id, self.game_date, self.market
 
     @property
     def game(self) -> str:
@@ -128,6 +136,10 @@ class Uncounted:
     market: str
     reason: str
 
+    @property
+    def key(self) -> tuple[str, str, str]:
+        return self.fixture_id, self.game_date, self.market
+
 
 @dataclass(frozen=True, slots=True)
 class Fixture:
@@ -137,7 +149,7 @@ class Fixture:
     home: str
     tipoff: datetime | None
     state: str = ""
-    seen: datetime | None = None  # When the schedule was last read with this date and state.
+    seen: datetime | None = None  # When this date and state were first seen, or the first read known to have them.
 
     def off(self, game_date: str) -> bool:
         """Not played on this date: postponed, or moved after a line was stored."""
@@ -154,6 +166,8 @@ class Book:
     flags: Mapping[str, Mapping] = field(default_factory=dict)  # Stored missing-core flags by fixture.
     stale: frozenset[str] = frozenset()  # Fixtures whose shown forecast is stale.
     slots: Mapping[str, Mapping[str, Fixture]] = field(default_factory=dict)  # By date, each game once planned for it.
+    # The lines as they stood at the first tipoff of their date, for Best per day. None: the same as ``lines``.
+    opening: tuple[Line, ...] | None = None
 
     @property
     def nights(self) -> dict[str, tuple[datetime, frozenset[str]]]:
@@ -210,8 +224,8 @@ def _poland(value: str | None) -> datetime | None:
         return None
 
 
-def _revision(row: Mapping) -> float:
-    return _number(row.get("revision")) or 0.0
+def _revision(row: Mapping) -> int:
+    return int(_number(row.get("revision")) or 0)
 
 
 def _odds(row: Mapping, market: Market, side: str) -> float | None:
@@ -231,14 +245,46 @@ def _entered(revisions: Sequence[Mapping], chosen: Mapping, column: str) -> date
     return moment
 
 
-def _journal_lines(rows: Iterable[Mapping], markets: Sequence[Market],
-                   fixtures: Mapping[str, Fixture]) -> tuple[list[Line], list[Uncounted]]:
-    lines, uncounted = [], []
-    by_game: dict[tuple[str, str], list[Mapping]] = defaultdict(list)
+def _is_stale(row: Mapping) -> bool:
+    return STALE in str(row.get("evaluation_note") or "") or STALE in str(row.get("status") or "")
+
+
+def _line(revisions: Sequence[Mapping], row: Mapping, market: Market, **settlement) -> Line | None:
+    """The line of one market in a stored revision, or None when it was not graded."""
+    side, column = row.get(f"{market.prefix}side"), f"{market.prefix}line"
+    odds = _odds(row, market, side) if side else None
+    value, tipoff, stored = _number(row.get(column)), _poland(row.get("tipoff_pl")), _poland(row.get("recorded_pl"))
+    if value is None or odds is None or tipoff is None or stored is None or _is_stale(row):
+        return None
+    grade = row.get(f"{market.prefix}tier")
+    return Line(
+        row["fixture_id"], row["game_date"], row["away_team_id"], row["home_team_id"], market.key, line=value, side=side,
+        odds=odds, grade=grade if grade in GRADES else "PASS",
+        ev_robust=_number(row.get(f"{market.prefix}ev_robust")), tipoff=tipoff, stored=stored,
+        entered=_entered(revisions, row, column) or stored, flags=str(row.get("flag_status") or "").lower(),
+        revision=_revision(row), **settlement)
+
+
+type _Games = Mapping[tuple[str, str], Sequence[Mapping]]
+
+
+def _by_game(rows: Iterable[Mapping]) -> _Games:
+    """The stored revisions of each game on each of its dates."""
+    games: dict[tuple[str, str], list[Mapping]] = defaultdict(list)
     for row in rows:
         if row.get("fixture_id"):
-            by_game[row["fixture_id"], row["game_date"]].append(row)
-    for (fixture_id, game_date), revisions in by_game.items():
+            games[row["fixture_id"], row["game_date"]].append(row)
+    return games
+
+
+def _points(row: Mapping, market: Market) -> float | None:
+    return _number(row.get("final_total" if market.source == "market_journal" else f"{market.prefix}actual"))
+
+
+def _journal_lines(games: _Games, markets: Sequence[Market],
+                   fixtures: Mapping[str, Fixture]) -> tuple[list[Line], list[Uncounted]]:
+    lines, uncounted = [], []
+    for (fixture_id, game_date), revisions in games.items():
         newest = max(revisions, key=_revision)
         off = fixture_id in fixtures and fixtures[fixture_id].off(game_date)
         # The journal gives one revision per game a settled or waiting note; the others are late, replaced or moved.
@@ -248,49 +294,97 @@ def _journal_lines(rows: Iterable[Mapping], markets: Sequence[Market],
             # Once the game has a new date the journal drops the line of the old one. It was the line of that evening.
             valid = max((row for row in revisions if row.get("late") != "Yes"), key=_revision, default=None)
         for market in markets:
-            column = f"{market.prefix}line"
             row = valid if valid is not None else newest
-            if _number(row.get(column)) is None:
+            if _number(row.get(f"{market.prefix}line")) is None:
                 continue
-            identity = (fixture_id, row["game_date"], row["away_team_id"], row["home_team_id"], market.key)
-            note = str(row.get("evaluation_note") or "")
-            side = row.get(f"{market.prefix}side")
-            stale = STALE in note or STALE in str(row.get("status") or "")
-            odds = _odds(row, market, side) if side else None
-            tipoff, stored = _poland(row.get("tipoff_pl")), _poland(row.get("recorded_pl"))
-            if valid is None or stale or not side or odds is None or tipoff is None or stored is None:
-                reason = ("Stale data" if stale else (note.split(". ")[0] or "Not graded") if valid is None
-                          else "No forecast to grade it with")
-                uncounted.append(Uncounted(*identity, reason))
-                continue
+            used = row.get("used_in_evaluation") == "Yes"
             result = RESULTS.get(row.get(f"{market.prefix}result") or "")
-            if row.get("used_in_evaluation") == "Yes" and result is None:
-                continue  # A finished line without a result is in no Evaluation count either.
-            grade = row.get(f"{market.prefix}tier")
-            lines.append(Line(
-                *identity, line=_number(row.get(column)), side=side, odds=odds,
-                grade=grade if grade in GRADES else "PASS", ev_robust=_number(row.get(f"{market.prefix}ev_robust")),
-                tipoff=tipoff, stored=stored, entered=_entered(revisions, row, column) or stored, result=result,
-                points=_number(row.get("final_total" if market.source == "market_journal"
-                                       else f"{market.prefix}actual")),
-                flags=str(row.get("flag_status") or "").lower(),
-                off=off and row.get("used_in_evaluation") != "Yes"))
+            line = _line(revisions, row, market, result=result, points=_points(row, market), off=off and not used)
+            if valid is None or line is None:
+                note = str(row.get("evaluation_note") or "")
+                reason = ("Stale data" if _is_stale(row) else (note.split(". ")[0] or "Not graded") if valid is None
+                          else "No forecast to grade it with")
+                uncounted.append(Uncounted(fixture_id, game_date, row["away_team_id"], row["home_team_id"], market.key,
+                                           reason))
+            elif result is not None or not used:  # A finished line without a result is in no Evaluation count either.
+                lines.append(line)
     return lines, uncounted
+
+
+def _settled(points: float | None, line: Line) -> str | None:
+    """The result by the rule of the two journals: equal to the line is a push."""
+    if points is None:
+        return None
+    return REFUNDED if points == line.line else WON if (points > line.line) == (line.side == "OVER") else LOST
+
+
+def _opening_lines(games: _Games, markets: Sequence[Market], lines: Mapping[tuple, Line],
+                   fixtures: Mapping[str, Fixture], first_tipoffs: Mapping[str, datetime],
+                   scores: Mapping[tuple[str, str], float]) -> list[Line]:
+    """Each line in its last revision stored before the first tipoff of its date.
+
+    Usually that is the revision Evaluation uses. When a later one replaced it, the earlier one keeps its own side,
+    grade and odds and is settled with the same points.
+    """
+    opening = []
+    for (fixture_id, game_date), revisions in games.items():
+        in_time = []
+        for row in revisions:
+            tipoff, stored = _poland(row.get("tipoff_pl")), _poland(row.get("recorded_pl"))
+            if (row.get("late") != "Yes" and tipoff and stored
+                    and stored < min(tipoff, first_tipoffs.get(game_date, tipoff))):
+                in_time.append(row)
+        if not in_time:
+            continue
+        row, fixture = max(in_time, key=_revision), fixtures.get(fixture_id)
+        if fixture and (fixture.away, fixture.home) != (row["away_team_id"], row["home_team_id"]):
+            continue  # The teams changed: Evaluation settles no such line.
+        # A replaced revision does not carry the stale mark itself, but another one of the same forecast may.
+        issued = row.get("forecast_issued_pl")
+        stale = issued and any(_is_stale(other) for other in revisions if other.get("forecast_issued_pl") == issued)
+        used = any(other.get("used_in_evaluation") == "Yes" for other in revisions)
+        off = fixture is not None and fixture.off(game_date) and not used
+        for market in markets:
+            current = lines.get((fixture_id, game_date, market.key))
+            if current is not None and current.revision == _revision(row):
+                opening.append(current)
+                continue
+            line = None if stale else _line(revisions, row, market, off=off, earlier=True)
+            if line is None:
+                continue
+            points = None if off else next((value for other in revisions if (value := _points(other, market)) is not None),
+                                           scores.get((fixture_id, market.key)))
+            opening.append(replace(line, points=points, result=_settled(points, line)))
+    return opening
+
+
+def _final_scores(queue: Iterable[Mapping], q1_results: Iterable[Mapping]) -> dict[tuple[str, str], float]:
+    """The accepted points of each game and market, for a line whose own journal rows do not show them."""
+    scores = {}
+    for row in queue:
+        home, away = _number(row.get("actual_home_score")), _number(row.get("actual_away_score"))
+        if row.get("fixture_id") and row.get("tipoff_utc") and home is not None and away is not None:
+            scores[row["fixture_id"], "full"] = home + away
+    for row in q1_results:
+        for market, column in (("q1_total", "total_q1"), ("q1_home", "home_q1"), ("q1_away", "away_q1")):
+            if row.get("fixture_id") and (points := _number(row.get(column))) is not None:
+                scores[row["fixture_id"], market] = points
+    return scores
 
 
 def _schedule(verified: datetime | None, *sources: Iterable[Mapping],
               ) -> tuple[dict[str, Fixture], dict[str, dict[str, Fixture]]]:
     """Every known game as the last source that has it describes it, and all its dates in the sources.
 
-    Only the results queue says when each game was read. For the others it was no later than ``verified``, the last
-    read of the schedule.
+    Only the results queue says when each game got its present date and state, and before v5.2.0 only when it was read.
+    For the others it was no later than ``verified``, the last read of the schedule.
     """
     fixtures: dict[str, Fixture] = {}
     slots: dict[str, dict[str, Fixture]] = defaultdict(dict)
     for row in (row for source in sources for row in source):
         if not (row.get("fixture_id") and row.get("game_date")):
             continue
-        read = row.get("source_observed_at_utc") if row.get("fixture_state") else None
+        read = (row.get("status_first_seen_utc") or row.get("source_observed_at_utc")) if row.get("fixture_state") else None
         before = fixtures.get(row["fixture_id"])
         fixture = Fixture(
             row["fixture_id"], row["game_date"], row.get("away_team_id") or "", row.get("home_team_id") or "",
@@ -319,9 +413,11 @@ def read_book(rows: Callable[[str], Iterable[Mapping]]) -> Book:
     # whose tipoff has passed, and the line listing the coming ones, both with the present date, tipoff and state.
     fixtures, slots = _schedule(_verified(rows("control_status")), rows("journal_summary"), rows("results_queue"),
                                 rows("market_fixtures"))
+    journals = [(_by_game(rows(source)), [market for market in MARKETS if market.source == source])
+                for source in dict.fromkeys(market.source for market in MARKETS)]
     lines, uncounted = [], []
-    for source in dict.fromkeys(market.source for market in MARKETS):
-        found, left = _journal_lines(rows(source), [market for market in MARKETS if market.source == source], fixtures)
+    for games, markets in journals:
+        found, left = _journal_lines(games, markets, fixtures)
         lines += found
         uncounted += left
     book = Book(
@@ -330,8 +426,17 @@ def read_book(rows: Callable[[str], Iterable[Mapping]]) -> Book:
         frozenset(row["fixture_id"] for row in rows("daily_ensemble")
                   if row.get("fixture_id") and row.get("forecast_data_status") == STALE_DATA), slots)
     nights = book.nights
-    return replace(book, lines=tuple(replace(line, known_off=line.off and line.fixture_id in nights[line.game_date][1])
-                                     for line in book.lines))
+    first_tipoffs = {day: first for day, (first, _) in nights.items()}
+    scores = _final_scores(rows("results_queue"), rows("q1_results"))
+    current = {line.key: line for line in lines}
+    opening = [line for games, markets in journals
+               for line in _opening_lines(games, markets, current, fixtures, first_tipoffs, scores)]
+
+    def marked(group: Iterable[Line]) -> tuple[Line, ...]:
+        return tuple(replace(line, known_off=line.off and line.fixture_id in nights[line.game_date][1])
+                     for line in sorted(group, key=_time_order))
+
+    return replace(book, lines=marked(book.lines), opening=marked(opening))
 
 
 def _time_order(line: Line) -> tuple:
@@ -383,9 +488,9 @@ def season(lines: Iterable[Line], today: date) -> int:
     return max((season_of(line.game_date) for line in lines), default=season_of(today))
 
 
-def in_period(lines: Sequence[Line], period: str, today: date) -> list[Line]:
-    """The lines of the season, or of the last 30 or 7 NBA dates up to today."""
-    current = season(lines, today)
+def in_period(lines: Sequence[Line], period: str, today: date, current: int | None = None) -> list[Line]:
+    """The lines of the season (``current``, else that of the newest line), or of the last 30 or 7 NBA dates of it."""
+    current = season(lines, today) if current is None else current
     chosen = [line for line in lines if season_of(line.game_date) == current]
     if period not in PERIOD_DAYS:
         return chosen
@@ -393,8 +498,8 @@ def in_period(lines: Sequence[Line], period: str, today: date) -> list[Line]:
     return [line for line in chosen if first <= line.game_date <= today.isoformat()]
 
 
-def select(lines: Sequence[Line], view: View, today: date) -> list[Line]:
-    return [line for line in in_period(lines, view.period, today) if in_scope(line, view.team, view.product)]
+def select(lines: Sequence[Line], view: View, today: date, current: int | None = None) -> list[Line]:
+    return [line for line in in_period(lines, view.period, today, current) if in_scope(line, view.team, view.product)]
 
 
 def markets_of(view: View) -> list[Market]:
@@ -430,6 +535,24 @@ def choose(lines: Iterable[Line], stakes: Mapping[str, float], strategy: str,
     return sorted(best.values(), key=_time_order)
 
 
+def lines_for(book: Book, strategy: str) -> tuple[Line, ...]:
+    """The lines a strategy chooses among: those of Evaluation, and for Best per day the lines as they stood at the
+    first tipoff of the night."""
+    return book.opening if strategy == BEST_DAY and book.opening is not None else book.lines
+
+
+def bets(book: Book, view: View, today: date) -> list[Line]:
+    """The bets of the view, in time order."""
+    chosen = select(lines_for(book, view.strategy), view, today, season(book.lines, today))
+    return choose(chosen, view.stakes, view.strategy, book.first_tipoffs)
+
+
+def with_bets(lines: Iterable[Line], placed: Iterable[Line]) -> list[Line]:
+    """``lines`` in time order, where a bet on an earlier version of a line stands in for the line itself."""
+    earlier = {line.key: line for line in placed if line.earlier}
+    return sorted([*(line for line in lines if line.key not in earlier), *earlier.values()], key=_time_order)
+
+
 def per_game(view: View) -> list[str]:
     """The markets in which one game can give a bet with the present filters, by name."""
     names, one_team = [], False
@@ -448,7 +571,7 @@ def strategy_text(view: View) -> str:
         return "One bet per game: the highest grade, then the highest robust EV, then a fixed order of markets."
     if view.strategy == BEST_DAY:
         return ("One bet per NBA date, chosen in the same order among all its games. Only lines stored before the "
-                "first tipoff of that night count.")
+                "first tipoff of that night count, as they stood then.")
     names = per_game(view)
     count = (f"With these filters a game can give one bet: {names[0]}." if len(names) == 1
              else f"With these filters a game can give up to {len(names)} bets: {', '.join(names)}.")
@@ -604,8 +727,7 @@ def read_verdict(bets: Iterable[Line], stakes: Mapping[str, float]) -> Verdict:
 def main_verdict(book: Book, today: date) -> Verdict:
     """The verdict of the main view, whatever is chosen on the page."""
     view = View()
-    return read_verdict(choose(select(book.lines, view, today), view.stakes, view.strategy, book.first_tipoffs),
-                        view.stakes)
+    return read_verdict(bets(book, view, today), view.stakes)
 
 
 # --- Grades ----------------------------------------------------------------------------------------------------
@@ -720,6 +842,8 @@ def checks(line: Line, book: Book, now: datetime) -> tuple[str, ...]:
             found.append("Missing players were not entered for both teams")
     elif line.flags != CONFIRMED:
         found.append("Missing players were not entered for both teams")
+    if line.earlier:
+        found.append("Earlier version of the line: a newer one was stored after the first tipoff")
     age = now - line.entered
     found.append(f"Line entered {age_text(age)}{', check it again' if age >= OLD_LINE else ''}")
     return tuple(found)
@@ -736,11 +860,16 @@ def tonight(book: Book, view: View, now: datetime) -> Tonight:
     games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)}
     games |= {row.fixture_id for row in (*book.lines, *book.uncounted)
               if row.game_date == day and row.fixture_id not in book.fixtures}
-    dated = [line for line in book.lines if line.game_date == day and in_scope(line, view.team, view.product)]
-    lines = [line for line in dated if not line.known_off]
+
+    def of_tonight(group: Iterable[Line]) -> list[Line]:
+        return [line for line in group if line.game_date == day and in_scope(line, view.team, view.product)]
+
+    dated = of_tonight(book.lines)
+    chosen = set(choose(of_tonight(lines_for(book, view.strategy)), view.stakes, view.strategy, book.first_tipoffs))
+    lines = with_bets((line for line in dated if not line.known_off), chosen)
     called_off = [Uncounted(line.fixture_id, day, line.away, line.home, line.market,
                             "Postponed or moved before the first tipoff") for line in dated if line.known_off]
-    chosen = set(choose(lines, view.stakes, view.strategy, book.first_tipoffs))
+    placed = {line.key for line in chosen}
     rows = []
     for line in lines:
         if line in chosen or line.grade != "PASS" or view.stakes.get(line.grade, 0) > 0:
@@ -749,7 +878,7 @@ def tonight(book: Book, view: View, now: datetime) -> Tonight:
                                    (fixture.tipoff if fixture else None) or line.tipoff, checks(line, book, now)))
     rows.sort(key=lambda row: (not row.chosen, row.tipoff, rank(row.line)))
     return Tonight(day, len(games), tuple(rows), (*called_off, *(
-        row for row in book.uncounted if row.game_date == day and row.fixture_id in games
+        row for row in book.uncounted if row.game_date == day and row.fixture_id in games and row.key not in placed
         and in_scope(row, view.team, view.product))), len(lines))
 
 

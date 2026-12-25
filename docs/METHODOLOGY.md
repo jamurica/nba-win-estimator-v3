@@ -143,6 +143,8 @@ From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 work
 
 `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
 
+From v5.2.0 the last column of `results_queue.csv`, `status_first_seen_utc`, is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night.
+
 ### Ensemble activation gate
 
 From v4.9.0 a newly trained ensemble is registered as a **Candidate** and never goes live by itself ([protocol](ENSEMBLE_GATE_PROTOCOL.md)). The **Active** ensemble, initially the one the earlier rule selected, keeps issuing the ensemble forecasts that price total lines and feed Q1. Daily Update also journals one Candidate row per game, with the same history, schedule and box scores, under `forecast_role` *candidate*; every reader of ensemble forecasts selects the Active version and never a Candidate row.

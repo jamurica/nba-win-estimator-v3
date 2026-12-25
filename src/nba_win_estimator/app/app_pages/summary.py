@@ -3,6 +3,7 @@
 The page only draws. Every number and every rule is in nba_win_estimator.app.summary, computed from the exports.
 """
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import altair as alt
@@ -216,7 +217,6 @@ with st.container(border=True):
             st.button("Back to main rules", key="summary_reset", on_click=_main_rules)
 
 no_stake = not any(view.stakes.values())
-first_tipoffs = book.first_tipoffs
 picks = summary.select(book.lines, view, today)
 verdict = summary.main_verdict(book, today)
 tonight, results, strategies, bets = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BETS], key=OPEN_TAB,
@@ -287,7 +287,7 @@ if tonight.open:
 
 if results.open:
     with results:
-        chosen = summary.choose(picks, view.stakes, view.strategy, first_tipoffs)
+        chosen = summary.bets(book, view, today)
         result = summary.track(chosen, view.stakes)
         if not result.settled:
             _nothing_settled()
@@ -341,7 +341,7 @@ if strategies.open:
     with strategies:
         st.subheader("Three ways to choose, side by side")
         st.markdown(notes.SUMMARY_SCOREBOARD_TEXT)
-        runs = {name: summary.track(summary.choose(picks, view.stakes, name, first_tipoffs), view.stakes)
+        runs = {name: summary.track(summary.bets(book, replace(view, strategy=name), today), view.stakes)
                 for name in STRATEGIES}
         if not any(run.settled for run in runs.values()):
             _nothing_settled()
@@ -364,8 +364,8 @@ if strategies.open:
 
 if bets.open:
     with bets:
-        finished = [line for line in picks if line.settled or line.void]
-        mine = set(summary.choose(picks, view.stakes, view.strategy, first_tipoffs))
+        mine = set(summary.bets(book, view, today))
+        finished = [line for line in summary.with_bets(picks, mine) if line.settled or line.void]
         if not finished:
             _nothing_settled()
         else:
@@ -381,11 +381,16 @@ if bets.open:
                 ("Refunded, game postponed" if line in mine else "Game postponed"),
                 "bet": summary.plain(view.stakes[line.grade]) if line in mine else "not bet",
                 "profit": summary.money(summary.gain(line, view.stakes[line.grade])) if line in mine else "not bet",
+                "note": "Earlier version of the line" if line.earlier else None,
             } for line in shown], {
                 "date": "NBA date", "game": "Game", "market": "Market", "grade": "Grade", "pick": "Pick", "odds": "Odds",
                 "points": "Points scored", "result": "Result", "bet": "Your bet", "profit": "Profit",
+                **({"note": "Note"} if any(line.earlier for line in shown) else {}),
             }, formats={"odds": ui.ODDS, "points": "%.0f"}, key="summary_bets", pinned=("date",), height=560,
                 alt="Finished picks, newest first, with the bets the strategy skipped marked")
             st.caption("Newest first. *not bet* marks the finished picks that your strategy or your stakes skipped. A "
                        "refunded bet gives the stake back. *Refunded, game postponed* means that the game was postponed "
                        "or moved after the choice; such a bet is not counted as settled.")
+            if any(line.earlier for line in shown):
+                st.caption("*Earlier version of the line*: a newer version was stored after the first tipoff of the "
+                           "night, so Best per day uses the version stored before it, with its own side, grade and odds.")

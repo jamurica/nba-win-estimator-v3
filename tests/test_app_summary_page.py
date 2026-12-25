@@ -1,6 +1,6 @@
 """The Summary page draws the calculations, keeps the reader's choices and says plainly when there is nothing to show."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,7 @@ from nba_win_estimator.app import data, notes, summary, ui  # noqa: E402
 from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV, AppPaths  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
+from nba_win_estimator.v40_daily_view import WARSAW  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
 
@@ -154,6 +155,39 @@ def test_a_bet_on_a_game_postponed_later_shows_as_refunded(demo):
     row, = table[table["Result"] == "Refunded, game postponed"].to_dict("records")
     assert row["Game"] == bet.game and row["Your bet"] == "100\u00a0PLN" and row["Profit"] == "0\u00a0PLN"
     assert "1 refunded because the game was postponed or moved" in _texts(_tab(app, "Results"))
+
+
+def test_every_bet_notes_a_bet_on_an_earlier_version_of_a_line(demo):
+    paths = AppPaths(demo, True)
+    read = lambda: summary.read_book(lambda key: data.read_table(paths, key).rows)  # noqa: E731
+    today = summary.nba_today(ui.now())
+    book, view = read(), summary.View(summary.BEST_DAY)
+    bet = next(line for line in summary.bets(book, view, today) if line.market == "full" and line.settled)
+    verdict = summary.main_verdict(book, today)
+    # A second revision of its line, stored after the first tipoff of that night but before its own.
+    first = bet.tipoff - timedelta(hours=1)
+    rows = data.read_table(paths, "market_journal").rows
+    row = next(row for row in rows if row["fixture_id"] == bet.fixture_id and row["used_in_evaluation"] == "Yes")
+    stored = (bet.tipoff - timedelta(minutes=30)).astimezone(WARSAW).replace(tzinfo=None).isoformat()
+    old = {**row, "used_in_evaluation": "No", "evaluation_note": "Superseded by revision 9", "final_total": None,
+           "result": None, "profit": None}
+    write_csv(data.path_of(paths, "market_journal"), data.EXPORTS["market_journal"].columns, [
+        *(item for item in rows if item is not row), old, {**row, "revision": "9", "recorded_pl": stored}])
+    queue = data.read_table(paths, "results_queue").rows
+    write_csv(data.path_of(paths, "results_queue"), data.EXPORTS["results_queue"].columns, [*queue, {
+        "fixture_id": "first-game", "game_date": bet.game_date, "away_team_id": "AAA", "home_team_id": "BBB",
+        "tipoff_utc": first.isoformat(), "fixture_state": "final"}])
+    changed = read()
+    used = next(line for line in summary.bets(changed, view, today) if line.game_date == bet.game_date)
+    assert used.earlier and (used.key, used.line, used.odds, used.result) == (bet.key, bet.line, bet.odds, bet.result)
+    assert summary.main_verdict(changed, today) == verdict
+    app = _open("Every bet")
+    assert "Note" not in app.dataframe[0].value.columns  # The main rules use the line of Evaluation.
+    app.session_state["summary_choices"] = {**app.session_state["summary_choices"], "strategy": summary.BEST_DAY}
+    table = _tab(app, "Every bet").dataframe[0].value
+    row, = table[table["Note"] == "Earlier version of the line"].to_dict("records")
+    assert row["Game"] == bet.game and row["Your bet"] != "not bet"
+    assert "uses the version stored before it" in _texts(app)
 
 
 def choose_main(book):
