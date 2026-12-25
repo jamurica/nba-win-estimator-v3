@@ -117,7 +117,9 @@ def test_plus_minus_text():
 def test_frame_puts_every_team_on_its_side():
     day = START + timedelta(days=20)
     boxes = [previous_season(), box(START, 20, team="BOS"), box(START, 10, team="PHI")]
-    index = study.GapIndex(boxes, points)
+    before = study.GapIndex(boxes, points)
+    # The boxes of the target game itself are known to the index and must stay outside the frame.
+    index = study.GapIndex([*boxes, box(day, 60, 0, team="BOS"), box(day, 0, 60, team="PHI")], points)
     rows = {i: SimpleNamespace(game=Game(i, 2024, day, "BOS", "PHI", 110, 100),
                                features={"league_q1_share": None if i == "c" else 0.25}) for i in "abcd"}
     labels = {i: SimpleNamespace(home_q1=31, away_q1=22) for i in "abc"}
@@ -126,7 +128,7 @@ def test_frame_puts_every_team_on_its_side():
     frame = study.build_frame(value, rows, labels, {study.POINTS: index}, lambda game: False)
     assert frame.ids == ["a"]  # b has no forecast, c no league share, d no label
     assert frame.b0.tolist() == [[30, 25]] and frame.residual.tolist() == [[1, -3]]
-    home, away = index.gap("BOS", 2024, day), index.gap("PHI", 2024, day)
+    home, away = before.gap("BOS", 2024, day), before.gap("PHI", 2024, day)
     assert home > away and frame.gaps[study.POINTS].tolist() == [[home, away]]
     assert study.design(frame.gaps[study.POINTS]).tolist() == [[1, home, away], [1, away, home]]
 
@@ -219,6 +221,16 @@ def test_the_decision_ignores_the_secondary_rows_and_the_holdout():
     assert study.decide(changed) == decision
 
 
+def test_three_better_seasons_are_not_enough_when_the_interval_reaches_zero():
+    def primary(period: str, difference: float, ci: list[float]) -> dict:
+        return {"period": period, "variant": study.POINTS, "target": study.TEAM, "group": "all games",
+                "difference": difference, "ci": ci}
+
+    seasons = [primary(study.period_label(s), -0.01, [-0.02, 0.0]) for s in study.DEVELOPMENT]
+    assert not study.decide([primary("development pooled", -0.01, [-0.03, 0.01]), *seasons])["go_on"]
+    assert study.decide([primary("development pooled", -0.01, [-0.03, -0.001]), *seasons])["go_on"]
+
+
 # --- Detectable effect and stability ---------------------------------------------------------------------------
 
 
@@ -272,3 +284,25 @@ def test_games_are_numbered_in_date_order_and_can_be_left_out():
         assert data.odd[inside].tolist() == [i % 2 for i in range(1, inside.sum() + 1)]
         days = [day for day, keep in zip(data.dates, inside, strict=True) if keep]
         assert days == sorted(days)
+
+
+def test_stability_takes_the_own_and_the_opponents_residuals():
+    frames = world(games=600)
+    for season, frame in frames.items():
+        strength = np.asarray([[int(team[1:]) for team in pair] for pair in frame.teams], dtype=float)
+        # Every team scores by its number; what it concedes has no pattern of its own.
+        frames[season] = replace(frame, y=frame.b0 + strength + np.random.default_rng(season).normal(0, 1, (600, 2)))
+    boxes = [previous_season(), box(START)]
+    indexes = {name: study.GapIndex(boxes, points) for name in study.VARIANTS}
+    ids = {name: index.sums for name, index in indexes.items()}
+    rng = np.random.default_rng(5)
+    for sums in ids.values():
+        for season in study.DEVELOPMENT:
+            for game, pair in zip(frames[season].ids, frames[season].teams, strict=True):
+                for team in pair:
+                    sums[(game, team)] = rng.uniform(50, 100, 4)
+    own, conceded = study.stability(frames, indexes)[2:]
+    assert own["measure"].startswith("own") and conceded["measure"].startswith("opponents")
+    # Home teams are T0 to T14 and away teams T15 to T29, so the average opponent differs only between the two halves.
+    assert own["correlation"] > 0.99
+    assert conceded["correlation"] < own["correlation"]
