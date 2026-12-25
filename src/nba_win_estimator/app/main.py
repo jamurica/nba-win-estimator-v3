@@ -83,6 +83,8 @@ navigation = st.navigation({
     "View": [
         _page("today", "Today", ":material/today:", "Forecasts, fair odds, total lines and Q1 of one NBA date.",
               default=True),
+        _page("summary", "Summary", ":material/account_balance_wallet:",
+              "What the picks would have earned, the strategies and tonight's bets."),
         _page("journal", "Journal", ":material/menu_book:", "Every issued forecast and its result."),
         _page("evaluation", "Evaluation", ":material/analytics:",
               "Live quality, calibration, market benchmarks and the historical replay."),
