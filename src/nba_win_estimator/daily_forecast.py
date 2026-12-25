@@ -51,6 +51,7 @@ from .ensemble_gate import gate_step
 from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
+    LedgerSnapshot,
     fair_odds_fields,
     fingerprint,
     forecast_envelope,
@@ -89,6 +90,7 @@ from .source_state import (
 )
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import (
+    EnsembleSlate,
     issue_candidate_rows,
     issue_shadow_rows,
     open_ensemble,
@@ -610,13 +612,8 @@ def run_pipeline(
             # Warnings only: a failed check leaves its file empty and never stops the update.
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
-        try:
-            status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
-                                    problem=ensemble_slate.gate_message))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
-        if ensemble_slate.gate_message:
-            status["ensemble_candidate_problem"] = ensemble_slate.gate_message
+        status.update(_gate_status(data_dir, output, snapshot, day, ensemble_slate,
+                                   forecasting=fresh is not None and not reason))
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")
@@ -642,6 +639,23 @@ def run_pipeline(
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
     }
+
+
+def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, slate: EnsembleSlate, *,
+                 forecasting: bool) -> dict:
+    """The gate step of this update, and why it did not journal the Candidate, for the status line and Models.
+
+    An update that issues no forecasts says nothing new about the Candidate, so the earlier reason stays on Models.
+    """
+    status, problem = {}, slate.gate_message
+    try:
+        status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
+                                problem=problem if problem or forecasting else None))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
+    if problem:
+        status["ensemble_candidate_problem"] = problem
+    return status
 
 
 def _market_status(data_dir: Path, output: Path, market: dict | None) -> dict:

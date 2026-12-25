@@ -19,7 +19,7 @@ from test_v41_model_totals import (
     _with_version,
 )
 
-from nba_win_estimator import strength_member, v40_experiment, v41_market
+from nba_win_estimator import q1_experiment, strength_member, v40_experiment, v41_market
 from nba_win_estimator import team_strength as ts
 from nba_win_estimator.bias_pricing import Posterior
 from nba_win_estimator.data import Game
@@ -337,6 +337,32 @@ def test_results_after_the_calibration_window_never_reach_a_five_member_artifact
     assert first.calibrations["ensemble"].parameters() == second.calibrations["ensemble"].parameters()
 
 
+def test_the_q1_replay_of_a_five_member_base_uses_only_earlier_results(tmp_path, monkeypatch):
+    rows, labels = _synthetic_protocol_history()
+    history = [row.game for row in rows]
+    fit = Fusion.fit.__func__  # Equal weights, so that M5b counts for a fifth of every forecast.
+    monkeypatch.setattr(Fusion, "fit", classmethod(
+        lambda cls, strategy, points, actual, names=MODEL_NAMES: fit(cls, "equal", points, actual, names)))
+    five = _train(monkeypatch, tmp_path, rows, labels, "five", members=KNOWN_MEMBERS, history=history)
+    check = q1_experiment.replay_check(five, rows, history)
+    assert check["identical"] and check["games"] == check["stored_residuals"] > 0
+    start = q1_experiment.v4_out_of_sample_start(five)
+    chosen = [row for row in rows if row.game.game_date >= start]
+    day = chosen[len(chosen) // 2].game.game_date
+
+    def points(changed):  # The features of the rows stay, only the finished games M5b replays change.
+        later = [replace(game, home_score=game.home_score + 40) if changed(game) else game for game in history]
+        return q1_experiment.v4_points(five, chosen, later)
+
+    before, upto = points(lambda game: False), np.array([row.game.game_date <= day for row in chosen])
+    after = points(lambda game: game.game_date >= day)
+    assert np.isfinite(before).all() and np.array_equal(before[upto], after[upto])
+    assert not np.array_equal(before[~upto], after[~upto])
+    assert not np.array_equal(before, points(lambda game: game.game_date < start))
+    with pytest.raises(StrengthError):
+        q1_experiment.v4_points(five, chosen)
+
+
 def test_training_with_m5b_needs_the_finished_games(tmp_path, monkeypatch):
     rows, labels = _synthetic_protocol_history()
     with pytest.raises(ValueError, match="finished games"):
@@ -483,7 +509,28 @@ def test_an_m5b_failure_of_the_active_falls_back_to_the_champion_with_its_reason
     predict_slate(slate, tmp_path, history, [observation], DAY)
     assert slate.forecasts == {} and slate.gate_forecasts == {}
     assert slate.message == "M5b failed. No ensemble forecast was issued. Showing the scores-only fallback."
+    assert slate.gate_message == "The Active ensemble has no forecast, so the Candidate is not journaled in this update."
     assert issue_shadow_rows(slate, [observation], issued_at=ISSUED, input_hash="d" * 64) == []
+
+
+def test_the_candidate_is_named_when_the_box_scores_or_the_active_are_the_cause(live, tmp_path, monkeypatch):
+    from nba_win_estimator import v40_data
+
+    def unavailable(data_dir, history):
+        raise OSError
+
+    observation, slate, history = live
+    slate.candidate, slate.gate = None, _Broken("gate")
+    predict_slate(slate, tmp_path, history, [observation], DAY)
+    assert slate.gate_message == "There is no verified Active ensemble, so the Candidate is not journaled in this update."
+    slate.candidate, slate.gate_message = _Broken("active", members=BASE_MEMBERS), ""
+    predict_slate(slate, tmp_path, history, [], DAY)
+    assert slate.gate_message == ""  # No game to forecast is no problem.
+    monkeypatch.setattr(v40_data, "load_advanced", unavailable)
+    predict_slate(slate, tmp_path, history, [observation], DAY)
+    assert slate.gate_forecasts == {} and slate.gate.seen is None
+    assert slate.gate_message == ("The team box scores are not available, so the Candidate is not journaled in this "
+                                  "update.")
 
 
 # --- Prices --------------------------------------------------------------------------------------------------------

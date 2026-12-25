@@ -49,6 +49,20 @@ def test_forced_range_uses_only_saved_ordered_dates(tmp_path, monkeypatch):
     assert "1 settled" in message and info["settled_forecasts"] == 1
 
 
+@pytest.mark.parametrize("problem", ["", "M5b could not be computed. The Candidate is not journaled in this update."])
+def test_a_candidate_that_was_not_journaled_is_named_and_marks_the_update_for_review(tmp_path, monkeypatch, problem):
+    (tmp_path / control_panel.CURRENT_OUTPUT).mkdir(parents=True)
+    result = {"upcoming_forecasts": 3, "settled_forecasts": 1, "conflicts": 0, "manual_issues": 0,
+              "ensemble_status": "3 ensemble shadow forecasts. 0 fallback games.", "ensemble_fallback_games": 0,
+              **({"ensemble_candidate_problem": problem} if problem else {})}
+    monkeypatch.setattr(control_panel, "run_pipeline", lambda *args, **kwargs: dict(result))
+    assert control_panel.run_operation(tmp_path, "daily", day=date(2026, 12, 1), controls={}, entries=[]) == 0
+    with (tmp_path / control_panel.CURRENT_OUTPUT / "operation_log.csv").open(encoding="utf-8-sig", newline="") as handle:
+        logged = list(csv.DictReader(handle))[-1]
+    assert logged["status"] == ("Review" if problem else "Success")
+    assert (f"Candidate: {problem}" in logged["message"]) == bool(problem) and ("Candidate" in logged["message"]) == bool(problem)
+
+
 def test_provider_failure_preserves_last_good_and_survives_offline_status(tmp_path, monkeypatch):
     output = tmp_path / control_panel.CURRENT_OUTPUT
     output.mkdir(parents=True)

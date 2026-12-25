@@ -5,6 +5,7 @@ to at least 20 NBA dates), against the Active ensemble. The verdict is frozen in
 Before it, only the progress is exported: no metric of the Candidate.
 """
 
+import csv
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -203,11 +204,23 @@ def evaluate(games: Sequence[GateGame]) -> tuple[dict, dict | None]:
     return {**counts, "sample_end_date": end.isoformat()}, evidence
 
 
+def _last_problem(path: Path, active: str, candidate: str) -> str:
+    """The reason in the present export, if it is about the same counting pair of versions."""
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            row = next(csv.DictReader(stream), {})
+    except (OSError, ValueError, csv.Error):
+        return ""
+    same = (row.get("active_model_version"), row.get("candidate_model_version")) == (active, candidate)
+    return row.get("reasons") or "" if same and row.get("verdict") == TOO_EARLY else ""
+
+
 def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, *, now: datetime,
-              problem: str = "") -> dict:
+              problem: str | None = "") -> dict:
     """Evaluate the counting Candidate once its sample is complete, freeze the verdict and export the progress.
 
-    ``problem`` says why this update could not journal the Candidate; it is shown until the verdict.
+    ``problem`` says why this update could not journal the Candidate; it is shown until the verdict. None means that
+    this update issued no forecasts: the reason of the last one that did stays.
     """
     from .model_registry import (
         NO_LONGER_VALID,
@@ -240,6 +253,8 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
             row.update(reasons="No Active ensemble to compare with")
         if verdict is None:
             row.update(verdict=TOO_EARLY)
+            if problem is None and roles.active is not None:
+                problem = _last_problem(output / GATE_FILE, roles.active, roles.candidate)
             if problem:
                 row.update(reasons=problem)
         else:

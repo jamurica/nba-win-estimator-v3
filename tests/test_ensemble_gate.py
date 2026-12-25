@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from nba_win_estimator import ensemble_gate, model_registry
+from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
 from nba_win_estimator.ensemble_gate import (
     DROP_AFTER,
     GATE_FILE,
@@ -311,6 +311,34 @@ def test_gate_step_is_blind_before_the_verdict_and_freezes_it(registry, tmp_path
     assert status["ensemble_gate_verdict"] == ("Pass" if verdict["passed"] else "Fail") and verdict["games"] == 300
     gate_step(registry.path, tmp_path, few, DAY, now=moment + timedelta(days=1))  # Never recomputed.
     assert _manifest(registry.path)["ensemble_gate_verdicts"][FIRST] == verdict
+
+
+def _gate_row(folder):
+    with (folder / GATE_FILE).open(encoding="utf-8", newline="") as stream:
+        row, = csv.DictReader(stream)
+    return row
+
+
+def test_the_reason_for_missing_candidate_rows_stays_until_the_next_update_with_forecasts(registry, tmp_path):
+    registry.add(FIRST, NOW)
+    few = _snapshot([(date(2026, 12, 20), "final", True)] * 3)
+    moment = datetime(2026, 12, 22, tzinfo=UTC)
+
+    def update(message, forecasting):
+        slate = SimpleNamespace(gate_message=message)
+        status = daily_forecast._gate_status(registry.path, tmp_path, few, DAY, slate, forecasting=forecasting)
+        return status.get("ensemble_candidate_problem"), _gate_row(tmp_path)["reasons"]
+
+    assert update("M5b failed.", True) == ("M5b failed.", "M5b failed.")
+    assert update("", False) == (None, "M5b failed.")  # Rebuild, Manual Results, Force and Resolve issue nothing.
+    assert update("Not verified.", False) == ("Not verified.", "Not verified.")
+    assert update("", True) == (None, "")  # This update journaled the Candidate again.
+    assert update("", False) == (None, "")
+    update("M5b failed.", True)
+    registry.add(SECOND, NOW + timedelta(hours=1))
+    gate_step(registry.path, tmp_path, few, DAY, now=moment, problem=None)
+    row = _gate_row(tmp_path)
+    assert (row["candidate_model_version"], row["reasons"]) == (SECOND, "")  # Never the reason of another Candidate.
 
 
 def test_log_losses_clip_certain_probabilities():

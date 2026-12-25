@@ -135,7 +135,11 @@ def predict_slate(
     from .v40_features import build_fixture_rows
 
     model = slate.candidate
-    if model is None or not upcoming:
+    if not upcoming:
+        return
+    if model is None:
+        if slate.gate is not None:
+            slate.gate_message = "There is no verified Active ensemble, so the Candidate is not journaled in this update."
         return
     history = [game for game in history if game.game_date < day]
     advanced = None
@@ -178,7 +182,10 @@ def predict_slate(
     except (OSError, ValueError):
         slate.message = "The ensemble prediction could not be verified. Showing the scores-only fallback."
     gate = slate.gate
-    if gate is not None and advanced is not None and slate.forecasts:
+    if gate is not None and (advanced is None or not slate.forecasts):
+        cause = "The team box scores are not available" if advanced is None else "The Active ensemble has no forecast"
+        slate.gate_message = f"{cause}, so the Candidate is not journaled in this update."
+    elif gate is not None:
         # The Candidate sees the same history, schedule and box scores as the Active, in the same update.
         try:
             rows = build_fixture_rows(history, [item.fixture for item in upcoming], advanced, gate.elo_config)
