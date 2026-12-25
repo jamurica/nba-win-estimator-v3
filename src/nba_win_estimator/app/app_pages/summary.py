@@ -148,7 +148,7 @@ def _strategy_chart(results: dict[str, summary.Track]) -> None:
     near = alt.selection_point(nearest=True, on="pointerover", fields=["Date"], empty=False)
     look = alt.Scale(domain=names, range=[STRATEGY_LOOK[name][0] for name in STRATEGIES])
     dash = alt.Scale(domain=names, range=[STRATEGY_LOOK[name][1] for name in STRATEGIES])
-    legend = alt.Legend(title=None, orient="top", symbolStrokeWidth=3, symbolSize=300)
+    legend = alt.Legend(title=None, orient="top", symbolStrokeWidth=3, symbolSize=300, columns=2)
     lines = alt.Chart(rows).mark_line(strokeWidth=2.5).encode(
         x=_date_axis(), y=_money_axis(), color=alt.Color("Strategy:N", scale=look, legend=legend),
         strokeDash=alt.StrokeDash("Strategy:N", scale=dash, legend=legend))
@@ -163,8 +163,9 @@ def _strategy_chart(results: dict[str, summary.Track]) -> None:
                                                          for name, result in results.items()))
 
 
-def _table(rows: list[dict], alt_text: str) -> None:
-    st.table(pd.DataFrame(rows), hide_index=True, alt=alt_text)
+def _whole(text: str) -> str:
+    """The same text, never broken into two lines."""
+    return text.replace(" ", summary.SPACE)
 
 
 # --- Header, filters and rules --------------------------------------------------------------------------------
@@ -188,7 +189,9 @@ if not book.lines and not book.uncounted:
 saved = _saved()
 if saved["team"] != ALL_TEAMS and saved["team"] not in book.teams:
     saved["team"] = ALL_TEAMS
-on_tonight = st.session_state.get(OPEN_TAB, RESULTS) == TONIGHT
+if OPEN_TAB not in st.session_state:  # Streamlit forgets the open tab on a visit to another page.
+    st.session_state[OPEN_TAB] = saved.get("tab", RESULTS)
+on_tonight = st.session_state[OPEN_TAB] == TONIGHT
 with st.container(horizontal=True, vertical_alignment="bottom"):
     st.session_state["summary_team"] = saved["team"]
     st.selectbox("Team", [ALL_TEAMS, *book.teams], key="summary_team", width=180, on_change=_keep,
@@ -214,8 +217,9 @@ no_stake = not any(view.stakes.values())
 first_tipoffs = book.first_tipoffs
 picks = summary.select(book.lines, view, today)
 verdict = summary.main_verdict(book, today)
-tonight, results, strategies, bets = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BETS], key=OPEN_TAB, default=RESULTS,
+tonight, results, strategies, bets = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BETS], key=OPEN_TAB,
                                              on_change="rerun")
+saved["tab"] = st.session_state[OPEN_TAB]
 
 
 def _nothing_settled() -> None:
@@ -257,13 +261,14 @@ if tonight.open:
                     "together, so the risk is larger than it looks.", icon=":material/link:")
         if night.rows:
             st.subheader("Tonight's graded picks")
-            _table([{
-                "Tipoff": f"{row.tipoff.astimezone(WARSAW):%H:%M}", "Game": row.line.game,
-                "Market": summary.MARKET[row.line.market].short, "Pick": f"{row.line.pick} at {row.line.odds:.2f}",
-                "Grade": row.line.grade, "Your bet": f"**{summary.plain(row.stake)}**" if row.chosen else "not chosen",
-                "Check first": ". ".join(row.checks) + ".",
-            } for row in night.rows], "Tonight's graded picks, the chosen bets first")
-            st.caption("Tipoff is Poland time; odds are the stored ones. PASS picks are listed only when you stake "
+            st.table(pd.DataFrame([{  # Few columns, so that the bet and its checks stay on a phone-wide window.
+                "Your bet": f"**{summary.plain(row.stake)}**" if row.chosen else "not chosen",
+                "Game": f"{_whole(row.line.game)}, {row.tipoff.astimezone(WARSAW):%H:%M}",
+                "Pick": f"{_whole(summary.MARKET[row.line.market].short)}: {_whole(row.line.pick)} "
+                        f"{_whole(f'at {row.line.odds:.2f}')}",
+                "Grade": row.line.grade, "Check first": ". ".join(row.checks) + ".",
+            } for row in night.rows]), hide_index=True, alt="Tonight's graded picks, the chosen bets first")
+            st.caption("Times are Poland time; odds are the stored ones. PASS picks are listed only when you stake "
                        "them.")
         if night.uncounted:
             st.caption("Stored lines that are not bets here: " + "; ".join(
@@ -298,7 +303,7 @@ if results.open:
                 st.caption("from the best point, day by day")
             st.subheader("Profit over time")
             _profit_chart(result)
-            st.caption("Dark line: your result. Shaded: where about 99 of 100 runs of coin-flip bets with the same "
+            st.caption("The line is your result. Shaded: where about 99 of 100 runs of coin-flip bets with the same "
                        "stakes and odds would be. Bets on one game are taken to win or lose together.")
         st.subheader("How often did each grade win?")
         if any(line.settled for line in picks):
@@ -333,13 +338,14 @@ if strategies.open:
         if not any(run.settled for run in runs.values()):
             _nothing_settled()
         else:
-            _table([{
-                "Strategy": f"**{STRATEGIES[name]}**", "Settled bets": str(run.settled),
+            st.table(pd.DataFrame([{
+                "Strategy": f"**{_whole(STRATEGIES[name])}**", "Settled bets": str(run.settled),
                 "Win rate": summary.percent(run.win_rate),
-                f"Return per 100 {CURRENCY}": f"**{_per_100(run.per_100)}**",
-                f"Coin flips per 100 {CURRENCY}": _per_100(run.coin_per_100),
+                f"Return per 100 {CURRENCY}": f"**{_whole(_per_100(run.per_100))}**",
+                f"Coin flips per 100 {CURRENCY}": _whole(_per_100(run.coin_per_100)),
                 "Profit": summary.money(run.profit), "Biggest drop": summary.plain(run.drop),
-            } for name, run in runs.items()], "The three strategies with the present filters and stakes")
+            } for name, run in runs.items()]), hide_index=True,
+                alt="The three strategies with the present filters and stakes")
             st.caption(f"Compare the return per 100 {CURRENCY}, not the profit: a strategy with more bets puts more "
                        "money at risk, so it wins or loses more.")
             st.subheader("Profit over time, side by side")
@@ -369,6 +375,7 @@ if bets.open:
             } for line in shown], {
                 "date": "NBA date", "game": "Game", "market": "Market", "grade": "Grade", "pick": "Pick", "odds": "Odds",
                 "points": "Points scored", "result": "Result", "bet": "Your bet", "profit": "Profit",
-            }, formats={"odds": ui.ODDS, "points": "%.0f"}, key="summary_bets", pinned=("date",), height=560)
+            }, formats={"odds": ui.ODDS, "points": "%.0f"}, key="summary_bets", pinned=("date",), height=560,
+                alt="Finished picks, newest first, with the bets the strategy skipped marked")
             st.caption("Newest first. *not bet* marks the finished picks that your strategy or your stakes skipped. A "
                        "refunded bet gives the stake back.")

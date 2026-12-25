@@ -1,0 +1,145 @@
+"""The Summary page draws the calculations, keeps the reader's choices and says plainly when there is nothing to show."""
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+from streamlit.testing.v1 import AppTest  # noqa: E402
+
+from nba_win_estimator.app import data, notes, summary, ui  # noqa: E402
+from nba_win_estimator.app.demo import write_demo  # noqa: E402
+from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV, AppPaths  # noqa: E402
+from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
+
+MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
+
+
+@pytest.fixture
+def demo(tmp_path, monkeypatch):
+    folder = tmp_path / "demo"
+    write_demo(folder)
+    monkeypatch.setenv(DATA_DIR_ENV, str(folder))
+    monkeypatch.setenv(DEMO_ENV, "1")
+    return folder
+
+
+def _open(tab: str = "Results") -> AppTest:
+    app = AppTest.from_file(str(MAIN), default_timeout=60).run()
+    app.switch_page("app_pages/summary.py").run()
+    return _tab(app, tab)
+
+
+def _fine(app: AppTest) -> AppTest:
+    assert not app.exception, [error.value for error in app.exception]
+    return app
+
+
+def _texts(app: AppTest) -> str:
+    return "\n".join(str(element.value) for element in (*app.markdown, *app.caption, *app.info, *app.warning,
+                                                       *app.subheader))
+
+
+def _tab(app: AppTest, tab: str) -> AppTest:
+    app.session_state["summary_tab"] = tab
+    return _fine(app.run())
+
+
+def test_results_give_the_verdict_only_for_the_main_view(demo):
+    app = _open()
+    texts = _texts(app)
+    assert f"**{summary.VERDICTS[summary.INSIDE]}**" in texts and "Read at 100 settled bets" in texts
+    assert notes.SUMMARY_GRADES_TEXT in texts and notes.SUMMARY_CHANGED_TEXT not in texts
+    assert {metric.label for metric in app.metric} == {"Win rate", "Return per 100 PLN staked", "Biggest drop"}
+    assert "coin flips at the same odds" in texts and "to break even" in texts
+    # A filter is no change of the rules, but the view then only describes.
+    app.selectbox(key="summary_team").select("BOS").run()
+    texts = _texts(_fine(app))
+    assert notes.SUMMARY_DESCRIBES_TEXT in texts and "30 teams" in texts and "Read at 100" not in texts
+    assert notes.SUMMARY_CHANGED_TEXT not in texts
+
+
+def test_stakes_have_one_value_and_the_reset_restores_the_main_rules(demo):
+    app = _open()
+    app.slider(key="summary_slider_B").set_value(50).run()
+    assert app.number_input(key="summary_number_B").value == 50
+    assert notes.SUMMARY_CHANGED_TEXT in _texts(_fine(app))
+    app.number_input(key="summary_number_B").set_value(30).run()
+    assert app.slider(key="summary_slider_B").value == 30 and "Your stakes differ" in _texts(app)
+    app.button(key="summary_set_PASS_100").click().run()
+    assert app.slider(key="summary_slider_PASS").value == 100
+    app.button(key="summary_reset").click().run()
+    assert [app.slider(key=f"summary_slider_{grade}").value for grade in summary.GRADES] == [100, 100, 0]
+    assert notes.SUMMARY_CHANGED_TEXT not in _texts(_fine(app))
+    # The choices last for the session, also after a visit to another page.
+    app.button(key="summary_set_A_0").click().run()
+    app.switch_page("app_pages/teams.py").run()
+    app.switch_page("app_pages/summary.py").run()
+    assert _fine(app).slider(key="summary_slider_A").value == 0
+    app = _tab(app, "Strategies")
+    app.switch_page("app_pages/teams.py").run()
+    app.switch_page("app_pages/summary.py").run()
+    assert notes.SUMMARY_SCOREBOARD_TEXT in _texts(_fine(app))
+    app.button(key="summary_set_B_0").click().run()
+    assert "Every stake is 0" in _texts(_fine(app))
+
+
+def test_tonight_says_that_tests_do_not_support_real_money_and_names_games_with_two_bets(demo):
+    app = _open("Tonight")
+    texts = _texts(app)
+    assert "## 2 bets tonight" in texts and "do not support betting real money" in texts
+    assert texts.count(notes.SUMMARY_PAST_TESTS) == 1 and "More than one bet on the same game" not in texts
+    assert {metric.label: metric.value.replace("\u00a0", " ") for metric in app.metric} == {
+        "At stake": "200 PLN", "If all win": "+170 PLN", "If all lose": "\u2212200 PLN"}
+    table = app.table[0].value
+    assert list(table["Your bet"]).count("not chosen") == 4 and "Check first" in table.columns
+    saved = app.session_state["summary_choices"]
+    app.session_state["summary_choices"] = {**saved, "strategy": summary.EVERY}
+    assert "More than one bet on the same game: DAL @ DEN, MIA @ CHI" in _texts(_fine(app.run()))
+    for grade in ("A", "B"):
+        app.button(key=f"summary_set_{grade}_0").click().run()
+    assert "## No bet tonight" in _texts(app) and "Every stake is 0" in _texts(_fine(app))
+
+
+def test_strategies_are_a_scoreboard_without_a_winner(demo):
+    app = _open("Strategies")
+    texts = _texts(app)
+    assert notes.SUMMARY_SCOREBOARD_TEXT in texts and texts.count(notes.SUMMARY_PAST_TESTS) == 1
+    table = app.table[0].value
+    assert [name.replace("\u00a0", " ") for name in table["Strategy"]] == [
+        f"**{name}**" for name in summary.STRATEGIES.values()]
+    assert {"Return per 100 PLN", "Coin flips per 100 PLN"} <= set(table.columns)
+    for word in ("best strategy", "winner", "recommended"):
+        assert word not in texts.lower()
+
+
+def test_every_bet_lists_all_finished_picks_and_marks_the_skipped_ones(demo):
+    app = _open("Every bet")
+    table = app.dataframe[0].value
+    book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
+    finished = [line for line in book.lines if line.settled]
+    assert len(table) == len(finished) and (table["Profit"] == "not bet").sum() == len(finished) - 180
+    assert list(table["NBA date"]) == sorted(table["NBA date"], reverse=True)
+    assert set(table["Result"]) == {"Won", "Lost", "Refunded"}
+
+
+def test_every_tab_survives_missing_lines_games_and_results(demo, monkeypatch):
+    # A summer day: the season stays, but there is no game tonight.
+    monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-08-20T18:00:00+00:00"))
+    app = _open("Tonight")
+    assert "## No games tonight" in _texts(app) and "do not support betting real money" in _texts(app)
+    saved = app.session_state["summary_choices"]
+    app.session_state["summary_choices"] = {**saved, "period": "d7"}
+    for tab in ("Results", "Strategies", "Every bet"):
+        assert "No settled bet matches your choices yet" in _texts(_tab(app, tab))
+    # No line at all, but a game tonight.
+    paths = AppPaths(demo, True)
+    monkeypatch.undo()
+    monkeypatch.setenv(DATA_DIR_ENV, str(demo))
+    monkeypatch.setenv(DEMO_ENV, "1")
+    for key in ("market_journal", "q1_journal"):
+        write_csv(data.path_of(paths, key), data.EXPORTS[key].columns, [])
+    app = _open("Tonight")
+    assert "No line is stored yet" in _texts(app) and "No graded line for tonight" in _texts(app)
+    assert f"**{summary.VERDICTS[summary.TOO_EARLY]}**" in _texts(_tab(app, "Results"))
