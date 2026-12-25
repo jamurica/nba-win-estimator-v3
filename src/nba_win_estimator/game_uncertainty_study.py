@@ -542,36 +542,41 @@ def last_third(games: Games) -> np.ndarray:
     return np.asarray([day >= start for day in games.dates])
 
 
-def load(data_dir: Path, stage10: Path) -> Loaded:
-    from .daily_forecast import load_closed_history
-    from .model_registry import load_ensemble_version
-    from .q1_absence import CoreIndex
-    from .q1_data import load_player_boxes, q1_labels
-    from .q1_features import build_q1_rows
-    from .recalibration_forecasts import (
-        FIXED_VERSION,
-        ReproductionError,
-        Season,
-        code_hash,
-        gate_r1,
-    )
+def stored_forecasts(data_dir: Path, stage10: Path, history: Sequence, ensemble) -> tuple[dict, dict]:
+    """The season-ahead forecasts G_k of the Stage 10 cache, after the checks that they may be used here.
+
+    The cache must come from this code, G_2026 must equal the frozen artifact and every score must equal the history.
+    """
+    from .recalibration_forecasts import ReproductionError, Season, code_hash, gate_r1
     from .recalibration_study import BENCHMARK
-    from .v40_data import load_advanced
-    from .v40_features import build_matrix
 
     if f"code-{code_hash()}_" not in f"{stage10.name}":
         raise ReproductionError(f"The Stage 10 cache {stage10.name} was not written by this code ({code_hash()})")
     g = {s: Season.from_json(json.loads((stage10 / f"G_{s}.json").read_text(encoding="utf-8"))) for s in SEASONS}
-    history = sorted(load_closed_history(data_dir, offline=True).games, key=lambda x: (x.game_date, x.game_id))
-    if max(game.season_end_year for game in history) != HOLDOUT:
-        raise ValueError("The history must end with 2025-26")
-    ensemble = load_ensemble_version(data_dir, FIXED_VERSION)
     checks = {"code_hash": code_hash(), "R1": gate_r1(g[HOLDOUT], ensemble, data_dir / BENCHMARK / "games.csv")}
     scores = {game.game_id: (game.home_score, game.away_score) for game in history}
     for season, value in g.items():
         wrong = [i for i, pair in zip(value.game_ids, value.actual, strict=True) if scores.get(i) != tuple(pair)]
         if wrong:
             raise ReproductionError(f"{len(wrong)} final scores of {season} differ from the history")
+    return g, checks
+
+
+def load(data_dir: Path, stage10: Path) -> Loaded:
+    from .daily_forecast import load_closed_history
+    from .model_registry import load_ensemble_version
+    from .q1_absence import CoreIndex
+    from .q1_data import load_player_boxes, q1_labels
+    from .q1_features import build_q1_rows
+    from .recalibration_forecasts import FIXED_VERSION
+    from .v40_data import load_advanced
+    from .v40_features import build_matrix
+
+    history = sorted(load_closed_history(data_dir, offline=True).games, key=lambda x: (x.game_date, x.game_id))
+    if max(game.season_end_year for game in history) != HOLDOUT:
+        raise ValueError("The history must end with 2025-26")
+    ensemble = load_ensemble_version(data_dir, FIXED_VERSION)
+    g, checks = stored_forecasts(data_dir, stage10, history, ensemble)
     advanced = load_advanced(data_dir, history, recorded=ensemble.metadata["provenance"]["team_boxscores"])
     labels, _ = q1_labels(data_dir, history, advanced)
     boxes, _ = load_player_boxes(data_dir, history, advanced, labels)
