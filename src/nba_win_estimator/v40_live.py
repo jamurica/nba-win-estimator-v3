@@ -257,7 +257,9 @@ def issue_candidate_rows(
         if bundle is None or active is None or item.tipoff_utc <= issued_at:
             continue
         row, value = bundle
-        prediction, strength = value.predictions["ensemble"], value.predictions.get(STRENGTH_MEMBER)
+        prediction, strength = value.predictions.get("ensemble"), value.predictions.get(STRENGTH_MEMBER)
+        if prediction is None:  # A game no ensemble forecasts, such as one at a neutral site. The others keep their rows.
+            continue
         rows.append({
             **forecast_envelope(item, role=CANDIDATE_ROLE, version=model.model_version,
                                 parameters_sha256=model.parameters_sha256, input_sha256=source_hash,

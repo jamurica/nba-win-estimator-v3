@@ -8,6 +8,7 @@
 - **App.** Models shows the recipe of each ensemble and warns when the last update did not journal the Candidate. The ranges and texts on Today follow the members of the Active ensemble.
 - **Artifact schema 3** stores the list of members, the M5b parameters with a checksum, and the calibration residuals of home and away points, paired by game, for later use. Schema 1 and 2 artifacts load and forecast as before.
 - **Unchanged:** the gate and its thresholds, the T2 price, the model signal (its range and agreement rule still use the Champion and M1–M4), the closing-line reading and the journal schema.
+- **Fixed:** on a date with a neutral-site game, which no ensemble forecasts, the Candidate was not journaled for the other games either. This affected every Candidate since v4.9.0.
 - `daily_ensemble_forecasts.csv` gains `m5b_*` columns at the end, only while a five-member ensemble is Active. A five-member Candidate's journal rows also keep the forecast of M5b alone; nothing shows it.
 - [M5b in the ensemble](docs/METHODOLOGY.md#m5b-in-the-ensemble) · [February checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate) · [App guide](docs/USER_GUIDE_APP.md)
 

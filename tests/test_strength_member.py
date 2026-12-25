@@ -423,6 +423,19 @@ def test_a_four_member_candidate_row_has_no_new_field():
     assert "member_forecasts" not in candidate
 
 
+def test_a_game_no_ensemble_forecasts_does_not_cost_the_other_games_their_candidate_rows():
+    # A neutral-site game has no ensemble forecast. Before v5.1.0 it left the whole date without Candidate rows.
+    observation, slate, _ = _slate()
+    neutral = replace(observation, fixture=replace(observation.fixture, game_id="bdl:9", home_team_id="DEN",
+                                                   away_team_id="IND", neutral_site=True))
+    empty = V40Forecast({}, dict.fromkeys((*BASE_MEMBERS, "ensemble"), "Outside the cohort"), {}, "equal")
+    slate.forecasts["bdl:9"] = (FeatureRow(neutral.fixture, {}, 0.6), empty)
+    slate.gate = SimpleNamespace(model_version="v40-ensemble-20261220-0000000000000002", parameters_sha256="e" * 64)
+    slate.gate_forecasts = dict(slate.forecasts)
+    rows = issue_candidate_rows(slate, [neutral, observation], issued_at=ISSUED, input_hash="d" * 64)
+    assert [row["fixture_id"] for row in rows] == [observation.fixture.game_id]
+
+
 class _Broken:
     def __init__(self, version, error=None, members=KNOWN_MEMBERS):
         self.model_version, self.parameters_sha256, self.elo_config = version, "a" * 64, "E0"
