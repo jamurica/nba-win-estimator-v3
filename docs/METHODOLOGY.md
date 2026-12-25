@@ -99,6 +99,8 @@ The SQLite journal stores immutable forecast payloads and a separate history of 
 
 Matching manual and provider scores become API-confirmed. Disagreements remain open until an operator records the chosen source and the reason. All accepted finals feed the same date-grouped feature and Elo replay. The daily Elo export contains before and after ratings, form and game counts for all 30 teams. Season carryover and game deltas are recorded separately.
 
+From v5.2.0 the last column of `results_queue.csv`, `status_first_seen_utc`, is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night.
+
 ### Prospective monitoring and registry
 
 The monitor reports issued, unique and settled forecasts and coverage among known finals since the model's first forecast. It reports Accuracy, Brier Score, Log Loss, ROC AUC with two classes, margin and total MAE and RMSE, signed errors and feature completeness. The last 30, 100 and 300 settled fixtures form rolling windows. ECE and calibration bins require at least 100 cases.
@@ -142,8 +144,6 @@ From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 work
 - `forecast_data_status`: `Fresh` or `Stale` for the team box scores behind the ensemble forecast, from the journal; blank for a Champion fallback row.
 
 `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
-
-From v5.2.0 the last column of `results_queue.csv`, `status_first_seen_utc`, is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night.
 
 ### Ensemble activation gate
 
