@@ -82,15 +82,13 @@ def test_best_per_day_bets_once_per_date_among_lines_stored_before_the_first_tip
     assert _bets(edge, BEST_DAY, first={DAY: _tip(DAY, 24.5)}) == []
 
 
-def test_the_first_tipoff_counts_games_without_a_line_and_leaves_out_postponed_ones():
+def test_the_first_tipoff_counts_games_without_a_line():
     line = _line("G2", hour=27, stored=25)
     games = {"G1": Fixture("G1", DAY, "LAL", "DEN", _tip(DAY, 24.5), "final"),
              "G2": Fixture("G2", DAY, "BOS", "NYK", _tip(DAY, 27), "scheduled")}
     book = Book((line,), fixtures=games)
     assert book.first_tipoffs[DAY] == _tip(DAY, 24.5)
     assert choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs) == []
-    book = Book((line,), fixtures={**games, "G1": replace(games["G1"], state="postponed")})
-    assert choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs) == [line]
 
 
 def test_the_same_evidence_always_gives_the_same_choice_between_games():
@@ -329,24 +327,84 @@ def _game(fixture="G1", day=DAY, tipoff="2026-12-02T00:30:00+00:00", **changes) 
             "home_team_id": "NYK", "fixture_state": "scheduled", **changes}
 
 
-def test_a_postponed_game_takes_no_place_in_best_per_day_before_or_after_it_is_played_again():
+WIN = {"used_in_evaluation": "Yes", "evaluation_note": "Settled", "result": "WIN", "final_total": "210"}
+BEFORE, AFTER = "2026-12-01T20:00:00+00:00", "2026-12-02T09:00:00+00:00"  # The first tipoff is at 00:30 UTC.
+
+
+def _verified(moment: str) -> list[dict]:
+    return [{"item": "Last Verified API Update UTC", "value": moment}]
+
+
+def _day_bets(book: Book, strategy=BEST_DAY) -> list[tuple]:
+    return [(line.fixture_id, line.void, line.result) for line in choose(book.lines, MAIN, strategy, book.first_tipoffs)]
+
+
+def test_a_game_postponed_after_the_choice_keeps_the_bet_as_a_refund_with_no_other_bet_that_night():
     best, second = _full_row(ev_robust="0.09"), _full_row(fixture_id="G2")
-    won = {"used_in_evaluation": "Yes", "evaluation_note": "Settled", "result": "WIN", "final_total": "210"}
-    later = "2026-12-20T00:30:00+00:00"
-    moved = {"evaluation_note": "Fixture date, teams or tipoff changed"}
-    nights = {
-        "that evening": _read(best, second, market_fixtures=[_game(fixture_state="postponed"), _game("G2")]),
-        "the next day": _read(best, {**second, **won}, results_queue=[_game(fixture_state="postponed"), _game("G2")]),
-        "a new date set": _read(best, {**second, **won}, journal_summary=[_game(result_status="fixture_revised")],
-                                results_queue=[_game("G2")]),
-        "played again": _read({**best, **moved}, {**second, **won},
-                              results_queue=[_game(day="2026-12-19", tipoff=later, fixture_state="final"), _game("G2")]),
+    planned = _read(best, second, market_fixtures=[_game(), _game("G2")], control_status=_verified(BEFORE))
+    assert _day_bets(planned) == [("G1", False, None)]
+    changed = {"evaluation_note": "Fixture date, teams or tipoff changed"}
+    replay = _game(day="2026-12-19", tipoff="2026-12-20T00:30:00+00:00", source_observed_at_utc="2026-12-20T09:00:00+00:00",
+                   fixture_state="final")
+    other = _game("G2", fixture_state="final", source_observed_at_utc=AFTER)
+    new_line = _full_row(game_date="2026-12-19", tipoff_pl="2026-12-20T01:30:00", recorded_pl="2026-12-19T16:00:00",
+                         revision="2")
+    books = {
+        "later that night": _read(best, second, market_fixtures=[_game(fixture_state="postponed"), _game("G2")],
+                                  control_status=_verified("2026-12-02T01:00:00+00:00")),
+        "the next day": _read(best, {**second, **WIN}, control_status=_verified(AFTER), results_queue=[
+            _game(fixture_state="postponed", source_observed_at_utc=AFTER), other]),
+        "a new date set": _read(best, {**second, **WIN}, control_status=_verified(AFTER), results_queue=[other],
+                                journal_summary=[_game(result_status="fixture_revised", fixture_state=None)]),
+        "a new line for it": _read({**best, "evaluation_note": "Superseded by revision 2"}, new_line, {**second, **WIN},
+                                   control_status=_verified("2026-12-19T15:00:00+00:00"), results_queue=[other],
+                                   market_fixtures=[{**replay, "fixture_state": "scheduled"}]),
+        "played again": _read({**best, **changed}, {**second, **WIN}, control_status=_verified("2026-12-20T09:00:00+00:00"),
+                              results_queue=[replay, other]),
+        "no time of the read": _read(best, {**second, **WIN}, results_queue=[_game(fixture_state="postponed"), other]),
     }
-    for when, book in nights.items():
-        assert [line.fixture_id for line in choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs)] == ["G2"], when
-    # On the Evaluation page the postponed line still waits, so Every pick keeps it too.
-    book = nights["the next day"]
-    assert track(choose(book.lines, MAIN, EVERY, book.first_tipoffs), MAIN).waiting == 1
+    for when, book in books.items():
+        that_night = [bet for bet, line in zip(_day_bets(book), choose(book.lines, MAIN, BEST_DAY, book.first_tipoffs),
+                                               strict=True) if line.game_date == DAY]
+        assert that_night == [("G1", True, None)], when
+        # Best per game keeps the bet on each game: the postponed one is a refund, the other one counts.
+        assert ("G1", True, None) in _day_bets(book, BEST_GAME) and "G2" in [bet[0] for bet in _day_bets(book, BEST_GAME)]
+    result = track(choose(books["the next day"].lines, MAIN, BEST_GAME, {}), MAIN)
+    assert (result.settled, result.won, result.void, result.waiting, result.staked) == (1, 1, 1, 0, 100)
+    assert "1 refunded because the game was postponed or moved" in summary.result_sentence(result)
+
+
+def test_the_next_line_counts_only_if_the_postponement_was_known_before_the_first_tipoff():
+    best, second = _full_row(ev_robust="0.09"), _full_row(fixture_id="G2")
+    off, other = _game(fixture_state="postponed"), _game("G2")
+    for book in (_read(best, second, market_fixtures=[off, other], control_status=_verified(BEFORE)),
+                 _read(best, {**second, **WIN}, control_status=_verified(AFTER),
+                       results_queue=[{**off, "source_observed_at_utc": BEFORE}, other]),
+                 # The listing has no time of its own; the results queue already read the same state earlier.
+                 _read(best, second, control_status=_verified(AFTER), market_fixtures=[off, other],
+                       results_queue=[{**off, "source_observed_at_utc": BEFORE}])):
+        assert [bet[0] for bet in _day_bets(book)] == ["G2"]
+        assert [bet[0] for bet in _day_bets(book, BEST_GAME)] == [bet[0] for bet in _day_bets(book, EVERY)] == ["G2"]
+    # Read one second before the first tipoff is in time, at the tipoff it is not. An earlier game moves the limit.
+    early = _game("G0", tipoff="2026-12-01T18:00:00+00:00")
+    for moment, games, expected in (("2026-12-02T00:29:59+00:00", [], "G2"), ("2026-12-02T00:30:00+00:00", [], "G1"),
+                                    (BEFORE, [early], "G1"), ("2026-12-01T17:59:00+00:00", [early], "G2")):
+        book = _read(best, second, market_fixtures=[off, other, *games], control_status=_verified(moment))
+        assert [bet[0] for bet in _day_bets(book)] == [expected], moment
+
+
+def test_a_later_postponement_does_not_open_the_night_for_a_line_that_came_too_late():
+    # G0 was the first game. It was postponed later, so a line stored after its tipoff still comes too late.
+    late = _full_row(recorded_pl="2026-12-01T20:00:00")
+    early = _game("G0", tipoff="2026-12-01T17:30:00+00:00", fixture_state="postponed")
+    assert _day_bets(_read(late, results_queue=[{**early, "source_observed_at_utc": AFTER}, _game()])) == []
+    known = _read(late, results_queue=[{**early, "source_observed_at_utc": "2026-12-01T12:00:00+00:00"}, _game()])
+    assert _day_bets(known) == [("G1", False, None)]
+
+
+def test_a_line_that_evaluation_has_settled_is_never_a_postponement():
+    book = _read(_full_row(**WIN), results_queue=[_game(fixture_state="postponed", source_observed_at_utc=BEFORE)])
+    assert _day_bets(book, EVERY) == [("G1", False, WON)]
 
 
 def test_the_first_tipoff_of_a_past_night_counts_a_game_that_had_no_forecast():
@@ -396,13 +454,28 @@ def test_tonight_names_only_facts_the_exports_have():
     assert "The game has started" in texts([_line(hour=21, stored=20)])
 
 
-def test_tonight_leaves_out_postponed_games_and_finished_bets_from_the_totals():
-    postponed = {"G1": Fixture("G1", DAY, "BOS", "NYK", _tip(DAY), "postponed")}
-    night = _night([_line("G1"), _line("G2", result=LOST), _line("G3")], fixtures=postponed)
+def test_tonight_keeps_a_bet_postponed_later_as_a_refund_and_drops_one_known_before():
+    rows = (_full_row(ev_robust="0.09"), _full_row(fixture_id="G2"))
+    games = [_game(fixture_state="postponed"), _game("G2")]
+    for strategy, others in ((BEST_DAY, 0), (BEST_GAME, 1), (EVERY, 1)):
+        view = View(strategy)
+        known = _read(*rows, market_fixtures=games, control_status=_verified(BEFORE))
+        night = summary.tonight(known, view, NOW)
+        assert [row.line.fixture_id for row in night.rows] == ["G2"] and night.stake == 100
+        assert [item.reason for item in night.uncounted] == ["Postponed or moved before the first tipoff"]
+        later = _read(*rows, market_fixtures=games, control_status=_verified("2026-12-02T01:00:00+00:00"))
+        night = summary.tonight(later, view, _tip(DAY, 25.5))
+        refund = next(row for row in night.rows if row.line.fixture_id == "G1")
+        assert refund.chosen and refund.checks == ("The game was postponed or moved: a bet on it is a refund",)
+        assert len(night.open_bets) == others and night.stake == 100 * others  # The refund is not at stake.
+        # The page says the same on the evening and in the record afterwards.
+        assert {row.line for row in night.bets} == set(choose(later.lines, MAIN, strategy, later.first_tipoffs))
+
+
+def test_tonight_leaves_finished_bets_out_of_the_totals():
+    night = _night([_line("G2", result=LOST), _line("G3")])
     assert night.games == 2 and [row.line.fixture_id for row in night.bets] == ["G2", "G3"]
     assert night.stake == 100 and [row.line.fixture_id for row in night.open_bets] == ["G3"]
-    moved = {"G1": Fixture("G1", "2026-12-05", "BOS", "NYK", _tip("2026-12-05"), "scheduled")}
-    assert _night([_line("G1")], fixtures=moved).games == 0
 
 
 # --- Parity with the Evaluation exports -----------------------------------------------------------------------

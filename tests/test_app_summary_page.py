@@ -134,6 +134,32 @@ def test_every_bet_lists_all_finished_picks_and_marks_the_skipped_ones(demo):
     assert set(table["Result"]) == {"Won", "Lost", "Refunded"}
 
 
+def test_a_bet_on_a_game_postponed_later_shows_as_refunded(demo):
+    paths = AppPaths(demo, True)
+    book = summary.read_book(lambda key: data.read_table(paths, key).rows)
+    bet = next(line for line in choose_main(book) if line.game_date == "2026-01-14")
+    # The provider postponed the game after the evening: no final, and the state was read the next morning.
+    for key in ("market_journal", "q1_journal"):
+        rows = [{**row, "used_in_evaluation": "No", "evaluation_note": "Awaiting final"}
+                | {name: None for name in row if name.endswith(("result", "profit", "actual")) or name == "final_total"}
+                if row["fixture_id"] == bet.fixture_id else row for row in data.read_table(paths, key).rows]
+        write_csv(data.path_of(paths, key), data.EXPORTS[key].columns, rows)
+    queue = data.read_table(paths, "results_queue").rows
+    write_csv(data.path_of(paths, "results_queue"), data.EXPORTS["results_queue"].columns, [*queue, {
+        "fixture_id": bet.fixture_id, "game_date": bet.game_date, "away_team_id": bet.away, "home_team_id": bet.home,
+        "tipoff_utc": bet.tipoff.isoformat(), "fixture_state": "postponed",
+        "source_observed_at_utc": "2026-01-15T15:00:00+00:00"}])
+    app = _open("Every bet")
+    table = app.dataframe[0].value
+    row, = table[table["Result"] == "Refunded, game postponed"].to_dict("records")
+    assert row["Game"] == bet.game and row["Your bet"] == "100\u00a0PLN" and row["Profit"] == "0\u00a0PLN"
+    assert "1 refunded because the game was postponed or moved" in _texts(_tab(app, "Results"))
+
+
+def choose_main(book):
+    return summary.choose(book.lines, summary.DEFAULT_STAKES, summary.BEST_GAME, book.first_tipoffs)
+
+
 def test_every_tab_survives_missing_lines_games_and_results(demo, monkeypatch):
     # A summer day: the season stays, but there is no game tonight.
     monkeypatch.setattr(ui, "now", lambda: datetime.fromisoformat("2026-08-20T18:00:00+00:00"))

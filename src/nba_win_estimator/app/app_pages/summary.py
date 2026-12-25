@@ -238,7 +238,7 @@ if tonight.open:
     with tonight:
         night = summary.tonight(book, view, now)
         st.caption(f"NBA date {summary.day_text(night.game_date)}, by your rules")
-        if not night.games:
+        if not night.games and not night.rows:
             st.markdown("## No games tonight")
             st.caption("No game of this NBA date is in the exports. Daily Update reads the schedule.")
         else:
@@ -246,7 +246,7 @@ if tonight.open:
             st.markdown("## " + (f"{summary.plural(count, 'bet')} tonight" if count
                                  else "No open bet left tonight" if night.bets else "No bet tonight"))
         st.markdown(summary.real_money_sentence(verdict))
-        if night.games and no_stake:
+        if (night.games or night.rows) and no_stake:
             st.info("Every stake is 0, so nothing is bet. Set a stake above.", icon=":material/payments:")
         elif night.games and not night.graded:
             st.info("No graded line for tonight with these filters. Enter lines on the Inputs page and import them.",
@@ -261,7 +261,8 @@ if tonight.open:
                 column.metric(label, value)
         if len(night.bets) > len(night.open_bets):
             finished = len(night.bets) - len(night.open_bets)
-            st.caption(f"{summary.plural(finished, 'bet')} of tonight already finished and left out of these amounts.")
+            st.caption(f"{summary.plural(finished, 'bet')} of tonight already finished or refunded and left out of these "
+                       "amounts.")
         if night.shared_games:
             st.info(f"More than one bet on the same game: {', '.join(night.shared_games)}. Such bets often win or lose "
                     "together, so the risk is larger than it looks.", icon=":material/link:")
@@ -363,7 +364,7 @@ if strategies.open:
 
 if bets.open:
     with bets:
-        finished = [line for line in picks if line.settled]
+        finished = [line for line in picks if line.settled or line.void]
         mine = set(summary.choose(picks, view.stakes, view.strategy, first_tipoffs))
         if not finished:
             _nothing_settled()
@@ -376,7 +377,8 @@ if bets.open:
             shown = [line for line in reversed(finished) if saved["grade"] in ("All", line.grade)]
             ui.show([{
                 "date": line.game_date, "game": line.game, "market": summary.MARKET[line.market].short,
-                "grade": line.grade, "pick": line.pick, "odds": line.odds, "points": line.points, "result": line.result,
+                "grade": line.grade, "pick": line.pick, "odds": line.odds, "points": line.points, "result": line.result or
+                ("Refunded, game postponed" if line in mine else "Game postponed"),
                 "bet": summary.plain(view.stakes[line.grade]) if line in mine else "not bet",
                 "profit": summary.money(summary.gain(line, view.stakes[line.grade])) if line in mine else "not bet",
             } for line in shown], {
@@ -385,4 +387,5 @@ if bets.open:
             }, formats={"odds": ui.ODDS, "points": "%.0f"}, key="summary_bets", pinned=("date",), height=560,
                 alt="Finished picks, newest first, with the bets the strategy skipped marked")
             st.caption("Newest first. *not bet* marks the finished picks that your strategy or your stakes skipped. A "
-                       "refunded bet gives the stake back.")
+                       "refunded bet gives the stake back. *Refunded, game postponed* means that the game was postponed "
+                       "or moved after the choice; such a bet is not counted as settled.")
