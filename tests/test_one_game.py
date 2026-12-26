@@ -953,3 +953,62 @@ def test_a_newer_reading_in_the_journal_leaves_out_that_game_only(world, monkeyp
     world.at("2027-01-10T17:08")
     assert world.run() == 0 and world.status == "Success"
     assert world.journal.forecasts[-1]["generated_at_utc"] > "2027-01-10T17:08" and _name(game) not in world.message
+
+
+@pytest.mark.parametrize("row", [None, [], "ATL", 7])
+def test_a_row_that_is_no_game_at_all_stops_nothing(world, row):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    world.odd_rows = [row]
+    assert world.daily("2027-01-10") == world.ids("2027-01-10")
+    assert world.status == "Review" and "cannot be read" in world.message
+    world.odd_rows = []
+    _ordinary(world, "2027-01-11", "2027-01-11")
+    assert _cutoff(world) == "2027-01-10"
+
+
+def test_data_status_names_every_game_that_was_called_off_or_moved(world):
+    """The status line has room for six. The page has it for all."""
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    today, earlier = world.slate("2027-01-10"), world.slate("2027-01-09")
+    for game in today:
+        game.fields = {"status_state": "postponed", "postponed": True}
+    names = [*map(_name, today), *map(_name, earlier)]
+    for game in earlier:
+        world.move(game, "2027-01-20")
+    assert world.daily("2027-01-10") == set() and "4 more games, see Data status" in world.message
+    status = {row["item"]: row["value"] for row in world.table("control_status.csv")}
+    assert all(name in status["Games Changed"] for name in names) and "Games To Check" not in status
+    world.daily("2027-01-11")
+    assert "Games Changed" not in {row["item"] for row in world.table("control_status.csv")}
+
+
+@pytest.mark.parametrize("tipoff", [None, "2027-01-10T05:00:00Z", "2027-01-08T01:00:00Z"], ids=["none", "midnight", "earlier"])
+def test_a_final_of_today_without_a_valid_tipoff_waits_for_the_end_of_its_date(world, tipoff):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.fields = {"datetime": tipoff, "status_state": "final", "home_team_score": 101, "visitor_team_score": 99}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert _key(game) not in world.results()
+    assert world.status == "Review" and f"{_name(game)} is left out: the provider gives its status as final" in world.message
+    _ordinary(world, "2027-01-11", "2027-01-11")
+    assert world.results()[_key(game)]["home_score"] == 101
+
+
+def test_a_game_of_today_with_a_recorded_exception_is_named(world, monkeypatch):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    monkeypatch.setitem(current_data.SCHEDULE_EXCEPTIONS, (game.day, frozenset({game.home, game.away})), "moved")
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert f"{_name(game)} is left out: recorded in SCHEDULE_EXCEPTIONS" in world.message and world.status == "Success"
+
+
+def test_an_error_nobody_expected_is_recorded_as_an_error(world, monkeypatch):
+    """Data status must not keep the status of an earlier run when an update dies."""
+    _ordinary(world, "2027-01-08", "2027-01-08")
+    with monkeypatch.context() as patch:
+        patch.setattr(daily_forecast, "build_elo_history", lambda *_args, **_kwargs: _raise(TypeError("no tipoff")))
+        world.at("2027-01-09T17:00")
+        assert world.run() == 1
+    assert world.status == "Error" and world.message == "Unexpected error, TypeError: no tipoff"
+    assert "Traceback" in world.output and "build_elo_history" in world.output
+    assert world.daily("2027-01-09", hour=18) == world.ids("2027-01-09") and world.status == "Success"

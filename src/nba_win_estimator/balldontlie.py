@@ -211,8 +211,7 @@ def _games(rows, key: str = "") -> tuple[dict, ...]:
         raise BallDontLieError("Invalid BALLDONTLIE Games rows")
     games: dict[object, dict] = {}
     for number, row in enumerate(rows):
-        if not isinstance(row, dict):
-            raise BallDontLieError("Invalid BALLDONTLIE Games row")
+        row = row if isinstance(row, dict) else {}
         game = _safe_fields(row, GAME_FIELDS, key)
         game_id = game.get("id")
         if type(game_id) is not int or game_id < 1:

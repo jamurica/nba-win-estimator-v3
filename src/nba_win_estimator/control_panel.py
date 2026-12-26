@@ -10,6 +10,7 @@ import os
 import sqlite3
 import sys
 import time
+import traceback
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -433,6 +434,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     }
     if values.get("game_warnings"):
         summary["Games To Check"] = "; ".join(values["game_warnings"])
+    if values.get("game_notes"):
+        summary["Games Changed"] = "; ".join(values["game_notes"])
     if values.get("ensemble_status") or values.get("ensemble_candidate"):
         summary.update({
             "Ensemble Status": values.get("ensemble_status"),
@@ -693,7 +696,10 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
     with _locked(output / "update.lock"), track_requests() as usage, held_exports() as held:
         try:
             message, details = _dispatch(data_dir, operation, day, controls, entries, confirmed=confirmed)
-        except (OSError, sqlite3.Error, ValueError, BadZipFile) as error:
+        except Exception as error:
+            expected = isinstance(error, (OSError, sqlite3.Error, ValueError, BadZipFile))
+            if not expected:  # A fault in the code. Its place is for the run log, its status for everyone.
+                print(_scrub(traceback.format_exc()), file=sys.stderr)
             if OPERATIONS[operation] in DATA_REFRESH_OPERATIONS:
                 mark_daily_stale(output, day)
                 if controls.get("_ensemble"):
@@ -701,7 +707,8 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             details = {"ensemble_status": "Stale. See the latest operation error."} if controls.get("_ensemble") and (
                 OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
             ) else None
-            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details, held)
+            message = str(error) if expected else f"Unexpected error, {type(error).__name__}: {error}"
+            _record(output, OPERATIONS[operation], "Error", message, usage, started, details, held)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",

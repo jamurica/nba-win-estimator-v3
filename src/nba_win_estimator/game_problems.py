@@ -19,6 +19,7 @@ from .current_data import (
     FINAL,
     INACTIVE_STATES,
     NEUTRAL_GAMES,
+    RECORDED,
     SCHEDULE_EXCEPTIONS,
     SCHEDULED,
     SUPPORTED_SEASON,
@@ -159,7 +160,7 @@ def complete_season(
     for row, window, typed in missing:
         key = date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]})
         if key in SCHEDULE_EXCEPTIONS:
-            state, problem = "canceled", "recorded in SCHEDULE_EXCEPTIONS"
+            state, problem = "canceled", RECORDED
         elif (other := active.get(key)) is not None:
             state, problem = "canceled", f"the provider lists it as {other.fixture.game_id} now"
             notes.append(f"{_name(row)}: {problem}. Earlier forecasts and lines of {row['fixture_id']} stay without a result")
@@ -208,11 +209,13 @@ def slate_games(observations: Iterable[GameObservation], day: date, checked_at: 
                 ) -> tuple[list[GameObservation], list[str], list[str]]:
     """The games of ``day`` that can be forecast now, and why another one is left out, as warnings and as notes.
 
-    A game that began or ended after its tipoff needs no word, and one with a problem has its own.
+    A game that began or ended after its tipoff needs no word, and one with another problem has its own.
     """
     upcoming, warnings, notes = [], [], []
     for row in observations:
         if row.fixture.game_date != day or row.problem:
+            if row.fixture.game_date == day and row.problem == RECORDED:
+                notes.append(f"{_named(row)} is left out: {RECORDED}")
             continue
         tipoff, state = valid_tipoff(row.tipoff_utc, day), row.state.replace("_", " ")
         if row.state in INACTIVE_STATES:
@@ -225,7 +228,7 @@ def slate_games(observations: Iterable[GameObservation], day: date, checked_at: 
             warnings.append(f"{_named(row)} is left out: the provider still lists it as scheduled for "
                             f"{tipoff:%Y-%m-%d %H:%M} UTC")
         elif row.state == UNKNOWN or (row.state != SCHEDULED and tipoff is not None and checked_at < tipoff) or (
-                row.state not in {SCHEDULED, FINAL, "in_progress"} and tipoff is None):
+                row.state not in {SCHEDULED, "in_progress"} and tipoff is None):
             warnings.append(f"{_named(row)} is left out: the provider gives its status as {state}")
     return sorted(upcoming, key=lambda row: (row.tipoff_utc, row.fixture.game_id)), warnings, notes
 
@@ -258,6 +261,8 @@ def _waiting(row: dict, now: datetime) -> str:
     name, opens = _name(row), manual_opens(row)
     if row.get("source_problem"):
         return f"{name} {row['source_problem']}. It does not count as played"
+    if row["fixture_state"] == FINAL and _tipoff(row) is None:
+        return f"{name}: the provider lists a final score without a valid tipoff time. It counts once its date is over"
     if row["fixture_state"] == FINAL:
         return f"{name}: the provider lists a final score before the scheduled tipoff. It does not count"
     if opens is None:

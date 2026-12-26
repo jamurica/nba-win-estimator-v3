@@ -690,11 +690,11 @@ def _observe(
         )
         fixtures[fixture_id] = row
         if row["fixture_state"] == "final":
-            if row["tipoff_utc"] is not None:
+            if _tipoff(row) is not None:
                 if observed_at <= row["tipoff_utc"]:
                     continue  # Not a result: it stays an unsettled game, which Daily Update names.
             elif observation.fixture.game_date >= observation.observed_at.astimezone(LEAGUE_ZONE).date():
-                # Date-only observations need a closed Eastern date to enter effective history.
+                # A final without a valid tipoff needs a closed Eastern date to enter effective history.
                 continue
             scores = _scores({"home_score": observation.home_score, "away_score": observation.away_score})
             _append_result(connection, latest, row, scores, API_RESULT, observed_at)

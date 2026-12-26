@@ -102,6 +102,7 @@ class SeasonWorld:
         monkeypatch.setattr(daily_forecast, "_archive", lambda data_dir: [])
         for module in (daily_forecast, source_state):
             monkeypatch.setattr(module, "CLOSED_SEASONS", ())
+        self.odd_rows = []
         self._schedule()
         self._ensembles(candidate)
         app_inputs.write_source(path, now=REAL(2026, 10, 1, tzinfo=UTC))
@@ -169,7 +170,7 @@ class SeasonWorld:
         assert cursor is None and key == "made-up-key"
         rows = [row for game in self.games.values() if game.listed
                 and query["start_date"] <= (row := self.row(game))["date"] <= query["end_date"]]
-        return balldontlie._games(rows[:100], key), None
+        return balldontlie._games([*rows, *self.odd_rows][:100], key), None
 
     def _game(self, number, key):
         """The answer to a request for one game, also when the list leaves the game out."""

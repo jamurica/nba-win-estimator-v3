@@ -82,6 +82,7 @@ NEUTRAL_GAMES = {
 # date at a neutral site also gets its new date in NEUTRAL_GAMES. docs/MAINTENANCE_GUIDE.md
 MOVED, CANCELLED = "moved", "cancelled"
 SCHEDULE_EXCEPTIONS: dict[tuple[date, frozenset[str]], str] = {}
+RECORDED = "recorded in SCHEDULE_EXCEPTIONS"
 
 
 @dataclass(frozen=True, slots=True)

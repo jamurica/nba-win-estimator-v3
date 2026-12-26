@@ -21,6 +21,7 @@ from .current_data import (
     DAY,
     FINAL,
     INACTIVE_STATES,
+    RECORDED,
     SCHEDULE_EXCEPTIONS,
     SOURCE_TEAMS,
     SUPPORTED_SEASON,
@@ -255,7 +256,7 @@ def without_result(row: GameObservation, state: str, problem: str) -> GameObserv
 
 def _recorded_exception(row: GameObservation) -> GameObservation:
     if matchup(row) in SCHEDULE_EXCEPTIONS and row.state not in INACTIVE_STATES | {FINAL}:
-        return without_result(row, "canceled", "recorded in SCHEDULE_EXCEPTIONS")
+        return without_result(row, "canceled", RECORDED)
     return row
 
 
