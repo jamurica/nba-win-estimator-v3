@@ -13,6 +13,7 @@ from nba_win_estimator.forecast_ledger import (
     record_update,
     settle_results,
 )
+from nba_win_estimator.members import BASE_MEMBERS
 from nba_win_estimator.model_registry import (
     activate_model,
     load_ensemble_candidate,
@@ -22,7 +23,6 @@ from nba_win_estimator.model_registry import (
 from nba_win_estimator.v40_live import (
     COMPARISON_FILE,
     SLATE_FILE,
-    VARIANTS,
     EnsembleSlate,
     issue_candidate_rows,
     issue_shadow_rows,
@@ -35,12 +35,13 @@ DAY = date(2026, 12, 3)
 TIP = datetime(2026, 12, 4, 1, tzinfo=UTC)
 ISSUED = TIP - timedelta(hours=2)
 VERSION = "v40-ensemble-20250413-0000000000000001"
+VARIANTS = (*BASE_MEMBERS, "ensemble")
 
 
 def _slate():
     fixture = Fixture("bdl:10", 2027, DAY, "BOS", "NYK")
     observation = GameObservation(fixture, SCHEDULED, TIP, ISSUED - timedelta(minutes=1), "a" * 64)
-    candidate = SimpleNamespace(model_version=VERSION, parameters_sha256="b" * 64)
+    candidate = SimpleNamespace(model_version=VERSION, parameters_sha256="b" * 64, members=BASE_MEMBERS)
     row = FeatureRow(fixture, {"home_elo": 1550, "away_elo": 1500, "elo_diff": 50}, 0.6)
     prediction = V40Prediction(116.0, 110.0, 0.6, {"home_points": {"80": (99.0, 127.0)}},
                                {"raw": None}, {"raw": 2.5})

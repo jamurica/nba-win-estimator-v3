@@ -59,15 +59,29 @@ def _as_schema_one(artifact: bytes) -> bytes:
     body = json.loads(artifact)
     body.pop("model_version")
     body["schema"] = 1
+    del body["members"]
     for calibration in body["calibrations"].values():
-        del calibration["residual_total"], calibration["total_bias"]
+        del calibration["residual_total"], calibration["total_bias"], calibration["residual_pairs"]
     return _with_version(body)
 
 
-def test_schema_two_stores_sorted_total_residuals_and_their_mean():
+def _as_schema_two(artifact: bytes) -> bytes:
+    """Rebuild the same parameters exactly as the v4.1 to v5.0 code serialized them."""
+    body = json.loads(artifact)
+    body.pop("model_version")
+    body["schema"] = 2
+    del body["members"]
+    for calibration in body["calibrations"].values():
+        del calibration["residual_pairs"]
+    return _with_version(body)
+
+
+@pytest.mark.parametrize("schema", [2, 3])
+def test_artifacts_store_sorted_total_residuals_and_their_mean(schema):
     rows, artifact, fitted = _artifact()
+    artifact = _as_schema_two(artifact) if schema == 2 else artifact
     restored = V40Ensemble.from_bytes(artifact, expected_sha256=hashlib.sha256(artifact).hexdigest())
-    assert ARTIFACT_SCHEMA == restored.schema == 2 and restored.supports_market_totals
+    assert restored.schema == schema and ARTIFACT_SCHEMA == 3 and restored.supports_market_totals
     for name, calibration in restored.calibrations.items():
         assert calibration.supports_market_totals
         assert np.all(np.diff(calibration.residual_total) >= 0)
@@ -77,6 +91,22 @@ def test_schema_two_stores_sorted_total_residuals_and_their_mean():
     ensemble = fitted["ensemble"]
     assert replace(ensemble, residual_total=None, total_bias=None).parameters().keys() == (
         ensemble.parameters().keys() - {"residual_total", "total_bias"})
+
+
+def test_schema_two_artifact_forecasts_and_prices_exactly_as_before():
+    rows, artifact, _ = _artifact()
+    old = _as_schema_two(artifact)
+    current = V40Ensemble.from_bytes(artifact, expected_sha256=hashlib.sha256(artifact).hexdigest())
+    previous = V40Ensemble.from_bytes(old, expected_sha256=hashlib.sha256(old).hexdigest())
+    assert previous.schema == 2 and previous.members == current.members == MODEL_NAMES
+    inputs = [FeatureRow(Fixture("future-demo", 2025, rows[-1].game.game_date + timedelta(days=1), "BOS", "PHI"),
+                         rows[-1].features, 0.5)]
+    assert previous.predict_many(inputs) == current.predict_many(inputs)
+    for name in (*MODEL_NAMES, "ensemble"):
+        assert previous.calibrations[name].residual_pairs is None
+        for line in (205.5, 214, 230.5):
+            assert (previous.calibrations[name].total_probabilities(214.0, line)
+                    == current.calibrations[name].total_probabilities(214.0, line))
 
 
 def test_schema_one_artifact_forecasts_exactly_as_before_without_market_probabilities():
@@ -99,7 +129,7 @@ def test_schema_one_artifact_forecasts_exactly_as_before_without_market_probabil
     mixed = json.loads(legacy)
     mixed.pop("model_version")
     mixed["calibrations"]["M1"] = json.loads(artifact)["calibrations"]["M1"]
-    for schema in (1, 2, 3):
+    for schema in (1, 2, 3, 4):
         payload = _with_version({**mixed, "schema": schema})
         with pytest.raises(ValueError, match="schema|metadata"):
             V40Ensemble.from_bytes(payload, expected_sha256=hashlib.sha256(payload).hexdigest())

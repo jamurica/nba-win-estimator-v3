@@ -43,10 +43,13 @@ from .forecast_ledger import (
     write_csv,
 )
 from .freshness import FRESH_DATA, STALE, STALE_DATA, FreshnessIndex
+from .members import BASE_MEMBERS, KNOWN_MEMBERS
 from .total_shrink import ShrinkSetting, season_of, setting, shrink_price
 
-COMPONENTS = ("M1", "M2", "M3", "M4")
-FIVE_MODELS = ("Champion", *COMPONENTS)
+COMPONENTS = KNOWN_MEMBERS  # The members listed beside a price. A version without M5b has no value for it.
+# The model range and the agreement count of the tier rule. A five-member ensemble keeps these five models, so the
+# rule and its thresholds stay what they were.
+FIVE_MODELS = ("Champion", *BASE_MEMBERS)
 MANUAL_SOURCE = "manual"
 PRICED = "Priced"
 NO_FORECAST = "No eligible ensemble forecast"
@@ -285,7 +288,7 @@ def price_line(line: Mapping, bundle: Mapping[str, dict], load: ModelLoader, set
         "p_over": None, "p_under": None, "p_push": None, "ev_over": None, "ev_under": None,
         "side": None, "ev": None, "ev_robust": None, "min_odds": None, "fair_line": None, "fair_edge": None,
         "method": None, "bias": None, "shadow": None, "totals": dict.fromkeys(FIVE_MODELS), "model_range": None, "agree_count": None,
-        "weighted_components": [], "component_p_over": dict.fromkeys(COMPONENTS),
+        "weighted_components": [], "component_p_over": dict.fromkeys(BASE_MEMBERS),
         "thresholds": settings.thresholds(), "computed_at_utc": line["recorded_at_utc"],
     }
     ensemble = bundle.get("ensemble")

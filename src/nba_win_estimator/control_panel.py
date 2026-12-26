@@ -38,6 +38,7 @@ from .forecast_ledger import (
 )
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
+from .members import DEFAULT_RECIPE, RECIPES
 from .model_registry import (
     ENSEMBLE_VERSION,
     PROMOTION_GATE_COLUMNS,
@@ -505,6 +506,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". " + result["learning_notice"]
         if result.get("ensemble_status"):
             message += ". " + result["ensemble_status"]
+        if result.get("ensemble_candidate_problem"):
+            message += ". Candidate: " + result["ensemble_candidate_problem"]
         if result.get("market_error"):
             message += ". " + result["market_error"]
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
@@ -532,7 +535,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         current = registry_rows(data_dir, frozen_v3=frozen)
         champion = next(row["model_version"] for row in current if row["is_active"])
         if operation == "train-ensemble":
-            notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"])
+            notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"],
+                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE))
             evaluate_ensemble(data_dir, champion=champion)
         else:
             notice = evaluate_ensemble(data_dir, champion=champion)
@@ -639,7 +643,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
-                  "team_box_stale")
+                  "team_box_stale", "ensemble_candidate_problem")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0
@@ -671,6 +675,8 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
     parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
+    parser.add_argument("--recipe", choices=tuple(RECIPES),
+                        help="Members of a new ensemble: five (M1-M4 and M5b, the default) or four (M1-M4)")
     args = parser.parse_args(argv)
     try:
         if app_inputs.input_source(args.data_dir) != app_inputs.APP:
@@ -686,6 +692,7 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
             return
         controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
+        controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

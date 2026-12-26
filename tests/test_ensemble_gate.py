@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from nba_win_estimator import ensemble_gate, model_registry
+from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
+from nba_win_estimator.app_inputs import request_errors
+from nba_win_estimator.daily_forecast import CURRENT_OUTPUT
 from nba_win_estimator.ensemble_gate import (
     DROP_AFTER,
     GATE_FILE,
@@ -24,8 +26,14 @@ from nba_win_estimator.ensemble_gate import (
     log_losses,
     sample_end,
 )
-from nba_win_estimator.forecast_ledger import LedgerSnapshot, read_snapshot, utc_text
+from nba_win_estimator.forecast_ledger import (
+    LedgerSnapshot,
+    read_snapshot,
+    utc_text,
+    write_csv,
+)
 from nba_win_estimator.model_registry import (
+    REGISTRY_COLUMNS,
     activate_ensemble,
     active_ensemble,
     ensemble_roles,
@@ -52,7 +60,11 @@ def registry(tmp_path, monkeypatch):
     def load(path, *, expected_sha256):
         version, trained = path.read_text(encoding="utf-8").split("|")
         return SimpleNamespace(model_version=version, training_cutoff=date(2026, 12, 13),
-                               trained_at_utc=datetime.fromisoformat(trained))
+                               trained_at_utc=datetime.fromisoformat(trained), parameters_sha256="a" * 64,
+                               members=("M1", "M2", "M3", "M4"),
+                               metadata={"features": ["M1", "M2", "M3", "M4"], "validation": {},
+                                         "training": {"start": "2018-10-16", "end": "2026-04-12", "observations": 9000,
+                                                      "start_season": 2019, "end_season": 2026}})
 
     monkeypatch.setattr(V40Ensemble, "load", load)
     bases = {}
@@ -313,6 +325,60 @@ def test_gate_step_is_blind_before_the_verdict_and_freezes_it(registry, tmp_path
     assert _manifest(registry.path)["ensemble_gate_verdicts"][FIRST] == verdict
 
 
+def _gate_row(folder):
+    with (folder / GATE_FILE).open(encoding="utf-8", newline="") as stream:
+        row, = csv.DictReader(stream)
+    return row
+
+
+def test_the_reason_for_missing_candidate_rows_stays_until_the_next_update_with_forecasts(registry, tmp_path):
+    registry.add(FIRST, NOW)
+    few = _snapshot([(date(2026, 12, 20), "final", True)] * 3)
+    moment = datetime(2026, 12, 22, tzinfo=UTC)
+
+    def update(message, forecasting):
+        slate = SimpleNamespace(gate_message=message)
+        status = daily_forecast._gate_status(registry.path, tmp_path, few, DAY, slate, forecasting=forecasting)
+        return status.get("ensemble_candidate_problem"), _gate_row(tmp_path)["reasons"]
+
+    assert update("M5b failed.", True) == ("M5b failed.", "M5b failed.")
+    assert update("", False) == (None, "M5b failed.")  # Rebuild, Manual Results, Force and Resolve issue nothing.
+    assert update("Not verified.", False) == ("Not verified.", "Not verified.")
+    assert update("", True) == (None, "")  # This update journaled the Candidate again.
+    assert update("", False) == (None, "")
+    update("M5b failed.", True)
+    registry.add(SECOND, NOW + timedelta(hours=1))
+    gate_step(registry.path, tmp_path, few, DAY, now=moment, problem=None)
+    row = _gate_row(tmp_path)
+    assert (row["candidate_model_version"], row["reasons"]) == (SECOND, "")  # Never the reason of another Candidate.
+
+
+def test_the_app_can_activate_the_candidate_right_after_the_update_that_gave_the_verdict(
+        registry, tmp_path, monkeypatch):
+    moment = datetime(2027, 1, 25, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment
+
+    monkeypatch.setattr(daily_forecast, "datetime", Clock)
+    monkeypatch.setattr(model_registry, "datetime", Clock)
+    registry.add(FIRST, NOW)
+    output = tmp_path / CURRENT_OUTPUT
+    start = date(2026, 12, 20)
+    games = _snapshot([(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)])
+    for row in games.results:
+        row["home_score"] = 112  # Every home win suits the Candidate best, so the gate passes.
+    output.mkdir(parents=True)
+    write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, model_registry.registry_rows(tmp_path))
+    ask = {"operation": "model", "values": {"model_id": FIRST, "reason": "The gate passed"}, "confirmation": "CONFIRM"}
+    assert request_errors(tmp_path, ask)
+    status = daily_forecast._gate_status(tmp_path, output, games, DAY, SimpleNamespace(gate_message=""), forecasting=True)
+    assert status["ensemble_gate_verdict"] == "Pass"
+    assert request_errors(tmp_path, ask) == []
+
+
 def test_log_losses_clip_certain_probabilities():
     losses = log_losses([0.0, 1.0, 0.5], [True, True, False])
     assert np.isfinite(losses).all() and losses[1] == pytest.approx(1e-6, rel=1e-3) and losses[2] == pytest.approx(
@@ -446,7 +512,7 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     fits = []
     monkeypatch.setattr(q1_experiment, "prepare", lambda *args, **kwargs: inputs)
     monkeypatch.setattr(q1_experiment, "recorded_replay", lambda *args: {"identical": True})
-    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows: np.zeros((len(rows), 2)))
+    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history: np.zeros((len(rows), 2)))
     monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: np.zeros((len(rows), 2)))
     monkeypatch.setattr(v40_model, "eligible", lambda row: True)
     monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
@@ -556,13 +622,20 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
     monkeypatch.setattr(v40_data, "load_advanced", lambda data_dir, history: SimpleNamespace(
         games={"g": 1}, summary={"snapshots": {}, "seasons": {}}))
     monkeypatch.setattr(v40_features, "build_matrix", lambda history, labels, config: seen.setdefault("history", history))
-    monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: seen.update(kwargs))
+    monkeypatch.setattr(v40_workflow, "check_closed_games", lambda history: ["a corrected game"])
     monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(run) or
-                        SimpleNamespace(model_version=FIRST))
+                        SimpleNamespace(model_version=FIRST, members=seen["members"]))
     monkeypatch.setattr(v40_workflow, "write_total_calibration_view", lambda *args: None)
-    v40_workflow.train_ensemble(tmp_path, day)
+    assert "(5 members: M1–M4 and M5b)" in v40_workflow.train_ensemble(tmp_path, day)
+    assert seen["provenance"]["corrected_closed_games"] == ["a corrected game"]
     assert [game.game_date for game in seen["history"]] == [day - timedelta(days=1)]
     assert len(written) == 1
+    assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four")
+    assert "corrected_closed_games" not in seen["provenance"]
+    with pytest.raises(ValueError, match="recipe"):
+        v40_workflow.train_ensemble(tmp_path, day, recipe="six")
+    assert len(written) == 2
     # The training-run comparison and PIT files are written by register_run only, which training alone calls.
     source = (Path(v40_workflow.__file__).parent).glob("*.py")
     writers = [path.name for path in source if "register_run(" in path.read_text(encoding="utf-8")]

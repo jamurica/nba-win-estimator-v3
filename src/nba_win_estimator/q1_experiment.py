@@ -68,11 +68,11 @@ from .v40_data import load_advanced
 from .v40_experiment import _block_interval, _phase, _pit_summary
 from .v40_features import build_fixture_rows, build_matrix
 from .v40_model import (
-    MODEL_NAMES,
     ScoreCalibration,
     V40Ensemble,
     advanced_ready,
     eligible,
+    member_points,
 )
 
 ENSEMBLE_VERSION = "v40-ensemble-20250413-462ab9a096eaaffe"
@@ -210,34 +210,37 @@ def v3_points(frozen: FrozenV3Model, rows: Sequence[FeatureRow]) -> Vector:
     return points
 
 
-def ensemble_points(ensemble: V40Ensemble, rows: Sequence[FeatureRow]) -> Vector:
-    """Fused v4 home and away points from stored parameters; unavailable without verified possession inputs."""
+def ensemble_points(ensemble: V40Ensemble, rows: Sequence[FeatureRow],
+                    history: Sequence[Game] | None = None) -> Vector:
+    """Fused v4 home and away points from stored parameters; unavailable without verified possession inputs.
+
+    ``history`` holds the finished games M5b replays; an ensemble without M5b does not need it.
+    """
     if not rows:
         return np.empty((0, 2))
-    stack = np.stack([ensemble.models[name].predict(rows) for name in MODEL_NAMES], axis=1)
-    return ensemble.fusion.combine(stack)
+    return ensemble.fusion.combine(np.stack(list(member_points(ensemble.models, rows, history).values()), axis=1))
 
 
 def v4_out_of_sample_start(ensemble: V40Ensemble) -> date:
     return date.fromordinal(date.fromisoformat(ensemble.metadata["training"]["end"]).toordinal() + 1)
 
 
-def v4_points(ensemble: V40Ensemble, rows: Sequence[FeatureRow]) -> Vector:
+def v4_points(ensemble: V40Ensemble, rows: Sequence[FeatureRow], history: Sequence[Game] | None = None) -> Vector:
     start = v4_out_of_sample_start(ensemble)
     points = np.full((len(rows), 2), np.nan)
     chosen = [index for index, row in enumerate(rows) if row.game.game_date >= start]
     if chosen:
-        points[chosen] = ensemble_points(ensemble, [rows[index] for index in chosen])
+        points[chosen] = ensemble_points(ensemble, [rows[index] for index in chosen], history)
     return points
 
 
-def replay_check(ensemble: V40Ensemble, rows: Sequence[FeatureRow]) -> dict:
+def replay_check(ensemble: V40Ensemble, rows: Sequence[FeatureRow], history: Sequence[Game] | None = None) -> dict:
     """Recompute the artifact's stored ensemble total residuals on its own calibration block."""
     start = v4_out_of_sample_start(ensemble)
     block = [row for row in rows if eligible(row) and start <= row.game.game_date <= ensemble.training_cutoff
              and advanced_ready(row)]
     stored = ensemble.calibrations["ensemble"].residual_total
-    points = ensemble_points(ensemble, block)
+    points = ensemble_points(ensemble, block, history)
     actual = np.asarray([row.game.home_score + row.game.away_score for row in block], dtype=np.float64)
     residuals = np.sort(actual - points.sum(axis=1))
     same = stored is not None and len(residuals) == len(stored)
@@ -258,15 +261,16 @@ def recorded_replay(data_dir: Path, ensemble: V40Ensemble, history: Sequence[Gam
     """
     snapshots = (ensemble.metadata.get("provenance") or {}).get("team_boxscores")
     if not snapshots:
-        return {**replay_check(ensemble, rows), "box_scores": "current"}
+        return {**replay_check(ensemble, rows, history), "box_scores": "current"}
     games = [game for game in history if game.game_date <= ensemble.training_cutoff]
     advanced = load_advanced(data_dir, games, recorded=snapshots)
     original = build_matrix(games, advanced.games, ensemble.elo_config)
-    return {**replay_check(ensemble, original), "box_scores": "recorded",
-            "revision": box_score_revision(ensemble, original, rows)}
+    return {**replay_check(ensemble, original, games), "box_scores": "recorded",
+            "revision": box_score_revision(ensemble, original, rows, games)}
 
 
-def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], current: Sequence[FeatureRow]) -> dict:
+def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], current: Sequence[FeatureRow],
+                       history: Sequence[Game] | None = None) -> dict:
     """Change of the ensemble total on the calibration block between two box-score versions."""
     start = v4_out_of_sample_start(ensemble)
 
@@ -276,8 +280,8 @@ def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], cu
 
     before, after = block(original), block(current)
     common = [key for key in before if key in after]
-    change = np.abs(ensemble_points(ensemble, [after[key] for key in common]).sum(axis=1)
-                    - ensemble_points(ensemble, [before[key] for key in common]).sum(axis=1))
+    change = np.abs(ensemble_points(ensemble, [after[key] for key in common], history).sum(axis=1)
+                    - ensemble_points(ensemble, [before[key] for key in common], history).sum(axis=1))
     return {"games": len(common), "changed_games": int((change >= REPLAY_TOLERANCE).sum()),
             "added_games": len(after.keys() - before.keys()), "removed_games": len(before.keys() - after.keys()),
             "max_abs_total": float(change.max()) if len(change) else 0.0,
@@ -308,7 +312,7 @@ def journal_check(data_dir: Path, inputs: Inputs) -> dict:
                                       body["home_team_id"], body["away_team_id"])
                     built = build_fixture_rows(inputs.history, [fixture], inputs.advanced.games, inputs.frozen.elo_config)
                     row, future = built[0], future + 1
-                points = ensemble_points(ensemble, [row])[0]
+                points = ensemble_points(ensemble, [row], inputs.history)[0]
                 stored = np.asarray([body["projected_home_points"], body["projected_away_points"]], dtype=np.float64)
                 differences.append(float(np.max(np.abs(points - stored))))
             result[version] = {"forecasts": len(records), "unplayed_fixtures": future,
@@ -597,7 +601,7 @@ def holdout(inputs: Inputs, selection: dict, ensemble: V40Ensemble) -> dict:
     fit_rows = [row for row in rows if row.game.game_date < inputs.calibration_start]
     scored = [row for row in rows if row.game.season_end_year in (CALIBRATION_YEAR, *REPORT_YEARS)]
     actual = q1_targets(scored, labels)
-    v3, v4 = v3_points(inputs.frozen, scored), v4_points(ensemble, scored)
+    v3, v4 = v3_points(inputs.frozen, scored), v4_points(ensemble, scored, inputs.history)
     alphas = selection["alphas"]
     ridges = {variant: Q1Ridge.fit(fit_rows, labels, variant, alphas[variant]) for variant in VARIANTS}
     offsets = AbsenceOffsets(selection["absence_offsets"]["offsets"], selection["absence_offsets"]["intercept"],

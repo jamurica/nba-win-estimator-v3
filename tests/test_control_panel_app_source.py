@@ -124,3 +124,22 @@ def test_app_requests_are_validated_again_before_the_operation(app_dir, calls, c
     assert _main("resolve", "--data-dir", str(app_dir), "--request", resolve) == 0
     q1_controls = calls[-1]["controls"]["_q1"]["controls"]
     assert q1_controls["conflict_id"] == "c-q1" and calls[-1]["controls"]["conflict_id"] is None
+
+
+def test_the_recipe_of_a_new_ensemble_comes_from_the_command_or_the_app(app_dir, calls, tmp_path, monkeypatch):
+    from nba_win_estimator import v40_workflow
+
+    train = ("train-ensemble", "--data-dir", str(app_dir))
+    request = _request(tmp_path, operation="train-ensemble", values={"recipe": "four", "reason": "M5b has a problem"})
+    assert _main(*train) == _main(*train, "--recipe", "four") == _main(*train, "--request", request) == 0
+    assert [call["controls"]["recipe"] for call in calls] == [None, "four", "four"]
+    seen = []
+    monkeypatch.setattr(control_panel, "load_frozen_model", lambda data_dir: None)
+    monkeypatch.setattr(control_panel, "registry_rows", lambda data_dir, frozen_v3: [{"model_version": "v3", "is_active": 1}])
+    monkeypatch.setattr(v40_workflow, "train_ensemble", lambda *args, recipe, **options: seen.append(recipe) or "Registered")
+    monkeypatch.setattr(v40_workflow, "evaluate_ensemble", lambda *args, **options: "")
+    monkeypatch.setattr(control_panel, "write_csv", lambda *args: None)
+    monkeypatch.setattr(control_panel, "promotion_gate_rows", lambda *args, **options: [])
+    for call in calls:
+        control_panel._dispatch(app_dir, "train-ensemble", TODAY, call["controls"], [], confirmed=False)
+    assert seen == ["five", "four", "four"]  # Five members unless four were chosen.

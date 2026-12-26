@@ -5,6 +5,7 @@ import streamlit as st
 
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
+from nba_win_estimator.members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, span
 from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
 
 RANGE_LABELS = {"home": "home", "away": "away", "total": "total", "margin": "margin", "home_win": "home win"}
@@ -54,7 +55,7 @@ with forecasts:
         "ensemble_margin": "Home margin", "ensemble_home_win": "Home win", "ensemble_fair_odds_home": "Fair odds home",
         "ensemble_fair_odds_away": "Fair odds away", "champion_home_win": "Champion home win",
         "champion_fair_odds_home": "Champion fair odds home", "champion_fair_odds_away": "Champion fair odds away",
-        "range_inputs": "M1–M4 inputs", "wide_ranges": "Wide M1–M4 range",
+        "range_inputs": "Member inputs", "wide_ranges": "Wide member range",
     }, formats={
         "ensemble_home": ui.POINTS, "ensemble_away": ui.POINTS, "ensemble_total": ui.POINTS,
         "ensemble_margin": ui.SIGNED, "ensemble_home_win": ui.PROBABILITY, "ensemble_fair_odds_home": ui.ODDS,
@@ -62,8 +63,8 @@ with forecasts:
         "champion_fair_odds_home": ui.ODDS, "champion_fair_odds_away": ui.ODDS,
     }, key="today_forecasts")
     st.caption("The ensemble columns are empty in a Fallback row, where only the Champion forecast was issued. A wide "
-               "range means the M1–M4 models disagree by at least 10 points (team, margin), 15 points (total) or "
-               "0.15 (home win).")
+               "range means the member models (M1–M4, and M5b in a five-member ensemble) disagree by at least 10 "
+               "points (team, margin), 15 points (total) or 0.15 (home win).")
     ui.fair_odds_note()
 
 with lines:
@@ -135,7 +136,8 @@ with detail:
                "high": game.get(f"range_max_{metric}"), "wide": "Wide" if game.get(f"range_wide_{metric}") == "1"
                else ""} for metric in RANGE_METRICS]
     if any(row["low"] is not None for row in ranges):
-        st.caption(f"M1–M4 range ({game.get('range_inputs') or 'inputs unknown'})")
+        members = KNOWN_MEMBERS if game.get(f"{STRENGTH_MEMBER.lower()}_home") else BASE_MEMBERS
+        st.caption(f"Range of {span(members)} ({game.get('range_inputs') or 'inputs unknown'})")
         ui.show(ranges, {"metric": "Metric", "low": "Lowest", "high": "Highest", "wide": "Spread"},
                 formats={"low": "%.2f", "high": "%.2f"}, key="detail_ranges")
     slate_rows = ui.table("slate")

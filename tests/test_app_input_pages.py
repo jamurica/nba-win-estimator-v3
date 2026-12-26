@@ -310,6 +310,20 @@ def test_full_data_refresh_starts_only_after_full_is_typed(app_dir, started):
     assert step.operation == "full" and step.request == {"operation": "full", "values": {}, "confirmation": "FULL"}
 
 
+def test_a_new_ensemble_has_five_members_unless_four_are_chosen(app_dir, started):
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert app.radio(key="dialog_recipe").value == "five" and notes.RECIPE_TEXT in _texts(app)
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request == {"operation": "train-ensemble", "values": {"recipe": "five"}}
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    app.radio(key="dialog_recipe").set_value("four").run()
+    app.text_area(key="dialog_reason_train-ensemble").set_value("M5b has a problem").run()
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request["values"] == {"recipe": "four", "reason": "M5b has a problem"}
+
+
 def test_model_change_needs_a_reason_and_confirm(app_dir, monkeypatch):
     spawned = []
     monkeypatch.setattr(runs, "_spawn", lambda folder, root: spawned.append(folder) or 4242)

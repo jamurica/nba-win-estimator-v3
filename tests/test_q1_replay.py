@@ -33,7 +33,7 @@ def _matrix(games, pace, config=None):
     return [FeatureRow(game, {"pace": pace[game.game_id]}, 0.5) for game in games if game.game_id in pace]
 
 
-def _points(ensemble, rows):
+def _points(ensemble, rows, history=None):
     return np.asarray([[row.features["pace"], row.features["pace"]] for row in rows], dtype=float).reshape(-1, 2)
 
 
