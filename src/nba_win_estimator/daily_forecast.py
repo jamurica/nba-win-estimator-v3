@@ -43,7 +43,7 @@ from .current_data import (
     validate_live_history,
 )
 from .current_model import FrozenV3Model
-from .data import DEFAULT_SEASONS, DataValidationError, Game, _atomic_write
+from .data import DEFAULT_SEASONS, DataValidationError, Game, write_export
 from .drift_warnings import DRIFT_COLUMNS, DRIFT_FILE, write_drift_warnings
 from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
 from .ensemble_gate import gate_step
@@ -661,7 +661,7 @@ def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: da
         status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
                                 problem=problem if problem or forecasting else None))
     except (OSError, ValueError, KeyError, TypeError) as error:
-        status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
+        status["ensemble_gate_error"] = f"The ensemble gate was not evaluated, so Models shows the earlier count. {error}"
     if "ensemble_gate_verdict" in status:
         # This update exported the registry before the verdict, and activation reads the Candidate's status from it.
         write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
@@ -719,7 +719,7 @@ def _write_daily(output: Path, day: date, state: str, message: str, observed: da
         old = path.read_bytes()
         with path.open(encoding="utf-8", newline="") as stream:
             if next(csv.DictReader(stream), {}).get("update_state") == "ready":
-                _atomic_write(output / "daily_forecasts_last_good.csv", old)
+                write_export(output / "daily_forecasts_last_good.csv", old)
     status = _status_row(day, state, message, datetime.now(UTC), utc_text(observed))
     write_csv(path, FORECAST_COLUMNS, [status, *rows])
 
@@ -730,7 +730,7 @@ def mark_daily_stale(output: Path, day: date) -> None:
     if path.is_file() and previous:
         with path.open(encoding="utf-8", newline="") as stream:
             if next(csv.DictReader(stream), {}).get("update_state") == "ready":
-                _atomic_write(output / "daily_forecasts_last_good.csv", path.read_bytes())
+                write_export(output / "daily_forecasts_last_good.csv", path.read_bytes())
     status = _status_row(day, "error", "Update failed. Last verified journal retained.", datetime.now(UTC), previous)
     write_csv(path, FORECAST_COLUMNS, [status])
 

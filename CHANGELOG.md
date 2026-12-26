@@ -11,6 +11,9 @@
 - **Inputs compares saved values with the journal, not with today's list.** Lines of past dates are no longer shown as *Not imported yet*. A line stored after tipoff says that it is late and does not count, and a value that can no longer be imported says so.
 - **A game saved in another tab is not overwritten.** Inputs and Results refuse the save, show both versions and let you choose.
 - **A stored line belongs to the game by date and teams.** A new tipoff on the same date keeps the closing line, and a line is late by the real tipoff. A new date is a new entry: the old line, flags and closing lines do not count for it, and the same values can be stored again. A closing line that is already stored is no longer reported after the 7 days. CLV, prices and grades are calculated as before. [Rule](docs/METHODOLOGY.md#line-records-and-pairing)
+- **Failures are visible.** A failed drift check, ensemble gate or T2 step turns *Success* into *Review*, and the message names the step.
+- **An export file that another program has open no longer stops an operation.** The write is tried again for a moment and once more at the end. If the file is still open, the forecasts are issued all the same, the operation ends with Review and the message names the file.
+- **Backup Database checks every registered model file** against its registered checksum. If one is missing or damaged, it saves everything else, ends with Review and names it.
 - **`results_queue.csv` has a new last column**, `report_opens_utc`: from when a final score can be typed. Exports without it still work.
 
 ## v5.2.0: Summary page

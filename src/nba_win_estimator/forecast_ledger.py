@@ -26,7 +26,7 @@ from .current_data import (
     utc_datetime,
     valid_tipoff,
 )
-from .data import Game, _atomic_write
+from .data import Game, write_export
 
 QUALITY_COLUMNS = (
     "cohort", "season_end_year", "model_version", "games", "covered_games", "log_loss", "brier",
@@ -323,7 +323,7 @@ def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> Non
     writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    _atomic_write(path, buffer.getvalue().encode("utf-8"))
+    write_export(path, buffer.getvalue().encode("utf-8"))
 
 
 def _read_only(path: Path) -> sqlite3.Connection:

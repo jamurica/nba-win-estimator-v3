@@ -130,6 +130,16 @@ def _read_manifest(folder: Path) -> dict:
     return state
 
 
+def registered_files(data_dir: Path) -> dict[str, str]:
+    """The registered checksum of every model file, by its path under the data directory."""
+    manifest = _read_manifest(data_dir / REGISTRY_DIR)
+    checksums = {**manifest["artifacts"], **{
+        version: entry["sha256"] for version, entry in (*_ensemble_entries(manifest).items(),
+                                                        *_q1_entries(manifest).items())}}
+    return {(REGISTRY_DIR / "artifacts" / f"{version}.json").as_posix(): checksum
+            for version, checksum in sorted(checksums.items())}
+
+
 def _registry_state(manifest: dict) -> tuple[str, set[str]]:
     champion, rejected = BENCHMARK, set()
     versions = {BENCHMARK, *manifest["artifacts"]}

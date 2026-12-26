@@ -235,7 +235,7 @@ def _patiently[T](action: Callable[[], T]) -> T:
 def write_record(path: Path, value: Mapping) -> None:
     """Write a small JSON record whole, through a temporary file."""
     content = (json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
-    _patiently(lambda: _atomic_write(path, content))
+    _patiently(lambda: _atomic_write(path, content, wait=0))
 
 
 def create_record(path: Path, value: Mapping) -> None:

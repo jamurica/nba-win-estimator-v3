@@ -69,7 +69,7 @@ What the status of a run means:
 | Status | Meaning | What to do |
 |---|---|---|
 | `Success` | Everything ran and nothing needs attention | Nothing |
-| `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, or stale team box scores | Read the message, then section 6 |
+| `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, stale team box scores, a failed drift check, ensemble gate or T2 step, a file that another program has open, or a model file missing from a backup | Read the message, then section 6 |
 | `Error` | The operation stopped. Data refreshes keep the last verified journal, and `daily_forecasts_last_good.csv` keeps the last good slate | Read the message, then section 6 |
 
 ## 3. Weekly checks
@@ -375,6 +375,9 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **The app shows old data** | Pages read the exports of the last run | Data status → Exports: check **Modified UTC**. After an Error, run Daily Update again. *Lacks newer columns* goes away after the next Daily Update |
 | *attempt to write a readonly database*, or Data status cannot read the journal | A write was cut off and left `forecast_ledger.sqlite3-journal`; read-only access cannot undo it | Do not delete that file. Run **5 Rebuild Team Ratings** or Daily Update; it rolls the cut-off write back |
 | **PC crash or shutdown during an operation** | The run never finished | See below |
+| `Review` with *The drift warnings were not computed*, *The ensemble gate was not evaluated* or *The T2 prices were not exported* | That step failed; the message ends with the reason. The forecasts are issued. Until it works again, the drift warnings are empty, Models keeps the earlier count of the Candidate, or the T2 prices are missing | Run Daily Update again. If it repeats, keep the message and the run log: the code needs a look |
+| *Not written, because another program has it open: …* | Another program, often Excel, holds an export file. The operation tried again for a few seconds and at its end. Forecasts, lines and results are in the journal; only this file still shows the earlier state | Close the file there, then run the operation again |
+| *Backup saved … but it is not complete* | A registered model file is missing or damaged in `data/models/v32` | Copy the named file back from an earlier backup, then run **9 Backup Database** again. The forecasts of that model stay unavailable until then |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
 | Status **Review** with `Candidate: M5b could not be computed …`, or the warning *The last update did not journal the Candidate* on Models with that reason | M5b failed for the five-member Candidate. Nothing else is affected | Run Daily Update again before tipoff. If it stays, [If M5b fails](#ensemble) and the February checklist |
 | `Candidate: The team box scores are not available …` or `… no verified Active ensemble …` | The Candidate is journaled only beside a full forecast of the Active ensemble | Solve the problem of the Active ensemble, named in the same status line, then run Daily Update again |
@@ -422,7 +425,7 @@ The same entry lets the finished season pass its check next summer (*Season … 
 
 Inside a Backup Database folder the journal is in a **subfolder named `forecast_ledger.sqlite3`**, as `forecast_ledger.sqlite3\forecast_ledger_pre_v32_<UTC time>.sqlite3`. The file name keeps an old label; it is the full current journal. A data folder without `data/inputs` is backed up without it.
 
-If Backup Database fails, it removes the folder it had started (from v4.7.1), so every `journal_and_models_*` folder with a `receipt.json` is complete. Data status → **Backups** lists the folders in `data/backups` and whether each has a receipt. The journal copies of migrations are files, not folders, so they are not in that list.
+If Backup Database fails, it removes the folder it had started (from v4.7.1), so every `journal_and_models_*` folder with a `receipt.json` holds everything that was there. From v5.2.1 it also compares every registered model file with its registered checksum. If one is missing or damaged, the run ends with `Review` and names it, the message says *Backup saved … but it is not complete*, and `receipt.json` lists it under `problems`. Data status → **Backups** lists the folders in `data/backups` and whether each has a receipt. The journal copies of migrations are files, not folders, so they are not in that list.
 
 **Not in any backup:** the API cache, the box-score and player-box snapshots, the exports, the app's run logs and the old workbooks. Backups made before v4.7.1 do not contain `data/inputs`.
 

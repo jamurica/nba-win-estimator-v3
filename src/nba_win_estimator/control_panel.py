@@ -10,7 +10,7 @@ import os
 import sqlite3
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
@@ -28,6 +28,7 @@ from .daily_forecast import (
     mark_daily_stale,
     run_pipeline,
 )
+from .data import held_exports, write_held
 from .forecast_ledger import (
     _sqlite_backup,
     read_snapshot,
@@ -50,6 +51,7 @@ from .model_registry import (
     activate_model,
     has_q1_for_base,
     promotion_gate_rows,
+    registered_files,
     registry_rows,
     rollback_active_ensemble,
     rollback_model,
@@ -309,8 +311,10 @@ def backup_bundle(data_dir: Path) -> Path:
     """Copy the journal, the models and the app's inputs to a new folder under data/backups, with checksums.
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
-    NBA date and the manual scores. A data directory without data/inputs is backed up without them. If any step
-    fails, the new folder is removed again, so every folder this writes holds a complete backup and its receipt.
+    NBA date and the manual scores. A data directory without data/inputs is backed up without them. Every registered
+    model file is compared with its registered checksum; the receipt lists what is missing or damaged under
+    ``problems``, and everything else is saved all the same. If a step fails, the new folder is removed again, so
+    every folder this writes has a receipt.
     """
     ledger = data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3"
     started = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -328,10 +332,11 @@ def backup_bundle(data_dir: Path) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)
             copied.append(target)
+        checksums = {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+                     for file in copied}
         _write_json(backup / "receipt.json", {
-            "created_at_utc": utc_text(datetime.now(UTC)),
-            "sha256": {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-                       for file in copied},
+            "created_at_utc": utc_text(datetime.now(UTC)), "sha256": checksums,
+            "problems": _model_problems(data_dir, checksums),
         })
     except BaseException:
         # A failed backup leaves no folder that could be mistaken for a backup; the folder was created above.
@@ -340,13 +345,41 @@ def backup_bundle(data_dir: Path) -> Path:
     return backup
 
 
+def _model_problems(data_dir: Path, saved: Mapping[str, str]) -> list[str]:
+    """Which registered model files the backup lacks, or holds with another content than was registered."""
+    problems = [] if MODEL_PARAMETERS in saved else [f"{MODEL_PARAMETERS} is missing"]
+    registry, artifacts = (REGISTRY_DIR / "registry.json").as_posix(), f"{REGISTRY_DIR.as_posix()}/artifacts/"
+    if registry not in saved:
+        # Without any model file nothing was ever registered: the data directory holds only the v3 benchmark.
+        return [*problems, f"{registry} is missing"] if any(name.startswith(artifacts) for name in saved) else problems
+    try:
+        registered = registered_files(data_dir)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        return [*problems, f"{registry} is damaged ({error})"]
+    return [*problems, *(f"{name} is {'damaged' if name in saved else 'missing'}"
+                         for name, checksum in registered.items() if saved.get(name) != checksum)]
+
+
+def _backup(data_dir: Path) -> tuple[str, dict]:
+    folder = backup_bundle(data_dir)
+    problems = json.loads((folder / "receipt.json").read_bytes())["problems"]
+    if not problems:
+        return f"Verified backup saved in {folder.relative_to(data_dir)}", {}
+    return (f"Backup saved in {folder.relative_to(data_dir)}, but it is not complete: {'; '.join(problems)}. "
+            "Everything else is in it. Restore the missing file from an earlier backup", {"backup_problems": problems})
+
+
 def _scrub(message: str) -> str:
     key = os.environ.get(API_KEY_ENV, "").strip()
     return message.replace(key, "[redacted]") if key else message
 
 
 def _record(output: Path, label: str, status: str, message: str, usage: RequestUsage,
-            started: float, details: dict | None) -> None:
+            started: float, details: dict | None, held: dict[Path, bytes]) -> None:
+    """Store how the operation ended and print it. ``held`` holds the exports another program has open."""
+    locked = write_held(held)
+    if locked:
+        message, status = message.rstrip(".") + _locked_text(locked), "Error" if status == "Error" else "Review"
     log_path = output / "operations_log.json"
     entries = json.loads(log_path.read_bytes())["operations"] if log_path.is_file() else []
     entry = {
@@ -447,7 +480,28 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         write_csv(output / "q1_control_status.csv", CONTROL_COLUMNS, [
             {"item": key, "value": value} for key, value in q1_summary.items()
         ])
-    print(f'{status} | {entry["message"]} | API requests {usage.attempts}')
+    text = entry["message"]
+    if late := [path for path in write_held(held) if path not in locked]:
+        # The files that store this message could not be written: at least the line on the screen names them.
+        text, status = text.rstrip(".") + _locked_text(late), "Error" if status == "Error" else "Review"
+    print(f"{status} | {text} | API requests {usage.attempts}")
+
+
+FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error")  # Steps that fail without stopping an update.
+
+
+def _failed_steps(result: Mapping) -> str:
+    return "".join(f". {result[name]}" for name in FAILED_STEPS if result.get(name))
+
+
+def _locked_text(paths: Iterable[Path]) -> str:
+    """Name the exports another program has open. The journal holds everything they show."""
+    names = [path.name for path in paths]
+    if not names:
+        return ""
+    several = len(names) > 1
+    return (f". Not written, because another program has {'them' if several else 'it'} open: {', '.join(names)}. "
+            f"Close {'them' if several else 'it'} there and run the operation again. The journal is complete")
 
 
 def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries: list[dict],
@@ -478,7 +532,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         if result.get("closing_lines_recorded") or result.get("closing_line_issues"):
             message += (f'. {result.get("closing_lines_recorded", 0)} closing lines recorded, '
                         f'{result.get("closing_line_issues", 0)} closing-line issues')
-        return message, result
+        return message + _failed_steps(result), result
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
         q1_conflict = str(((controls.get("_q1") or {}).get("controls") or {}).get("conflict_id") or "").strip()
         if operation == "resolve" and q1_conflict:
@@ -515,6 +569,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". " + result["ensemble_status"]
         if result.get("ensemble_candidate_problem"):
             message += ". Candidate: " + result["ensemble_candidate_problem"]
+        message += _failed_steps(result)
         if result.get("market_error"):
             message += ". " + result["market_error"]
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
@@ -532,7 +587,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". Run Daily Update to issue new forecasts."
         return message, result
     if operation == "backup":
-        return f"Verified backup saved in {backup_bundle(data_dir).relative_to(data_dir)}", {}
+        return _backup(data_dir)
 
     frozen = load_frozen_model(data_dir)
     details = {}
@@ -635,7 +690,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
                   entries: list[dict], confirmed: bool = False) -> int:
     started = time.monotonic()
     output = data_dir / CURRENT_OUTPUT
-    with _locked(output / "update.lock"), track_requests() as usage:
+    with _locked(output / "update.lock"), track_requests() as usage, held_exports() as held:
         try:
             message, details = _dispatch(data_dir, operation, day, controls, entries, confirmed=confirmed)
         except (OSError, sqlite3.Error, ValueError, BadZipFile) as error:
@@ -646,13 +701,13 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             details = {"ensemble_status": "Stale. See the latest operation error."} if controls.get("_ensemble") and (
                 OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
             ) else None
-            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
+            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details, held)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
-                  "team_box_stale", "ensemble_candidate_problem", "game_warnings")
+                  "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", *FAILED_STEPS)
         status = "Review" if any(details.get(key) for key in review) else "Success"
-        _record(output, OPERATIONS[operation], status, message, usage, started, details)
+        _record(output, OPERATIONS[operation], status, message, usage, started, details, held)
     return 0
 
 

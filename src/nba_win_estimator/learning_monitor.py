@@ -10,7 +10,7 @@ import numpy as np
 
 from .backtest import _binary_metrics
 from .current_data import LEAGUE_ZONE
-from .data import Game, _atomic_write
+from .data import Game, write_export
 from .forecast_ledger import earliest_forecasts, score_quality, utc_text, write_csv
 from .modeling import PREDICTOR_NAMES
 
@@ -299,7 +299,7 @@ def write_learning_exports(
     write_csv(output / "learning_monitor.csv", LEARNING_COLUMNS, rows)
     write_csv(output / "learning_calibration.csv", CALIBRATION_COLUMNS, bins)
     write_csv(output / "learning_comparison.csv", COMPARISON_COLUMNS, comparisons)
-    _atomic_write(
+    write_export(
         output / "learning_status.json", (json.dumps(status, indent=2, sort_keys=True) + "\n").encode()
     )
     return status
