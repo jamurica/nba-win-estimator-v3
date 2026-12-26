@@ -376,9 +376,17 @@ def verify_catalogue(snapshots: list[GameSnapshot], day: date) -> VerifiedSource
     )
 
 
-def adopt_catalogue(output: Path, verified: VerifiedSources) -> None:
-    refs = manifest_references(verified.snapshots)
-    _atomic_write(output / STATE_FILE, (json.dumps({"source_manifests": refs}, sort_keys=True) + "\n").encode())
+def adopt_catalogue(output: Path, verified: VerifiedSources, *, reviewed_at: datetime) -> None:
+    """Keep the reads of a completed update, and up to when its journal was compared with the one before it."""
+    state = {"source_manifests": manifest_references(verified.snapshots), "reviewed_at_utc": reviewed_at.isoformat()}
+    _atomic_write(output / STATE_FILE, (json.dumps(state, sort_keys=True) + "\n").encode())
+
+
+def last_review(output: Path) -> datetime | None:
+    """The journal time of the last completed update. An update that failed later has told nobody what it recorded."""
+    path = output / STATE_FILE
+    value = json.loads(path.read_bytes()).get("reviewed_at_utc") if path.is_file() else None
+    return utc_datetime(value) if value else None
 
 
 def force_catalogue(

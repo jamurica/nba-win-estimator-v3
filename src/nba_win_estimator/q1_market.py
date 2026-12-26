@@ -683,7 +683,7 @@ def result_rows(snapshot: LedgerSnapshot, reports: Iterable[Mapping], *, now: da
             continue
         old = latest.get((report["fixture_id"], report["source"]))
         if old is not None and (
-            (old["home_q1"], old["away_q1"], old["home_score"], old["away_score"]) == values
+            (old["home_q1"], old["away_q1"], old["home_score"], old["away_score"]) == values and same_meeting(old, fixture)
             or old["observed_at_utc"] >= report["observed_at_utc"]
         ):
             continue

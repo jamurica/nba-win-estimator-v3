@@ -351,18 +351,21 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | Status **Error** | The operation stopped. A data refresh keeps the last verified journal | Read the message and the run log (Operations → Recent runs). Fix the cause and run the operation again |
 | *A @ B (date) has no final score yet; one can be typed on Results from … UTC* | The provider still lists an earlier game as scheduled or in progress, or has not been read since. The other games have their forecasts | Wait for the provider, or enter the score on Results from the named time and run **2 Import Manual Results**. When the provider finishes the game, it confirms your score or opens a conflict |
 | *A @ B (date) is missing from the provider's list …* | The game was listed before and is gone. The provider was asked for it by its ID and did not help. It gets no forecast and does not count as played | Look up on the official schedule what happened. If it was played, enter the score on Results. If it was moved or cancelled, usually the provider lists it again within days; if not, it needs an entry in `SCHEDULE_EXCEPTIONS` (a code update) |
-| *A @ B (date) was moved to …*, or *was postponed* | The provider answered for a missing game. Said once | Nothing |
+| *A @ B (date) was moved to …*, or *was postponed* or *called off* | The provider gave a known game a new date or called it off. Said once | Nothing |
 | *A @ B (date) has no valid tipoff time and is left out* | The provider gives no tipoff, or one on another date | Run Daily Update again before tipoff |
 | *A @ B (date) had a result and is now listed as …* | The provider took a final score back | Nothing for a day. If it stays, compare with the official result and enter the score on Results |
 | *A @ B (date): the provider changed this final, from … to …* | The provider corrected a score, a date or the teams of a finished game. The newer version counts now. Said once | Compare with the official result. If the new version is wrong, report it: a typed score cannot replace a final score that the provider confirms |
 | *A @ B (date): the provider has it twice, as … and …* | The provider holds one game under two IDs. One of them is used | Nothing. With *different final scores* neither counts: enter the official score on Results for one of them |
+| *HOU is listed twice on …* | The provider gives one team two games on one date, so one of them is wrong. Nobody can say which, so both count as listed. Said while the date is still read, about a week | Compare with the official schedule. If the wrong game gets a final score, report it: only a code update can leave it out |
+| *A @ B (date) and A @ B (date) have the same final score* | Two finals of the same teams with the same score at most two days apart. The provider may hold one game under two IDs and dates. Both count | The same |
+| *A @ B (date) is left out: a newer reading of it differs* | The journal knows a newer tipoff or status than the read this update used, for example after a Force API Refresh that failed | Run Daily Update again after five minutes |
 | *A @ B (date), bdl:…, cannot be read (…)* | One row of the provider's list is wrong or lacks something. The date is read again at every update | Nothing for a day. If the game was never played, it needs an entry in `SCHEDULE_EXCEPTIONS` (a code update) |
 | *A @ B (date) is left out: the provider still lists it as scheduled for …*, or *gives its status as …* | A game of today that should have begun, or whose status does not fit its tipoff | Run Daily Update again before tipoff |
 | *The provider's list leaves out N known games, so it is incomplete and was not used* | More than 15 known games are missing at once. Nothing was recorded and no forecasts were issued | Run Daily Update again after five minutes, or later |
 | *The opening slate of … has N known games instead of 3* | An opening-night game was moved or cancelled, or never listed | Record it in `SCHEDULE_EXCEPTIONS` (a code update) |
 | *… this neutral-site game is not played on its date. Check NEUTRAL_GAMES* | A game abroad was postponed, cancelled or moved | [A neutral-site game changes](#a-neutral-site-game-changes) |
 | *A @ B (date): the typed score and the provider's differ. Resolve the conflict*, or *the provider took back its final score, and the typed one differs from it* | An open full-game result conflict. The game counts for nothing until then; the other games have their forecasts | Results shows it. **10 Resolve Result Conflict**: choose the conflict, the source to keep (API or manual) and a reason |
-| *N earlier NBA results are pending (date)* | Tomorrow's forecasts were asked for while games of today are still to be played | Run Daily Update for tomorrow when today's games are over, or tomorrow for that day |
+| *N earlier NBA results are pending: A @ B (date), …* | The games before the date you asked for are still being played, for example shortly after midnight Eastern, or tomorrow's forecasts were asked for while games of today are still to be played. The first forecast of a game is the one that is evaluated, so it waits for their results. A game that takes longer than four hours no longer holds anything back | Run Daily Update again when those games are over |
 | Q1 result conflict | BALLDONTLIE and ESPN Q1 scores disagree. The game's Q1 lines stay pending; forecasts are not blocked | **10 Resolve Result Conflict**: choose the Q1 conflict, BALLDONTLIE or ESPN, and a reason |
 | A start is refused: *… is running* or *A launcher operation started outside the app is running* | One operation at a time | Wait; the sidebar follows the run. A console run of `update_forecasts.cmd` blocks the app too |
 | *Not started. A launcher operation is already running* (console) | Another run holds the launcher lock. The message names it, or gives no name when it is a v4.9.1 launcher | Wait for it to finish |
@@ -488,6 +491,12 @@ Keep the `before_restore_*` folder until you are sure the restore is what you wa
 ### Going back to older code
 
 Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
+
+### Going back from v5.2.1
+
+v5.2.1 changes neither the journal format nor the inputs, so nothing has to be restored. Tested on a copy: v4.9.1 runs on data that v5.2.1 wrote, and v5.2.1 goes on after it. The rule for an ensemble trained under v5.1.0 or later still holds, see the next section.
+
+One difference: while a known game is missing from the provider's list, an older version stops every Daily Update with *Previously observed game … is absent from a refreshed window*. It runs again when the provider lists the game, or after you return to v5.2.1.
 
 ### Going back to v5.0.0
 

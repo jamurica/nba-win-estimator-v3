@@ -129,6 +129,13 @@ class SeasonWorld:
             seed=number)
         return self.games[number]
 
+    def move(self, game, day):
+        """A new date for a game, on which its teams have no other. Of the games that nobody has seen yet, one makes room."""
+        for other in self.slate(day):
+            if other is not game and {other.home, other.away} & {game.home, game.away}:
+                del self.games[other.number]
+        game.day, game.tip = date.fromisoformat(day), game.tip + (date.fromisoformat(day) - game.day)
+
     def slate(self, day):
         return [game for game in self.games.values() if game.day == date.fromisoformat(day)]
 

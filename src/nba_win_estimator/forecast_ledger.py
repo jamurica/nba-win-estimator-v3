@@ -809,10 +809,10 @@ def _counts(manual: Mapping, fixture: dict) -> bool:
     return typed >= opens or not (tipoff is None or _known_unfinished(fixture))
 
 
-def _result_conflict(fixture: dict, api: dict, manual: dict, *, withdrawn: bool = False) -> dict:
-    """Two scores to decide between. That the provider took its score back is news, so it is a conflict of its own."""
+def _result_conflict(fixture: dict, api: dict, manual: dict, *, withdrawn_after: str = "") -> dict:
+    """Two scores to decide between. Each time the provider takes back the score it last repeated is a new question."""
     conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"],
-                               **({"withdrawn": True} if withdrawn else {})})
+                               **({"withdrawn_after": withdrawn_after} if withdrawn_after else {})})
     return {
         **fixture,
         "conflict_id": conflict_id,
@@ -853,6 +853,10 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
     decisions = dict(connection.execute(
         "SELECT conflict_id, result_id FROM result_resolutions WHERE decided_at <= ?", (now,),
     )) if version >= JOURNAL_SCHEMA else {}
+    repeated = dict(connection.execute(
+        "SELECT fixture_id, MAX(observed_at) FROM fixture_observations WHERE observed_at <= ? "
+        "AND json_extract(payload, '$.fixture_state') = 'final' GROUP BY fixture_id", (now,),
+    )) if version >= JOURNAL_SCHEMA else {}  # When the provider last listed a final score.
     for row in fixtures.values():
         if _known_state(row) in INACTIVE_STATES:
             continue
@@ -868,12 +872,13 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             continue
         resolution = None
         # A score typed after the provider took its own back answers that. An earlier one was in doubt before.
+        last = max(api["observed_at_utc"], repeated.get(row["fixture_id"], "")) if withdrawn else ""
         answered = withdrawn and manual["fixture_state"] != "final" and not manual.get("repeated") and (
-            manual["observed_at_utc"] > api["observed_at_utc"])
+            manual["observed_at_utc"] > last)
         if api and manual and _scores(api) != _scores(manual) and not answered:
             conflict = _result_conflict(row, api, manual)
             if withdrawn and decisions.get(conflict["conflict_id"]) != manual["result_id"]:
-                conflict = _result_conflict(row, api, manual, withdrawn=True)
+                conflict = _result_conflict(row, api, manual, withdrawn_after=last)
             resolution = conflict["conflict_id"]
             decision = decisions.get(resolution)
             if decision is None:
@@ -1192,9 +1197,10 @@ def q1_outcomes(snapshot: LedgerSnapshot) -> tuple[dict[str, dict], list[dict]]:
     """Accept one Q1 score per fixture with an accepted final, and list open source disagreements.
 
     A source counts only when its game and final score match the journal's accepted final. Agreeing sources
-    confirm each other, a single source is used alone and a disagreement stays open until a decision.
+    confirm each other, a single source is used alone and a disagreement stays open until a decision. A final without
+    a valid tipoff grades nothing, as for full games.
     """
-    finals = {row["fixture_id"]: row for row in snapshot.results}
+    finals = {row["fixture_id"]: row for row in snapshot.results if row.get("tipoff_utc")}
     latest = latest_q1_results(snapshot)
     decisions = {row["conflict_id"]: row["q1_result_id"] for row in snapshot.q1_resolutions}
     accepted, conflicts = {}, []

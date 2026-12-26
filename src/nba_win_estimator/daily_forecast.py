@@ -68,6 +68,7 @@ from .game_problems import (
     AskLater,
     before_gap,
     complete_season,
+    known_games,
     provider_answer,
     review_games,
     season_fixtures,
@@ -95,6 +96,7 @@ from .source_state import (
     force_catalogue,
     incremental_snapshot,
     interval,
+    last_review,
     manifest_references,
     matchup,
     read_catalogue,
@@ -339,6 +341,8 @@ def _get_sources(
         left = CALENDARS[min(CLOSED_SEASONS)].opening_day
         return force_catalogue(data_dir, prior, refresh_ranges(left, day, day), day), None
     if operation == "force" and dates is not None:
+        if dates[0] > previous_day:  # The days between too: training would pass over games that nobody has seen.
+            dates = max(previous_day, CALENDARS[SUPPORTED_SEASON].opening_day), dates[1]
         ranges = refresh_ranges(*dates, day)
         if not ranges:
             raise DataValidationError("No verified NBA season overlaps the selected dates")
@@ -449,6 +453,8 @@ def run_pipeline(
     ensemble_slate = open_ensemble(data_dir, day, online=operation == "daily") if settings.get("ensemble_enabled") else None
     sources, fresh = _get_sources(data_dir, output, day, operation, dates)
     before = read_snapshot(journal)
+    reviewed = last_review(output)
+    told = read_snapshot(journal, now=reviewed) if reviewed else before
     current, game_notes = complete_season(
         sources.season, before,
         ask=_questions(data_dir / SOURCE_CACHE, fresh) if operation in {"daily", "force", "full"} else None,
@@ -464,7 +470,7 @@ def run_pipeline(
     history = pinned_history + _completed(sources.closed) + [
         game for game in settlement.games if game.season_end_year == SUPPORTED_SEASON
     ]
-    review = review_games(sources.season, current, before, settlement.snapshot, day, now)
+    review = review_games(sources.season, current, told, settlement.snapshot, day, now)
     eligible_history = before_gap(history, review.gaps)
     candidate = None
     learning_notice = ""
@@ -506,13 +512,16 @@ def run_pipeline(
             if not now - RECENT_SNAPSHOT <= _extraction_start(fresh) <= observed_at <= now:
                 raise DataValidationError("Latest schedule snapshot is too old for issuing forecasts")
             if review.playing:
-                # Tomorrow's slate was asked for while games of today are still to be played.
-                raise DataValidationError(f"{len(review.playing)} earlier NBA results are pending ({min(review.playing)})")
+                # The first forecast of a game is the one that is evaluated, so it waits for the results it needs.
+                raise DataValidationError(
+                    f"{len(review.playing)} earlier NBA {'result is' if len(review.playing) == 1 else 'results are'} "
+                    f"pending: {', '.join(review.playing[:3])}{' and others' if len(review.playing) > 3 else ''}")
             opening = validate_live_history(
                 ((date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]}))
                  for row in season_fixtures(settlement.snapshot)), day)
             upcoming, left_out, off = slate_games(current, day, now)
-            review.warnings.extend([*left_out, *filter(None, [opening])])
+            upcoming, older = known_games(upcoming, settlement.snapshot)
+            review.warnings.extend([*left_out, *older, *filter(None, [opening])])
             review.notes.extend(off)
         except DataValidationError as error:
             reason = str(error)
@@ -648,7 +657,7 @@ def run_pipeline(
                     "Review due" if new_games >= settings.get("review_after", 100) else "Collecting eligible games"
                 ),
             )
-    adopt_catalogue(output, sources)
+    adopt_catalogue(output, sources, reviewed_at=now)
     active = next(row for row in registry if row["is_active"])
     return {
         **status, "learning": learning, "model": active, "upcoming_forecasts": len(persisted),

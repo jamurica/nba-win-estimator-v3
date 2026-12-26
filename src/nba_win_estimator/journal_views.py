@@ -48,7 +48,9 @@ OPERATION_COLUMNS = (
 
 
 def _belongs(row: dict, result: dict) -> bool:
-    return all(row[field] == result[field] for field in ("fixture_id", "game_date", "home_team_id", "away_team_id")) and (
+    """A result without a valid tipoff grades nothing: nobody can say whether the forecast came before it."""
+    return bool(result["tipoff_utc"]) and all(
+        row[field] == result[field] for field in ("fixture_id", "game_date", "home_team_id", "away_team_id")) and (
         utc_datetime(row["generated_at_utc"]) < min(utc_datetime(row["tipoff_utc"]), utc_datetime(result["tipoff_utc"]))
     )
 
@@ -92,6 +94,8 @@ def journal_rows(snapshot: LedgerSnapshot, now: datetime) -> list[dict]:
             status = "fixture_revised"
         elif fixture.get("fixture_state") in {"postponed", "canceled", "abandoned", "in_progress", "delayed", "suspended"}:
             status = fixture["fixture_state"]
+        elif result is not None and not result["tipoff_utc"]:
+            status = "fixture_revised"
         else:
             status = "scheduled" if utc_datetime(row["tipoff_utc"]) >= now else "awaiting_result"
         features = row.get("pregame_features")

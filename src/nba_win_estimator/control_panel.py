@@ -565,7 +565,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
                 message += ". " + listing(result[kind])
         if result.get("learning_notice"):
             message += ". " + result["learning_notice"]
-        if result.get("ensemble_status"):
+        if result.get("ensemble_status") and result["ensemble_status"] != result.get("message"):
             message += ". " + result["ensemble_status"]
         if result.get("ensemble_candidate_problem"):
             message += ". Candidate: " + result["ensemble_candidate_problem"]
