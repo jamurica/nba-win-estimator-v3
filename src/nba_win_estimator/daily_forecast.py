@@ -23,6 +23,7 @@ from .balldontlie import (
     GameSnapshot,
     _locked,
     fetch_games_snapshot,
+    request_wait,
     track_requests,
 )
 from .current_data import (
@@ -54,6 +55,7 @@ from .forecast_ledger import (
     fair_odds_fields,
     fingerprint,
     forecast_envelope,
+    meeting,
     read_snapshot,
     record_update,
     settle_results,
@@ -63,6 +65,7 @@ from .forecast_ledger import (
 from .game_problems import (
     MAX_QUESTIONS,
     QUESTION_TIME,
+    AskLater,
     before_gap,
     complete_season,
     provider_answer,
@@ -93,6 +96,7 @@ from .source_state import (
     incremental_snapshot,
     interval,
     manifest_references,
+    matchup,
     read_catalogue,
     refresh_ranges,
     snapshot_time,
@@ -369,14 +373,15 @@ def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: dat
 
 
 def _questions(cache: Path, fresh: GameSnapshot | None):
-    """Ask the provider for single games: a few in one operation, and only while the schedule read stays fresh."""
+    """Ask the provider for single games: some in one operation, and only while the schedule read stays fresh."""
     asked = 0
 
     def ask(row: dict) -> GameObservation:
         nonlocal asked
-        late = fresh is not None and datetime.now(UTC) - _extraction_start(fresh) > QUESTION_TIME
+        # An answer that asks for a pause would make the schedule too old for every game.
+        late = fresh is not None and datetime.now(UTC) + request_wait() - _extraction_start(fresh) > QUESTION_TIME
         if asked >= MAX_QUESTIONS or late:
-            raise DataValidationError("it is asked for at the next update")
+            raise AskLater
         asked += 1
         return provider_answer(cache, row)
 
@@ -408,11 +413,16 @@ def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
         )
     for row in ledger.conflicts:
         by_id.pop(row["fixture_id"], None)
+    counted = {meeting(row): row["fixture_id"] for row in ledger.results}  # One meeting never counts under two IDs.
+    by_id = {key: game for key, game in by_id.items() if counted.get(
+        (game.game_date.isoformat(), frozenset({game.home_team_id, game.away_team_id})), key) == key}
+    settled = {(game.game_date, frozenset({game.home_team_id, game.away_team_id})) for game in by_id.values()}
     gaps = [
         *(date.fromisoformat(row["game_date"]) for row in unsettled(ledger, day) if row["fixture_id"] not in by_id),
-        *(row.fixture.game_date for key, row in listed.items() if row.fixture.game_date < day
-          and row.state not in INACTIVE_STATES and key not in by_id),
-        *(bad.day for bad in sources.season.unreadable.values() if bad.fixture_id not in by_id),
+        *(row.fixture.game_date for row in listed.values() if row.fixture.game_date < day
+          and row.state not in INACTIVE_STATES and matchup(row) not in settled),
+        *(bad.day for bad in sources.season.unreadable.values() if not bad.foreign and bad.fixture_id not in by_id
+          and bad.meeting not in settled),
     ]
     history = before_gap(_archive(data_dir) + _completed(sources.closed) + [
         game for game in by_id.values() if game.game_date < day
@@ -454,7 +464,7 @@ def run_pipeline(
     history = pinned_history + _completed(sources.closed) + [
         game for game in settlement.games if game.season_end_year == SUPPORTED_SEASON
     ]
-    review = review_games(sources.season, before, settlement.snapshot, day, now)
+    review = review_games(sources.season, current, before, settlement.snapshot, day, now)
     eligible_history = before_gap(history, review.gaps)
     candidate = None
     learning_notice = ""
@@ -498,11 +508,12 @@ def run_pipeline(
             if review.playing:
                 # Tomorrow's slate was asked for while games of today are still to be played.
                 raise DataValidationError(f"{len(review.playing)} earlier NBA results are pending ({min(review.playing)})")
-            validate_live_history(
+            opening = validate_live_history(
                 ((date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]}))
                  for row in season_fixtures(settlement.snapshot)), day)
-            upcoming, left_out = slate_games(current, day, now)
-            review.warnings.extend(left_out)
+            upcoming, left_out, off = slate_games(current, day, now)
+            review.warnings.extend([*left_out, *filter(None, [opening])])
+            review.notes.extend(off)
         except DataValidationError as error:
             reason = str(error)
         else:
@@ -646,7 +657,7 @@ def run_pipeline(
         "elo_through": max(game.game_date for game in history).isoformat(),
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
-        "game_warnings": review.warnings, "game_notes": game_notes,
+        "game_warnings": review.warnings, "game_notes": [*game_notes, *review.notes],
     }
 
 

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from tempfile import gettempdir
@@ -184,33 +184,46 @@ def _safe_fields(item: dict, fields: tuple[str, ...], key: str = "") -> dict:
         if field not in item:
             continue
         value = item[field]
-        if isinstance(value, str) and (len(value) > 160 or (key and key in value)):
+        if isinstance(value, str) and key and key in value:
             raise BallDontLieError("The provider returned an unsafe game field")
-        if value is not None and type(value) not in (str, bool, int):
-            raise BallDontLieError("The provider returned an unsupported game field type")
-        cleaned[field] = value
+        if type(value) is float and value.is_integer():
+            value = int(value)
+        # Another odd value is dropped. If the field matters, the merge leaves out that game and names it.
+        if value is None or type(value) in (bool, int) or (isinstance(value, str) and len(value) <= 160):
+            cleaned[field] = value
     return cleaned
 
 
+def _repeated(old: dict, new: dict) -> dict:
+    """The later of two rows with one ID, as pages can overlap while games finish.
+
+    With two different final scores nobody can say which is right, so the row keeps none and cannot be read.
+    """
+    scores = ("home_team_score", "visitor_team_score")
+    if old.get("status_state") == new.get("status_state") == "final" and any(old.get(key) != new.get(key) for key in scores):
+        return {field: value for field, value in new.items() if field not in scores}
+    return new
+
+
 def _games(rows, key: str = "") -> tuple[dict, ...]:
+    """The rows without anything unsafe. A row that is odd in itself stays, also without its ID, to be named later."""
     if not isinstance(rows, list) or len(rows) > PAGE_SIZE * MAX_PAGES:
         raise BallDontLieError("Invalid BALLDONTLIE Games rows")
-    games = []
-    seen = set()
-    for row in rows:
+    games: dict[object, dict] = {}
+    for number, row in enumerate(rows):
         if not isinstance(row, dict):
             raise BallDontLieError("Invalid BALLDONTLIE Games row")
-        game_id = row.get("id")
-        if type(game_id) is not int or game_id < 1 or game_id in seen:
-            raise BallDontLieError("Missing or repeated BALLDONTLIE game ID")
-        seen.add(game_id)
         game = _safe_fields(row, GAME_FIELDS, key)
+        game_id = game.get("id")
+        if type(game_id) is not int or game_id < 1:
+            game["id"] = game_id = None
         for field in ("home_team", "visitor_team"):
             team = row.get(field)
             # A game without its teams stays in the snapshot; the merge leaves out that game and names it.
             game[field] = _safe_fields(team, TEAM_FIELDS, key) if isinstance(team, dict) else {}
-        games.append(game)
-    return tuple(games)
+        place = game_id or f"row {number}"
+        games[place] = _repeated(games[place], game) if place in games else game
+    return tuple(games.values())
 
 
 def _utc_now() -> str:
@@ -330,6 +343,11 @@ def _rate_file_delay(path: Path) -> float:
     if delay > MAX_RETRY_AFTER + MIN_REQUEST_INTERVAL:
         raise BallDontLieError("BALLDONTLIE cooldown exceeds the automatic retry limit")
     return max(0, delay)
+
+
+def request_wait() -> timedelta:
+    """How long the next request has to wait for its turn, for example after an answer that asked for a pause."""
+    return timedelta(seconds=_rate_file_delay(_rate_dir() / "next-request"))
 
 
 def _set_rate_time(path: Path, delay: float) -> None:
@@ -476,22 +494,19 @@ def _download(
     state = _checkpoint(progress, query, key, max_checkpoint_age)
     cursors = state["cursors"]
     rows = state["games"]
-    seen = {game["id"] for game in rows}
     while len(cursors) == 1 or cursors[-1] is not None:
         if len(cursors) > MAX_PAGES:
             raise BallDontLieError("BALLDONTLIE Games exceeded the pagination limit")
         games, next_cursor = _page(query, cursors[-1], key)
-        page_ids = {game["id"] for game in games}
-        if seen & page_ids or (next_cursor is not None and next_cursor in cursors):
-            raise BallDontLieError("BALLDONTLIE Games repeated a game ID or pagination cursor")
+        if next_cursor is not None and next_cursor in cursors:
+            raise BallDontLieError("BALLDONTLIE Games repeated a pagination cursor")
         if next_cursor is not None and len(cursors) == MAX_PAGES:
             raise BallDontLieError("BALLDONTLIE Games exceeded the pagination limit")
-        seen.update(page_ids)
-        rows.extend(games)
+        rows[:] = _games([*rows, *games])
         cursors.append(next_cursor)
         _write_checkpoint(progress, state)
 
-    content = _json_bytes({"data": sorted(rows, key=lambda row: row["id"])})
+    content = _json_bytes({"data": sorted(rows, key=lambda row: row["id"] or 0)})
     digest = _digest(content)
     data_path = cache_dir / "snapshots" / f"{digest}.json"
     if not data_path.exists() or _read(data_path) != content:

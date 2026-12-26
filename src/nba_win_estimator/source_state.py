@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from math import ceil
@@ -22,6 +22,7 @@ from .current_data import (
     FINAL,
     INACTIVE_STATES,
     SCHEDULE_EXCEPTIONS,
+    SOURCE_TEAMS,
     SUPPORTED_SEASON,
     GameObservation,
     normalize_observation,
@@ -30,6 +31,7 @@ from .current_data import (
     validate_final_history,
 )
 from .data import DataValidationError, _atomic_write
+from .teams import team_id
 
 SOURCE_CACHE = "cache/balldontlie-nba-v1"
 STATE_FILE = "source_state_v32.json"
@@ -155,6 +157,12 @@ class UnreadableRow:
     name: str
     day: date  # Its date, or the first date of the window when the row has none.
     reason: str
+    teams: frozenset[str] = frozenset()  # Both teams, when the row names two NBA teams.
+    foreign: bool = False  # A team outside the NBA plays: no game of the season, whatever becomes of it.
+
+    @property
+    def meeting(self) -> tuple[date, frozenset[str]]:
+        return self.day, self.teams
 
 
 @dataclass(slots=True)
@@ -165,6 +173,10 @@ class CurrentSeason:
     unreadable: dict[str, UnreadableRow] = field(default_factory=dict)
     windows: list[Window] = field(default_factory=list)
 
+    def just_read(self, day: date) -> bool:
+        """Whether the last read answers for ``day``. Older news about single rows was told when it was read."""
+        return bool(self.windows) and self.windows[-1].start <= day
+
     def newest_window(self, day: date) -> Window | None:
         return max((item for item in self.windows if item.start <= day <= item.end),
                    key=lambda item: item.observed_at, default=None)
@@ -174,13 +186,27 @@ def _unreadable(raw: dict, window: Window, error: DataValidationError) -> Unread
     def text(value: object) -> str:
         return str((value.get("abbreviation") if isinstance(value, dict) else None) or "?")
 
+    def nba(side: str) -> str:
+        try:
+            return team_id(text(raw.get(side)))
+        except ValueError:
+            return ""
+
+    def foreign(side: str) -> bool:
+        team = raw.get(side) or {}
+        return not nba(side) and bool(team.get("abbreviation")) and type(team.get("id")) is int and (
+            team["id"] > len(SOURCE_TEAMS))
+
+    sides = "visitor_team", "home_team"
     try:
         day = date.fromisoformat(raw["date"])
     except (KeyError, TypeError, ValueError):
         day = window.start
-    identifier = f"bdl:{raw['id']}"
-    return UnreadableRow(identifier, f"{text(raw.get('visitor_team'))} @ {text(raw.get('home_team'))} ({day})", day,
-                         str(error).partition(": ")[2])
+    name = f"{text(raw.get('visitor_team'))} @ {text(raw.get('home_team'))} ({day})"
+    teams = frozenset(filter(None, map(nba, sides)))
+    return UnreadableRow(f"bdl:{raw['id']}" if raw.get("id") else f"no ID, {name}", name, day,
+                         str(error).partition(": ")[2], teams if len(teams) == 2 else frozenset(),
+                         any(map(foreign, sides)))
 
 
 def current_season(snapshots: Iterable[GameSnapshot]) -> CurrentSeason:
@@ -201,7 +227,7 @@ def current_season(snapshots: Iterable[GameSnapshot]) -> CurrentSeason:
                 wrong[bad.fixture_id] = bad
             else:
                 incoming[row.fixture.game_id] = row
-        if len(wrong) > 2 and not incoming:
+        if sum(not bad.foreign for bad in wrong.values()) > 2 and not incoming:
             # Not one odd game: the provider's format changed.
             raise DataValidationError(f"None of the {len(wrong)} listed games could be read: "
                                       f"{next(iter(wrong.values())).reason}")
@@ -211,7 +237,8 @@ def current_season(snapshots: Iterable[GameSnapshot]) -> CurrentSeason:
                              if not start <= bad.day <= end and key not in incoming}
         rows.update(incoming)
         season.unreadable.update(wrong)
-    season.rows = _one_game_per_matchup(
+    season.unreadable = {key: bad for key, bad in season.unreadable.items() if bad.meeting not in SCHEDULE_EXCEPTIONS}
+    season.rows = one_game_per_matchup(
         _recorded_exception(row) for row in sorted(rows.values(), key=lambda row: (row.fixture.game_date,
                                                                                     row.fixture.game_id)))
     return season
@@ -232,24 +259,38 @@ def _recorded_exception(row: GameObservation) -> GameObservation:
     return row
 
 
-def _one_game_per_matchup(rows: Iterable[GameObservation]) -> list[GameObservation]:
-    """Two teams meet once a date. Of several IDs for a meeting the finished one counts, else the oldest ID."""
+TWICE = "the provider has it twice"
+
+
+def one_game_per_matchup(rows: Iterable[GameObservation], *, answered: Container[str] = ()) -> list[GameObservation]:
+    """Two teams meet once a date. Of several IDs for a meeting the finished one counts, else the oldest ID.
+
+    A game known only from the answer to its own request (``answered``) gives way to one that the list has. Rows
+    judged before keep that judgment.
+    """
     rows, chosen = list(rows), {}
-    order = {FINAL: 0, "in_progress": 1}
-    for row in sorted((row for row in rows if row.state not in INACTIVE_STATES),
-                      key=lambda row: (order.get(row.state, 2), int(row.fixture.game_id.removeprefix("bdl:")))):
+    order = {FINAL: 0, "in_progress": 1, "unknown": 3}
+
+    def turn(row: GameObservation) -> tuple[int, bool, int]:
+        # A final score before the tipoff is no result.
+        early = row.state == FINAL and row.tipoff_utc is not None and row.observed_at <= row.tipoff_utc
+        return (2 if early else order.get(row.state, 2), row.fixture.game_id in answered,
+                int(row.fixture.game_id.removeprefix("bdl:")))
+
+    open_rows = [row for row in rows if row.state not in INACTIVE_STATES and not row.problem.startswith(TWICE)]
+    for row in sorted(open_rows, key=turn):
         chosen.setdefault(matchup(row), []).append(row)
     result = []
     for row in rows:
         same = chosen.get(matchup(row), [row])
-        if len(same) > 1 and row.state not in INACTIVE_STATES:
+        if len(same) > 1 and row in open_rows:
             finals = {frozenset({(item.fixture.home_team_id, item.home_score), (item.fixture.away_team_id, item.away_score)})
                       for item in same if item.state == FINAL}
             ids = " and ".join(item.fixture.game_id for item in same)
             if len(finals) > 1:
-                row = without_result(row, "unknown", f"the provider lists it twice, as {ids}, with different final scores")
+                row = without_result(row, "unknown", f"{TWICE}, as {ids}, with different final scores")
             elif row is not same[0]:
-                row = without_result(row, "canceled", f"the provider lists it twice, as {ids}; {same[0].fixture.game_id} counts")
+                row = without_result(row, "canceled", f"{TWICE}, as {ids}; {same[0].fixture.game_id} counts")
         result.append(row)
     return result
 
@@ -278,9 +319,11 @@ def incremental_snapshot(cache: Path, snapshots: list[GameSnapshot], day: date) 
     previous = covered_through(snapshots, SUPPORTED_SEASON)
     opening = CALENDARS[SUPPORTED_SEASON].opening_day
     start = max(opening, min(day - LOOKBACK, previous + DAY))
+    season = current_season(snapshots)
     pending = [
-        row.fixture.game_date for row in current_season(snapshots).rows
-        if row.fixture.game_date < day and row.state not in INACTIVE_STATES | {FINAL}
+        *(row.fixture.game_date for row in season.rows
+          if row.fixture.game_date < day and row.state not in INACTIVE_STATES | {FINAL}),
+        *(bad.day for bad in season.unreadable.values() if bad.day < day and not bad.foreign),
     ]
     if pending:
         start = min(start, min(pending))

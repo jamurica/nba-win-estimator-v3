@@ -93,6 +93,7 @@ class SeasonWorld:
                     monkeypatch.setattr(loaded, "datetime", Clock)
         self.clock = Clock
         monkeypatch.setenv(balldontlie.API_KEY_ENV, "made-up-key")
+        monkeypatch.setattr(balldontlie, "_rate_dir", lambda: path / "rate")
         monkeypatch.setattr(balldontlie, "_page", self._page)
         monkeypatch.setattr(balldontlie, "_game", self._game, raising=False)
         model = frozen_model()

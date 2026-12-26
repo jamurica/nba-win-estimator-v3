@@ -18,6 +18,7 @@ DAY = timedelta(days=1)
 FINAL = "final"
 SCHEDULED = "scheduled"
 INACTIVE_STATES = frozenset({"postponed", "canceled", "abandoned"})
+MAX_SCORE = 2_147_483_647  # The most the journal can keep.
 GAME_STATES = INACTIVE_STATES | {FINAL, SCHEDULED, "in_progress", "delayed", "suspended", "unknown"}
 
 # Keep IDs stable across feeds. BALLDONTLIE assigns integer IDs from Atlanta to Washington.
@@ -137,15 +138,19 @@ def utc_datetime(value: str) -> datetime:
 
 def valid_tipoff(tipoff: datetime | None, day: date) -> datetime | None:
     """A tipoff on the game's own Eastern date. Midnight there is how a schedule writes that the time is open."""
-    local = tipoff.astimezone(LEAGUE_ZONE) if tipoff is not None else None
-    return tipoff if local is not None and local.date() == day and local.time() != time.min else None
+    if tipoff is None or not 2000 <= tipoff.year <= 2100:
+        return None
+    local = tipoff.astimezone(LEAGUE_ZONE)
+    return tipoff if local.date() == day and local.time() != time.min else None
 
 
 def _tipoff(value: object) -> datetime | None:
+    """The time in the provider's row. The game stays without one, and gets no forecast."""
     try:
-        return utc_datetime(value) if value else None
-    except (TypeError, ValueError):
-        return None  # The game stays; without a tipoff it gets no forecast.
+        tipoff = utc_datetime(value) if value else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return tipoff if tipoff is not None and 2000 <= tipoff.year <= 2100 else None
 
 
 def _canonical_team(team: dict) -> str:
@@ -212,7 +217,7 @@ def normalize_observation(
         if state == FINAL:
             home_score, away_score = (raw[key] for key in ("home_team_score", "visitor_team_score"))
             if (
-                any(type(score) is not int or score <= 0 for score in (home_score, away_score))
+                any(type(score) is not int or not 0 < score <= MAX_SCORE for score in (home_score, away_score))
                 or home_score == away_score
             ):
                 raise ValueError("Final score must be positive and unequal")
@@ -230,7 +235,8 @@ def normalize_observation(
         )
     except (KeyError, TypeError, ValueError) as error:
         game_label = identifier if type(identifier) is int else "unknown"
-        raise DataValidationError(f"Invalid BALLDONTLIE game {game_label}: {error}") from None
+        reason = f"the field {error} is missing" if isinstance(error, KeyError) else error
+        raise DataValidationError(f"Invalid BALLDONTLIE game {game_label}: {reason}") from None
 
 
 def validate_final_history(games: Iterable[Game], season: int) -> None:
@@ -310,11 +316,20 @@ def reconcile_observations(observations: Iterable[GameObservation]) -> list[Game
     return sorted(latest.values(), key=lambda game: (game.fixture.game_date, game.fixture.game_id))
 
 
-def validate_live_history(games: Iterable[tuple[date, frozenset[str]]], cutoff: date) -> None:
+def validate_live_history(games: Iterable[tuple[date, frozenset[str]]], cutoff: date) -> str:
     """Check that the season is read from its opening slate on. ``games`` are the dates and teams of every known game.
 
-    The result of one opening game may be open; a game of that slate nobody ever saw means that data is missing.
+    Without any game of that slate the start of the season is missing, which is an error. Another number of games than
+    the three announced is said, until a moved or cancelled one is recorded.
     """
     opening = CALENDARS[SUPPORTED_SEASON].opening_day
-    if cutoff > opening and len({key for key in games if key[0] == opening}) != 3:
-        raise DataValidationError("Current history is missing the complete NBA opening slate")
+    if cutoff <= opening:
+        return ""
+    known = {key for key in games if key[0] == opening}
+    recorded = {key for key in SCHEDULE_EXCEPTIONS if key[0] == opening}
+    if not known | recorded:
+        raise DataValidationError("Current history is missing the NBA opening slate")
+    found, expected = len(known - recorded), 3 - len(recorded)
+    return "" if found == expected else (
+        f"The opening slate of {opening} has {found} known games instead of {expected}. Record a moved or cancelled "
+        "game in SCHEDULE_EXCEPTIONS (current_data.py)")

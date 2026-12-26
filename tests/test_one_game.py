@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from season_world import CANDIDATE, SeasonWorld
 
-from nba_win_estimator import current_data, forecast_ledger
+from nba_win_estimator import current_data, daily_forecast, forecast_ledger
 from nba_win_estimator.app_inputs import RESULT_IDENTITY, read_fixtures, save_results
 from nba_win_estimator.current_data import INACTIVE_STATES
 from nba_win_estimator.daily_forecast import history_for_learning
@@ -373,3 +373,360 @@ def test_a_final_that_is_taken_back_leaves_the_history_with_a_warning(world):
     assert not {_key(first), _key(second)} & set(world.results()) and _cutoff(world) == "2027-01-08"
     states = {row["fixture_id"]: row["fixture_state"] for row in world.journal.fixtures}
     assert states[_key(second)] in INACTIVE_STATES
+
+
+# --- Found by the independent review: a wrong or doubled result --------------------------------------------------------
+
+
+def _resolve(world, prefer):
+    conflict, = world.table("result_conflicts.csv")
+    forecast_ledger.resolve_result_conflict(world.exports / "forecast_ledger.sqlite3", conflict["conflict_id"],
+                                            prefer=prefer, reason="checked")
+
+
+def _withdraw(world, game, how):
+    """The provider takes a final back, or no longer confirms it."""
+    if how == "missing":
+        game.listed, world.lookup[game.number] = False, "BALLDONTLIE Games returned HTTP 429"
+    else:
+        game.fields = {"status_state": how}
+
+
+@pytest.mark.parametrize("how", ["in_progress", "scheduled", "missing"])
+@pytest.mark.parametrize("decided", [True, False], ids=["decided", "open"])
+def test_a_typed_score_does_not_return_when_the_differing_final_is_taken_back(world, how, decided):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    game.fields = {"status_state": "in_progress"}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10")
+    _type_score(world, game, 88, 131)  # Wrong.
+    assert world.daily("2027-01-10", hour=18) and world.results()[_key(game)]["home_score"] == 88
+    game.fields = {}
+    assert world.daily("2027-01-11") == world.ids("2027-01-11") and world.table("result_conflicts.csv")
+    if decided:
+        _resolve(world, "api")
+        _ordinary(world, "2027-01-12", "2027-01-12")
+        assert world.results()[_key(game)]["home_score"] == sum(world.score(game)[0])
+    _withdraw(world, game, how)
+    for day in ("2027-01-13", "2027-01-14"):
+        world.daily(day)
+        assert world.status == "Review" and _name(game) in world.message, world.message
+        assert _key(game) not in world.results() and _cutoff(world) == "2027-01-08"
+    # The present conflict step settles it, for either score.
+    _resolve(world, "manual")
+    assert world.results()[_key(game)]["home_score"] == 88
+    world.daily("2027-01-15")
+    assert _name(game) not in world.message and _cutoff(world) == "2027-01-14"
+
+
+def test_a_typed_game_that_returns_under_another_id_is_counted_once(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    game.listed, world.lookup[game.number] = False, "BALLDONTLIE Games returned HTTP 404"
+    assert world.daily("2027-01-10") == world.ids("2027-01-10")
+    _type_score(world, game, 101, 99)
+    assert world.daily("2027-01-11") == world.ids("2027-01-11") and _key(game) in world.results()
+    again = world.add(game.day, game.home, game.away, number=9000)
+    assert world.daily("2027-01-12") == world.ids("2027-01-12")
+    assert _name(game) in world.message and _key(again) in world.message
+    _ordinary(world, "2027-01-13", "2027-01-13")
+    assert _key(again) in world.results() and _key(game) not in world.results()
+    teams = {game.home, game.away}
+    meetings = [row for row in world.table("elo_games.csv") if row["game_date"] == "2027-01-09"
+                and {row["home_team_id"], row["away_team_id"]} == teams]
+    assert len(meetings) == 1 and _cutoff(world) == "2027-01-12"
+
+
+@pytest.mark.parametrize("day", ["2027-01-09", "2027-01-12"], ids=["at once", "after some days"])
+def test_an_answer_about_a_game_that_is_listed_under_another_id_is_counted_once(world, day):
+    _ordinary(world, "2027-01-07", "2027-01-08")
+    game = world.slate("2027-01-08")[-1]
+    game.listed = False
+    again = world.add(date(2027, 1, 9), game.home, game.away, number=9000)
+    again.seed = game.seed
+    world.lookup[game.number] = {"date": "2027-01-09", "datetime": "2027-01-10T01:00:00Z"}
+    assert world.daily(day) == world.ids(day)
+    assert _name(game, "2027-01-08") in world.message
+    if day == "2027-01-09":
+        world.daily("2027-01-10")
+    assert _key(again) in world.results() and _key(game) not in world.results()
+
+
+@pytest.mark.parametrize("change", ["sides", "team", "date", "score"])
+def test_a_verified_final_that_changes_is_named(world, change):
+    _ordinary(world, "2027-01-08", "2027-01-10")
+    game = world.slate("2027-01-09")[-1]
+    old, home = _name(game), sum(world.score(game)[0])
+    if change == "sides":
+        game.home, game.away = game.away, game.home
+    elif change == "team":
+        game.home = next(row.home for row in world.slate("2027-01-09") if row is not game)
+    elif change == "date":
+        game.day, game.tip = date(2027, 1, 8), game.tip - timedelta(days=1)
+    else:
+        game.fields = {"home_team_score": home + 1}
+    assert world.daily("2027-01-11") == world.ids("2027-01-11")
+    assert world.status == "Review" and old in world.message and "changed" in world.message, world.message
+    _ordinary(world, "2027-01-12", "2027-01-12")  # Said once: nothing is left to settle.
+
+
+def test_a_whole_slate_that_is_missing_is_asked_for_at_once(world):
+    _ordinary(world, "2027-01-08", "2027-01-10")
+    gone = [*world.slate("2027-01-09"), world.slate("2027-01-08")[-1]]
+    for game in gone:
+        game.listed = False
+    assert world.daily("2027-01-11") == world.ids("2027-01-11")
+    assert sorted(world.asked) == sorted(game.number for game in gone)
+    assert {_key(game) for game in gone} <= set(world.results()) and _cutoff(world) == "2027-01-10"
+
+
+def test_a_list_without_most_known_games_is_not_a_problem_of_one_game(world):
+    """A read that lost whole weeks says nothing about single games: nothing is recorded, nothing is forecast."""
+    _ordinary(world, "2027-01-06", "2027-01-10")
+    known, lost = world.journal, [game for day in _days("2027-01-06", "2027-01-09") for game in world.slate(day)]
+    for game in lost:
+        game.listed = False
+    world.at("2027-01-11T17:00")
+    assert world.run() == 1 and world.status == "Error"
+    assert "20 known games" in world.message and world.asked == []
+    assert world.journal.results == known.results and len(world.journal.forecasts) == len(known.forecasts)
+    for game in lost:
+        game.listed = True
+    _ordinary(world, "2027-01-12", "2027-01-12")
+
+
+def test_a_final_without_a_tipoff_that_is_taken_back_leaves_the_history(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.fields = {"datetime": None}
+    world.daily("2027-01-10")
+    _ordinary(world, "2027-01-11", "2027-01-11")
+    assert _key(game) in world.results()
+    game.fields = {"datetime": None, "status_state": "scheduled"}
+    assert world.daily("2027-01-12") == world.ids("2027-01-12")
+    assert world.status == "Review" and _name(game) in world.message and _key(game) not in world.results()
+
+
+@pytest.mark.parametrize("wrong", [True, False], ids=["differs", "agrees"])
+def test_a_typed_score_of_a_missing_game_is_still_compared_with_the_provider(world, wrong):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    game.listed, world.lookup[game.number] = False, "BALLDONTLIE Games returned HTTP 404"
+    world.daily("2027-01-10")
+    home, away = map(sum, world.score(game))
+    _type_score(world, game, home, away + 40 * wrong)
+    _ordinary(world, "2027-01-11", "2027-01-11")  # The typed score counts; that nobody answers is no news.
+    world.lookup = {}
+    assert world.daily("2027-01-12") == world.ids("2027-01-12")
+    if wrong:
+        assert world.status == "Review" and _name(game) in world.message and world.table("result_conflicts.csv")
+        assert _key(game) not in world.results()
+    else:
+        assert world.status == "Success", world.message
+        assert world.results()[_key(game)]["result_status"] == "api_confirmed"
+
+
+# --- Found by the independent review: one game that stops the others, or has no name -------------------------------------
+
+
+@pytest.mark.parametrize("tipoff", ["0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "1970-01-01T00:00:00Z"])
+def test_an_impossible_tipoff_is_no_tipoff(world, tipoff):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.fields = {"datetime": tipoff}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert world.status == "Review" and f"{_name(game)} has no valid tipoff" in world.message
+    assert world.run("rebuild") == 0
+
+
+@pytest.mark.parametrize("fields", [{"home_team_score": [1]}, {"status_state": "x" * 200}, {"season": {"year": 2026}},
+                                    {"id": None}, {"id": "1021"}, {"home_team": "ATL"}])
+def test_a_row_with_an_odd_field_leaves_out_one_game(world, fields):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.fields = {"status_state": "final", **fields}
+    world.lookup[game.number] = "BALLDONTLIE Games returned HTTP 404"
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert world.status == "Review" and str(game.day) in world.message and "cannot be read" in world.message
+
+
+def test_a_final_score_outside_all_numbers_is_left_out_and_a_whole_float_is_read(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    first, second = world.slate("2027-01-09")[:2]
+    home, away = map(sum, world.score(second))
+    first.fields = {"home_team_score": 10**10}
+    second.fields = {"home_team_score": float(home), "visitor_team_score": float(away)}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10")
+    assert world.status == "Review" and _name(first) in world.message and _name(second) not in world.message
+    assert _key(first) not in world.results() and world.results()[_key(second)]["home_score"] == home
+
+
+def test_a_game_repeated_in_the_list_is_read_once(world):
+    """Two pages of the list can overlap while games are being finished: the later row is the newer one."""
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    twin = world.add(game.day, game.home, game.away, number=9000)
+    twin.fields, twin.seed = {"id": game.number}, game.seed
+    twin.number = game.number
+    game.fields = {"status_state": "in_progress"}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10")
+    assert world.status == "Success" and _key(game) in world.results()
+
+
+def test_a_game_with_a_team_outside_the_nba_does_not_hold_back_training(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.add(date(2027, 1, 10), "ATL", "BOS", number=9000)
+    game.fields = {"home_team": {"id": 37, "abbreviation": "EAS"}, "visitor_team": {"id": 38, "abbreviation": "WES"}}
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert "WES @ EAS (2027-01-10)" in world.message and world.status == "Success"
+    world.daily("2027-01-11")
+    assert _cutoff(world) == "2027-01-10"
+    world.daily("2027-01-19")
+    assert "EAS" not in world.message and _cutoff(world) == "2027-01-18"
+
+
+def test_an_unreadable_game_is_read_again_until_it_is_settled(world, monkeypatch):
+    _ordinary(world, "2027-01-08", "2027-01-08")
+    game, other = world.slate("2027-01-09")[-2:]
+    game.fields = other.fields = {"season": 2025}
+    for day in _days("2027-01-09", "2027-01-17"):  # Longer than the six days that every update reads again.
+        world.daily(day)
+        assert _name(game) in world.message and _name(other) in world.message and _cutoff(world) == "2027-01-08"
+    game.fields = {}
+    monkeypatch.setitem(current_data.SCHEDULE_EXCEPTIONS, (other.day, frozenset({other.home, other.away})), "cancelled")
+    _ordinary(world, "2027-01-18", "2027-01-18")
+    assert _key(game) in world.results() and _cutoff(world) == "2027-01-17"
+
+
+def test_a_second_update_within_five_minutes_keeps_a_game_known_from_its_own_request(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    world.daily("2027-01-09", hour=20)
+    assert world.run("daily", "--date", "2027-01-10") == 0  # The game is in the journal now.
+    game.listed = False
+    assert world.daily("2027-01-10") == world.ids("2027-01-10") and world.asked == [game.number]
+    world.at("2027-01-10T17:03")  # The list is less than five minutes old and is not read again.
+    assert world.run() == 0
+    assert {row["fixture_id"] for row in world.table("daily_forecasts.csv") if row["row_type"] == "forecast"} == (
+        world.ids("2027-01-10"))
+
+
+@pytest.mark.parametrize(("fields", "says"), [
+    ({"status_state": "final", "home_team_score": 100, "visitor_team_score": 90}, "final"),
+    ({"status_state": "in_progress"}, "in progress"),
+    ({"status_state": "postponed", "postponed": True}, "postponed"), ({"status_state": "canceled"}, "called off"),
+    ({"datetime": "2027-01-10T12:00:00Z", "status_state": "scheduled"}, "scheduled"),
+], ids=["final", "in progress", "postponed", "canceled", "late"])
+def test_every_game_of_today_without_a_forecast_is_named(world, fields, says):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.fields = fields
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert _name(game) in world.message and says in world.message.replace("_", " "), world.message
+    # A postponement is recorded news and nothing to look into.
+    assert world.status == ("Success" if says in ("postponed", "called off") else "Review")
+
+
+def test_a_game_that_began_today_needs_no_word(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    game.tip = datetime.fromisoformat("2027-01-10T16:00:00+00:00")
+    assert world.daily("2027-01-10") == world.ids("2027-01-10", game)
+    assert world.status == "Success" and _name(game) not in world.message
+
+
+@pytest.mark.parametrize("known", ["moved", "never listed"])
+def test_an_opening_night_game_does_not_stop_the_season(world, known, monkeypatch):
+    game = world.slate("2026-10-20")[-1]
+    if known == "moved":
+        game.day, game.tip = date(2026, 10, 23), game.tip + timedelta(days=3)
+    else:
+        game.listed = False
+    assert world.daily("2027-01-08") == world.ids("2027-01-08")
+    assert world.status == "Review" and "2026-10-20" in world.message and "SCHEDULE_EXCEPTIONS" in world.message
+    monkeypatch.setitem(current_data.SCHEDULE_EXCEPTIONS, (date(2026, 10, 20), frozenset({game.home, game.away})), "moved")
+    _ordinary(world, "2027-01-09", "2027-01-09")
+
+
+def test_two_finals_of_one_meeting_are_settled_by_one_typed_score(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-10")[-1]
+    again = world.add(game.day, game.home, game.away, number=9000)
+    again.tip, again.seed = game.tip, game.seed + 1
+    for day in ("2027-01-10", "2027-01-11"):
+        assert world.daily(day) == world.ids(day, again)
+    _type_score(world, game, *map(sum, world.score(game)))
+    world.daily("2027-01-12")
+    assert _key(game) in world.results() and _key(again) not in world.results() and _cutoff(world) == "2027-01-11"
+    _ordinary(world, "2027-01-17", "2027-01-17")  # Nothing left to look into once the date is not read again.
+
+
+def test_a_game_of_today_without_a_tipoff_does_not_hold_back_tomorrow(world):
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    open_time, *rest = world.slate("2027-01-10")
+    open_time.fields = {"datetime": None, "status_state": "scheduled"}
+    for game in rest:
+        game.tip -= timedelta(hours=5)
+    world.at("2027-01-11T04:00")
+    before = len(world.journal.forecasts)
+    assert world.run("daily", "--date", "2027-01-11") == 0
+    issued = {row["fixture_id"] for row in world.journal.forecasts[before:] if row["forecast_role"] == "champion"}
+    assert issued == world.ids("2027-01-11") and _name(open_time) in world.message
+
+
+def test_an_exception_takes_effect_in_an_operation_without_a_download(world, monkeypatch):
+    """The same read of the list then says something new about a game: the later record is the newer one."""
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    games = world.slate("2027-01-09")
+    for game in games:
+        game.fields = {"status_state": "in_progress"}
+    world.daily("2027-01-10")
+    for game in games:
+        monkeypatch.setitem(current_data.SCHEDULE_EXCEPTIONS, (game.day, frozenset({game.home, game.away})), "cancelled")
+    assert world.run("rebuild") == 0
+    states = {row["fixture_id"]: row["fixture_state"] for row in world.journal.fixtures}
+    assert {states[_key(game)] for game in games} == {"canceled"} and world.status == "Success", world.message
+
+
+def test_a_rejected_typed_score_is_never_taken_up_again_by_itself(world):
+    """Typed four hours after tipoff, it does not count for an unfinished game, so each import would record it anew."""
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    assert world.at("2027-01-10T05:30").run("rebuild") == 0
+    _type_score(world, game, 88, 131)
+    assert world.run("manual") == 0 and world.results()[_key(game)]["home_score"] == 88
+    world.daily("2027-01-10")
+    _resolve(world, "api")
+    game.fields = {"status_state": "in_progress"}
+    for day in ("2027-01-11", "2027-01-12"):
+        world.daily(day)
+        assert _key(game) not in world.results() and "took back its final score" in world.message
+        assert _name(game) in world.message and _cutoff(world) == "2027-01-08"
+    _type_score(world, game, 97, 95)  # The maintainer types the right one now, and that counts.
+    world.daily("2027-01-13")
+    assert world.results()[_key(game)]["home_score"] == 97 and world.status == "Success", world.message
+
+
+def test_every_missing_game_gets_its_turn(world):
+    _ordinary(world, "2027-01-08", "2027-01-10")
+    gone = [game for day in _days("2027-01-08", "2027-01-10") for game in world.slate(day)][:14]
+    for game in gone:
+        game.listed, world.lookup[game.number] = False, "BALLDONTLIE Games returned HTTP 404"
+    assert world.daily("2027-01-11") == world.ids("2027-01-11")
+    first, world.asked = world.asked, []
+    assert len(first) == 12
+    assert world.daily("2027-01-12") == world.ids("2027-01-12")
+    assert set(world.asked[:2]) == {game.number for game in gone} - set(first) and len(world.asked) == 12
+
+
+def test_a_pause_asked_for_by_the_provider_costs_no_forecast(world, monkeypatch):
+    """Waiting for it would make the schedule too old for the forecasts of every game."""
+    _ordinary(world, "2027-01-08", "2027-01-09")
+    game = world.slate("2027-01-09")[-1]
+    game.listed = False
+    monkeypatch.setattr(daily_forecast, "request_wait", lambda: timedelta(minutes=4))
+    assert world.daily("2027-01-10") == world.ids("2027-01-10") and world.asked == []
+    assert _name(game) in world.message and "asked for by its ID at the next update" in world.message
+    monkeypatch.setattr(daily_forecast, "request_wait", timedelta)
+    assert world.daily("2027-01-11") == world.ids("2027-01-11") and world.asked == [game.number]
+    assert _key(game) in world.results() and _cutoff(world) == "2027-01-10"

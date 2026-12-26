@@ -241,7 +241,6 @@ def test_rate_limit_remains_bounded_across_windows(transport, tmp_path):
     ("responses", "error"),
     [
         ([_page(_game(3), cursor=3), _page(_game(4), cursor=3)], "repeated"),
-        ([_page(_game(3), cursor=3), _page(_game(3))], "repeated"),
         ([_page(_game(3, status_state=TEST_KEY))], "unsafe"),
         ([_page(_game(3), cursor="3")], "cursor"),
         ([_page(*(_game(i) for i in range(1, 102)))], "page"),
@@ -256,6 +255,29 @@ def test_unsafe_pages_never_become_snapshots(transport, tmp_path, responses, err
     assert TEST_KEY not in str(exc.value)
     assert not list((cache / "manifests").glob("*.json"))
     assert all(TEST_KEY.encode() not in path.read_bytes() for path in cache.rglob("*.json"))
+
+
+def test_an_odd_row_stays_without_its_odd_values(transport, tmp_path):
+    odd = _game(5, status_state=["final"], home_team_score=101.0, datetime="x" * 200, period=float("inf"))
+    transport.responses.append(json.dumps({"data": [odd, {**_game(6), "id": None}, {**_game(7), "home_team": "BOS"}],
+                                           "meta": {}}).encode())
+    snapshot = fetch_games_snapshot(tmp_path / "cache", SEASON)
+    nameless, first, second = snapshot.games
+    assert first["home_team_score"] == 101 and not {"status_state", "datetime", "period"} & set(first)
+    assert (nameless["id"], nameless["home_team"]["abbreviation"], second["home_team"]) == (None, "BOS", {})
+    assert fetch_games_snapshot(tmp_path / "cache", SEASON, offline=True).games == snapshot.games
+
+
+def test_a_game_on_two_pages_is_kept_once_as_the_later_page_has_it(transport, tmp_path):
+    final = {"status_state": "final", "home_team_score": 101, "visitor_team_score": 99}
+    transport.responses.extend([
+        _page(_game(3, status_state="in_progress"), _game(4, **final), _game(6, **final), cursor=3),
+        _page(_game(3, **final), _game(4, **{**final, "home_team_score": 111}), _game(6, **final)),
+    ])
+    first, second, third = fetch_games_snapshot(tmp_path / "cache", SEASON).games
+    assert first["status_state"] == "final" and third["home_team_score"] == 101
+    # Two different final scores: the row keeps none, so the merge names this game and does not count it.
+    assert second["status_state"] == "final" and not {"home_team_score", "visitor_team_score"} & set(second)
 
 
 @pytest.mark.parametrize(

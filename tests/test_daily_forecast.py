@@ -39,9 +39,9 @@ def test_a_scheduled_game_is_on_the_slate_until_its_tipoff():
     assert game.fixture == FIXTURE
     assert game.completed_game() is None
     assert game.home_score is None and game.away_score is None
-    assert daily_forecast.slate_games([game], SLATE, ISSUED) == ([game], [])
-    assert daily_forecast.slate_games([game], SLATE, TIPOFF) == ([], [])
-    assert daily_forecast.slate_games([game], SLATE + timedelta(days=1), TIPOFF) == ([], [])
+    assert daily_forecast.slate_games([game], SLATE, ISSUED) == ([game], [], [])
+    assert daily_forecast.slate_games([game], SLATE, TIPOFF) == ([], [], [])
+    assert daily_forecast.slate_games([game], SLATE + timedelta(days=1), TIPOFF) == ([], [], [])
 
 
 def _final_raw(**fields):

@@ -107,20 +107,23 @@ From v5.2.1 a problem with one game leaves out or marks that game, Daily Update 
 
 | Problem | What happens |
 |---|---|
-| A game seen before is missing from a newer read of its date | The provider is asked for this one game by its ID. A new date, a postponement or a cancellation is recorded. If the answer does not help, the last observation is kept and marked as unverified: no forecast, and the game does not count as played, not even when a final score was seen before |
+| A game seen before is missing from a newer read of its date | The provider is asked for this one game by its ID. A new date, a postponement or a cancellation is recorded. If the answer does not help, the last observation is kept and marked as unverified: no forecast, and the game does not count as played, not even when a final score was seen before. A typed score of such a game counts, and the provider is still asked for seven days so that the two are compared |
 | An earlier game has no final score | It waits. A final score can be typed from six hours after the scheduled tipoff, also while the provider still lists the game as scheduled or in progress. A later final from the provider confirms the typed score or opens a conflict |
 | A game was not read again since its tipoff | As before, a final score can be typed from three hours after the scheduled tipoff |
 | A game has no valid tipoff time | No forecast. A valid tipoff lies on the NBA date of the game in Eastern time and is not midnight. Its final score can be typed from six hours after the end of its NBA date |
 | A row cannot be read, or its status is unknown | No forecast and no result for this game |
-| The provider lists the same two teams twice on one date | One row is used, the other is marked as cancelled |
+| The provider has the same two teams twice on one date, or a game under a new ID | One of the two is used, the other is marked as cancelled and named. Two teams meet once a date, so a meeting never counts twice, also when one of the scores was typed. With two different final scores neither counts until one is typed |
 | A neutral-site game is not on the schedule of its date | A warning. If the teams meet on another date, that game keeps the venue the provider lists, a normal home game, until `NEUTRAL_GAMES` says otherwise |
 | A typed score and the provider's differ | The game counts for nothing until the conflict is decided |
+| The provider takes a final score back | The game has no result again. If an earlier typed score differs from the score taken back, the typed one is not used by itself, also when the conflict was decided before: that is a new conflict to decide. A score typed after that counts |
+| The provider changes a final score, its date or its teams | The newer version counts, and Daily Update names both once |
+| A game of the opening slate is not known | A warning until it is recorded in `SCHEDULE_EXCEPTIONS`. Without any game of that slate the season is not read from its start, which is an error |
 
 **What a missing result changes.** Elo, form, scoring and rest are computed from the accepted games, so for the two teams of an unsettled game they are one game behind until it is settled. Forecasts already issued are not changed. Training, the training readiness counts and the bias of a new fit use only the games before the first unsettled one, so a hole in the results is never trained on.
 
 Tomorrow's forecasts still wait until today's games are over. A game of today that hangs for more than six hours after its tipoff, or is missing, does not hold them back.
 
-At most four games are asked for by ID in one operation, 15 seconds apart; the rest are asked for at the next update. The check of a finished season still requires a complete season and names what is missing. A game that was moved or cancelled for good is recorded by hand in `SCHEDULE_EXCEPTIONS` (`current_data.py`), and the check then accepts it.
+At most twelve games are asked for by ID in one operation, 15 seconds apart and only while the schedule stays fresh enough for forecasts; the rest are asked for first at the next update. A list that leaves out more than 15 known games at once, a full NBA date, says nothing about single games: it is treated as incomplete, and the update stops without recording anything. The check of a finished season still requires a complete season and names what is missing. A game that was moved or cancelled for good is recorded by hand in `SCHEDULE_EXCEPTIONS` (`current_data.py`), and the check then accepts it.
 
 ### Prospective monitoring and registry
 

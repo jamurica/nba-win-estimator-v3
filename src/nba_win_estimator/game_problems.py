@@ -30,13 +30,28 @@ from .current_data import (
 )
 from .data import DataValidationError
 from .features import Fixture
-from .forecast_ledger import MANUAL_RESULT, LedgerSnapshot, manual_opens
-from .source_state import CurrentSeason, matchup
+from .forecast_ledger import (
+    API_RESULT,
+    MANUAL_RESULT,
+    LedgerSnapshot,
+    _tipoff,
+    manual_opens,
+    meeting,
+)
+from .source_state import TWICE, CurrentSeason, Window, matchup, one_game_per_matchup
 
 UNKNOWN = "unknown"
-MAX_QUESTIONS = 4  # Requests for single games in one operation, 15 seconds apart.
-QUESTION_TIME = timedelta(minutes=2)  # After the schedule was read; forecasts need it to be at most 5 minutes old.
+MAX_QUESTIONS = 12  # Requests for single games in one operation, 15 seconds apart.
+QUESTION_TIME = timedelta(minutes=3, seconds=30)  # Since the schedule was read; forecasts need it at most 5 minutes old.
+MAX_NEWLY_MISSING = 15  # The games of a full NBA date. A list without more known games than that is incomplete.
+ASK_TYPED = timedelta(days=7)  # How long a missing game with a typed score is still asked for, to compare the two.
+LATE_START = timedelta(hours=3)  # From when a game that is still listed as scheduled after its tipoff is named.
 MISSING = "is missing from the provider's list"
+NEXT_TIME = "it is asked for by its ID at the next update"
+
+
+class AskLater(DataValidationError):
+    """This operation has no more time or requests for single games."""
 
 
 @dataclass(slots=True)
@@ -67,9 +82,9 @@ def season_fixtures(snapshot: LedgerSnapshot) -> list[dict]:
 
 def unsettled(snapshot: LedgerSnapshot, day: date) -> list[dict]:
     """Games before ``day`` that were to be played and have no accepted result."""
-    accepted = {row["fixture_id"] for row in snapshot.results}
+    accepted = {meeting(row) for row in snapshot.results}
     return [row for row in season_fixtures(snapshot) if row["game_date"] < day.isoformat()
-            and row["fixture_state"] not in INACTIVE_STATES and row["fixture_id"] not in accepted]
+            and row["fixture_state"] not in INACTIVE_STATES and meeting(row) not in accepted]
 
 
 def before_gap[Row](games: Iterable[Row], gaps: Iterable[date]) -> list[Row]:
@@ -88,19 +103,30 @@ def _observation(row: dict, state: str, observed_at: datetime, sha256: str, prob
     return GameObservation(fixture, state, tipoff, observed_at, sha256, problem=problem)
 
 
-def _missing(season: CurrentSeason, snapshot: LedgerSnapshot) -> list[tuple[dict, object]]:
-    """Journaled games that a newer read of their date does not list, with that read; the longest unasked first."""
+def _missing(season: CurrentSeason, snapshot: LedgerSnapshot) -> tuple[list[tuple[dict, Window, dict | None]], list[dict]]:
+    """Journaled games that the newest read of their date does not list.
+
+    First those the read leaves out, with that read and the typed score that counts for them, in the order to ask for
+    them: new ones, those not asked for last time, the others, and last those with a typed score. Then the games the
+    journal knows from a later answer than that read.
+    """
     listed = {row.fixture.game_id for row in season.rows}
-    typed = {row["fixture_id"] for row in snapshot.results if row["result_source"] == MANUAL_RESULT}
-    found = []
+    typed = {row["fixture_id"]: row for row in snapshot.results if row["result_source"] == MANUAL_RESULT}
+    found, later = [], []
     for row in season_fixtures(snapshot):
-        if row["fixture_id"] in listed | typed or row["fixture_state"] in INACTIVE_STATES:
-            continue
         window = season.newest_window(date.fromisoformat(row["game_date"]))
-        if window is not None and (row.get("source_problem")
-                                   or window.observed_at > utc_datetime(row["source_observed_at_utc"])):
-            found.append((row, window))
-    return found
+        if row["fixture_id"] in listed or row["fixture_state"] in INACTIVE_STATES or window is None:
+            continue
+        if row.get("source_problem") or window.observed_at > utc_datetime(row["source_observed_at_utc"]):
+            found.append((row, window, typed.get(row["fixture_id"])))
+        elif row["fixture_state"] != FINAL:
+            later.append(row)
+
+    def turn(item: tuple[dict, Window, dict | None]) -> int:
+        problem = item[0].get("source_problem", "")
+        return 3 if item[2] else 0 if not problem else 1 if problem.endswith(NEXT_TIME) else 2
+
+    return sorted(found, key=turn), later
 
 
 def provider_answer(cache: Path, row: dict) -> GameObservation:
@@ -122,39 +148,60 @@ def complete_season(
     """The listed games, and each missing one as the provider answers for it or as an unverified game.
 
     ``ask`` is None when nothing may be downloaded. An unverified game keeps its last known state in the journal and
-    is never taken as played.
+    is never taken as played. A typed score of a missing game keeps counting while nobody says anything else.
     """
-    rows, notes = list(season.rows), []
+    rows, notes, questions = list(season.rows), [], []
     active = {matchup(row): row for row in season.rows if row.state not in INACTIVE_STATES}
-    for row, window in _missing(season, snapshot):
-        name, key = _name(row), (date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]}))
-        state, problem = UNKNOWN, row.get("source_problem") or MISSING
+    unreadable = {bad.meeting: bad for bad in season.unreadable.values() if bad.teams}
+    missing, later = _missing(season, snapshot)
+    for row, window, typed in missing:
+        key = date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]})
         if key in SCHEDULE_EXCEPTIONS:
             state, problem = "canceled", "recorded in SCHEDULE_EXCEPTIONS"
         elif (other := active.get(key)) is not None:
             state, problem = "canceled", f"the provider lists it as {other.fixture.game_id} now"
-            notes.append(f"{name}: {problem}. Earlier forecasts and lines of {row['fixture_id']} stay without a result")
-        elif (bad := season.unreadable.get(row["fixture_id"])) is not None:
-            problem = f"cannot be read ({bad.reason})"
-        elif ask is not None:
+            notes.append(f"{_name(row)}: {problem}. Earlier forecasts and lines of {row['fixture_id']} stay without a result")
+        elif (bad := season.unreadable.get(row["fixture_id"]) or unreadable.get(key)) is not None:
+            state, problem = UNKNOWN, f"cannot be read ({bad.reason})"
+        else:
+            questions.append((row, window, typed))
+            continue
+        if state != UNKNOWN or typed is None:
+            rows.append(_observation(row, state, window.observed_at, window.sha256, problem))
+    if (new := sum(not row.get("source_problem") for row, _, typed in questions if typed is None)) > MAX_NEWLY_MISSING:
+        raise DataValidationError(
+            f"The provider's list leaves out {new} known games, so it is incomplete and was not used. Try again later")
+    answered = {row["fixture_id"] for row in later}
+    rows.extend(_observation(row, row["fixture_state"], utc_datetime(row["source_observed_at_utc"]),
+                             row["snapshot_sha256"], "") for row in later)
+    for row, window, typed in questions:
+        if typed is not None and (ask is None
+                                  or window.observed_at - utc_datetime(typed["observed_at_utc"]) > ASK_TYPED):
+            continue
+        problem = row.get("source_problem") or MISSING
+        if ask is not None:
             try:
                 answer = ask(row)
+            except AskLater:
+                problem = f"{MISSING}; {NEXT_TIME}"
             except (BallDontLieError, DataValidationError, OSError) as error:
                 problem = f"{MISSING}, and the request for this game did not help ({error})"
             else:
                 rows.append(answer)
+                answered.add(answer.fixture.game_id)
                 if (answer.state, answer.fixture.game_date.isoformat()) != (row["fixture_state"], row["game_date"]):
-                    notes.append(_answer_note(name, row, answer))  # Said once; the next answers may repeat it.
+                    notes.append(_answer_note(_name(row), row, answer))  # Said once; the next answers may repeat it.
                 continue
-        rows.append(_observation(row, state, window.observed_at, window.sha256, problem))
-    return rows, notes
+        if typed is None:
+            rows.append(_observation(row, UNKNOWN, window.observed_at, window.sha256, problem))
+    return one_game_per_matchup(rows, answered=answered), notes
 
 
 def _answer_note(name: str, row: dict, answer: GameObservation) -> str:
     if answer.fixture.game_date.isoformat() != row["game_date"]:
         return f"{name} was moved to {answer.fixture.game_date}"
     if answer.state in INACTIVE_STATES:
-        return f"{name} was {'postponed' if answer.state == 'postponed' else 'called off'}"
+        return f"{name} {_off(answer.state)}"
     return f"{name} {MISSING}; asked for it alone, the provider says: {answer.state.replace('_', ' ')}"
 
 
@@ -162,27 +209,40 @@ def _answer_note(name: str, row: dict, answer: GameObservation) -> str:
 
 
 def slate_games(observations: Iterable[GameObservation], day: date, checked_at: datetime,
-                ) -> tuple[list[GameObservation], list[str]]:
-    """The games of ``day`` that can be forecast now, and why another one that has not started is left out."""
-    upcoming, warnings = [], []
+                ) -> tuple[list[GameObservation], list[str], list[str]]:
+    """The games of ``day`` that can be forecast now, and why another one is left out, as warnings and as notes.
+
+    A game that began or ended after its tipoff needs no word, and one with a problem has its own.
+    """
+    upcoming, warnings, notes = [], [], []
     for row in observations:
-        if row.fixture.game_date != day or row.problem or row.state in INACTIVE_STATES | {FINAL}:
+        if row.fixture.game_date != day or row.problem:
             continue
-        tipoff = valid_tipoff(row.tipoff_utc, day)
-        if row.state == SCHEDULED and tipoff is None:
+        tipoff, state = valid_tipoff(row.tipoff_utc, day), row.state.replace("_", " ")
+        if row.state in INACTIVE_STATES:
+            notes.append(f"{_named(row)} {_off(row.state)} and gets no forecast")
+        elif row.state == SCHEDULED and tipoff is None:
             warnings.append(f"{_named(row)} has no valid tipoff time and is left out")
-        elif row.state == SCHEDULED:
-            if checked_at < tipoff:
-                upcoming.append(row)
-        elif row.state == UNKNOWN or (row.state != "in_progress" and (tipoff is None or checked_at < tipoff)):
-            warnings.append(f"{_named(row)} is left out: the provider gives its status as {row.state}")
-    return sorted(upcoming, key=lambda row: (row.tipoff_utc, row.fixture.game_id)), warnings
+        elif row.state == SCHEDULED and checked_at < tipoff:
+            upcoming.append(row)
+        elif row.state == SCHEDULED and checked_at >= tipoff + LATE_START:
+            warnings.append(f"{_named(row)} is left out: the provider still lists it as scheduled for "
+                            f"{tipoff:%Y-%m-%d %H:%M} UTC")
+        elif row.state == UNKNOWN or (row.state != SCHEDULED and tipoff is not None and checked_at < tipoff) or (
+                row.state not in {SCHEDULED, FINAL, "in_progress"} and tipoff is None):
+            warnings.append(f"{_named(row)} is left out: the provider gives its status as {state}")
+    return sorted(upcoming, key=lambda row: (row.tipoff_utc, row.fixture.game_id)), warnings, notes
+
+
+def _off(state: str) -> str:
+    return f"was {'postponed' if state == 'postponed' else 'called off'}"
 
 
 def _playing(row: dict, now: datetime) -> bool:
     """Whether a game that the provider lists is still to be played or finished in the usual time."""
     opens = manual_opens(row)
-    return not row.get("source_problem") and row["fixture_state"] != FINAL and opens is not None and opens > now
+    return not row.get("source_problem") and row["fixture_state"] != FINAL and _tipoff(row) is not None and (
+        opens is not None and opens > now)
 
 
 def _waiting(row: dict, now: datetime) -> str:
@@ -224,12 +284,34 @@ def neutral_warnings(snapshot: LedgerSnapshot, day: date) -> list[str]:
     return warnings
 
 
+def _conflict(row: dict) -> str:
+    if row["fixture_state"] != FINAL:
+        return f"{_name(row)}: the provider took back its final score, and the typed one differs from it. Resolve the conflict"
+    return f"{_name(row)}: the typed score and the provider's differ. Resolve the conflict"
+
+
+def _changed_finals(before: LedgerSnapshot, after: LedgerSnapshot) -> list[str]:
+    """Finals of the provider that say something else now than in the last update. The newer one counts."""
+    def score(row: dict) -> str:
+        return f"{row['away_team_id']} {row['away_score']}, {row['home_team_id']} {row['home_score']}"
+
+    texts, now = [], {row["fixture_id"]: row for row in after.results if row["result_source"] == API_RESULT}
+    keys = "game_date", "home_team_id", "away_team_id", "home_score", "away_score"
+    for old in before.results:
+        new = now.get(old["fixture_id"])
+        if new is not None and old["result_source"] == API_RESULT and any(old[key] != new[key] for key in keys):
+            texts.append(f"{_name(old)}: the provider changed this final, from {score(old)} to {_name(new)} {score(new)}. "
+                         "The newer one counts now")
+    return texts
+
+
 def review_games(
-    season: CurrentSeason, before: LedgerSnapshot, after: LedgerSnapshot, day: date, now: datetime,
+    season: CurrentSeason, current: Iterable[GameObservation], before: LedgerSnapshot, after: LedgerSnapshot,
+    day: date, now: datetime,
 ) -> GameNotes:
     """Everything an update has to say about single games, from the journal before and after its observations."""
     found, named = GameNotes(), set()
-    conflicts = {row["fixture_id"] for row in after.conflicts}
+    conflicts = {row["fixture_id"]: row for row in after.conflicts}
     today = now.astimezone(LEAGUE_ZONE).date().isoformat()
     for row in unsettled(after, day):
         found.gaps.append(date.fromisoformat(row["game_date"]))
@@ -237,25 +319,32 @@ def review_games(
         if row["game_date"] >= today and _playing(row, now):
             found.playing.append(found.gaps[-1])
             continue
-        found.warnings.append(f"{_name(row)}: the typed score and the provider's differ. Resolve the conflict"
-                              if row["fixture_id"] in conflicts else _waiting(row, now))
+        found.warnings.append(_conflict(conflicts[row["fixture_id"]]) if row["fixture_id"] in conflicts
+                              else _waiting(row, now))
     accepted = {row["fixture_id"] for row in after.results}
+    settled = {meeting(row) for row in after.results}
     for row in season_fixtures(after):
-        if row["fixture_id"] not in named | accepted and row.get("source_problem") and (
+        if row["fixture_id"] not in named and meeting(row) not in settled and row.get("source_problem") and (
                 row["fixture_state"] not in INACTIVE_STATES and row["game_date"] == day.isoformat()):
             named.add(row["fixture_id"])
             found.warnings.append(f"{_name(row)} {row['source_problem']}. It is left out")
+    told = settled | {meeting(row) for row in season_fixtures(after) if row["fixture_id"] in named}
     for bad in season.unreadable.values():
-        if bad.fixture_id not in named | accepted:
+        text = f"{bad.name}, {bad.fixture_id}, cannot be read ({bad.reason}). It is left out"
+        if bad.foreign:
+            if season.just_read(bad.day):
+                found.notes.append(f"{bad.name} is no game between two NBA teams and is left out")
+        elif bad.fixture_id not in named | accepted and (bad.day.isoformat(), bad.teams) not in told:
             found.gaps.append(bad.day)
             named.add(bad.fixture_id)
-            found.warnings.append(f"{bad.name}, {bad.fixture_id}, cannot be read ({bad.reason}). It is left out")
-    for row in season.rows:
-        if row.problem.startswith("the provider lists it twice") and row.state in INACTIVE_STATES:
+            found.warnings.append(text)
+    for row in current:
+        if row.problem.startswith(TWICE) and row.state in INACTIVE_STATES and season.just_read(row.fixture.game_date):
             found.warnings.append(f"{_named(row)}: {row.problem}")
+    found.warnings.extend(_changed_finals(before, after))
     states = {row["fixture_id"]: row["fixture_state"] for row in after.fixtures}
     for row in before.results:
-        if row["season_end_year"] == SUPPORTED_SEASON and row["fixture_id"] not in accepted | named | conflicts:
+        if row["season_end_year"] == SUPPORTED_SEASON and row["fixture_id"] not in accepted | named | set(conflicts):
             found.warnings.append(f"{_name(row)} had a result and is now listed as {states.get(row['fixture_id'])}. "
                                   "The result no longer counts")
     found.warnings.extend(neutral_warnings(after, day))

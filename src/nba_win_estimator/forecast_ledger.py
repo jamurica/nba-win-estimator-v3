@@ -20,6 +20,7 @@ from .current_data import (
     DAY,
     INACTIVE_STATES,
     LEAGUE_ZONE,
+    MAX_SCORE,
     NEUTRAL_GAMES,
     GameObservation,
     _stage,
@@ -536,7 +537,7 @@ def _latest_fixtures(
     if version >= JOURNAL_SCHEMA:
         for fixture_id, payload in connection.execute(
             """SELECT fixture_id, payload FROM fixture_observations WHERE observed_at <= ?
-            ORDER BY observed_at, observation_id""",
+            ORDER BY observed_at, rowid""",  # Of two records of one read the later one is newer.
             (now,),
         ):
             row = json.loads(payload)
@@ -601,7 +602,7 @@ def _scores(row: Mapping) -> tuple[int, int]:
             value = int(value)
         elif type(value) is float and value.is_integer():
             value = int(value)
-        if type(value) is not int or not 1 <= value <= 2_147_483_647:
+        if type(value) is not int or not 1 <= value <= MAX_SCORE:
             raise ValueError("Both scores must be positive whole numbers")
         points.append(value)
     if points[0] == points[1]:
@@ -635,6 +636,7 @@ def _append_result(
         "observed_at_utc": observed_at,
         "home_score": scores[0],
         "away_score": scores[1],
+        **({"repeated": True} if again else {}),  # Nobody typed it anew, so it answers nothing said since.
     }
     old = latest.get(key)
     if old is not None and (
@@ -807,8 +809,10 @@ def _counts(manual: Mapping, fixture: dict) -> bool:
     return typed >= opens or not (tipoff is None or _known_unfinished(fixture))
 
 
-def _result_conflict(fixture: dict, api: dict, manual: dict) -> dict:
-    conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"]})
+def _result_conflict(fixture: dict, api: dict, manual: dict, *, withdrawn: bool = False) -> dict:
+    """Two scores to decide between. That the provider took its score back is news, so it is a conflict of its own."""
+    conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"],
+                               **({"withdrawn": True} if withdrawn else {})})
     return {
         **fixture,
         "conflict_id": conflict_id,
@@ -823,6 +827,19 @@ def _result_conflict(fixture: dict, api: dict, manual: dict) -> dict:
 
 def is_candidate(row: Mapping) -> bool:
     return row.get("forecast_role") == CANDIDATE_ROLE
+
+
+def meeting(row: Mapping) -> tuple[str, frozenset[str]]:
+    """What a game is, whatever its ID: two teams meet once a date."""
+    return row["game_date"], frozenset({row["home_team_id"], row["away_team_id"]})
+
+
+def _one_result_per_meeting(results: Iterable[dict]) -> list[dict]:
+    """Never count a meeting twice, also when scores came in under two IDs. The provider's goes before a typed one."""
+    chosen: dict[tuple, dict] = {}
+    for row in sorted(results, key=lambda row: (row["result_source"] != API_RESULT, row["fixture_id"])):
+        chosen.setdefault(meeting(row), row)
+    return sorted(chosen.values(), key=lambda row: (row["game_date"], row["fixture_id"]))
 
 
 def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
@@ -841,17 +858,22 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             continue
         api = latest.get(_outcome_source_key(row, API_RESULT))
         manual = latest.get(_outcome_source_key(row, MANUAL_RESULT))
-        if api and (_known_unfinished(row) or row["fixture_state"] == "unknown"
-                    or (row["tipoff_utc"] and api["observed_at_utc"] <= row["tipoff_utc"])):
-            api = None  # The provider took its final score back, or no longer confirms it.
+        # The provider took its final score back, or no longer confirms it.
+        withdrawn = bool(api) and (row["fixture_state"] != "final" or bool(
+            row["tipoff_utc"] and api["observed_at_utc"] <= row["tipoff_utc"]))
         if manual and not _counts(manual, row):
             manual = None
-        chosen = api or manual
+        chosen = manual if withdrawn else api or manual
         if chosen is None:
             continue
         resolution = None
-        if api and manual and _scores(api) != _scores(manual):
+        # A score typed after the provider took its own back answers that. An earlier one was in doubt before.
+        answered = withdrawn and manual["fixture_state"] != "final" and not manual.get("repeated") and (
+            manual["observed_at_utc"] > api["observed_at_utc"])
+        if api and manual and _scores(api) != _scores(manual) and not answered:
             conflict = _result_conflict(row, api, manual)
+            if withdrawn and decisions.get(conflict["conflict_id"]) != manual["result_id"]:
+                conflict = _result_conflict(row, api, manual, withdrawn=True)
             resolution = conflict["conflict_id"]
             decision = decisions.get(resolution)
             if decision is None:
@@ -910,7 +932,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         )]
     return LedgerSnapshot(
         forecasts,
-        sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
+        _one_result_per_meeting(results),
         sorted(fixtures.values(), key=lambda row: (row["game_date"], row["fixture_id"])),
         sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"])),
         lines,
@@ -962,14 +984,14 @@ def settle_results(
 
 def results_queue(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
     """Return stable score-entry rows for past fixtures still awaiting a resolution."""
-    finalized = {row["fixture_id"] for row in snapshot.results}
+    finalized = {meeting(row) for row in snapshot.results}
     conflicts = {row["fixture_id"]: row["conflict_id"] for row in snapshot.conflicts}
     queue = []
     for fixture in snapshot.fixtures:
         identifier = fixture["fixture_id"]
         tipoff, opens = fixture["tipoff_utc"], manual_opens(fixture)
         begun = (tipoff and utc_datetime(tipoff) < now) or (opens is not None and opens <= now)
-        if identifier in finalized or not begun:
+        if meeting(fixture) in finalized or not begun:
             continue
         conflict = conflicts.get(identifier)
         block = _manual_block(fixture, now)
