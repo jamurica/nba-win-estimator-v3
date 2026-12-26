@@ -1,4 +1,4 @@
-"""Publish local Excel views derived from the immutable forecast journal."""
+"""Publish local views derived from the immutable forecast journal."""
 
 from datetime import datetime
 from math import log
@@ -28,9 +28,9 @@ JOURNAL_COLUMNS = (
     "model_parameters_sha256", "p_elo", "p_home_rate", "p_logistic_elo", "p_logistic_full",
     "p_margin_normal", "feature_origin", "pregame_features", "raw_predictors",
     "imputed_predictors", "missing_predictors", "actual_total", "result_id", "projected_total", "source_id",
-    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
+    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column, so the earlier order stays.
 )
-# One Champion row per fixture for the local app; the workbooks build the same view in Power Query.
+# One Champion row per fixture for the local app.
 SUMMARY_FILE = "forecast_journal_summary.csv"
 RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source")
 CONFLICT_COLUMNS = (

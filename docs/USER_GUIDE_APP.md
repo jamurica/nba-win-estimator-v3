@@ -1,8 +1,8 @@
 # Local app guide
 
-The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. Once you switch the input source to the app, you also enter lines, flags, scores and settings there and start every launcher operation from it.
+The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. You also enter lines, flags, scores and settings there and start every operation from it.
 
-Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run the same launcher, `update_forecasts.ps1`, that `update_forecasts.cmd` runs. The app writes only two folders:
+Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only two folders:
 
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/app/runs`: one folder per run started from the app, with its log.
@@ -39,21 +39,11 @@ The app listens only on 127.0.0.1, so other computers cannot reach it, and Strea
 
 ## The input source
 
-The launcher reads its inputs from one source at a time:
+Since v5.0.0 the app is the only place for inputs. Every operation reads what you saved under `data/inputs`; no workbook is read, opened or refreshed.
 
-- **the workbooks** (the default): the Market Lines, Q1 Inputs and Results Input sheets and the control panels of the workbooks in `outputs`;
-- **the app**: the values saved under `data/inputs`.
+If `data/inputs/input_source.json` still names the workbooks, or is missing, no operation runs and the Inputs, Results, Settings and Operations pages are view-only until you switch once. Nothing switches by itself. [Switching from the workbooks](#switching-from-the-workbooks)
 
-The two are never mixed. While the workbooks are the input source, the Inputs, Results, Settings and Operations pages are view-only, and you keep working in the workbooks and `update_forecasts.cmd` as before. The sidebar and the Data status page say which source is in use. [Switching the input source](#switching-the-input-source) explains the switch.
-
-With the app as the input source:
-
-- the launcher opens no workbook input sheet and passes no workbook to Python;
-- it runs in ensemble mode;
-- it prints `Input source: app (…\data\inputs). Workbook input sheets were not read.` at the start, in `-ListWorkbooks` and after the workbook summary;
-- after an operation it still refreshes the workbooks, now as view-only copies, unless you skip the refresh.
-
-`update_forecasts.cmd` keeps working with the app as the input source and reads the same saved values. Four operations take values that only the app can give, so the console refuses them with "start it from the app": Change Active Model, Change Active Q1 Model, Force API Refresh and Resolve Result Conflict. Full Data Refresh still asks you to type FULL in the console.
+`update_forecasts.cmd` opens the same operations as a menu in a console and reads the same saved values. Four operations take values that only the app can give, so the console refuses them with "start it from the app": Change Active Model, Change Active Q1 Model, Force API Refresh and Resolve Result Conflict. Full Data Refresh asks you to type FULL in the console.
 
 ## Pages
 
@@ -152,7 +142,8 @@ They are warnings only: nothing changes by itself, and the data status is not af
 
 **Data status** covers:
 
-- the input source and the switch;
+- the input source;
+- what an interrupted run left behind, if anything;
 - the last full-game and Q1 operations;
 - the operation log;
 - data completeness and team box-score freshness;
@@ -214,7 +205,7 @@ The read-only columns beside each row show:
 
 Odds are not entered per game. A new line is stored at the default odds on the Settings page, shown in the Odds and Q1 odds columns.
 
-A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
+A blank cell keeps the value the journal holds. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
 
@@ -240,24 +231,22 @@ The Evaluation page turns them into [closing line value](#view).
 
 **Results** lists the games the results queue can take a manual score for, games with an open result conflict, and games you saved a score for, newest date first. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** holds what the control panels of the workbooks held:
+**Settings** has four blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
-- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted. This setting belongs to the app: it is never compared with or copied from the workbooks.
+- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
 ### Run
 
-**Operations** starts every launcher operation. Each start runs `update_forecasts.ps1` in the background, so you can keep using the app or close it. See [Operations and confirmations](#operations-and-confirmations).
+**Operations** starts every operation. Each start runs the launcher in the background, so you can keep using the app or close it: the run goes on when you close the browser or the app. See [Operations and confirmations](#operations-and-confirmations).
 
-The **run panel** in the sidebar follows a running operation: its name, elapsed time, step and the end of its log. When the run ends, the panel shows its result: the status line Python printed, the workbook refresh lines and the newest operation-log entry. Every page then reads the new exports.
+The **run panel** in the sidebar follows a running operation: its name, elapsed time, step and the end of its log. When the run ends, the panel shows its result: the status line the operation printed, why it stopped if it did, and the newest operation-log entry. Every page then reads the new exports.
 
 ## The daily routine
-
-With the app as the input source:
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
@@ -287,7 +276,7 @@ With the app as the input source:
 
 Two of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache, the box scores or the workbooks. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
 
 The steps ask for:
@@ -311,14 +300,12 @@ Every value is checked before anything starts:
 
 A refused start lists the reasons and starts nothing. Python checks the typed word again before Full Data Refresh or a model change does anything.
 
-**Skip workbook refresh** (off by default) skips the refresh of the view-only workbooks after the runs you start while it is ticked, for example while a workbook is open in Excel. A workbook that is open in Excel is skipped anyway.
-
 **One operation at a time.** While an operation runs:
 
 - the start buttons are disabled;
 - a second start is refused by the app's own claim on the run;
-- an operation started from `update_forecasts.cmd` blocks the app too;
-- the launcher keeps its own lock.
+- an operation started from `update_forecasts.cmd` blocks the app too, and the app names it;
+- the launcher keeps its own lock. The lock ends with the process, so an interrupted run never blocks the next one.
 
 Saving inputs is refused as well until the run ends.
 
@@ -326,33 +313,25 @@ Saving inputs is refused as well until the run ends.
 
 ![Operations page on the Demo data](user-guide-assets/app-operations.png)
 
-## Switching the input source
+**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
-The switch is on the Data status page. It is refused while an operation runs.
+## Switching from the workbooks
 
-**To the app:**
+This is needed once, and only if the workbooks were still your input source in v4.9.1. Data status then says so.
 
-1. Open *Switch to the app*.
-2. The app preselects the workbooks the launcher would read in `outputs`. Check them or choose others, then look over the settings it will copy.
-3. Press *Switch to the app*.
+1. Open **Data status**.
+2. If it says that no settings are saved in the app, decide first: every setting will use its default. To copy the settings from your workbooks, switch in v4.9.1, which can still read them, and then come back.
+3. Press *Use the app as the input source*. It is refused while an operation runs.
 
-The settings are copied once, into `data/inputs/settings.json`, and the Settings page shows where they came from. If settings are already saved in the app, they are kept and no workbook is read. Lines, flags and scores are not copied: enter the current ones on Inputs and Results.
+Settings, lines and scores already saved in the app stay as they are. Your workbooks are not opened, changed or deleted; they are simply no longer updated. [Old workbooks](MAINTENANCE_GUIDE.md#old-workbooks-in-outputs)
 
-**Back to the workbooks:**
-
-1. Open *Switch back to the workbooks*.
-2. Look at the table of settings that differ between the app and the workbook control panels. After the switch, the workbook values apply again.
-3. Tick *I have checked the settings that change* and press *Switch to the workbooks*.
-
-Values saved in the app stay in `data/inputs` but are not read while the workbooks are the input source.
-
-![The input source switch on the Demo data, which has no workbooks](user-guide-assets/app-status-switch.png)
+![Data status on the Demo data when the input source still names the workbooks](user-guide-assets/app-status-switch.png)
 
 The files under `data/inputs` are JSON with `"format": 1`:
 
 | File | Content |
 |---|---|
-| `input_source.json` | `"workbook"` or `"app"`, when it was switched, and which workbooks the settings were copied from. A missing file means the workbooks |
+| `input_source.json` | `"app"`, when it was switched, and which workbooks the settings were first copied from. If the file is missing or names the workbooks, nothing runs until you switch |
 | `settings.json` | The training, market and Q1 settings |
 | `games/<NBA date>.json` | The saved lines, flags, Q1 lines and notes of one NBA date |
 | `results.json` | The saved manual scores |
@@ -374,8 +353,8 @@ The app shows whatever the last run wrote. If an export is older than the curren
 
 | What you see | Why | What to do |
 |---|---|---|
-| Inputs, Results, Settings and Operations are greyed out with "Input source: workbooks" | The workbooks are the input source | Switch on Data status, or keep using the workbooks |
-| "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Switch the input source again on Data status; the launcher also stops with this message until then |
+| Inputs, Results, Settings and Operations are greyed out with "The app is not the input source yet" | `input_source.json` names the workbooks or is missing | [Switch once](#switching-from-the-workbooks) on Data status |
+| "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Press *Use the app as the input source* on Data status; no operation runs until then |
 | Buttons are disabled with "… is running" | An operation is running, from the app or from `update_forecasts.cmd` | Wait for it; the sidebar shows its progress |
 | "The listed games are not today's or tomorrow's" | No Daily Update has run today | Run Daily Update |
 | "Nothing was saved" with a list | A value failed a check, such as a line not on the 0.5 grid, or Q1 values for a game without Q1 inputs | Correct the listed rows and save again; nothing else changed |
@@ -386,7 +365,7 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | "Closing lines are taken for games with a priced line" | The game has no priced line with a side | Nothing to do: CLV covers priced lines only |
 | *Not imported yet* stays after Import now | The import reported an issue for that game | Read the Issues column and the run log, correct the row, Save, Import now |
 | A model change step offers no model, or its start is refused | Only registered models that are not active can be chosen, and the gate must pass | Run the evaluation first and read the gate evidence on Models |
-| Console says "start it from the app" | The app is the input source and the operation needs values from the app | Start it on Operations |
+| Console says "start it from the app" | The operation needs values from the app | Start it on Operations |
 | A run shows *Ended unexpectedly* | Its process disappeared, for example after a restart | Read its log under `data/app/runs`, then start the operation again |
-| Workbook lines show *Skipped … open in Excel* | A workbook was open during the refresh | Close it; the next operation refreshes it |
+| *Left by an interrupted run* | A crash, a restart or a closed console cut an operation off | Read what the box says about each file, then run the operation again. Never delete `forecast_ledger.sqlite3-journal` |
 | A page says an export "is not there yet" | The operation that writes it has not run yet | Run the operation it names |

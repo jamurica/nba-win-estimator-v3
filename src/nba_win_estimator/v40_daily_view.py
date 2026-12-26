@@ -1,4 +1,4 @@
-"""Project issued forecasts into one Excel row per fixture."""
+"""Project issued forecasts into one row per fixture."""
 
 import argparse
 import csv

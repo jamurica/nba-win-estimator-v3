@@ -21,4 +21,4 @@ jobs:
       - name: Lint
         run: python -m ruff check src tests
       - name: Run offline tests
-        run: python -m pytest -m 'not excel_com'
+        run: python -m pytest

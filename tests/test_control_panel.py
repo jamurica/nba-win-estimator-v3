@@ -3,17 +3,19 @@ from datetime import date
 
 import pytest
 
-from nba_win_estimator import control_panel
+from nba_win_estimator import app_inputs, control_panel
 
 
 def test_full_refresh_requires_explicit_confirmation(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(control_panel, "read_catalogue", lambda *_: [])
     monkeypatch.setattr(control_panel, "estimate_full_requests", lambda *_: 44)
     monkeypatch.setattr("builtins.input", lambda *_: "")
-    args = ["full", "--data-dir", str(tmp_path), "--sync-flag", str(tmp_path / "sync")]
+    app_inputs.write_source(tmp_path)
+    before = sorted(tmp_path.rglob("*"))
+    args = ["full", "--data-dir", str(tmp_path)]
     control_panel.main(args)
     assert "Estimated BALLDONTLIE requests 44" in capsys.readouterr().out
-    assert not list(tmp_path.iterdir())
+    assert sorted(tmp_path.rglob("*")) == before
 
     calls = []
     monkeypatch.setattr("builtins.input", lambda *_: "FULL")
@@ -27,7 +29,6 @@ def test_full_refresh_requires_explicit_confirmation(tmp_path, monkeypatch, caps
         control_panel.main(args)
     assert result.value.code == 0
     assert calls == [(tmp_path, "full", True)]
-    assert (tmp_path / "sync").read_text(encoding="ascii") == "full"
 
 
 def test_forced_range_uses_only_saved_ordered_dates(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""The input pages: Inputs, Results, Settings, Operations and the input source switch on Data status.
+"""The input pages: Inputs, Results, Settings and Operations, and the input source and leftovers on Data status.
 
 They save only with the app as the input source, outside the Demo and while no operation runs; saving goes through
 the validators of app_inputs, and starting an operation goes through runs.start_run.
@@ -6,6 +6,7 @@ the validators of app_inputs, and starting an operation goes through runs.start_
 
 import csv
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -68,8 +69,8 @@ def app_dir(tmp_path, monkeypatch):
 def started(monkeypatch):
     calls = []
 
-    def fake_start(data_dir, steps, *, label, skip_refresh=False, **_):
-        calls.append({"steps": list(steps), "label": label, "skip_refresh": skip_refresh})
+    def fake_start(data_dir, steps, *, label, **_):
+        calls.append({"steps": list(steps), "label": label})
         return {"run_id": "test"}
 
     monkeypatch.setattr(runs, "start_run", fake_start)
@@ -115,7 +116,7 @@ def test_import_now_starts_market_then_q1_as_one_run(app_dir, started):
     _button(app, f"import_{SLATE_DAY}").click().run()
     assert not app.exception
     assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
-    assert started[0]["label"] == "Import now" and started[0]["skip_refresh"] is False
+    assert started[0]["label"] == "Import now"
 
 
 def test_workbook_source_makes_the_input_pages_view_only(app_dir):
@@ -326,46 +327,49 @@ def test_model_change_needs_a_reason_and_confirm(app_dir, monkeypatch):
                        "values": {"model_id": "demo-ridge-candidate", "reason": "Passed the gate"}}
 
 
-def test_switching_back_to_workbooks_shows_the_settings_that_change(app_dir, monkeypatch):
-    workbook = app_dir.parent / "outputs" / "Book.xlsx"
-    monkeypatch.setattr(app_inputs, "workbook_candidates", lambda outputs: {"full": [workbook], "q1": []})
-    monkeypatch.setattr(app_inputs, "copy_workbook_settings", lambda full, q1: app_inputs.empty_settings())
-    st.cache_data.clear()
-    app = _open("status")
-    shown = next(frame.value for frame in app.dataframe if "Workbook (after)" in frame.value.columns)
-    assert "review_after" in set(shown["Setting"])
-    assert "Book.xlsx" in _texts(app)
-    assert _button(app, "switch_to_workbooks").disabled
-    app.checkbox(key="switch_checked").check().run()
-    _button(app, "switch_to_workbooks").click().run()
-    assert app_inputs.input_source(app_dir) == app_inputs.WORKBOOK
-    # Back to the app: the saved settings are kept, no workbook is read.
+def _workbook_source(app_dir):
+    path = app_inputs.inputs_dir(app_dir) / app_inputs.SOURCE_FILE
+    path.write_text(json.dumps({"format": 1, "input_source": "workbook"}), encoding="utf-8")
+
+
+def test_the_switch_to_the_app_is_one_button_and_keeps_the_saved_settings(app_dir):
+    _workbook_source(app_dir)
     before = (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes()
+    app = _open("status")
+    assert "No operation runs until you switch" in _texts(app)
+    assert app_inputs.input_source(app_dir) == app_inputs.WORKBOOK  # Opening the page switches nothing.
+    _button(app, "switch_to_app").click().run()
+    assert not app.exception and app_inputs.input_source(app_dir) == app_inputs.APP
+    assert (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes() == before
+    app.run()
+    assert not [button for button in app.button if (button.key or "").startswith("switch")]
+
+
+def test_the_switch_without_saved_settings_warns_that_they_start_from_defaults(app_dir):
+    _workbook_source(app_dir)
+    (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).unlink()
+    app = _open("status")
+    assert "every value will use its default" in _texts(app)
     _button(app, "switch_to_app").click().run()
     assert app_inputs.input_source(app_dir) == app_inputs.APP
-    assert (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes() == before
+    assert not (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).exists()
 
 
-def test_switching_to_the_app_copies_the_workbook_settings_once(tmp_path, monkeypatch):
-    folder = tmp_path / "data"
-    (folder / "exports" / "current").mkdir(parents=True)
-    monkeypatch.setenv(DATA_DIR_ENV, str(folder))
-    monkeypatch.setenv(DEMO_ENV, "0")
-    copied = app_inputs.empty_settings()
-    copied["market"]["odds"] = 1.9
-    monkeypatch.setattr(app_inputs, "copy_workbook_settings", lambda full, q1: copied)
-    st.cache_data.clear()
-    app = _open("status")
-    _button(app, "switch_to_app").click().run()
-    record = json.loads((app_inputs.inputs_dir(folder) / app_inputs.SOURCE_FILE).read_text(encoding="utf-8"))
-    assert record["input_source"] == "app"
-    assert app_inputs.load_settings(folder)["market"]["odds"] == 1.9
-
-
-def test_switching_back_without_any_workbook_says_so(app_dir):
-    app = _open("status")
-    assert any("No input workbook" in str(warning.proto.title) for warning in app.warning) or \
-        "No input workbook was found" in _texts(app)
+def test_what_an_interrupted_run_left_is_shown_and_never_deleted(app_dir):
+    folder = app_dir.parent / "outputs" / ".excel-0123"
+    folder.mkdir(parents=True)
+    (folder / "previous.xlsx").write_bytes(b"kept")
+    temporary = app_inputs.exports_dir(app_dir) / "daily_forecasts.csv.x.tmp"
+    temporary.write_text("half", encoding="utf-8")
+    os.utime(temporary, (0, 0))
+    for page in ("status", "operations"):
+        app = _open(page)
+        texts = _texts(app)
+        assert "previous.xlsx" in texts and "daily_forecasts.csv.x.tmp" in texts
+        assert "Nothing is deleted automatically" in texts
+        assert not [button for button in app.button if "delete" in button.label.lower()]
+    assert (folder / "previous.xlsx").read_bytes() == b"kept" and temporary.is_file()
+    assert not _button(app, "direct_backup").disabled
 
 
 # --- Current dates and the archive ----------------------------------------------------------------------------------

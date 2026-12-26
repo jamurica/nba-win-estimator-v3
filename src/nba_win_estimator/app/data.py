@@ -15,13 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import (
-    app_inputs,
     closing_lines,
     drift_warnings,
     ensemble_gate,
     q1_comparison,
     q1_live,
     q1_market,
+    run_state,
     v40_daily_view,
     v40_live,
     v41_market,
@@ -268,8 +268,8 @@ def journal_health(path: Path) -> dict:
 
 
 def launcher_running(paths: AppPaths) -> bool:
-    """True while a launcher holds its lock file open; it opens the file with no sharing, so a reader fails."""
-    return app_inputs.launcher_running(paths.data_dir)
+    """True while a launcher holds its lock file."""
+    return run_state.launcher_running(paths.data_dir)
 
 
 def backups(paths: AppPaths) -> list[dict]:

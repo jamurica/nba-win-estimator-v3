@@ -42,7 +42,7 @@ SLATE_COLUMNS = (
     "advanced_through_nba_date", "advanced_observed_at_utc", "strategy", "margin_weight", "total_weight",
     "p_selected_home", "p_selected_away", "projected_home_points", "projected_away_points",
     "projected_margin", "projected_total", *INTERVAL_COLUMNS, "forecast_id",
-    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
+    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column, so the earlier order stays.
 )
 COMPARISON_COLUMNS = (
     "cohort", "variant", "model_version", "season_end_year", "phase", "games", "eligible_games", "available_games",

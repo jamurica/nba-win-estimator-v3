@@ -4,7 +4,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs
+from nba_win_estimator import app_inputs, run_state
 from nba_win_estimator.app import notes, runs, ui
 from nba_win_estimator.app.paths import AppPaths
 
@@ -37,8 +37,6 @@ def _last_run(current: AppPaths) -> None:
         st.caption(f"Started {run.get('started_at_utc')} · {_minutes(run)}")
         for line in [*result["status_lines"], *result["error_lines"]]:
             st.caption(line)
-        for line in result["workbook_lines"]:
-            st.caption(f"Workbook: {line}")
         log = ui.table("operation_log")
         if log.rows:
             newest = max(log.rows, key=lambda row: row.get("completed_at_utc") or "")
@@ -48,12 +46,12 @@ def _last_run(current: AppPaths) -> None:
 def run_panel(current: AppPaths) -> None:
     """Follow the running operation; when it ends, show its outcome and read the exports again."""
     run = runs.current_run(current.data_dir)
-    outside = app_inputs.launcher_running(current.data_dir)
+    outside = run_state.launcher_running(current.data_dir)
 
     @st.fragment(run_every=POLL_SECONDS if run or outside else None)
     def panel() -> None:
         run = runs.current_run(current.data_dir)
-        outside = app_inputs.launcher_running(current.data_dir)
+        outside = run_state.launcher_running(current.data_dir)
         if run is not None:
             st.session_state["watched_run"] = run.get("run_id") or True
             steps = run.get("steps") or []
@@ -68,7 +66,7 @@ def run_panel(current: AppPaths) -> None:
             return
         if outside:
             st.session_state["watched_run"] = True
-            st.warning("A launcher operation started outside the app is running. The pages show the exports as "
+            st.warning(f"{runs.OUTSIDE}{runs.outside_operation(current.data_dir)}. The pages show the exports as "
                        "they are now.", icon=":material/hourglass_top:")
             return
         if st.session_state.pop("watched_run", None):
@@ -91,7 +89,7 @@ navigation = st.navigation({
         _page("models", "Models", ":material/model_training:", "The model registry and the promotion gates."),
         _page("teams", "Teams", ":material/groups:", "Elo ratings by date."),
         _page("status", "Data status", ":material/monitor_heart:",
-              "The last operations, freshness, exports, journal, backups and the input source switch."),
+              "The last operations, freshness, exports, journal, backups and the input source."),
     ],
     "Enter": [
         _page("inputs", "Inputs", ":material/edit_note:",

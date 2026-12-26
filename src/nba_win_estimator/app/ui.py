@@ -12,13 +12,14 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from .. import app_inputs
+from .. import app_inputs, run_state
 from ..current_data import LEAGUE_ZONE
 from ..total_shrink import setting as shrink_setting
 from ..v41_market import SMALL_SAMPLE
 from . import data, notes, runs
 from .paths import AppPaths, from_environment
 
+LEFTOVERS_SHOWN = 8
 POINTS, PROBABILITY, ODDS, SIGNED, COUNT = "%.1f", "percent", "%.2f", "%+.1f", "%d"
 
 
@@ -123,7 +124,7 @@ def small_sample(settled: object) -> str:
 
 
 def status_box(state: str | None, message: str) -> None:
-    """A slate or operation status in the colour the workbooks used: red for errors and stale data."""
+    """A slate or operation status in its colour: red for errors and stale data."""
     text = f"**{state or 'Unknown'}**. {message}" if message else f"**{state or 'Unknown'}**"
     lowered = (state or "").lower()
     if lowered in {"error", "stale"}:
@@ -158,7 +159,7 @@ def input_state(current: AppPaths) -> InputState:
     try:
         source = app_inputs.input_source(current.data_dir)
     except ValueError as error:
-        return InputState(None, str(error), f"{error}. Switch the input source again on the Data status page.")
+        return InputState(None, str(error), f"{error}. Choose the input source again on the Data status page.")
     if current.demo:
         return InputState(source, blocked=notes.DEMO_INPUTS_TEXT)
     if source != app_inputs.APP:
@@ -168,7 +169,7 @@ def input_state(current: AppPaths) -> InputState:
 
 
 def input_banner(state: InputState) -> None:
-    """Say why a page is view-only: the Demo, the workbook source, an invalid source file or a running operation."""
+    """Say why a page is view-only: the Demo, the old input source, an invalid source file or a running operation."""
     if state.source is None:
         st.error(state.blocked, title="Input source file is not valid")
     elif state.blocked and state.source == app_inputs.APP and not paths().demo:
@@ -194,21 +195,26 @@ def league_today() -> date:
     return datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
 
 
-SKIP_REFRESH_KEY = "skip_workbook_refresh"
-
-
-def skip_refresh_option(*, disabled: bool) -> None:
-    """The one shared option of every run; workbook refresh stays on unless it is ticked (decision 6)."""
-    st.checkbox("Skip workbook refresh", key=SKIP_REFRESH_KEY, disabled=disabled, persist_state="session",
-                help="The launcher refreshes the workbooks as view-only copies after each operation. Tick this to "
-                     "skip that refresh for the runs you start now, for example while Excel is open.")
+def leftovers_box(current: AppPaths) -> None:
+    """What an interrupted run left behind. The app only shows it; it never deletes anything."""
+    if current.demo or runs.busy_reason(current.data_dir):
+        return
+    found = run_state.leftovers(current.data_dir)
+    if not found:
+        return
+    base = current.data_dir.parent
+    lines = [f"- `{path.relative_to(base) if path.is_relative_to(base) else path}`: {text}"
+             for path, text in ((item.path, item.text) for item in found[:LEFTOVERS_SHOWN])]
+    if len(found) > LEFTOVERS_SHOWN:
+        lines.append(f"- and {len(found) - LEFTOVERS_SHOWN} more")
+    st.warning("\n".join(lines) + "\n\nNothing is deleted automatically, and none of this blocks a new run.",
+               title="Left by an interrupted run")
 
 
 def start_job(current: AppPaths, steps: Sequence[runs.Step], label: str) -> list[str]:
     """Start a run; an empty list on success, otherwise every reason it was refused."""
     try:
-        runs.start_run(current.data_dir, steps, label=label,
-                       skip_refresh=bool(st.session_state.get(SKIP_REFRESH_KEY)))
+        runs.start_run(current.data_dir, steps, label=label)
     except runs.RunRefused as error:
         return error.errors
     except OSError as error:
