@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from .data import DataValidationError, Game
@@ -75,6 +75,12 @@ NEUTRAL_GAMES = {
         ("2027-01-17", "NOP SAS"),
     )
 }
+# Games announced for a date and not played on it, recorded by hand: {(date, teams): MOVED or CANCELLED}. An entry ends
+# the warning about a neutral-site game, settles a game the provider no longer lists or never finishes, and lets a
+# finished season pass its check with 81 games for the two teams of a cancelled game. A neutral-site game with a new
+# date at a neutral site also gets its new date in NEUTRAL_GAMES. docs/MAINTENANCE_GUIDE.md
+MOVED, CANCELLED = "moved", "cancelled"
+SCHEDULE_EXCEPTIONS: dict[tuple[date, frozenset[str]], str] = {}
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +94,7 @@ class GameObservation:
     away_score: int | None = None
     home_periods: tuple[int, ...] | None = None
     away_periods: tuple[int, ...] | None = None
+    problem: str = ""  # Why this is not the provider's present word on the game; journaled only when there is one.
 
     @property
     def q1_score(self) -> tuple[int, int] | None:
@@ -126,6 +133,19 @@ def utc_datetime(value: str) -> datetime:
     if moment.utcoffset() is None:
         raise ValueError("An offset is required on a timestamp")
     return moment.astimezone(UTC)
+
+
+def valid_tipoff(tipoff: datetime | None, day: date) -> datetime | None:
+    """A tipoff on the game's own Eastern date. Midnight there is how a schedule writes that the time is open."""
+    local = tipoff.astimezone(LEAGUE_ZONE) if tipoff is not None else None
+    return tipoff if local is not None and local.date() == day and local.time() != time.min else None
+
+
+def _tipoff(value: object) -> datetime | None:
+    try:
+        return utc_datetime(value) if value else None
+    except (TypeError, ValueError):
+        return None  # The game stays; without a tipoff it gets no forecast.
 
 
 def _canonical_team(team: dict) -> str:
@@ -188,7 +208,7 @@ def normalize_observation(
             raise ValueError("Unknown source game status")
         if raw["postponed"] and state not in INACTIVE_STATES:
             raise ValueError("Postponement disagrees with game status")
-        tipoff = utc_datetime(raw["datetime"]) if raw.get("datetime") else None
+        tipoff = _tipoff(raw.get("datetime"))
         if state == FINAL:
             home_score, away_score = (raw[key] for key in ("home_team_score", "visitor_team_score"))
             if (
@@ -221,12 +241,19 @@ def validate_final_history(games: Iterable[Game], season: int) -> None:
         team for game in games if game.stage == "regular"
         for team in (game.home_team_id, game.away_team_id)
     )
-    if regular_by_team != {team: 82 for team in TEAM_IDS}:
+    exceptions = {key: what for key, what in SCHEDULE_EXCEPTIONS.items()
+                  if calendar.opening_day <= key[0] <= calendar.regular_end}
+    cancelled = Counter(team for (_, teams), what in exceptions.items() if what == CANCELLED for team in teams)
+    expected = {team: 82 - cancelled[team] for team in TEAM_IDS}
+    if regular_by_team != expected:
         counts = ", ".join(
             f"{team}={regular_by_team[team]}" for team in sorted(TEAM_IDS)
-            if regular_by_team[team] != 82
+            if regular_by_team[team] != expected[team]
         )
-        raise DataValidationError(f"Season {season} regular-season coverage differs from 82: {counts}")
+        raise DataValidationError(
+            f"Season {season} regular-season coverage differs from 82: {counts}. Record a cancelled game in "
+            "SCHEDULE_EXCEPTIONS (current_data.py)"
+        )
     play_in = [game for game in games if game.stage == "play_in"]
     if len(play_in) != 6 or len({
         team for game in play_in for team in (game.home_team_id, game.away_team_id)
@@ -246,14 +273,18 @@ def validate_final_history(games: Iterable[Game], season: int) -> None:
     if sum(game.stage == "cup_final" for game in games) != 1:
         raise DataValidationError(f"Season {season} is missing the NBA Cup championship game")
     expected_neutral = {
-        key for key in NEUTRAL_GAMES if calendar.opening_day <= key[0] <= calendar.regular_end
+        key for key in NEUTRAL_GAMES if calendar.opening_day <= key[0] <= calendar.regular_end and key not in exceptions
     }
     found_neutral = {
         (game.game_date, frozenset({game.home_team_id, game.away_team_id}))
         for game in games if game.stage == "regular" and game.neutral_site
     }
     if found_neutral != expected_neutral:
-        raise DataValidationError(f"Season {season} is missing a verified neutral-site matchup")
+        names = ", ".join(sorted(f"{'-'.join(sorted(teams))} ({day})" for day, teams in found_neutral ^ expected_neutral))
+        raise DataValidationError(
+            f"Season {season} is missing a verified neutral-site matchup: {names}. Correct NEUTRAL_GAMES, or record "
+            "a moved or cancelled game in SCHEDULE_EXCEPTIONS (current_data.py)"
+        )
 
 
 def reconcile_observations(observations: Iterable[GameObservation]) -> list[GameObservation]:
@@ -279,23 +310,11 @@ def reconcile_observations(observations: Iterable[GameObservation]) -> list[Game
     return sorted(latest.values(), key=lambda game: (game.fixture.game_date, game.fixture.game_id))
 
 
-def validate_live_history(observations: Iterable[GameObservation], cutoff: date) -> None:
-    """Check season-opening coverage and known venue exceptions before issuance."""
-    calendar = CALENDARS[SUPPORTED_SEASON]
-    if cutoff <= calendar.opening_day:
-        return
-    finals = [
-        row.fixture for row in observations
-        if row.state == FINAL and row.fixture.game_date < cutoff
-    ]
-    if sum(fixture.game_date == calendar.opening_day for fixture in finals) != 3:
+def validate_live_history(games: Iterable[tuple[date, frozenset[str]]], cutoff: date) -> None:
+    """Check that the season is read from its opening slate on. ``games`` are the dates and teams of every known game.
+
+    The result of one opening game may be open; a game of that slate nobody ever saw means that data is missing.
+    """
+    opening = CALENDARS[SUPPORTED_SEASON].opening_day
+    if cutoff > opening and len({key for key in games if key[0] == opening}) != 3:
         raise DataValidationError("Current history is missing the complete NBA opening slate")
-    expected_neutral = {
-        key for key in NEUTRAL_GAMES if calendar.opening_day <= key[0] < cutoff
-    }
-    found_neutral = {
-        (fixture.game_date, frozenset({fixture.home_team_id, fixture.away_team_id}))
-        for fixture in finals if fixture.neutral_site
-    }
-    if not expected_neutral <= found_neutral:
-        raise DataValidationError("Current history is missing a verified neutral-site matchup")

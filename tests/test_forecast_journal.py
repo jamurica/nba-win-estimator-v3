@@ -160,10 +160,27 @@ def test_fresh_unfinished_state_blocks_reports_even_after_nominal_tipoff(tmp_pat
     existing = settle_results(
         ledger, observations=[observation(state, seen=MATURE)], manual_entries=[manual()], now=MATURE,
     )
+    off = state in ("postponed", "abandoned")
     assert not existing.games
-    assert "unfinished or inactive" in existing.manual_issues[0]["message"]
+    assert ("postponed or cancelled" if off else "six hours after") in existing.manual_issues[0]["message"]
     queue, = results_queue(existing.snapshot, now=MATURE)
     assert queue["fixture_state"] == state and not queue["can_report"]
+    late = TIP + timedelta(hours=6)
+    assert queue["report_opens_utc"] == (None if off else utc_text(late))
+    # Six hours after tipoff the same saved score is taken, unless the game is off.
+    for moment, accepted in ((late - timedelta(seconds=1), 0), (late, 0 if off else 1), (late + timedelta(hours=1), 0 if off else 1)):
+        assert len(settle_results(ledger, manual_entries=[manual()], now=moment).games) == accepted
+
+
+def test_a_score_typed_before_the_provider_showed_the_game_unfinished_counts_again_after_six_hours(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[observation()], now=ISSUE)
+    assert len(settle_results(ledger, manual_entries=[manual()], now=MATURE).games) == 1  # Not read since tipoff.
+    live = observation("in_progress", seen=TIP + timedelta(hours=5))
+    waiting = settle_results(ledger, observations=[live], manual_entries=[manual()], now=TIP + timedelta(hours=5))
+    assert not waiting.games and not waiting.manual_issues
+    assert len(settle_results(ledger, manual_entries=[manual()], now=TIP + timedelta(hours=6)).games) == 1
+    assert len(settle_results(ledger, now=TIP + timedelta(hours=7)).games) == 1
 
 
 def test_unknown_status_does_not_clear_a_known_postponement(tmp_path):
@@ -174,7 +191,7 @@ def test_unknown_status_does_not_clear_a_known_postponement(tmp_path):
         ledger, observations=[postponed, ambiguous], manual_entries=[manual()], now=MATURE,
     )
     assert not state.games
-    assert "unfinished or inactive" in state.manual_issues[0]["message"]
+    assert "postponed or cancelled" in state.manual_issues[0]["message"]
     assert state.snapshot.fixtures[0]["fixture_state"] == "unknown"
 
 
@@ -192,8 +209,7 @@ def test_pregame_and_immature_manual_guard_and_duplicate_rows(tmp_path):
 
 def test_api_can_record_real_history_before_any_forecast_and_reject_pre_tip_finals(tmp_path):
     ledger = tmp_path / "journal.sqlite3"
-    with pytest.raises(ValueError, match="observed before tipoff"):
-        settle_results(ledger, observations=[observation("final", seen=ISSUE, scores=(107, 101))], now=ISSUE)
+    assert not settle_results(ledger, observations=[observation("final", seen=ISSUE, scores=(107, 101))], now=ISSUE).games
     assert not read_snapshot(ledger, now=MATURE).results
     restored = settle_results(
         ledger, observations=[observation("final", seen=MATURE, scores=(107, 101))], now=MATURE,
@@ -403,7 +419,7 @@ def test_a_game_known_only_from_an_old_forecast_was_first_seen_when_that_was_iss
             FIXTURE.game_id: utc_text(ISSUE + timedelta(hours=expected))}
 
 
-def test_the_results_queue_has_the_first_read_as_its_last_column_and_nothing_else_changes(tmp_path):
+def test_the_results_queue_ends_with_the_first_read_and_the_opening_time(tmp_path):
     ledger = tmp_path / "journal.sqlite3"
     played = replace(FIXTURE, game_id="bdl:124", home_team_id="NYK", away_team_id="LAL")
     for reads in ([_at(0), _at(0, fixture=played)], [_at(2, "postponed")],
@@ -414,8 +430,9 @@ def test_the_results_queue_has_the_first_read_as_its_last_column_and_nothing_els
     write_journal_views(tmp_path, snapshot, now, [])
     with (tmp_path / "results_queue.csv").open(encoding="utf-8", newline="") as stream:
         header, *rows = csv.reader(stream)
-    assert header == [*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source", "status_first_seen_utc"]
+    assert header == [*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source", "status_first_seen_utc",
+                      "report_opens_utc"]
     assert tuple(header) == RESULT_VIEW_COLUMNS
-    assert {row[0]: row[-1] for row in rows} == {
+    assert {row[0]: row[-2] for row in rows} == {
         "bdl:123": utc_text(ISSUE + timedelta(hours=2)), "bdl:124": utc_text(ISSUE)}
     assert not any("status_first_seen_utc" in row for row in (*snapshot.fixtures, *snapshot.results))

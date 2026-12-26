@@ -25,6 +25,7 @@ from .data import _atomic_write
 SOURCE_URL = "https://api.balldontlie.io/v1/games"
 SOURCE_TERMS = "https://www.balldontlie.io/terms.html"
 SOURCE_REFERENCE = "https://docs.balldontlie.io/#get-all-games"
+GAME_REFERENCE = "https://docs.balldontlie.io/#get-a-specific-game"
 SOURCE_VERSION = "NBA Games v1"
 API_KEY_ENV = "BALLDONTLIE_API_KEY"
 PAGE_SIZE = 100
@@ -206,9 +207,8 @@ def _games(rows, key: str = "") -> tuple[dict, ...]:
         game = _safe_fields(row, GAME_FIELDS, key)
         for field in ("home_team", "visitor_team"):
             team = row.get(field)
-            if not isinstance(team, dict) or type(team.get("id")) is not int:
-                raise BallDontLieError("Missing BALLDONTLIE team ID")
-            game[field] = _safe_fields(team, TEAM_FIELDS, key)
+            # A game without its teams stays in the snapshot; the merge leaves out that game and names it.
+            game[field] = _safe_fields(team, TEAM_FIELDS, key) if isinstance(team, dict) else {}
         games.append(game)
     return tuple(games)
 
@@ -371,15 +371,15 @@ def _valid_cursor(value) -> bool:
     return type(value) is int and 0 < value <= 2**63 - 1
 
 
-def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], int | None]:
-    params = {**query, **({"cursor": cursor} if cursor is not None else {})}
-    request = Request(f"{SOURCE_URL}?{urlencode(sorted(params.items()), doseq=True)}")
+def _request(url: str, key: str, *, attempts: int = MAX_ATTEMPTS) -> bytes:
+    """One rate-limited GET of the Games endpoint; a rate-limited answer is repeated up to ``attempts`` times."""
+    request = Request(url)
     request.add_header("Accept", "application/json")
     request.add_unredirected_header("Authorization", key)
     opener = build_opener(ProxyHandler({}), _NoRedirect())
     rate_path = _rate_dir() / "next-request"
     usage = _REQUEST_USAGE.get()
-    for _ in range(MAX_ATTEMPTS):
+    for _ in range(attempts):
         with _locked(rate_path.with_suffix(".lock")):
             time.sleep(_rate_file_delay(rate_path))
             _set_rate_time(rate_path, MIN_REQUEST_INTERVAL)
@@ -405,10 +405,13 @@ def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], 
                 continue
             except (URLError, OSError, http.client.HTTPException):
                 raise BallDontLieError("Could not retrieve a BALLDONTLIE Games page") from None
-        break
-    else:
-        raise BallDontLieError("BALLDONTLIE Games rate limit persisted after bounded retries")
+        return content
+    raise BallDontLieError("BALLDONTLIE Games rate limit persisted after bounded retries")
 
+
+def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], int | None]:
+    params = {**query, **({"cursor": cursor} if cursor is not None else {})}
+    content = _request(f"{SOURCE_URL}?{urlencode(sorted(params.items()), doseq=True)}", key)
     page = _parse_json(content, "BALLDONTLIE Games page")
     if not isinstance(page, dict) or not isinstance(page.get("meta"), dict):
         raise BallDontLieError("Missing BALLDONTLIE Games pagination metadata")
@@ -419,6 +422,19 @@ def _page(query: dict, cursor: int | None, key: str) -> tuple[tuple[dict, ...], 
     ):
         raise BallDontLieError("Invalid BALLDONTLIE Games page or cursor")
     return games, next_cursor
+
+
+def _game(number: int, key: str) -> dict:
+    """One game by its ID ("Get a Specific Game"): an object under ``data``, with the fields of a list row.
+
+    One attempt only, so that asking about one game cannot make the schedule read before it too old to use.
+    """
+    answer = _parse_json(_request(f"{SOURCE_URL}/{number}", key, attempts=1), "BALLDONTLIE game")
+    row = answer.get("data") if isinstance(answer, dict) else None
+    if not isinstance(row, dict):
+        raise BallDontLieError("Missing BALLDONTLIE game")
+    game, = _games([row], key)
+    return game
 
 
 def _checkpoint(path: Path, query: dict, key: str, max_age: int) -> dict:
@@ -533,10 +549,50 @@ def fetch_games_snapshot(
     with _locked(progress.with_suffix(".lock")):
         if latest.exists() and not force_refresh:
             return _load_window(latest, query)
-        key = os.environ.get(API_KEY_ENV, "").strip()
-        if not key or len(key) > 512 or any(not 33 <= ord(char) <= 126 for char in key):
-            raise BallDontLieError(f"Set a valid {API_KEY_ENV} for live retrieval")
-        return _download(cache_dir, progress, latest, query, key, max_checkpoint_age)
+        return _download(cache_dir, progress, latest, query, _api_key(), max_checkpoint_age)
+
+
+def _api_key() -> str:
+    key = os.environ.get(API_KEY_ENV, "").strip()
+    if not key or len(key) > 512 or any(not 33 <= ord(char) <= 126 for char in key):
+        raise BallDontLieError(f"Set a valid {API_KEY_ENV} for live retrieval")
+    return key
+
+
+@dataclass(frozen=True, slots=True)
+class GameAnswer:
+    """The provider's answer about one game, and the checksum of the file that keeps it."""
+
+    game: dict
+    observed_at: datetime
+    sha256: str
+
+
+def fetch_game(cache_dir: str | Path, number: int) -> GameAnswer:
+    """Ask for one game by its ID and keep the answer, with its provenance, under ``lookups`` in the cache.
+
+    A list window answers for its dates only, so it cannot say where a game went that left them. The request goes to
+    the same endpoint, with the same key, rate limit and checks, and is never answered from the cache.
+    """
+    if type(number) is not int or number < 1:
+        raise BallDontLieError("Supply one positive BALLDONTLIE game ID")
+    folder = Path(cache_dir).resolve() / "lookups"
+    with _locked(folder / f"{number}.lock"):
+        game = _game(number, _api_key())
+        if game["id"] != number:
+            raise BallDontLieError("BALLDONTLIE answered with another game")
+        observed = _utc_now()
+        content = _json_bytes({"data": game})
+        digest = _digest(content)
+        _atomic_write(folder / f"{digest}.json", content)
+        metadata = _json_bytes({
+            "schema_version": 1, "source": "BALLDONTLIE NBA Games", "source_url": f"{SOURCE_URL}/{number}",
+            "source_reference": GAME_REFERENCE, "source_version": SOURCE_VERSION, "terms_url": SOURCE_TERMS,
+            "game_id": number, "extraction_completed_at_utc": observed, "sha256": digest, "bytes": len(content),
+            "allowed_game_fields": list(GAME_FIELDS),
+        })
+        _atomic_write(folder / f"{number}-{_digest(metadata)[:16]}.manifest.json", metadata)
+    return GameAnswer(game, _time_from_iso(observed), digest)
 
 
 def _load_window(latest: Path, query: dict) -> GameSnapshot:

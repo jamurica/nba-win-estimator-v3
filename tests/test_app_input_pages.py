@@ -19,6 +19,7 @@ from nba_win_estimator import app_inputs  # noqa: E402
 from nba_win_estimator.app import notes, runs, ui  # noqa: E402
 from nba_win_estimator.app.demo import AS_OF, CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
+from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
 EDITOR = f"inputs_{SLATE_DAY}_0"
@@ -540,6 +541,40 @@ def test_results_list_the_newest_date_first_and_save_each_score_to_its_game(app_
     saved = app_inputs.load_results(app_dir).values()
     assert {f"{row['away_team_id']} @ {row['home_team_id']}": (row["home_score"], row["away_score"])
             for row in saved} == typed
+
+
+def test_results_name_a_waiting_game_and_take_its_score_once_six_hours_have_passed(app_dir, monkeypatch):
+    path = app_inputs.exports_dir(app_dir) / "results_queue.csv"
+    with path.open(encoding="utf-8", newline="") as stream:
+        header, *rows = csv.reader(stream)
+    typed = app_inputs.load_results(app_dir)
+    waiting, off, *_ = (row for row in (dict(zip(header, row, strict=True)) for row in rows)
+                        if row["fixture_key"] not in typed)
+    for row in (waiting, off):
+        row.update(actual_home_score="", actual_away_score="", result_source="", conflict_id="", can_report="False",
+                   result_status="not_eligible", fixture_state="in_progress", report_opens_utc="2026-01-17T06:00:00+00:00")
+    off.update(fixture_state="postponed", report_opens_utc="")
+    write_csv(path, header, [waiting, off])
+    name = f"{waiting['away_team_id']} @ {waiting['home_team_id']} ({waiting['game_date']})"
+
+    _clock(monkeypatch, "2026-01-17T05:59:00+00:00")
+    app = _open("results")
+    assert not app.exception and not app.dataframe
+    assert f"{name}: a score can be typed from 2026-01-17 06:00 UTC" in _texts(app)
+    assert off["home_team_id"] not in _texts(app)  # A game that was called off waits for nothing.
+
+    _clock(monkeypatch, "2026-01-17T06:00:00+00:00")  # Nothing ran in between: the page goes by the clock.
+    app = _open("results")
+    assert list(app.dataframe[0].value["NBA date"]) == [waiting["game_date"]]
+    assert list(app.dataframe[0].value["Status"]) == ["awaiting_result"]
+    assert f"{name}, listed as in progress" in _texts(app) and "played to its end" in _texts(app)
+
+
+def test_data_status_lists_the_games_an_update_names(app_dir):
+    path = app_inputs.exports_dir(app_dir) / "control_status.csv"
+    path.write_text(path.read_text(encoding="utf-8") + 'Games To Check,"PHI @ BOS (2026-01-16) is missing"\n', encoding="utf-8")
+    app = _open("status")
+    assert "PHI @ BOS (2026-01-16) is missing" in app.dataframe[0].value["Value"].tolist()
 
 
 def test_a_saved_notice_does_not_move_the_tabs(app_dir):

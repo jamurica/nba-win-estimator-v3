@@ -36,6 +36,7 @@ from .forecast_ledger import (
     utc_text,
     write_csv,
 )
+from .game_problems import listing
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
 from .members import DEFAULT_RECIPE, RECIPES
@@ -368,7 +369,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     latest_training = values.get("latest_training", model)
     learning = values.get("learning", {})
     completeness = "Stale" if values.get("refresh_stale") else (
-        "Check conflicts or pending earlier results" if values.get("conflicts") or values.get("message") else
+        "Check conflicts or pending earlier results" if values.get("conflicts") or values.get("message") or (
+            values.get("game_warnings")) else
         "Verified through " + values["source_through"] if values.get("source_through") else "No verified update"
     )
     summary = {
@@ -396,6 +398,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Collecting eligible games"
         ),
     }
+    if values.get("game_warnings"):
+        summary["Games To Check"] = "; ".join(values["game_warnings"])
     if values.get("ensemble_status") or values.get("ensemble_candidate"):
         summary.update({
             "Ensemble Status": values.get("ensemble_status"),
@@ -502,6 +506,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             f'{result["upcoming_forecasts"]} upcoming, {result["settled_forecasts"]} settled, '
             f'{result["conflicts"]} conflicts, {result["manual_issues"]} input issues'
         )
+        for kind in ("game_warnings", "game_notes"):
+            if result.get(kind):
+                message += ". " + listing(result[kind])
         if result.get("learning_notice"):
             message += ". " + result["learning_notice"]
         if result.get("ensemble_status"):
@@ -643,7 +650,7 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
-                  "team_box_stale", "ensemble_candidate_problem")
+                  "team_box_stale", "ensemble_candidate_problem", "game_warnings")
         status = "Review" if any(details.get(key) for key in review) else "Success"
         _record(output, OPERATIONS[operation], status, message, usage, started, details)
     return 0

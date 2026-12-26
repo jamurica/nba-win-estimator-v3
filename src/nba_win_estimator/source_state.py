@@ -3,7 +3,7 @@
 import json
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from math import ceil
 from pathlib import Path
@@ -21,6 +21,7 @@ from .current_data import (
     DAY,
     FINAL,
     INACTIVE_STATES,
+    SCHEDULE_EXCEPTIONS,
     SUPPORTED_SEASON,
     GameObservation,
     normalize_observation,
@@ -106,12 +107,19 @@ def covered_through(snapshots: Iterable[GameSnapshot], season: int) -> date:
     return covered
 
 
+def _by_time(snapshots: Iterable[GameSnapshot], season: int) -> list[GameSnapshot]:
+    return sorted((item for item in snapshots if interval(item)[0] == season),
+                  key=lambda item: (snapshot_time(item), item.manifest_path.name))
+
+
 def merge_windows(snapshots: Iterable[GameSnapshot], season: int) -> list[GameObservation]:
-    """Use the newest covered dates while retaining earlier snapshots for audit."""
+    """Use the newest covered dates while retaining earlier snapshots for audit.
+
+    Every contradiction is an error. That fits a finished season and a study; the running season uses
+    ``current_season``, where the problem of one game stays with that game.
+    """
     rows = {}
-    items = sorted((item for item in snapshots if interval(item)[0] == season),
-                   key=lambda item: (snapshot_time(item), item.manifest_path.name))
-    for item in items:
+    for item in _by_time(snapshots, season):
         _, start, end = interval(item)
         incoming = {row.fixture.game_id: row for row in snapshot_observations(item, season, start, end)}
         for game_id, old in list(rows.items()):
@@ -127,6 +135,123 @@ def merge_windows(snapshots: Iterable[GameSnapshot], season: int) -> list[GameOb
             del rows[game_id]
         rows.update(incoming)
     return reconcile_observations(rows.values())
+
+
+@dataclass(frozen=True, slots=True)
+class Window:
+    """One read of the provider's list: the dates it answers for, and when."""
+
+    start: date
+    end: date
+    observed_at: datetime
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class UnreadableRow:
+    """A listed game that fails the checks of ``normalize_observation``."""
+
+    fixture_id: str
+    name: str
+    day: date  # Its date, or the first date of the window when the row has none.
+    reason: str
+
+
+@dataclass(slots=True)
+class CurrentSeason:
+    """The running season as the newest read of each date lists it. A game missing here is judged by the journal."""
+
+    rows: list[GameObservation] = field(default_factory=list)
+    unreadable: dict[str, UnreadableRow] = field(default_factory=dict)
+    windows: list[Window] = field(default_factory=list)
+
+    def newest_window(self, day: date) -> Window | None:
+        return max((item for item in self.windows if item.start <= day <= item.end),
+                   key=lambda item: item.observed_at, default=None)
+
+
+def _unreadable(raw: dict, window: Window, error: DataValidationError) -> UnreadableRow:
+    def text(value: object) -> str:
+        return str((value.get("abbreviation") if isinstance(value, dict) else None) or "?")
+
+    try:
+        day = date.fromisoformat(raw["date"])
+    except (KeyError, TypeError, ValueError):
+        day = window.start
+    identifier = f"bdl:{raw['id']}"
+    return UnreadableRow(identifier, f"{text(raw.get('visitor_team'))} @ {text(raw.get('home_team'))} ({day})", day,
+                         str(error).partition(": ")[2])
+
+
+def current_season(snapshots: Iterable[GameSnapshot]) -> CurrentSeason:
+    """Merge the reads of the running season without letting one game stop the others."""
+    season = CurrentSeason()
+    rows: dict[str, GameObservation] = {}
+    for item in _by_time(snapshots, SUPPORTED_SEASON):
+        _, start, end = interval(item)
+        window = Window(start, end, snapshot_time(item), item.manifest["sha256"])
+        season.windows.append(window)
+        incoming, wrong = {}, {}
+        for raw in item.games:
+            try:
+                row = normalize_observation(raw, season=SUPPORTED_SEASON, start=start, end=end,
+                                            observed_at=window.observed_at, snapshot_sha256=window.sha256)
+            except DataValidationError as error:
+                bad = _unreadable(raw, window, error)
+                wrong[bad.fixture_id] = bad
+            else:
+                incoming[row.fixture.game_id] = row
+        if len(wrong) > 2 and not incoming:
+            # Not one odd game: the provider's format changed.
+            raise DataValidationError(f"None of the {len(wrong)} listed games could be read: "
+                                      f"{next(iter(wrong.values())).reason}")
+        rows = {key: row for key, row in rows.items()
+                if not start <= row.fixture.game_date <= end and key not in wrong}
+        season.unreadable = {key: bad for key, bad in season.unreadable.items()
+                             if not start <= bad.day <= end and key not in incoming}
+        rows.update(incoming)
+        season.unreadable.update(wrong)
+    season.rows = _one_game_per_matchup(
+        _recorded_exception(row) for row in sorted(rows.values(), key=lambda row: (row.fixture.game_date,
+                                                                                    row.fixture.game_id)))
+    return season
+
+
+def matchup(row: GameObservation) -> tuple[date, frozenset[str]]:
+    return row.fixture.game_date, frozenset({row.fixture.home_team_id, row.fixture.away_team_id})
+
+
+def without_result(row: GameObservation, state: str, problem: str) -> GameObservation:
+    return replace(row, state=state, problem=problem, home_score=None, away_score=None, home_periods=None,
+                   away_periods=None)
+
+
+def _recorded_exception(row: GameObservation) -> GameObservation:
+    if matchup(row) in SCHEDULE_EXCEPTIONS and row.state not in INACTIVE_STATES | {FINAL}:
+        return without_result(row, "canceled", "recorded in SCHEDULE_EXCEPTIONS")
+    return row
+
+
+def _one_game_per_matchup(rows: Iterable[GameObservation]) -> list[GameObservation]:
+    """Two teams meet once a date. Of several IDs for a meeting the finished one counts, else the oldest ID."""
+    rows, chosen = list(rows), {}
+    order = {FINAL: 0, "in_progress": 1}
+    for row in sorted((row for row in rows if row.state not in INACTIVE_STATES),
+                      key=lambda row: (order.get(row.state, 2), int(row.fixture.game_id.removeprefix("bdl:")))):
+        chosen.setdefault(matchup(row), []).append(row)
+    result = []
+    for row in rows:
+        same = chosen.get(matchup(row), [row])
+        if len(same) > 1 and row.state not in INACTIVE_STATES:
+            finals = {frozenset({(item.fixture.home_team_id, item.home_score), (item.fixture.away_team_id, item.away_score)})
+                      for item in same if item.state == FINAL}
+            ids = " and ".join(item.fixture.game_id for item in same)
+            if len(finals) > 1:
+                row = without_result(row, "unknown", f"the provider lists it twice, as {ids}, with different final scores")
+            elif row is not same[0]:
+                row = without_result(row, "canceled", f"the provider lists it twice, as {ids}; {same[0].fixture.game_id} counts")
+        result.append(row)
+    return result
 
 
 def _prune(snapshots: Iterable[GameSnapshot]) -> list[GameSnapshot]:
@@ -154,7 +279,7 @@ def incremental_snapshot(cache: Path, snapshots: list[GameSnapshot], day: date) 
     opening = CALENDARS[SUPPORTED_SEASON].opening_day
     start = max(opening, min(day - LOOKBACK, previous + DAY))
     pending = [
-        row.fixture.game_date for row in merge_windows(snapshots, SUPPORTED_SEASON)
+        row.fixture.game_date for row in current_season(snapshots).rows
         if row.fixture.game_date < day and row.state not in INACTIVE_STATES | {FINAL}
     ]
     if pending:
@@ -176,7 +301,7 @@ def estimate_full_requests(snapshots: list[GameSnapshot], day: date) -> int:
     """Estimate pages from verified counts and plausible counts for unseen dates."""
     estimate = 0
     for year in (*CLOSED_SEASONS, SUPPORTED_SEASON):
-        known = len(merge_windows(snapshots, year))
+        known = len(current_season(snapshots).rows if year == SUPPORTED_SEASON else merge_windows(snapshots, year))
         missing_days = max(0, ((CALENDARS[year].last_game or day) - covered_through(snapshots, year)).days)
         expected = known + 10 * missing_days
         estimate += max(1, ceil(expected / PAGE_SIZE))
@@ -187,7 +312,7 @@ def estimate_full_requests(snapshots: list[GameSnapshot], day: date) -> int:
 class VerifiedSources:
     snapshots: list[GameSnapshot]
     closed: list[GameObservation]
-    current: list[GameObservation]
+    season: CurrentSeason
     covered_through: date
 
 
@@ -204,7 +329,7 @@ def verify_catalogue(snapshots: list[GameSnapshot], day: date) -> VerifiedSource
         raise DataValidationError(f"Verified NBA scores and schedule extend through {covered}")
     return VerifiedSources(
         _prune(snapshots), closed,
-        merge_windows(snapshots, SUPPORTED_SEASON), covered,
+        current_season(snapshots), covered,
     )
 
 

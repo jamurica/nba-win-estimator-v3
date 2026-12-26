@@ -33,7 +33,8 @@ JOURNAL_COLUMNS = (
 # One Champion row per fixture for the local app.
 SUMMARY_FILE = "forecast_journal_summary.csv"
 RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source",
-                       "status_first_seen_utc")  # Appended last: exports before v5.2.0 do not have it.
+                       # Appended last: exports before v5.2.0 and v5.2.1 do not have them.
+                       "status_first_seen_utc", "report_opens_utc")
 CONFLICT_COLUMNS = (
     "conflict_id", "fixture_id", "game_date", "home_team_id", "away_team_id",
     "api_home_score", "api_away_score", "manual_home_score", "manual_away_score",
