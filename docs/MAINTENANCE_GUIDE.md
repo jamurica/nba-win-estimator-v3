@@ -108,6 +108,7 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
   Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
 - **Many rows.** Model-signal segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
 - **CLV.** Read only **Total, As recorded, Fresh, A+B**. Below 100 lines with a closing line it says *Too early*. [Closing line value](METHODOLOGY.md#closing-line-value)
+- **Summary page.** It shows the same settled lines as money. Only one view gets a verdict: *Best per game*, stakes of 100, 100 and 0 PLN, all teams, all markets, the whole season, read at 100, 200, 300 and so on settled bets against coin flips (z = 2.576). It is not a gate: no model, price or grade follows from it. [Summary](USER_GUIDE_APP.md#view)
 - **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
 
 | Tab | Normal | Worth a closer look |

@@ -32,7 +32,8 @@ JOURNAL_COLUMNS = (
 )
 # One Champion row per fixture for the local app.
 SUMMARY_FILE = "forecast_journal_summary.csv"
-RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source")
+RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source",
+                       "status_first_seen_utc")  # Appended last: exports before v5.2.0 do not have it.
 CONFLICT_COLUMNS = (
     "conflict_id", "fixture_id", "game_date", "home_team_id", "away_team_id",
     "api_home_score", "api_away_score", "manual_home_score", "manual_away_score",
@@ -155,7 +156,8 @@ def write_journal_views(
     } for row in snapshot.results]
     write_csv(output / "forecast_journal.csv", JOURNAL_COLUMNS, records)
     write_csv(output / SUMMARY_FILE, JOURNAL_COLUMNS, journal_summary(records))
-    write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, recent)
+    write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, [
+        {**row, "status_first_seen_utc": snapshot.status_first_seen.get(row["fixture_id"])} for row in recent])
     write_csv(output / "result_conflicts.csv", CONFLICT_COLUMNS, snapshot.conflicts)
     write_csv(output / "manual_result_issues.csv", MANUAL_ISSUE_COLUMNS, manual_issues)
     return {
