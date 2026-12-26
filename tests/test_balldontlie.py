@@ -10,6 +10,7 @@ import pytest
 from nba_win_estimator import balldontlie
 from nba_win_estimator.balldontlie import (
     BallDontLieError,
+    fetch_game,
     fetch_games_snapshot,
     load_games_snapshot,
 )
@@ -44,6 +45,7 @@ class Response(io.BytesIO):
 class Transport:
     def __init__(self, clock):
         self.clock = clock
+        self.path = "/v1/games"
         self.responses = []
         self.calls = []
 
@@ -55,7 +57,7 @@ class Transport:
 
     def open(self, request, timeout):
         url = urlsplit(request.full_url)
-        assert (url.scheme, url.netloc, url.path) == ("https", "api.balldontlie.io", "/v1/games")
+        assert (url.scheme, url.netloc, url.path) == ("https", "api.balldontlie.io", self.path)
         assert TEST_KEY not in request.full_url
         assert "Authorization" not in request.headers
         assert request.unredirected_hdrs["Authorization"] == TEST_KEY
@@ -185,6 +187,45 @@ def test_rate_limit_retry_after_is_honored_without_credential_diagnostics(transp
     with pytest.raises(BallDontLieError, match="HTTP 403") as exc:
         fetch_games_snapshot(tmp_path / "second", SEASON)
     assert TEST_KEY not in str(exc.value)
+
+
+def test_one_game_is_asked_for_by_its_id_and_the_answer_is_kept(transport, tmp_path, monkeypatch):
+    transport.path = "/v1/games/7"
+    transport.responses.extend([{"data": _game(7, date="2027-01-15")}, {"data": _game(7, date="2027-01-16")}])
+    cache = tmp_path / "cache"
+    first, second = fetch_game(cache, 7), fetch_game(cache, 7)
+    assert (first.game["date"], second.game["date"]) == ("2027-01-15", "2027-01-16")  # Never from the cache.
+    assert transport.calls[0][1] == {} and transport.calls[1][0] - transport.calls[0][0] == 15
+    kept = json.loads((cache / "lookups" / f"{first.sha256}.json").read_bytes())["data"]
+    assert kept == first.game and "secret" not in kept
+    manifests = [json.loads(path.read_bytes()) for path in (cache / "lookups").glob("7-*.manifest.json")]
+    assert {row["sha256"] for row in manifests} == {first.sha256, second.sha256}
+    assert {row["source_url"] for row in manifests} == {"https://api.balldontlie.io/v1/games/7"}
+    assert all(TEST_KEY.encode() not in path.read_bytes() for path in cache.rglob("*.json"))
+    monkeypatch.delenv(balldontlie.API_KEY_ENV)
+    with pytest.raises(BallDontLieError, match="Set a valid"):
+        fetch_game(cache, 7)
+
+
+@pytest.mark.parametrize(("response", "error"), [
+    (_http_error(404), "HTTP 404"), (_http_error(429, "42"), "rate limit"), (URLError("down"), "Could not retrieve"),
+    ({"data": _game(8)}, "another game"), ({"data": []}, "Missing BALLDONTLIE game"), ({"meta": {}}, "Missing"),
+    (b"<html>", "BALLDONTLIE game"), ({"data": _game(7, status_state=TEST_KEY)}, "unsafe"),
+])
+def test_an_answer_about_one_game_that_does_not_help_is_an_error_after_one_attempt(transport, tmp_path, response, error):
+    transport.path = "/v1/games/7"
+    transport.responses.append(response)
+    with pytest.raises(BallDontLieError, match=error) as caught:
+        fetch_game(tmp_path / "cache", 7)
+    assert TEST_KEY not in str(caught.value) and len(transport.calls) == 1
+    assert not list((tmp_path / "cache" / "lookups").glob("*.json"))
+
+
+@pytest.mark.parametrize("number", [0, -3, "7", True, None])
+def test_only_a_game_id_is_asked_for(transport, tmp_path, number):
+    with pytest.raises(BallDontLieError, match="positive"):
+        fetch_game(tmp_path / "cache", number)
+    assert not transport.calls
 
 
 def test_rate_limit_remains_bounded_across_windows(transport, tmp_path):

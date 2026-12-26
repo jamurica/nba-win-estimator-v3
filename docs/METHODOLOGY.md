@@ -93,13 +93,34 @@ python -m nba_win_estimator.v31_experiment holdout
 
 ### Forecasts and results
 
-All dates used for feature cutoffs are NBA Eastern league dates. A fixture must have a verified scheduled UTC tipoff later than the forecast timestamp. The feature state for that date contains accepted final results from earlier league dates. Previously observed games that disappear from an active source window block adoption of that window until the schedule is verified. Incomplete earlier days cap the eligible training history.
+All dates used for feature cutoffs are NBA Eastern league dates. A fixture must have a verified scheduled UTC tipoff later than the forecast timestamp. The feature state for that date contains accepted final results from earlier league dates. A game without an accepted result never enters the feature state, and training stops before the first date with such a game ([One game does not stop the others](#one-game-does-not-stop-the-others)).
 
 The SQLite journal stores immutable forecast payloads and a separate history of fixture observations, score revisions and explicit resolutions. Each forecast records the raw predictors, training-median imputation, model version and parameter hash alongside its outputs. The earliest eligible forecast for each fixture and model version is used for monitoring. Identity and orientation must agree with the effective result. A schedule revision must still place the forecast before the earlier known tipoff. v3.1 forecasts retain the inputs that were actually recorded at issuance.
 
 Matching manual and provider scores become API-confirmed. Disagreements remain open until an operator records the chosen source and the reason. All accepted finals feed the same date-grouped feature and Elo replay. The daily Elo export contains before and after ratings, form and game counts for all 30 teams. Season carryover and game deltas are recorded separately.
 
-From v5.2.0 the last column of `results_queue.csv`, `status_first_seen_utc`, is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night.
+From v5.2.0 the column `status_first_seen_utc` of `results_queue.csv` is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night. From v5.2.1 `report_opens_utc` is the time from which a final score of the game can be typed; it is blank for a game that was called off.
+
+### One game does not stop the others
+
+From v5.2.1 a problem with one game leaves out or marks that game, Daily Update names it and ends with Review, and the other games get their forecasts. The journal is the memory: it keeps every game that was ever listed, so a game that disappears from a newer read of its date is noticed.
+
+| Problem | What happens |
+|---|---|
+| A game seen before is missing from a newer read of its date | The provider is asked for this one game by its ID. A new date, a postponement or a cancellation is recorded. If the answer does not help, the last observation is kept and marked as unverified: no forecast, and the game does not count as played, not even when a final score was seen before |
+| An earlier game has no final score | It waits. A final score can be typed from six hours after the scheduled tipoff, also while the provider still lists the game as scheduled or in progress. A later final from the provider confirms the typed score or opens a conflict |
+| A game was not read again since its tipoff | As before, a final score can be typed from three hours after the scheduled tipoff |
+| A game has no valid tipoff time | No forecast. A valid tipoff lies on the NBA date of the game in Eastern time and is not midnight. Its final score can be typed from six hours after the end of its NBA date |
+| A row cannot be read, or its status is unknown | No forecast and no result for this game |
+| The provider lists the same two teams twice on one date | One row is used, the other is marked as cancelled |
+| A neutral-site game is not on the schedule of its date | A warning. If the teams meet on another date, that game keeps the venue the provider lists, a normal home game, until `NEUTRAL_GAMES` says otherwise |
+| A typed score and the provider's differ | The game counts for nothing until the conflict is decided |
+
+**What a missing result changes.** Elo, form, scoring and rest are computed from the accepted games, so for the two teams of an unsettled game they are one game behind until it is settled. Forecasts already issued are not changed. Training, the training readiness counts and the bias of a new fit use only the games before the first unsettled one, so a hole in the results is never trained on.
+
+Tomorrow's forecasts still wait until today's games are over. A game of today that hangs for more than six hours after its tipoff, or is missing, does not hold them back.
+
+At most four games are asked for by ID in one operation, 15 seconds apart; the rest are asked for at the next update. The check of a finished season still requires a complete season and names what is missing. A game that was moved or cancelled for good is recorded by hand in `SCHEDULE_EXCEPTIONS` (`current_data.py`), and the check then accepts it.
 
 ### Prospective monitoring and registry
 

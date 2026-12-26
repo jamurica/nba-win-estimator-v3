@@ -80,7 +80,8 @@ What the status of a run means:
 |---|---|---|
 | **Operation Status** (Full game and Q1) | `Success`, sometimes `Review` with a clear reason | `Error`, or the same `Review` reason day after day |
 | **Data Completeness** | `Verified through <yesterday's NBA date>` | `Stale`, or `Check conflicts or pending earlier results` |
-| **Result Conflicts**, **Q1 Result Conflicts** | 0 | Any open conflict. A full-game conflict stops new forecasts |
+| **Games To Check** | Not listed | The games the last update left out or could not settle, with the reason (section 6). Training stops before the first of them |
+| **Result Conflicts**, **Q1 Result Conflicts** | 0 | Any open conflict. The game of a full-game conflict counts for nothing until it is decided, and training stops before its date |
 | **Team Box Score Freshness** | `Fresh` | A *Stale team box scores* note that is still there a day later |
 | **Fallback Games On Slate** | 0 | Ensemble forecasts missing for several days |
 | **Training Readiness**, **Ensemble Training Readiness** | `Collecting eligible games` or `Review due` | `Candidate training threshold reached` means a decision is due (section 4) |
@@ -327,7 +328,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **NBA Cup final** | A neutral site: no home advantage, no Q1 forecast, outside the evaluation cohort | Nothing |
 | **Trade deadline** | The models see teams, not players. Ratings and form follow a traded roster only as games are played. Core players come from each team's last 10 games, so they catch up after a few games | Check the core players on Inputs before flagging. No model change for the deadline alone |
 | **All-Star break** | Several days without games. Daily Update succeeds with no forecasts | Nothing. A good moment for a backup and a look at Evaluation |
-| **Neutral-site games** | Known ones are listed in the code. An unknown one stops Daily Update with a neutral-site message | Report it; the calendar needs a code update |
+| **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one is treated as a normal home game | Report it; the calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
 | **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
 | **Play-in and playoffs** | Full-game forecasts and total lines continue. **No Q1 forecasts or Q1 lines**: Q1 covers regular-season games at a home venue only. Model comparisons, readiness and gates count regular-season games at a home venue only | Keep running Daily Update. Expect the gates and readiness to stand still |
 | **Offseason** | No games. The current code stops after 2027-07-01 | See the list below |
@@ -348,8 +349,14 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **Stale team box scores** on Today, Data status or a line | The box-score release had not reached the latest completed NBA date when the forecast was issued | Wait a few hours and run Daily Update again. A fresh forecast before tipoff lets the next import price the unchanged line (`repaired`). Stale forecasts stay in the journal and are evaluated apart |
 | Status **Review** | Something needs a look; the operation ran | Read the message in the run panel and on Data status, then the matching row below |
 | Status **Error** | The operation stopped. A data refresh keeps the last verified journal | Read the message and the run log (Operations → Recent runs). Fix the cause and run the operation again |
-| *N earlier NBA results are pending (date)* | An earlier game has no accepted final, so no new forecasts are issued | Wait for the API, or enter the score on Results and **2 Import Manual Results**, or **3 Force API Refresh** for that date |
-| *Resolve the earlier score conflict before issuing forecasts* | An open full-game result conflict | Results shows it. **10 Resolve Result Conflict**: choose the conflict, the source to keep (API or manual) and a reason |
+| *A @ B (date) has no final score yet; one can be typed on Results from … UTC* | The provider still lists an earlier game as scheduled or in progress, or has not been read since. The other games have their forecasts | Wait for the provider, or enter the score on Results from the named time and run **2 Import Manual Results**. When the provider finishes the game, it confirms your score or opens a conflict |
+| *A @ B (date) is missing from the provider's list …* | The game was listed before and is gone. The provider was asked for it by its ID and did not help. It gets no forecast and does not count as played | Look up on the official schedule what happened. If it was played, enter the score on Results. If it was moved or cancelled, usually the provider lists it again within days; if not, it needs an entry in `SCHEDULE_EXCEPTIONS` (a code update) |
+| *A @ B (date) was moved to …*, or *was postponed* | The provider answered for a missing game. Said once | Nothing |
+| *A @ B (date) has no valid tipoff time and is left out* | The provider gives no tipoff, or one on another date | Run Daily Update again before tipoff |
+| *A @ B (date) had a result and is now listed as …* | The provider took a final score back | Nothing for a day. If it stays, compare with the official result and enter the score on Results |
+| *… this neutral-site game is not played on its date. Check NEUTRAL_GAMES* | A game abroad was postponed, cancelled or moved | [A neutral-site game changes](#a-neutral-site-game-changes) |
+| *A @ B (date): the typed score and the provider's differ. Resolve the conflict* | An open full-game result conflict. The game counts for nothing until then; the other games have their forecasts | Results shows it. **10 Resolve Result Conflict**: choose the conflict, the source to keep (API or manual) and a reason |
+| *N earlier NBA results are pending (date)* | Tomorrow's forecasts were asked for while games of today are still to be played | Run Daily Update for tomorrow when today's games are over, or tomorrow for that day |
 | Q1 result conflict | BALLDONTLIE and ESPN Q1 scores disagree. The game's Q1 lines stay pending; forecasts are not blocked | **10 Resolve Result Conflict**: choose the Q1 conflict, BALLDONTLIE or ESPN, and a reason |
 | A start is refused: *… is running* or *A launcher operation started outside the app is running* | One operation at a time | Wait; the sidebar follows the run. A console run of `update_forecasts.cmd` blocks the app too |
 | *Not started. A launcher operation is already running* (console) | Another run holds the launcher lock. The message names it, or gives no name when it is a v4.9.1 launcher | Wait for it to finish |
@@ -359,7 +366,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *BALLDONTLIE key is missing* or *Set a valid BALLDONTLIE_API_KEY* | The Windows user variable `BALLDONTLIE_API_KEY` is not set | Set it, restart the app, run **11 Check API Key**. Operation 11 checks only that the key is set, with no request |
 | HTTP 401 | The key is wrong or expired | Check the key at the provider |
 | HTTP 429, or *cooldown exceeds the automatic retry limit* | Too many requests. Requests are spaced at least 15 seconds apart and retried up to 3 times, waiting at most 120 seconds | Wait a few minutes. Close other programs that use the same key. Check **HTTP 429** in the operation log |
-| A game was **postponed** or canceled | Postponed, canceled and abandoned games do not block other forecasts. New lines for them are refused (*Fixture is postponed or canceled*) | Nothing. Forecasts and lines for the original date are not graded against a result on another date; the game gets new forecasts on its new date |
+| A game was **postponed** or canceled | Postponed, canceled and abandoned games never hold back the other games. New lines for them are refused (*Fixture is postponed or canceled*) | Nothing. Forecasts and lines for the original date are not graded against a result on another date; the game gets new forecasts on its new date |
 | A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again; for the last two run 12 or 16 first |
 | A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
 | A line is **late** | It was recorded at or after tipoff | Nothing; it is stored as PASS and left out of evaluation |
@@ -377,6 +384,17 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | Activation refused: *Pass no longer valid: the Active ensemble changed* | The Active changed after the verdict | Train a new Candidate (12) |
 | Rollback refused: *… Enter ROLLBACK SHADOW WITHOUT Q1 …* | No B0 exists on the base of the ensemble to restore | Run **16** after the rollback, or roll back with `ROLLBACK SHADOW WITHOUT Q1` and accept that Q1 is unpriced until 16 has run |
 | Q1 says *No Q1 B0 model is fitted on the Active ensemble …* | A rollback without Q1, or a registry restored without that B0 | **16 Fit Q1 Model** → 1 |
+
+### A neutral-site game changes
+
+The provider does not say where a game is played, so the games abroad are listed by hand in `NEUTRAL_GAMES` in `src/nba_win_estimator/current_data.py`. When one of them is postponed, cancelled or moved, Daily Update keeps working and repeats a warning. If the two teams meet on another date, the program does not guess the venue: that game counts as a home game of the team the provider lists as home, with home advantage and an ensemble and Q1 forecast.
+
+To end the warning, two lines of code have to change:
+
+1. Record the old date in `SCHEDULE_EXCEPTIONS`: `(date(2027, 1, 14), frozenset({"NOP", "SAS"})): MOVED,` or `CANCELLED`.
+2. Only if the new date is also at a neutral site, add the new date to `NEUTRAL_GAMES`. Do this before Daily Update issues forecasts for that date: the game is neutral from the next update on, but a forecast already issued with home advantage stays in the journal as it is.
+
+The same entry lets the finished season pass its check next summer (*Season … is missing a verified neutral-site matchup*, *… Regular-season totals differ from 82*). An ordinary game that is never made up needs the entry `CANCELLED` too: the check then accepts 81 games for its two teams.
 
 **After a crash or shutdown during an operation:**
 

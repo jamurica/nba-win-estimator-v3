@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.2.1: One game does not stop the others
+
+- **A problem with one game no longer stops the forecasts of the others.** Daily Update leaves out or marks that game, names it, ends with Review and issues the rest. Data status lists the games under *Games To Check*. A game without an accepted result is never trained on: training stops before its date. On an ordinary day forecasts, prices and journal rows are the same as in v5.2.0. [Rule and table](docs/METHODOLOGY.md#one-game-does-not-stop-the-others)
+  - A neutral-site game that is postponed, cancelled or moved is a warning. If the teams meet on another date, that game keeps the venue the provider lists, and the warning asks to check `NEUTRAL_GAMES`. `SCHEDULE_EXCEPTIONS` records such a change by hand and lets the finished season pass its check. [What to do](docs/MAINTENANCE_GUIDE.md#a-neutral-site-game-changes)
+  - A game that disappears from the provider's list is asked for by its ID. A new date is recorded. Without a useful answer only this game is left out, unverified, with a warning at every update until it is settled.
+  - A final score can be typed on Results from six hours after the scheduled tipoff, also while the provider lists the game as scheduled or in progress. Results names the games that wait and the time.
+  - A game without a valid tipoff time is left out with a warning, and so is a row that cannot be read.
+- **`results_queue.csv` has a new last column**, `report_opens_utc`: from when a final score can be typed. Exports without it still work.
+
 ## v5.2.0: Summary page
 
 - **New page: Summary.** It shows in plain words what the model's picks would have earned: tonight's bets, results, three strategies side by side and every finished pick. It reads the existing exports and counts the same lines, results and odds as Evaluation. You choose the team, the market, the period, the strategy and the stake per grade; the choices last for the session.
