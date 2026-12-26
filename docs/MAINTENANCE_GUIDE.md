@@ -469,7 +469,7 @@ An ensemble trained under v5.1.0, with five or with four members, has a newer fi
 
 | The ensemble trained under v5.1.0 is | What v5.0.0 does | What to do |
 |---|---|---|
-| the **Candidate** | Everything else works, but the Candidate is not journaled **and nothing says so**; the gate still reads *Counting* | Return to v5.1.0 soon. The count continues from where it stopped; the days in between are lost |
+| the **Candidate** | Forecasts and prices go on, but the Candidate is not journaled and **Daily Update does not say so**; the gate still reads *Counting*. Models shows the Candidate as *Unavailable*. **16 Fit Q1 Model** fails with *Unsupported v4 ensemble artifact metadata* | Return to v5.1.0 or later soon, and run 16 only there. The count continues from where it stopped; the days in between are lost |
 | the **Active** ensemble | *The registered ensemble artifact could not be verified*: the Champion fallback and no prices for total lines | **8 Change Active Model** with `ROLLBACK SHADOW`, best before you change the code. It also works in v5.0.0 |
 
 1. Stop the app (Ctrl+C), wait until no operation runs, and make a backup with **9 Backup Database**.

@@ -252,9 +252,9 @@ A total MAE alarm was dropped: it never fired in the study.
 
 The Stage 8a availability study ([protocol](AVAILABILITY_PROTOCOL.md)) stopped: the pre-registered rule passed no correction (Tipoff V3 margin MAE −0.083 points, Holm p = 0.117). Its descriptive table is shown as a note when the stored Q1 flags say one team misses two or more core players and the other none: in 2022–23 to 2024–25, measured with who actually played, the forecast overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note changes no forecast.
 
-## Player props, team strength and game uncertainty research
+## Player props, team strength, game uncertainty, team lines and Q1 starters research
 
-Three pre-registered studies, finished on 2026-12-24. They change no forecast, price, artifact or export. Differences are new minus present, so negative is better. Intervals are 95% from a paired bootstrap of 14-day blocks, and p values are Holm-adjusted. None of the studies shows a betting edge.
+Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change no forecast, price, artifact or export. Differences are new minus present, so negative is better. Intervals are 95% from a paired bootstrap of 14-day blocks, and p values are Holm-adjusted. None of the studies shows a betting edge.
 
 ### Player props (Stage 8b): stopped
 
@@ -285,6 +285,21 @@ Three pre-registered studies, finished on 2026-12-24. They change no forecast, p
 
 - The largest gain was 0.30% on the margin and 0.13% on the total (both U2). One constant spread fitted on more past errors gained as much (0.33% and 0.12%), so nothing came from telling games apart.
 - **Decision.** One constant spread stays for all games. Its 80% interval covered 78.7% of the totals and 80.7% of the margins.
+
+### Team lines and strategies (Stage 12): no added information
+
+[Protocol](TEAM_LINES_PROTOCOL.md). Home and away lines are implied from one total and one spread of unknown timing; every price is assumed.
+
+- **Weight.** In `L + w (F − L)` for team points, w = 0.00 [−0.07, 0.05] on 7,247 lines of 2022–23 to 2024–25. At that weight P(over) is a coin flip, so its log loss equals that of 0.5.
+- **Grades.** With the robust-bias method and no model-range criterion, A and B lines won 49.6% [48.0%, 51.2%] at 1.85, PASS lines 49.5%.
+- **Totals of the same games**, with their production grade at 1.85: A and B won 49.7% [47.1%, 52.4%], PASS 51.6% [49.4%, 53.9%]. In 2025–26 the order depends on the assumed odds: A and B 49.3% against 47.7% for PASS at 1.85, and 48.3% against 48.4% at 1.91.
+- **Strategies.** At 1.85, every pick, the best pick per game, the best per night and a random graded line lost 8.0 to 8.3 per 100 staked; coin flips lose 7.5. The best line per game minus a random graded line of the same game: −0.2 per 100 staked [−1.6, +1.3]. A higher robust EV does not win more often. No strategy is profitable.
+- **Known limit.** The season prior of the grades comes from refits whose fixed fusion weights were fitted on 2024–25. The Stage 10 grades share this. Other weights change no decision.
+- **Dependence.** Total and team results against their lines correlate 0.80, so three lines of one game are far fewer than three independent bets.
+
+### Starters versus bench in Q1 (Stage 5): stopped
+
+[Protocol](Q1_STARTERS_PROTOCOL.md). The gap in points per 36 minutes between starters and bench over a team's last ten games was added to B0 and compared with B0 plus a constant on 3,679 games of 2022–23 to 2024–25. The MAE of team Q1 points changed by −0.002 [−0.008, +0.003]; the rule asked for an interval below 0. One standard deviation of the own gap is worth +0.26 [+0.08, +0.43] points, that of the opponent −0.01 [−0.15, +0.13]. The design detects effects of about 0.6 points.
 
 ## Q1 points research (Phase A)
 

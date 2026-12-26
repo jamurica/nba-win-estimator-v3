@@ -121,6 +121,7 @@ Checks on this version:
 Caveats:
 
 - The bookmaker and the time of each line are unknown, so the project calls them market lines of unknown timing. The dataset gives no prices for spreads and totals.
+- Every total and spread of 2023–24 and 2024–25 ends in .5 (two games excepted), unlike the other seasons. The bookmaker or the method behind the lines probably changed.
 - The `h2_*` columns are not used, because their meaning is unclear.
 - Play-in games are flagged neither regular season nor playoffs.
 

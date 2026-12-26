@@ -131,9 +131,9 @@ SUMMARY_CHANGED_TEXT = (
 )
 
 SUMMARY_PAST_TESTS = (
-    "Past tests: on full-game lines of 2022–23 to 2024–25, every one of these ways to choose bets, and a graded line "
-    "picked at random, lost about 8 PLN per 100 PLN staked at odds of 1.85. Coin flips lose 7.50 PLN. Q1 lines were "
-    "not tested."
+    "Past tests (the project's Stage 12 study): on full-game lines of 2022–23 to 2024–25, every one of these ways to "
+    "choose bets, and a graded line picked at random, lost about 8 PLN per 100 PLN staked at odds of 1.85. Coin flips "
+    "lose 7.50 PLN. Q1 lines were not tested."
 )
 
 SUMMARY_SCOREBOARD_TEXT = (
@@ -148,9 +148,9 @@ SUMMARY_DESCRIBES_TEXT = (
 
 SUMMARY_GRADES_TEXT = (
     "The grades are unproven. **A** and **B** are the model's own labels, and **PASS** means it sees no reason to bet. "
-    "In past seasons A and B did not win more often than PASS. In the 2025–26 test, 625 A and B picks on full-game "
-    "totals won 48.3%, less than the 52.4% needed at the odds of 1.91 used there. Treat this page as a scoreboard, not "
-    "as advice."
+    "On full-game totals of 2022–23 to 2024–25, A and B won 49.7% and PASS 51.6% (Stage 12 study, odds of 1.85). In "
+    "the 2025–26 test, 625 A and B picks on full-game totals won 48.3%, less than the 52.4% needed at the odds of 1.91 "
+    "used there. Treat this page as a scoreboard, not as advice."
 )
 
 REPLAY_TEXT = (

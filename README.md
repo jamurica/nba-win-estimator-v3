@@ -10,6 +10,7 @@ The project began as a personal Excel workbook. Since v5.0.0 it no longer uses E
 2. Double-click `start_app.cmd`, or run `python -m nba_win_estimator.app`. Add `--demo` to see fictional data; nothing else is needed for that.
 3. For live forecasts, build the frozen v3 fit with the [historical evaluation](#run-the-historical-evaluation) and set `BALLDONTLIE_API_KEY` in your Windows user environment. Start the first **Daily Update** from `update_forecasts.cmd`; after that use the Operations page. Run it before tipoff.
 
+- **Summary** shows in plain words what the model's picks would have earned, as a scoreboard and not as advice.
 - **Today** shows the slate with the Champion and ensemble forecasts, fair odds, priced total lines and Q1.
 - **Inputs, Results and Settings** take total lines, Q1 lines, flags for missing core players, closing lines, manual scores and settings.
 - **Operations** starts every operation, from Daily Update to training, model changes and backups.
@@ -62,15 +63,17 @@ Two pre-registered studies followed the benchmark (Stage 10 and Stage 8a). They 
 
 [Recalibration protocol](docs/RECALIBRATION_PROTOCOL.md) · [Availability protocol](docs/AVAILABILITY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#displayed-total-line-price-t2)
 
-## Player props, team strength and game uncertainty studies
+## Player props, team strength, game uncertainty, team lines and Q1 starters studies
 
-Three more pre-registered studies are finished (Stages 8b, 11 and 4). None of them shows a betting edge, and none has changed the forecasts or the prices in use. One result, M5b, can enter the next ensemble Candidate.
+Five more pre-registered studies are finished (Stages 8b, 11, 4, 12 and 5). None of them shows a betting edge, and none has changed the forecasts or the prices in use. One result, M5b, can enter the next ensemble Candidate.
 
 - **Player props: stopped.** A boosting model forecasts points, rebounds and assists 1.1% to 2.7% better (CRPS) than a tuned weighted average of the player's earlier games. The probability of going over a line is not reliable for points and for points + rebounds + assists. A correction worked on 2022–23 to 2024–25 but failed its clean test on 5,694 player-games of 2026–27, where its P(over) was 2.4 to 2.8 percentage points too high. There is no app page. The lines were synthetic.
 - **Team strength: continues.** A model that follows each team's attack and defence from game to game, added to the ensemble as a fifth member, lowers the error of the total by about 0.11 points (14.78 to 14.67) and the log loss from 0.6260 to 0.6232 over 4,909 games. This is the version with schedule effects (M5b). The protocol preferred the simpler version without them (M5a); the maintainer chose M5b after seeing the results. The market line is still more accurate, by 0.50 points on the total. Since v5.1.0 a new ensemble Candidate can contain M5b. It has to pass the ensemble gate on new games before it can be used.
 - **Uncertainty per game: stopped.** Neither variant could usefully tell certain from uncertain games before tipoff. The best gain was 0.30% CRPS against the required 0.5%, and one constant spread did as well. All games keep the same spread.
+- **Team points lines and betting strategies: no edge (Stage 12).** On 3,679 games of 2022–23 to 2024–25, home and away lines implied by the market total and spread miss by 8.84 points on average, the ensemble by 9.21. The best weight on the ensemble is 0.00 (95% interval −0.07 to 0.05). A and B grades on these lines won 49.6%, below the 54.1% needed at 1.85. Betting every pick, the best pick per game, the best per night or a random one all lost about 8 per 100 staked. These are implied lines of unknown timing, not real team lines.
+- **Starters versus bench in Q1: stopped.** Teams whose starters are much stronger than their bench score about a quarter of a point more in Q1 than forecast. That is too little to improve the forecast: its average error of 4.67 points does not change measurably.
 
-[Player props protocol](docs/PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](docs/PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md) · [Game-uncertainty protocol](docs/GAME_UNCERTAINTY_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research)
+[Player props protocol](docs/PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](docs/PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md) · [Game-uncertainty protocol](docs/GAME_UNCERTAINTY_PROTOCOL.md) · [Team-lines protocol](docs/TEAM_LINES_PROTOCOL.md) · [Q1 starters protocol](docs/Q1_STARTERS_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#player-props-team-strength-game-uncertainty-team-lines-and-q1-starters-research)
 
 ## Fair odds and win-probability calibration
 

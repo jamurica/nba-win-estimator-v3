@@ -1,5 +1,22 @@
 # Changelog
 
+## v5.2.0: Summary page
+
+- **New page: Summary.** It shows in plain words what the model's picks would have earned: tonight's bets, results, three strategies side by side and every finished pick. It reads the existing exports and counts the same lines, results and odds as Evaluation. You choose the team, the market, the period, the strategy and the stake per grade; the choices last for the session.
+- **One verdict only**, for the main rules (Best per game; 100, 100 and 0 PLN) over the whole season, read at every hundredth settled bet against coin flips (z = 2.576). Between two readings it changes only when a result arrives late or is corrected. A season without skill reads "better than luck" about 1 time in 80 with 300 bets and 1 in 40 with 1,200. Past tests do not support betting real money, and the page says so, with the study its numbers come from.
+- **Postponed games.** A bet whose game is postponed or moved after the choice is a refund, and no other line takes its place. *Best per day* uses each line as it stood at the first tipoff of the night.
+- **Demo:** a fictional season of lines and results, evaluated with the production code.
+- **`results_queue.csv` has a new last column**, `status_first_seen_utc`: when the journal first saw a game with its present date and status. Exports without it still work.
+- Forecasts, prices, grades, the journal, inputs and operations are unchanged, and so is the rest of the exports.
+- [App guide](docs/USER_GUIDE_APP.md#view)
+
+### Research in this release
+
+These two studies change no version, forecast or price.
+
+- **Team lines and strategies** (Stage 12, `team_lines_study`): research only. The ensemble's home and away points add nothing to team lines implied by the market total and spread, and no simple way of choosing bets is better than a random graded line. [Protocol](docs/TEAM_LINES_PROTOCOL.md)
+- **First-quarter points and the starting five** (Stage 5, `q1_starters_study`): stopped. The gap between a team's starters and its bench did not improve the Q1 forecast on 2022–23 to 2024–25 (team MAE −0.002 [−0.008, +0.003]). Research only. [Protocol](docs/Q1_STARTERS_PROTOCOL.md)
+
 ## v5.1.0: M5b in the next ensemble Candidate
 
 - **Training can add a fifth member.** In the app, 12 Train Ensemble Candidate now asks for a recipe: five members (M1–M4 and M5b, the default) or four (M1–M4, as before). The console menu does not ask and trains five. M5b is the dynamic team-strength model of the Stage 11 study: its parameters are fixed and committed, and training fits only its fusion weight and calibration, in the same windows as the others. For four members in the console: `--operation train-ensemble --recipe four`. Before it starts, every training prints which recipe it trains and how to choose the four-member one.
@@ -25,7 +42,7 @@ These studies change nothing in the app, the launcher, the forecasts or the pric
   - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. It is the fifth member described above.
   - **Uncertainty per game** (Stage 4, `game_uncertainty_study`): stopped. No variant passed, and one constant spread stays.
 - Fixed: the provenance record of the research studies always said `git_dirty: false`, and could hold the hash of another study's file. `git_dirty: false` in earlier runs of the recalibration and availability studies is therefore not reliable. Their results are not affected.
-- [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)
+- [Methodology](docs/METHODOLOGY.md#player-props-team-strength-game-uncertainty-team-lines-and-q1-starters-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)
 
 ## v5.0.0: no Excel, one launcher in Python
 
