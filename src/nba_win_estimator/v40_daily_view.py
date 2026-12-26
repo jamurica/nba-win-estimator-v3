@@ -232,7 +232,7 @@ def write_daily_ensemble_view(output: Path, snapshot: LedgerSnapshot) -> None:
     fixtures = _fixtures(snapshot.forecasts, current=False, status=data_status)
     if status.get("state", "").lower() in {"ready", "fallback"}:
         fixtures.update(_fixtures(rows, current=True, status=data_status))
-    for fixture_id, market in daily_market_fields(snapshot).items():
+    for fixture_id, market in daily_market_fields(snapshot, fixtures).items():
         if fixture_id in fixtures:
             fixtures[fixture_id].update(market)
     records = sorted(fixtures.values(), key=lambda row: (row["game_date"], row["tipoff_pl"], row["fixture_id"]))

@@ -344,6 +344,22 @@ def _by_fixture(forecasts: Iterable[dict]) -> dict[str, list[dict]]:
     return grouped
 
 
+def same_meeting(row: Mapping, fixture: Mapping) -> bool:
+    """Whether a stored entry was typed for the date and teams a game has now. A new date is a new entry."""
+    return all(row[key] == fixture[key] for key in ("game_date", "home_team_id", "away_team_id"))
+
+
+def counts_for(row: Mapping, known: Mapping) -> bool:
+    """Whether an entry stored in time belongs to the game as ``known`` describes it: a final or the schedule.
+
+    It was stored before both tipoffs, so a line typed after a game had begun does not count, whatever its tipoff was
+    thought to be.
+    """
+    recorded = utc_datetime(row["recorded_at_utc"])
+    return same_meeting(row, known) and recorded < min(
+        utc_datetime(row["tipoff_utc"]), utc_datetime(known.get("tipoff_utc") or row["tipoff_utc"]))
+
+
 def _latest_lines(lines: Iterable[dict]) -> dict[str, dict]:
     latest: dict[str, dict] = {}
     for row in lines:
@@ -389,9 +405,11 @@ def plan_import(
             tipoff = utc_datetime(fixture["tipoff_utc"])
             previous = latest.get(identifier)
             late = recorded_at >= tipoff
-            same = previous is not None and previous["line"] == value
+            # A line of another date, or one called late before the tipoff moved back, says nothing about this entry.
+            known = previous is not None and same_meeting(previous, fixture) and (late or not previous["late"])
+            same = known and previous["line"] == value
             stored = signals.get(previous["line_id"], {}) if same else {}
-            reason = ("new" if previous is None else "changed" if not same
+            reason = ("new" if not known else "changed" if not same
                       else unchanged_reason(stored.get("status"), stored.get("method"), PRICED))
             row = {
                 **{key: fixture[key] for key in ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")},
@@ -479,8 +497,12 @@ def _outcome(total: int, line: float, side: str, odds: float) -> tuple[str, floa
 
 
 def settle(snapshot: LedgerSnapshot) -> list[Settled]:
-    """Grade the latest valid pre-tipoff revision per fixture against the journal's accepted final."""
+    """Grade the latest valid pre-tipoff revision per fixture against the journal's accepted final.
+
+    Before the final the schedule decides which revisions are valid: those of the present date, stored before tipoff.
+    """
     finals = {row["fixture_id"]: row for row in snapshot.results if row.get("tipoff_utc")}
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     signals = {row["line_id"]: row for row in snapshot.market_signals}
     freshness = FreshnessIndex(snapshot)
     by_fixture: dict[str, list[dict]] = {}
@@ -490,15 +512,10 @@ def settle(snapshot: LedgerSnapshot) -> list[Settled]:
     for fixture_id, revisions in by_fixture.items():
         revisions.sort(key=lambda row: row["revision"])
         final = finals.get(fixture_id)
+        known = final or fixtures.get(fixture_id)
 
-        def valid(row: dict, final: dict | None = final) -> bool:
-            if row["late"]:
-                return False
-            if final is None:
-                return True
-            recorded = utc_datetime(row["recorded_at_utc"])
-            return (all(row[key] == final[key] for key in ("game_date", "home_team_id", "away_team_id"))
-                    and recorded < min(utc_datetime(row["tipoff_utc"]), utc_datetime(final["tipoff_utc"])))
+        def valid(row: dict, known: dict | None = known) -> bool:
+            return not row["late"] and (known is None or counts_for(row, known))
 
         chosen = next((row for row in reversed(revisions) if valid(row)), None)
         for row in revisions:
@@ -730,13 +747,19 @@ def _display(settled: list[Settled]) -> dict[str, Settled]:
     return shown
 
 
-def daily_market_fields(snapshot: LedgerSnapshot) -> dict[str, dict]:
-    """Columns appended to the Daily Ensemble Forecasts export, keyed by fixture ID."""
+def daily_market_fields(snapshot: LedgerSnapshot, rows: Mapping[str, Mapping] | None = None) -> dict[str, dict]:
+    """Columns appended to the Daily Ensemble Forecasts export, keyed by fixture ID.
+
+    A line is shown beside the date it was typed for: that of the exported row, or of the schedule without ``rows``.
+    """
     fields: dict[str, dict] = {}
     if not getattr(snapshot, "market_lines", None):
         return fields
+    rows = {row["fixture_id"]: row for row in snapshot.fixtures} if rows is None else rows
     for fixture_id, item in _display(settle(snapshot)).items():
         signal, line = item.signal, item.line
+        if fixture_id in rows and not same_meeting(line, rows[fixture_id]):
+            continue
         side = signal.get("side")
         components, bias = signal.get("component_p_over") or {}, bias_fields(signal)
         fields[fixture_id] = {
@@ -771,6 +794,8 @@ def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
             continue
         tipoff = fixture["tipoff_utc"]
         item = shown.get(fixture["fixture_id"])
+        if item is not None and not same_meeting(item.line, fixture):
+            item = None  # The line of another date: this one needs its own.
         if item is None:
             status = "No line stored"
         elif item.line["late"]:
@@ -796,7 +821,7 @@ def _round_half(value: float) -> float:
 def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                 settings: MarketSettings = MarketSettings()) -> list[dict]:
     """Alternative lines around the fair line of each upcoming fixture. Display only, never graded."""
-    latest = {fixture_id: item.line["line"] for fixture_id, item in _display(settle(snapshot)).items()}
+    latest = {fixture_id: item.line for fixture_id, item in _display(settle(snapshot)).items()}
     issued = _by_fixture(snapshot.forecasts)
     freshness = FreshnessIndex(snapshot)
     book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level, freshness=freshness)
@@ -816,6 +841,8 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
         total = float(ensemble["projected_total"])
         fair = mixture_fair_line(residuals, total, bias)
         center = _round_half(fair)
+        stored = latest.get(fixture["fixture_id"])
+        entered = stored["line"] if stored is not None and same_meeting(stored, fixture) else None
         for offset in LADDER_OFFSETS:
             line = center + offset
             if line <= 0:
@@ -825,7 +852,7 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                 **{key: fixture[key] for key in ("fixture_id", "game_date", "away_team_id", "home_team_id")},
                 "offset": offset, "line": line, "p_over": p_over, "p_under": p_under, "p_push": p_push,
                 "min_odds_over": minimum_odds(p_over, p_push), "min_odds_under": minimum_odds(p_under, p_push),
-                "fair_line": fair, "market_line": latest.get(fixture["fixture_id"]),
+                "fair_line": fair, "market_line": entered,
                 "ensemble_model_version": ensemble.get("ensemble_model_version"),
                 "forecast_issued_pl": _poland(ensemble["generated_at_utc"]),
             })

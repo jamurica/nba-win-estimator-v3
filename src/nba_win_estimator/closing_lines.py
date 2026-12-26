@@ -2,7 +2,8 @@
 
 The closing line is the bookmaker's last pregame line of a market, not a live line. The user enters it at or after
 tipoff, up to seven days later. Each value is stored as an immutable revision in the journal's ``closing_lines`` table
-with the import time and the source ``manual``; a correction adds the next revision and the latest one counts.
+with the import time and the source ``manual``; a correction adds the next revision and the latest one counts. It
+belongs to the game by date and teams: a new tipoff on the same date keeps it, a new date needs its own.
 
 CLV is measured in points for each priced line: closing minus priced line for an OVER, priced minus closing line for an
 UNDER. A positive value means the side beat the close. It needs no game result, so it gathers evidence far faster
@@ -45,7 +46,14 @@ from .forecast_ledger import (
 )
 from .freshness import FRESH_DATA, STALE_DATA
 from .q1_market import q1_line
-from .v41_market import AS_RECORDED, EVALUATED, _poland, market_line, wilson_interval
+from .v41_market import (
+    AS_RECORDED,
+    EVALUATED,
+    _poland,
+    market_line,
+    same_meeting,
+    wilson_interval,
+)
 
 MARKET_LABELS = {"total": "Total", "q1_total": "Q1 total", "q1_home": "Q1 home", "q1_away": "Q1 away"}
 # The app's saved field of each closing market.
@@ -132,7 +140,8 @@ def plan_closing_import(snapshot: LedgerSnapshot, entries: Iterable[Mapping], *,
                         recorded_at: datetime) -> tuple[list[dict], ClosingImport]:
     """Validate typed closing lines, one entry per fixture and market, and return the new revisions.
 
-    A value equal to the latest revision is unchanged; a different value is the next revision.
+    A value equal to the latest revision is unchanged, however long ago it was stored and whatever became of the game;
+    a different value is the next revision, from tipoff for seven days.
     """
     stamp = utc_text(recorded_at)
     entries = [entry for entry in entries if entry.get("line") not in (None, "")]
@@ -154,23 +163,23 @@ def plan_closing_import(snapshot: LedgerSnapshot, entries: Iterable[Mapping], *,
             if any(str(entry.get(key) or "").strip() != str(fixture[key]) for key in
                    ("game_date", "away_team_id", "home_team_id")):
                 raise ValueError("Fixture date or teams differ from the verified schedule")
+            value = closing_value(entry["line"], market)
+            previous = latest.get((identifier, market))
+            known = previous is not None and same_meeting(previous, fixture)
+            if known and previous["line"] == value:
+                report.unchanged += 1
+                continue
             if not fixture.get("tipoff_utc"):
                 raise ValueError("Fixture has no verified tipoff")
             if fixture.get("fixture_state") in INACTIVE_STATES:
                 raise ValueError("Fixture is postponed or canceled")
-            value = closing_value(entry["line"], market)
             problem = window_error(utc_datetime(fixture["tipoff_utc"]), recorded_at)
             if problem:
                 raise ValueError(problem)
-            previous = latest.get((identifier, market))
-            if previous is not None and previous["line"] == value and all(
-                    previous[key] == fixture[key] for key in FIXTURE_KEYS):
-                report.unchanged += 1
-                continue
             row = {
                 **{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), "market": market,
                 "line": value, "source": MANUAL_SOURCE, "revision": previous["revision"] + 1 if previous else 1,
-                "recorded_at_utc": stamp, "reason": "new" if previous is None else "changed",
+                "recorded_at_utc": stamp, "reason": "changed" if known else "new",
             }
             row["closing_id"] = fingerprint(row)
             rows.append(row)
@@ -243,24 +252,19 @@ def _sides(priced: Mapping) -> dict:
     return sides
 
 
-def _same_identity(closing: Mapping, fixture: Mapping) -> bool:
-    return (all(str(closing[key]) == str(fixture[key]) for key in ("fixture_id", "game_date", "home_team_id",
-                                                                    "away_team_id"))
-            and utc_datetime(closing["tipoff_utc"]) == utc_datetime(fixture["tipoff_utc"]))
-
-
 def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
     """Every priced total and Q1 line that evaluation uses and that has a side, in tipoff order."""
     from .q1_market import settle_q1
     from .v41_market import settle
 
     closings = latest_closing(snapshot.closing_lines)
+    schedule = {row["fixture_id"]: row for row in snapshot.fixtures}
     cases = []
     for item in settle(snapshot):
         if item.kind not in EVALUATED or not item.signal.get("side"):
             continue
         cases.append(_case(item.line, "total", item.line["line"], item.line["recorded_at_utc"], item.stale,
-                           _sides(item.signal), closings))
+                           _sides(item.signal), closings, schedule))
     for revision in settle_q1(snapshot):
         if revision.kind not in ("evaluated", "pending"):
             continue
@@ -268,15 +272,19 @@ def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
             if not priced or not priced.get("side"):
                 continue
             cases.append(_case(revision.entry, f"q1_{name}", priced["line"], revision.entry["recorded_at_utc"],
-                               revision.stale, _sides(priced), closings))
+                               revision.stale, _sides(priced), closings, schedule))
     return sorted(cases, key=lambda case: (case.tipoff, case.fixture["fixture_id"], CLOSING_MARKETS.index(case.market)))
 
 
 def _case(row: Mapping, market: str, line: float, recorded_at: str, stale: bool, sides: dict,
-          closings: Mapping) -> Case:
+          closings: Mapping, schedule: Mapping[str, Mapping]) -> Case:
+    """``schedule`` gives the present tipoff of the game: the line keeps the one it was stored with."""
     fixture = {key: row[key] for key in FIXTURE_KEYS}
+    present = schedule.get(fixture["fixture_id"])
+    if present is not None and present.get("tipoff_utc") and same_meeting(row, present):
+        fixture["tipoff_utc"] = present["tipoff_utc"]
     closing = closings.get((fixture["fixture_id"], market))
-    if closing is not None and not _same_identity(closing, fixture):
+    if closing is not None and not same_meeting(closing, fixture):
         closing = None
     return Case(fixture, market, utc_datetime(fixture["tipoff_utc"]), float(line), recorded_at, bool(stale), sides,
                 closing)
@@ -427,7 +435,7 @@ def fixture_rows(snapshot: LedgerSnapshot, cases: Sequence[Case], *, now: dateti
         held = []
         for market in CLOSING_MARKETS:
             closing = stored.get((fixture["fixture_id"], market))
-            if closing is not None and _same_identity(closing, fixture):
+            if closing is not None and same_meeting(closing, fixture):
                 row[f"closing_{market}"] = closing["line"]
                 held.append(f"{MARKET_LABELS[market]} {closing['line']:g} (r{closing['revision']})")
         row["status"] = ("Closing lines stored: " + ", ".join(held)) if held else "No closing line stored"
