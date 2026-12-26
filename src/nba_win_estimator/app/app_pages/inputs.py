@@ -11,17 +11,12 @@ import pandas as pd
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import input_wizard, runs, ui
+from nba_win_estimator.app import input_rows, input_wizard, runs, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
-from nba_win_estimator.app.input_wizard import number, show, text
+from nba_win_estimator.app.input_rows import number, show, text
 from nba_win_estimator.q1_market import BUCKET_LABELS
 
-EDITABLE = {
-    "line": "Total line", "notes": "Line notes", "home_missing": "Home missing", "away_missing": "Away missing",
-    "total_line": "Q1 total", "home_line": "Q1 home", "away_line": "Q1 away", "q1_notes": "Q1 notes",
-    "closing_line": "Closing total", "closing_q1_total": "Closing Q1 total", "closing_q1_home": "Closing Q1 home",
-    "closing_q1_away": "Closing Q1 away",
-}
+EDITABLE = input_rows.LABELS
 NUMBERS = ("line", "total_line", "home_line", "away_line", *app_inputs.CLOSING_FIELDS)
 FLAGS = ("home_missing", "away_missing")
 PRICED = tuple(name for name in EDITABLE if name not in app_inputs.CLOSING_FIELDS)
@@ -40,22 +35,28 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
         market, q1 = fixtures.market.get(identifier), fixtures.q1.get(identifier)
         closing = fixtures.closing.get(identifier)
         saved = input_wizard.saved_of(saved_rows, fixture)
-        identities.append({**{key: fixture.get(key) for key in app_inputs.IDENTITY}, "_saved": saved})
-        q1_stored = " / ".join(show((q1 or {}).get(f"stored_{name}_line")) for name in ("total", "home", "away"))
+        held = stored(fixture)
+        standing = input_rows.standing(saved, fixture, fixtures, held, moment)
+        line, inputs = input_rows.market_row(market, held), input_rows.q1_row(q1, held)
+        game = f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"
+        identities.append({**{key: fixture.get(key) for key in app_inputs.IDENTITY}, "_saved": saved,
+                           "_standing": {"game": game, "late": ", ".join(standing.late),
+                                         "missed": ", ".join(standing.missed)}})
+        q1_stored = " / ".join(show((inputs or {}).get(f"stored_{name}_line")) for name in ("total", "home", "away"))
         table.append({
-            "Game": f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}",
+            "Game": game,
             "Tipoff (Poland)": (fixture.get("tipoff_pl") or "").replace("T", " ")[:16],
             **{label: saved.get(name) for name, label in EDITABLE.items()},
-            "Not imported yet": ", ".join(input_wizard.pending(saved, market, q1, closing)),
-            "Stored line": number((market or {}).get("stored_line")),
+            "Not imported yet": ", ".join(standing.waiting),
+            "Stored line": number((line or {}).get("stored_line")),
             "Odds": market_odds if market else None,
-            "Model signal (unproven)": (market or {}).get("tier"),
-            "Line status": (market or {}).get("status") if market else "Not listed for total lines",
-            "Stored flags": (input_wizard.flags_text(q1.get("stored_home_missing"), q1.get("stored_away_missing"))
-                             if q1 else ""),
-            "Stored Q1 lines": q1_stored if q1 else "",
+            "Model signal (unproven)": (line or {}).get("tier"),
+            "Line status": (line or {}).get("status") if line else "Not listed for total lines",
+            "Stored flags": (input_wizard.flags_text(inputs.get("stored_home_missing"),
+                                                     inputs.get("stored_away_missing")) if inputs else ""),
+            "Stored Q1 lines": q1_stored if inputs else "",
             "Q1 odds": q1_odds if q1 else None,
-            "Q1 status": (q1 or {}).get("status") if q1 else "No Q1 inputs for this game",
+            "Q1 status": (inputs or {}).get("status") if inputs else "No Q1 inputs for this game",
             "Stored closing lines": input_wizard.stored_closing(closing),
             "Issues": "; ".join(issues.get(identifier, [])),
             "Home core players": (q1 or {}).get("home_core_players"),
@@ -68,18 +69,19 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
     return identities, frame
 
 
-def _submitted(identities: list[dict], edited: pd.DataFrame) -> list[dict]:
-    rows = []
+def _submitted(identities: list[dict], edited: pd.DataFrame) -> dict[str, dict]:
+    """The rows of the table as they would be saved, by fixture ID."""
+    rows = {}
     for identity, (_, row) in zip(identities, edited.iterrows(), strict=True):
         saved = identity["_saved"]
-        values = {key: value for key, value in identity.items() if key != "_saved"}
+        values = {key: value for key, value in identity.items() if not key.startswith("_")}
         for name, label in EDITABLE.items():
             values[name] = number(row[label]) if name in NUMBERS else text(row[label])
         for side in ("home", "away"):
             # The players ticked in the wizard stay with an unchanged flag; a flag typed here replaces them.
             if saved.get(f"{side}_checked") and values[f"{side}_missing"] == saved.get(f"{side}_missing"):
                 values[f"{side}_checked"], values[f"{side}_out"] = True, saved.get(f"{side}_out") or []
-        rows.append(values)
+        rows[identity["fixture_id"]] = values
     return rows
 
 
@@ -118,6 +120,15 @@ def _table(day: str, saved_rows: dict) -> None:
     if waiting:
         st.warning("\n".join(f"- {item}" for item in waiting), title="Saved but not imported yet",
                    icon=":material/pending:")
+    input_wizard.not_counted([row["_standing"] for row in identities])
+    shown = _submitted(identities, frame)
+    typed = {name: row for name, row in _submitted(identities, edited).items() if row != shown[name]}
+    present = {row["fixture_id"]: row["_saved"] for row in identities}
+    opened = input_rows.opened_rows(f"inputs_opened_{day}", version, present, typed)
+    conflict = input_rows.conflicts(typed, present, opened, input_rows.game_text)
+    others = [row for name, row in typed.items() if name not in conflict]
+    names = {row["fixture_id"]: row["_standing"]["game"] for row in identities}
+    chosen = input_rows.choose(day, conflict, present, names, others=bool(others))
     changes = st.session_state.get(key) or {}
     unsaved = bool(changes.get("edited_rows"))
     with st.container(horizontal=True):
@@ -127,16 +138,22 @@ def _table(day: str, saved_rows: dict) -> None:
                           disabled=not state.writable or unsaved,
                           help="Save the changes first." if unsaved else
                           "Runs Import Market Lines, then Import Q1 Inputs, for every saved date.")
-    if save:
+    if chosen or save and not conflict:
+        # Only the games typed into are saved and checked. Keeping a saved version saves the others.
+        rows = others if chosen == "saved" else list(typed.values())
         try:
-            record = app_inputs.save_games(current.data_dir, day, _submitted(identities, edited), fixtures=fixtures,
-                                           now=moment)
+            if rows:
+                app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures,
+                                      opened={**opened, **{name: present[name] for name in conflict}}, now=moment)
+        except app_inputs.ChangedError:
+            st.rerun()  # Saved elsewhere since this run of the page read the file: show both versions.
         except app_inputs.InputError as error:
             ui.errors_box("Nothing was saved", error.errors)
         else:
             st.session_state[f"inputs_version_{day}"] = version + 1
-            st.session_state["inputs_notice"] = (f"Saved {len(record['games'])} games of {day}. Press Import "
-                                                 "now to record them in the journal.")
+            if rows:
+                st.session_state["inputs_notice"] = (f"Saved {len(rows)} {'game' if len(rows) == 1 else 'games'} of "
+                                                     f"{day}. Press Import now to record them in the journal.")
             st.rerun()
     if start:
         problems = ui.start_job(current, [runs.Step("market"), runs.Step("q1")], "Import now")
@@ -157,7 +174,7 @@ def _date(day: str) -> None:
                     persist_state="page")
     if mode == MODES[0]:
         input_wizard.render(input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds,
-                                                 issues, moment))
+                                                 issues, moment, stored))
     else:
         _table(day, saved_rows)
 
@@ -234,6 +251,7 @@ if not dates:
                      title="Games are out of date")
 market_odds, q1_odds = input_wizard.default_odds(current.data_dir)
 market_issues, q1_issues = input_wizard.issues("market_issues"), input_wizard.issues("q1_issues")
+stored = input_rows.journal()
 issues = {key: [*market_issues.get(key, []), *q1_issues.get(key, [])] for key in {*market_issues, *q1_issues}}
 st.caption(f"Total lines are stored at the default odds {show(market_odds)} and Q1 lines at {show(q1_odds)}, set "
            "on the Settings page; no odds are entered per game. A blank line or flag keeps the value the journal "

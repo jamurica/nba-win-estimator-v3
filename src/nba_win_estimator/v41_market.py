@@ -785,7 +785,7 @@ def daily_market_fields(snapshot: LedgerSnapshot, rows: Mapping[str, Mapping] | 
 
 def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
     """Fixtures of the listed NBA dates with the stored line, used to pre-fill the Market Lines sheet."""
-    shown = _display(settle(snapshot))
+    shown, latest = _display(settle(snapshot)), _latest_lines(snapshot.market_lines)
     candidates = [fixture for fixture in snapshot.fixtures if fixture.get("tipoff_utc")]
     dates = input_dates(now)
     output = []
@@ -804,6 +804,9 @@ def fixture_rows(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
             status = f"Stored r{item.line['revision']}: {item.signal.get('tier') or 'PASS'}"
             if item.result:
                 status += f", {item.result}"
+            newest = latest[fixture["fixture_id"]]
+            if newest["late"] and same_meeting(newest, fixture):
+                status += f"; line {newest['line']:g} came after tipoff (r{newest['revision']}) and does not count"
         output.append({
             **{key: fixture.get(key) for key in ("fixture_id", "game_date", "away_team_id", "home_team_id",
                                                  "tipoff_utc", "fixture_state")},

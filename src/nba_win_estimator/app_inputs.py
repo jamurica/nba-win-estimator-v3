@@ -10,6 +10,8 @@ import csv
 import json
 import math
 import re
+import threading
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -57,6 +59,8 @@ CLOSING_MARKET_OF = {name: market for market, name in closing_lines.ENTRY_FIELDS
 TICK_FIELDS = ("home_checked", "away_checked", "home_out", "away_out")
 GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS, *TICK_FIELDS)
 RESULT_IDENTITY = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
+VALUE_FIELDS = (*LINE_FIELDS, *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)
+NOT_VALUES = {*RESULT_IDENTITY, "fixture_key", "saved_at_utc"}  # What a saved row says about its game, not about a value.
 NOTE_LIMIT = 500
 REASON_LIMIT = 500
 DATE_FILE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -81,12 +85,25 @@ FULL_PREFERENCES = ("api", "manual")
 Q1_PREFERENCES = ("BALLDONTLIE", "ESPN")
 
 
+_SAVING = threading.Lock()  # Two tabs of the app share this process: comparing and writing is one step.
+
+
 class InputError(ValueError):
     """Nothing was saved: every reason is listed."""
 
     def __init__(self, errors: Iterable[str]):
         self.errors = list(errors)
         super().__init__("; ".join(self.errors))
+
+
+class ChangedError(InputError):
+    """Nothing was saved: a row was saved again since the page was opened. ``versions`` holds the saved row and the
+    refused one, by fixture ID, or by fixture key for a score."""
+
+    def __init__(self, versions: Mapping[str, tuple[dict, dict]]):
+        self.versions = dict(versions)
+        super().__init__(f"{row.get('away_team_id')} @ {row.get('home_team_id')} was saved again since this page was "
+                         "opened" for _, row in self.versions.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,24 +369,55 @@ def _ticks(row: Mapping, side: str) -> tuple[bool, list[str] | None]:
     return True, names  # Ticking a player checks the side.
 
 
-def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: Fixtures | None = None,
-               now: datetime | None = None) -> dict:
-    """Validate and save the typed values of one NBA date. Any invalid row means nothing is written.
+def saved_values(row: Mapping) -> dict:
+    """What a saved row says, whenever it was saved: two rows with the same values say the same."""
+    return {name: float(value) if isinstance(value, int | float) and not isinstance(value, bool) else value
+            for name, value in row.items() if name not in NOT_VALUES and value is not None and value is not False}
 
-    A blank line or flag keeps the stored value. Rows with no value are not saved. A
-    priced or closing value equal to the saved one is kept when the listing or the closing window no longer holds the
-    game, so closing lines can be added to a past date; the import submits listed games only.
+
+def _refuse_changed(rows: Mapping[str, dict], previous: Mapping[str, dict],
+                    opened: Mapping[str, Mapping] | None) -> None:
+    """Refuse rows whose saved row is not the one the page was opened with, unless both say the same now."""
+    if opened is None:
+        return
+    versions = {key: (previous.get(key) or {}, row) for key, row in rows.items()}
+    changed = {key: pair for key, pair in versions.items() if saved_values(pair[0]) not in
+               (saved_values(opened.get(key) or {}), saved_values(pair[1]))}
+    if changed:
+        raise ChangedError(changed)
+
+
+def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: Fixtures | None = None,
+               opened: Mapping[str, Mapping] | None = None, now: datetime | None = None) -> dict:
+    """Validate and save the typed values of the given games of one NBA date. Any invalid row means nothing is written.
+
+    Only the given games are checked. Every other saved row of the date stays exactly as it is, also when the exports
+    no longer list its game. A blank line or flag keeps the value the journal holds; a given game with no value loses
+    its row. A priced or closing value equal to the saved one is kept when the listing or the closing window no longer
+    holds the game, so closing lines can be added to a past date; the import submits listed games only.
+
+    ``opened`` holds the saved rows the page was opened with. A game saved again since then refuses the save with
+    ``ChangedError``, which carries both versions.
     """
     _refuse_while_running(data_dir)
-    path = _games_path(data_dir, day)
     fixtures = fixtures or read_fixtures(data_dir)
+    with _SAVING:
+        return _save_games(data_dir, day, list(rows), fixtures, opened, now or datetime.now(UTC))
+
+
+def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixtures,
+                opened: Mapping[str, Mapping] | None, moment: datetime) -> dict:
+    path = _games_path(data_dir, day)
     try:
         previous = load_games(data_dir, day)
-    except ValueError:
-        previous = {}
-    moment = now or datetime.now(UTC)
+    except ValueError as error:
+        raise InputError([f"The saved inputs of {day} could not be read: {error}. Nothing was written over them; "
+                          f"move {path} away to start this date again"]) from error
     stamp = _now(moment)
-    errors, saved = [], []
+    errors: list[str] = []
+    submitted: dict[str, dict] = {}
+    if max(Counter(str(row.get("fixture_id") or "") for row in rows).values(), default=0) > 1:
+        errors.append("Two rows refer to the same fixture")
     for row in rows:
         identifier = str(row.get("fixture_id") or "")
         label = f'{row.get("away_team_id") or "?"} @ {row.get("home_team_id") or "?"}'
@@ -420,33 +468,28 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
         except (ValueError, TypeError) as error:
             errors.append(f"{label}: {error}")
             continue
-        if any(values[name] is not None for name in (*LINE_FIELDS, *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)):
-            for side in ("home", "away"):
-                if not values[f"{side}_checked"]:
-                    del values[f"{side}_checked"], values[f"{side}_out"]
-            saved.append({**values, "saved_at_utc": stamp})
-    if len({row["fixture_id"] for row in saved}) != len(saved):
-        errors.append("Two rows refer to the same fixture")
+        for side in ("home", "away"):
+            if not values[f"{side}_checked"]:
+                del values[f"{side}_checked"], values[f"{side}_out"]
+        submitted[identifier] = values
     if errors:
         raise InputError(errors)
+    # A saved row with other teams under the same fixture ID says nothing about this game: the import ignores it.
+    _refuse_changed(submitted, {key: row for key, row in previous.items() if key in submitted
+                                and _same(row, submitted[key])}, opened)
+    saved = {key: row for key, row in previous.items() if key not in submitted}
+    saved.update({key: {**row, "saved_at_utc": stamp} for key, row in submitted.items()
+                  if any(row[name] is not None for name in VALUE_FIELDS)})
     record = {"format": FORMAT, "game_date": day, "saved_at_utc": stamp,
-              "games": sorted(saved, key=lambda row: row["fixture_id"])}
+              "games": sorted(saved.values(), key=lambda row: row["fixture_id"])}
     write_json(path, record)
     return record
 
 
 def save_game(data_dir: Path, day: str, row: Mapping, *, fixtures: Fixtures | None = None,
-              now: datetime | None = None) -> dict:
-    """Save one game of a date, keeping the other saved games of the date as they are, with ``save_games``."""
-    fixtures = fixtures or read_fixtures(data_dir)
-    try:
-        saved = load_games(data_dir, day)
-    except ValueError as error:
-        raise InputError([f"The saved inputs of {day} could not be read: {error}"]) from error
-    identifier = str(row.get("fixture_id") or "")
-    rows = [{key: value for key, value in other.items() if key != "saved_at_utc"}
-            for key, other in saved.items() if key != identifier]
-    return save_games(data_dir, day, [*rows, row], fixtures=fixtures, now=now)
+              opened: Mapping[str, Mapping] | None = None, now: datetime | None = None) -> dict:
+    """Save one game of a date with ``save_games``; the other saved games of the date stay as they are."""
+    return save_games(data_dir, day, [row], fixtures=fixtures, opened=opened, now=now)
 
 
 # --- Manual final scores ------------------------------------------------------------------------------------------
@@ -460,17 +503,34 @@ def load_results(data_dir: Path) -> dict[str, dict]:
 
 
 def save_results(data_dir: Path, rows: Iterable[Mapping], *, fixtures: Fixtures | None = None,
-                 now: datetime | None = None) -> dict:
-    """Validate and save every manual score row; a row with both scores blank is removed."""
+                 opened: Mapping[str, Mapping] | None = None, now: datetime | None = None) -> dict:
+    """Validate and save the given manual scores; a given row with both scores blank is removed.
+
+    Other saved scores stay, except those of games the results queue no longer lists. ``opened`` is the same as in
+    ``save_games``.
+    """
     _refuse_while_running(data_dir)
     fixtures = fixtures or read_fixtures(data_dir)
-    stamp = _now(now)
-    errors, saved = [], []
+    with _SAVING:
+        return _save_results(data_dir, list(rows), fixtures, opened, _now(now))
+
+
+def _save_results(data_dir: Path, rows: list[Mapping], fixtures: Fixtures, opened: Mapping[str, Mapping] | None,
+                  stamp: str) -> dict:
+    path = inputs_dir(data_dir) / RESULTS_FILE
+    try:
+        previous = load_results(data_dir)
+    except ValueError as error:
+        raise InputError([f"The saved scores could not be read: {error}. Nothing was written over them; move {path} "
+                          "away to start again"]) from error
+    errors: list[str] = []
+    submitted: dict[str, dict] = {}
     for row in rows:
         key = str(row.get("fixture_key") or "")
         label = f'{row.get("away_team_id") or "?"} @ {row.get("home_team_id") or "?"} ({row.get("game_date") or "?"})'
         home, away = _blank(row.get("home_score")), _blank(row.get("away_score"))
         if home is None and away is None:
+            submitted[key] = {name: row.get(name) for name in RESULT_IDENTITY}
             continue
         try:
             queued = fixtures.results.get(key)
@@ -485,12 +545,15 @@ def save_results(data_dir: Path, rows: Iterable[Mapping], *, fixtures: Fixtures 
         except (ValueError, TypeError) as error:
             errors.append(f"{label}: {error}")
             continue
-        saved.append({**identity, "fixture_key": key, "home_score": scores[0], "away_score": scores[1],
-                      "saved_at_utc": stamp})
+        submitted[key] = {**identity, "fixture_key": key, "home_score": scores[0], "away_score": scores[1]}
     if errors:
         raise InputError(errors)
-    record = {"format": FORMAT, "saved_at_utc": stamp, "results": sorted(saved, key=lambda row: row["fixture_key"])}
-    write_json(inputs_dir(data_dir) / RESULTS_FILE, record)
+    _refuse_changed(submitted, previous, opened)
+    saved = {key: row for key, row in previous.items() if key not in submitted and key in fixtures.results}
+    saved.update({key: {**row, "saved_at_utc": stamp} for key, row in submitted.items() if "fixture_key" in row})
+    record = {"format": FORMAT, "saved_at_utc": stamp,
+              "results": sorted(saved.values(), key=lambda row: row["fixture_key"])}
+    write_json(path, record)
     return record
 
 

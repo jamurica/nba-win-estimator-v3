@@ -101,7 +101,7 @@ def test_inputs_save_a_valid_line_and_refuse_an_invalid_one(app_dir):
     assert not app.exception
     saved = app_inputs.load_games(app_dir, SLATE_DAY)
     assert saved["SYNTH-03"]["line"] == 230.5
-    assert "Saved 2 games" in _texts(app)
+    assert "Saved 1 game of" in _texts(app)  # The other game was not touched.
 
     before = (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").read_bytes()
     editor = f"inputs_{SLATE_DAY}_1"
@@ -609,3 +609,246 @@ def test_an_unsaved_score_never_moves_to_another_game_when_the_queue_changes(app
     assert list(shown["Game"]) == ["MIA @ CHI", "NYK @ BOS"]
     assert list(shown["Home score"].fillna(0)) == [0, 112]  # NYK @ BOS keeps its own saved score.
     assert next(button for button in app.button if button.label == "Save").disabled  # The typed row is gone.
+
+
+# --- Rows of other games, what the journal holds, and rows saved in another tab -------------------------------------
+
+
+def _export(app_dir, name: str, *rows: dict, key: str = "fixture_id") -> None:
+    """Add rows to an export, first removing the present rows of the same games."""
+    path = app_inputs.exports_dir(app_dir) / name
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        present, columns = list(reader), reader.fieldnames
+    games = {row[key] for row in rows}
+    write_csv(path, columns, [*(row for row in present if row[key] not in games), *rows])
+
+
+def _priced_game(fixture: str, day: str) -> dict:
+    return {"fixture_id": fixture, "game_date": day, "away_team_id": "NYK", "home_team_id": "MIA"}
+
+
+def _save_file(app_dir, day: str, *rows: dict) -> None:
+    app_inputs.write_json(app_inputs.inputs_dir(app_dir) / "games" / f"{day}.json", {
+        "format": 1, "game_date": day, "saved_at_utc": AS_OF, "games": [{"saved_at_utc": AS_OF, **row} for row in rows]})
+
+
+def _edit(app: AppTest, day: str, version: int, *edits: dict) -> None:
+    """Type into the table: one mapping of column to value per row, None for an untouched row."""
+    app.session_state[f"inputs_{day}_{version}"] = {
+        "edited_rows": {index: values for index, values in enumerate(edits) if values}, "added_rows": [],
+        "deleted_rows": []}
+    app.run()
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_game_no_longer_listed_neither_stops_a_closing_line_nor_changes(app_dir, mode):
+    """N8, as it was found: a saved row of a game that has left the listing refused every save of the date."""
+    _priced(app_dir, ("SYNTH-90", OLDER))
+    gone = {**_priced_game("SYNTH-97", OLDER), "away_team_id": "UTA", "line": 219.5, "home_missing": "1",
+            "home_checked": True, "home_out": ["Player A"], "closing_line": 220.5, "saved_at_utc": AS_OF}
+    _save_file(app_dir, OLDER, gone)
+    app = _open("inputs")
+    app.selectbox(key="inputs_archive_date").select(OLDER).run()
+    if mode == "Table":
+        _table(app, OLDER)
+        _edit(app, OLDER, 0, {"Closing total": 222.5})
+        _button(app, f"save_{OLDER}").click().run()
+    else:
+        app.number_input(key=_wizard(OLDER, 0, "SYNTH-90", "closing_line")).set_value(222.5).run()
+        _button(app, _wizard(OLDER, 0, "SYNTH-90", "save")).click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, OLDER)
+    assert saved["SYNTH-90"]["closing_line"] == 222.5 and saved["SYNTH-97"] == gone
+
+
+def test_the_table_checks_only_the_games_it_changed(app_dir):
+    """A saved row that would be refused today, here a line on no half point, belongs to its own game."""
+    first, second = (app_inputs.load_games(app_dir, SLATE_DAY)[key] for key in ("SYNTH-03", "SYNTH-04"))
+    second = {**second, "line": 214.3}
+    _save_file(app_dir, SLATE_DAY, first, second)
+    app = _table(_open("inputs"))
+    _edit(app, SLATE_DAY, 0, {"Total line": 230.5})
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)
+    assert saved["SYNTH-03"]["line"] == 230.5 and saved["SYNTH-04"] == second
+
+
+def _titles(app: AppTest) -> str:
+    return "\n".join(str(item.proto.title) for item in (*app.info, *app.warning))
+
+
+def _standing(app_dir, mode: str, day: str, fixture: str) -> tuple[AppTest, str]:
+    """Open a date at one game, and everything its page says."""
+    app = _open("inputs")
+    if day != SLATE_DAY:
+        app.selectbox(key="inputs_archive_date").select(day).run()
+    if mode == "Table":
+        _table(app, day)
+        return app, "\n".join((_titles(app), _texts(app), app.dataframe[0].value.loc[fixture].to_string()))
+    while not any(fixture in (button.key or "") for button in app.button):
+        next(button for button in app.button if (button.key or "").endswith("_skip") and day in button.key).click().run()
+    return app, _texts(app)
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_past_date_is_compared_with_the_journal(app_dir, mode):
+    """N39: from the next day on a game is not in today's listing, but the journal holds its line and Q1 inputs."""
+    _priced(app_dir, ("SYNTH-90", OLDER), ("SYNTH-92", OLDER))
+    imported, missed = (_priced_game(key, OLDER) for key in ("SYNTH-90", "SYNTH-92"))
+    _save_file(app_dir, OLDER,
+               {**imported, "line": 220.5, "home_missing": "1", "away_missing": "0", "total_line": 55.5},
+               {**missed, "line": 218.5})
+    _export(app_dir, "market_journal.csv", {**imported, "revision": 1, "late": "No", "line": 220.5, "tier": "PASS"})
+    _export(app_dir, "q1_journal.csv", {**imported, "revision": 1, "late": "No", "home_missing": "1",
+                                        "away_missing": "0", "total_line": 55.5})
+    app, text = _standing(app_dir, mode, OLDER, "SYNTH-90")
+    assert "Saved but not imported yet" not in _titles(app) and "not imported yet: line 220.5" not in text
+    if mode == "Table":
+        row = app.dataframe[0].value.loc["SYNTH-90"]
+        assert (row["Not imported yet"], row["Stored line"], row["Stored flags"]) == ("", 220.5, "1 / 0")
+    # The other game was never imported, and an import can no longer take it: the page does not send you there.
+    app, text = _standing(app_dir, mode, OLDER, "SYNTH-92")
+    assert "line 218.5" in text and "can no longer be imported" in text
+    # A journal row of another date is another entry (N19).
+    _export(app_dir, "market_journal.csv", {**imported, "game_date": NEWEST, "revision": 1, "late": "No", "line": 220.5})
+    assert "line 220.5" in _standing(app_dir, mode, OLDER, "SYNTH-90")[1]
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_line_stored_after_tipoff_says_that_it_is_late(app_dir, monkeypatch, mode):
+    """N17: the import has stored it, so it is not waiting; the line stored in time keeps counting."""
+    game = {key: app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"][key] for key in app_inputs.IDENTITY}
+    _save_file(app_dir, SLATE_DAY, {**game, "line": 226.5, "total_line": 58.5, "home_missing": "1", "away_missing": "0"})
+    _export(app_dir, "market_journal.csv", {**game, "revision": 2, "late": "Yes", "line": 226.5, "tier": "PASS"},
+            {**game, "revision": 1, "late": "No", "line": 224.5, "tier": "A"})
+    _export(app_dir, "q1_journal.csv",
+            {**game, "revision": 2, "late": "Yes", "home_missing": "1", "away_missing": "0", "total_line": 58.5},
+            {**game, "revision": 1, "late": "No", "home_missing": "1", "away_missing": "0"})
+    _clock(monkeypatch, "2026-01-18T03:30:00+00:00")  # After the tipoff.
+    app, text = _standing(app_dir, mode, SLATE_DAY, "SYNTH-03")
+    assert "Saved but not imported yet" not in _titles(app) and "not imported yet: line" not in text
+    assert "after tipoff" in text and "line 226.5" in text and "Q1 total 58.5" in text and "not count" in text
+    assert "flag 1" not in text  # The flags were stored in time.
+
+
+def _other_tab(app_dir, **values) -> None:
+    row = {key: value for key, value in app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"].items()
+           if key != "saved_at_utc"}
+    app_inputs.save_game(app_dir, SLATE_DAY, {**row, **values})
+
+
+def _type(app: AppTest, mode: str, version: int, line: float) -> None:
+    if mode == "Table":
+        _edit(app, SLATE_DAY, version, {"Total line": line})
+    else:
+        app.number_input(key=_wizard(SLATE_DAY, version, "SYNTH-03", "line")).set_value(line).run()
+
+
+def _press_save(app: AppTest, mode: str, version: int) -> None:
+    key = f"save_{SLATE_DAY}" if mode == "Table" else _wizard(SLATE_DAY, version, "SYNTH-03", "save")
+    _button(app, key).click().run()
+    assert not app.exception, [error.value for error in app.exception]
+
+
+def _both_versions(app: AppTest) -> dict:
+    table = next(item.value for item in app.dataframe if "On this page" in item.value.columns)
+    return {row["Value"]: (row["Saved now"], row["On this page"]) for _, row in table.iterrows()}
+
+
+@pytest.mark.parametrize("choice", ["saved", "page"])
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_game_saved_in_another_tab_is_refused_with_both_versions(app_dir, mode, choice):
+    """N20: the older tab used to erase the newer line without a word."""
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    path = app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json"
+    before = path.read_bytes()
+    _type(app, mode, 0, 223.5)
+    _press_save(app, mode, 0)
+    assert path.read_bytes() == before  # Refused.
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5")
+    assert "DAL @ DEN: saved again since you opened it" in _titles(app)
+    app.run()  # Both stay until one is chosen.
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5") and path.read_bytes() == before
+    _button(app, f"versions_{SLATE_DAY}_{choice}").click().run()
+    assert not app.exception and not app.error
+    assert not any("On this page" in item.value.columns for item in app.dataframe)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == (227.5 if choice == "saved" else 223.5)
+    if choice == "saved":
+        shown = (app.dataframe[0].value.loc["SYNTH-03", "Total line"] if mode == "Table"
+                 else app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value)
+        assert shown == 227.5
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_third_version_is_shown_before_it_can_be_replaced(app_dir, mode):
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    _type(app, mode, 0, 223.5)
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5")
+    _other_tab(app_dir, line=228.5)
+    _button(app, f"versions_{SLATE_DAY}_page").click().run()
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == 228.5
+    assert _both_versions(app)["Total line"] == ("228.5", "223.5")
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_page_without_typed_values_shows_what_another_tab_saved(app_dir, mode):
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    app.run()
+    assert not app.exception and not any("On this page" in item.value.columns for item in app.dataframe)
+    if mode == "Table":
+        assert app.dataframe[0].value.loc["SYNTH-03", "Total line"] == 227.5
+        _type(app, mode, 0, 223.5)
+        _press_save(app, mode, 0)
+    else:
+        assert app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value == 227.5
+        _type(app, mode, 1, 223.5)
+        _press_save(app, mode, 1)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == 223.5
+
+
+def test_the_table_saves_the_other_games_when_the_saved_version_of_one_is_kept(app_dir):
+    app = _table(_open("inputs"))
+    _other_tab(app_dir, line=227.5)
+    _edit(app, SLATE_DAY, 0, {"Total line": 223.5}, {"Total line": 215.5})
+    _press_save(app, "Table", 0)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]["line"] != 215.5
+    _button(app, f"versions_{SLATE_DAY}_saved").click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)
+    assert (saved["SYNTH-03"]["line"], saved["SYNTH-04"]["line"]) == (227.5, 215.5)
+
+
+def test_the_ticked_names_of_both_versions_are_shown(app_dir):
+    app = _open("inputs")
+    _other_tab(app_dir, home_missing=None, home_checked=True, home_out=["Demo player DEN-1", "Demo player DEN-3"])
+    app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).check().run()
+    assert _both_versions(app)["Home missing"] == ("2+ (Demo player DEN-1, Demo player DEN-3)", "1 (Demo player DEN-2)")
+
+
+@pytest.mark.parametrize("choice", ["saved", "page"])
+def test_a_score_saved_in_another_tab_is_refused_with_both_versions(app_dir, choice):
+    app = _open("results")
+    key = app.dataframe[0].value.index[0]
+    row = app_inputs.load_results(app_dir)[key]
+    app_inputs.save_results(app_dir, [{**row, "home_score": 131, "away_score": 99}])
+    path = app_inputs.inputs_dir(app_dir) / app_inputs.RESULTS_FILE
+    before = path.read_bytes()
+    app.session_state["results_0"] = {"edited_rows": {0: {"Home score": 128, "Away score": 97}}, "added_rows": [],
+                                      "deleted_rows": []}
+    app.run()
+    next(button for button in app.button if button.label == "Save").click().run()
+    assert not app.exception and path.read_bytes() == before
+    assert _both_versions(app)["Home–away"] == ("131–99", "128–97")
+    _button(app, f"versions_results_{choice}").click().run()
+    assert not app.exception and not app.error
+    assert app_inputs.load_results(app_dir)[key]["home_score"] == (131 if choice == "saved" else 128)

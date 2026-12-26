@@ -19,7 +19,7 @@ from nba_win_estimator.closing_lines import clv_cases, import_closing_lines
 from nba_win_estimator.forecast_ledger import read_snapshot, settle_results, utc_text
 from nba_win_estimator.q1_live import Q1Context, base_rows, issue_q1
 from nba_win_estimator.q1_market import settle_q1
-from nba_win_estimator.v41_market import evaluation_rows, settle
+from nba_win_estimator.v41_market import evaluation_rows, fixture_rows, settle
 
 pytestmark = pytest.mark.usefixtures("certain_bias")
 MINUTE = timedelta(minutes=1)
@@ -205,3 +205,13 @@ def test_the_daily_view_shows_a_line_only_beside_the_date_it_was_typed_for(tmp_p
     assert shown() == [(DAY.isoformat(), "218.5")]  # The saved forecast of the old date keeps its own line.
     market_case._issue(ledger, now + MINUTE, fixture=replace(FIXTURE, game_date=NEW_DAY), tip=NEW_TIP)
     assert shown() == [(NEW_DAY.isoformat(), "")]
+
+
+def test_the_listing_names_a_line_that_came_after_the_one_in_time(tmp_path):
+    """The line stored in time stays the one that counts, and the late one is not hidden (N17)."""
+    ledger = market_case._journal(tmp_path)
+    market_case._import(ledger, [market_case._entry(218.5)], ISSUE + 10 * MINUTE)
+    snapshot, _ = market_case._import(ledger, [market_case._entry(222.5)], TIP + MINUTE)
+    row, = fixture_rows(snapshot, now=TIP + MINUTE)
+    assert row["stored_line"] == 218.5
+    assert row["status"].endswith("; line 222.5 came after tipoff (r2) and does not count")

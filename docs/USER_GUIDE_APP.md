@@ -198,7 +198,7 @@ They are warnings only: nothing changes by itself, and the data status is not af
 **Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
 
 - the matchup, the tipoff in Poland time, the forecast total (the ensemble, or the Champion in a Fallback row) and the Q1 total of the priced Q1 model;
-- what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import and the saved values not imported yet;
+- what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import, the saved values not imported yet, and those that do not count (see [Saved values and the journal](#saved-values-and-the-journal));
 - **NBA injury report**, a link to the official report (the address is a setting);
 - the five core players of each team, with their minutes over the team's last 10 games, as *out* checkboxes, and an **Absences checked** box per team;
 - the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
@@ -215,6 +215,8 @@ The buttons:
 - **Save and next** saves the game and opens the next one. If a value is invalid, nothing is saved and every problem is listed. A step you did not touch stores no flag.
 - **Skip** opens the next game without saving.
 - **Back** opens the previous game. Unsaved changes on a step are dropped when you leave it.
+
+Save checks only the game you save, and the table only the games you changed. Every other saved game of the date stays as it is, with its ticked players, also when it is no longer listed.
 
 After the last game a summary lists every game of the date: the saved line, flags, Q1 lines and closing lines, and what is not imported yet. **Import now** there records them in the journal, as it does under the table.
 
@@ -241,13 +243,34 @@ The read-only columns beside each row show:
 - the line status and the Q1 status;
 - the issues the last import reported;
 - the core players behind the flags;
-- *Not imported yet*: saved values that differ from what the journal holds. An amber box under the table lists them too.
+- *Not imported yet*: saved values that the next *Import now* records. An amber box under the table lists them too.
 
 Odds are not entered per game. A new line is stored at the default odds on the Settings page, shown in the Odds and Q1 odds columns.
 
 A blank cell keeps the value the journal holds. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
+
+#### Saved values and the journal
+
+Both modes compare what you saved with the journal, on earlier dates too:
+
+| The page says | What it means | What to do |
+|---|---|---|
+| *Not imported yet* | The journal does not hold this value yet | Press **Import now** |
+| *Stored after tipoff, so late; they do not count* | The journal holds it as a late entry. It is PASS and left out of evaluation; a line stored in time before it still counts | Nothing |
+| *Saved but never imported, and can no longer be imported* | The game has left the list, or the 7 days for a closing line are over | Nothing; import on the same day next time |
+
+If a game moves to another date, its line, flags and closing lines of the old date do not count for the new one. The new date opens with empty fields: enter the values again, even when they are the same. A new tipoff on the same date keeps everything.
+
+#### The same game in two tabs
+
+If you save a game in one tab of the browser while another tab still shows the older values, the other tab does not overwrite it:
+
+- With nothing typed there, its fields change to the saved values.
+- With something typed there, saving is refused, and a box shows each value that differs: *Saved now* and *On this page*. Nothing is lost until you choose **Keep the saved version** or **Save this page's version**. To combine them, correct the fields first, then save this page's version. In the table, keeping the saved version of one game saves your other changes.
+
+Results works the same way for a final score.
 
 #### Archive
 
@@ -405,6 +428,8 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | A flag stays blank after Save and next | **Absences checked** was not ticked for that team | Tick it (with nobody out it confirms 0), then save again |
 | The closing fields are locked, "A closing line can be entered from tipoff" | The game has not started | Enter the closing line after tipoff |
 | "A closing line can be entered up to 7 days after tipoff" | The game tipped off more than 7 days ago | It can no longer be entered; CLV counts the line as having no closing line |
+| "… saved again since you opened it" | The game was saved in another tab or window after this page opened | [Choose a version](#the-same-game-in-two-tabs) |
+| "The saved inputs of … could not be read" | The file of that date in `data/inputs/games` is damaged. Saving is refused so that nothing is written over it | Move the file away or restore it from a [backup](MAINTENANCE_GUIDE.md#7-backups-and-recovery), then open the page again |
 | "Closing lines are taken for games with a priced line" | The game has no priced line with a side | Nothing to do: CLV covers priced lines only |
 | *Not imported yet* stays after Import now | The import reported an issue for that game | Read the Issues column and the run log, correct the row, Save, Import now |
 | A model change step offers no model, or its start is refused | Only registered models that are not active can be chosen, and the gate must pass | Run the evaluation first and read the gate evidence on Models |

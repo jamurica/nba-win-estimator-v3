@@ -7,6 +7,10 @@
   - A game that disappears from the provider's list is asked for by its ID. A new date is recorded. Without a useful answer only this game is left out, unverified, with a warning at every update until it is settled.
   - A final score can be typed on Results from six hours after the scheduled tipoff, also while the provider lists the game as scheduled or in progress. Results names the games that wait and the time.
   - A game without a valid tipoff time is left out with a warning, and so is a row that cannot be read.
+- **Saving inputs checks only the games you save.** A saved game that has left the list no longer refuses every other save of its date, and it keeps its values and ticked players in both entry modes.
+- **Inputs compares saved values with the journal, not with today's list.** Lines of past dates are no longer shown as *Not imported yet*. A line stored after tipoff says that it is late and does not count, and a value that can no longer be imported says so.
+- **A game saved in another tab is not overwritten.** Inputs and Results refuse the save, show both versions and let you choose.
+- **A stored line belongs to the game by date and teams.** A new tipoff on the same date keeps the closing line, and a line is late by the real tipoff. A new date is a new entry: the old line, flags and closing lines do not count for it, and the same values can be stored again. A closing line that is already stored is no longer reported after the 7 days. CLV, prices and grades are calculated as before. [Rule](docs/METHODOLOGY.md#line-records-and-pairing)
 - **`results_queue.csv` has a new last column**, `report_opens_utc`: from when a final score can be typed. Exports without it still work.
 
 ## v5.2.0: Summary page

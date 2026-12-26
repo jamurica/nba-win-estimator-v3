@@ -213,6 +213,11 @@ Each import records one time for all lines and keeps only valid entries. A valid
 
 A line recorded at or after the verified tipoff is stored with `late` set. It receives tier PASS and is excluded from evaluation. Recorded times are import times. In a Daily Update, the import runs after that update has issued its forecasts, so the new forecasts can pair with the lines.
 
+A stored line belongs to a game by its date and teams, and the game's present tipoff decides whether it came in time:
+
+- A new tipoff on the same date keeps the line. If the game began before the line was recorded, the line does not count. If the tipoff moved back after a line was stored as late, the next import before the new tipoff records the line again, in time; the late revision stays as it was stored.
+- A game on a new date is a new entry. The old line, flags and closing lines do not count for it, not even for a blank cell, and the same values can be recorded again, with reason `new`. Lines of the old date are counted under *Fixture date, teams or tipoff changed*.
+
 The signal pairs a revision with the latest ensemble forecast for the same fixture identity issued before the line was recorded. It also uses the M1–M4 forecasts from the same ensemble version and issuance, and the latest Champion forecast issued at or before that time. The probabilities come from the ensemble calibration of the paired forecast's own artifact, after its checksum is verified. Suppose the latest revision has no probabilities and an O/U-capable forecast now exists before tipoff. The next import then stores the unchanged line as a new revision with reason `repaired`.
 
 ### Signals and tiers
@@ -637,7 +642,7 @@ A line's return depends on the result of each game, which is mostly noise. Sever
 
 ### Records
 
-Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A typed value equal to the latest revision is unchanged; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
+Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A closing line belongs to the game by its date and teams, so a new tipoff on the same date keeps it. A typed value equal to the latest revision is unchanged, however long ago it was stored; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
 
 ### Evaluation
 

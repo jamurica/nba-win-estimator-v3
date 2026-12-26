@@ -379,3 +379,114 @@ def test_the_injury_report_link_is_an_app_setting(data_dir):
     app_inputs.save_settings(data_dir, settings)
     loaded = app_inputs.load_settings(data_dir)
     assert app_inputs.injury_report_url(loaded) == "https://official.nba.com/nba-injury-report-2027-28-season/"
+
+
+# --- Rows of other games, and rows that changed since the page was opened -------------------------------------------
+
+
+UNLISTED = {"fixture_id": "SYNTH-19", "game_date": DAY, "away_team_id": "KKK", "home_team_id": "LLL", "line": 230.5,
+            "notes": "typed in the morning", "home_missing": "2+", "away_missing": None, "total_line": 57.5,
+            "home_line": None, "away_line": None, "q1_notes": None, "home_checked": True,
+            "home_out": ["Player A", "Player B"], "closing_line": 231.5, "saved_at_utc": "2026-12-01T15:00:00+00:00"}
+
+
+def _stored_with_an_unlisted_game(data_dir):
+    path = data_dir / "inputs" / "games" / f"{DAY}.json"
+    app_inputs.write_json(path, {"format": 1, "game_date": DAY, "saved_at_utc": UNLISTED["saved_at_utc"],
+                                 "games": [UNLISTED]})
+    return path
+
+
+@pytest.mark.parametrize("save", [
+    lambda data_dir, row: app_inputs.save_game(data_dir, DAY, row),
+    lambda data_dir, row: app_inputs.save_games(data_dir, DAY, [row]),
+], ids=["one game", "table"])
+def test_a_saved_row_of_a_game_no_longer_listed_neither_stops_a_save_nor_changes(data_dir, save):
+    """N8: only the games being saved are checked."""
+    _stored_with_an_unlisted_game(data_dir)
+    save(data_dir, _row(GAMES[0], line=221.5))
+    saved = app_inputs.load_games(data_dir, DAY)
+    assert saved["SYNTH-19"] == UNLISTED and saved["SYNTH-11"]["line"] == 221.5
+    with pytest.raises(app_inputs.InputError, match="not listed in the fixture exports"):
+        save(data_dir, {**UNLISTED, "line": 231.0})  # It cannot be changed itself.
+    save(data_dir, _row(GAMES[0]))  # Removing the other game keeps it as well.
+    assert app_inputs.load_games(data_dir, DAY) == {"SYNTH-19": UNLISTED}
+
+
+def test_a_save_never_replaces_a_file_it_cannot_read(data_dir):
+    path = _stored_with_an_unlisted_game(data_dir)
+    path.write_text("{broken", encoding="utf-8")
+    for save in (lambda: app_inputs.save_games(data_dir, DAY, [_row(GAMES[0], line=221.5)]),
+                 lambda: app_inputs.save_game(data_dir, DAY, _row(GAMES[0], line=221.5))):
+        with pytest.raises(app_inputs.InputError, match="could not be read"):
+            save()
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_a_row_saved_again_elsewhere_refuses_the_save_and_gives_both_versions(data_dir):
+    """N20: ``opened`` holds the saved rows the page was opened with."""
+    first, second, _ = GAMES
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=221.5), _row(second, line=219.5)])
+    opened = app_inputs.load_games(data_dir, DAY)
+    app_inputs.save_game(data_dir, DAY, _row(first, line=224.5, notes="other tab"))
+    path = data_dir / "inputs" / "games" / f"{DAY}.json"
+    before = path.read_bytes()
+    with pytest.raises(app_inputs.ChangedError) as raised:
+        app_inputs.save_games(data_dir, DAY, [_row(first, line=222.5), _row(second, line=218.5)], opened=opened)
+    assert path.read_bytes() == before  # Neither game is written.
+    (saved, typed), = raised.value.versions.values()
+    assert (saved["line"], saved["notes"], typed["line"]) == (224.5, "other tab", 222.5)
+    # A game that nobody else saved is not held up, and the same values are no conflict.
+    app_inputs.save_games(data_dir, DAY, [_row(second, line=218.5)], opened=opened)
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=224.5, notes="other tab")], opened=opened)
+    # Against the version it has seen, the save replaces it.
+    app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened=app_inputs.load_games(data_dir, DAY))
+    assert {key: row["line"] for key, row in app_inputs.load_games(data_dir, DAY).items()} == {
+        "SYNTH-11": 222.5, "SYNTH-12": 218.5}
+
+
+def test_a_new_row_and_a_removed_row_count_as_changed(data_dir):
+    first = GAMES[0]
+    app_inputs.save_game(data_dir, DAY, _row(first, line=221.5))  # Saved in another tab after an empty page opened.
+    with pytest.raises(app_inputs.ChangedError):
+        app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened={})
+    opened = app_inputs.load_games(data_dir, DAY)
+    app_inputs.save_game(data_dir, DAY, _row(first))
+    with pytest.raises(app_inputs.ChangedError):
+        app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened=opened)
+
+
+def test_a_score_saved_again_elsewhere_refuses_the_save_and_other_scores_stay(data_dir):
+    key = fixture_key(PAST)
+    other = {"fixture_id": "SYNTH-02", "game_date": "2026-11-29", "home_team_id": "III", "away_team_id": "JJJ",
+             "tipoff_utc": "2026-11-30T01:00:00+00:00"}
+    write_csv(data_dir / "exports" / "current" / "results_queue.csv", RESULT_VIEW_COLUMNS,
+              [{**row, "fixture_key": fixture_key(row), "result_status": "awaiting_result", "can_report": True}
+               for row in (PAST, other)])
+    score = lambda row, home, away: {**row, "fixture_key": fixture_key(row), "home_score": home,  # noqa: E731
+                                     "away_score": away}
+    app_inputs.save_results(data_dir, [score(other, 99, 98)])
+    app_inputs.save_results(data_dir, [score(PAST, 101, 99)], opened={})
+    assert {row["home_score"] for row in app_inputs.load_results(data_dir).values()} == {99, 101}
+    with pytest.raises(app_inputs.ChangedError) as raised:
+        app_inputs.save_results(data_dir, [score(PAST, 110, 99)], opened={})
+    assert raised.value.versions[key][0]["home_score"] == 101 and raised.value.versions[key][1]["home_score"] == 110
+    app_inputs.save_results(data_dir, [score(PAST, 110, 99)], opened=app_inputs.load_results(data_dir))
+    assert app_inputs.load_results(data_dir)[key]["home_score"] == 110
+
+
+def test_a_game_on_a_new_date_takes_the_same_values_again(data_dir):
+    """N19: the saved values stay with the old date, and the new date has none until they are typed again."""
+    first = GAMES[0]
+    values = {"line": 221.5, "home_missing": "1", "away_missing": "0", "total_line": 54.5}
+    app_inputs.save_games(data_dir, DAY, [_row(first, **values)])
+    moved = (first[0], TOMORROW, *first[2:4], "2026-12-03T00:30:00+00:00")
+    out = data_dir / "exports" / "current"
+    for name, columns in (("market_fixtures.csv", MARKET_FIXTURE_COLUMNS), ("q1_fixtures.csv", Q1_FIXTURE_COLUMNS)):
+        write_csv(out / name, columns, [{**_identity(moved), "fixture_state": "scheduled"}])
+    _, _, market, q1 = app_inputs.read_app_inputs(data_dir)
+    assert not market["entries"] and not q1["entries"]  # Nothing of the old date is submitted for the new one.
+    app_inputs.save_games(data_dir, TOMORROW, [_row(moved, **values)], opened=app_inputs.load_games(data_dir, TOMORROW))
+    _, _, market, q1 = app_inputs.read_app_inputs(data_dir)
+    assert [(row["game_date"], row["line"]) for row in market["entries"]] == [(TOMORROW, 221.5)]
+    assert [(row["home_missing"], row["total_line"]) for row in q1["entries"]] == [("1", 54.5)]

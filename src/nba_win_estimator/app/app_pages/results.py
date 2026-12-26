@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import runs, ui
+from nba_win_estimator.app import input_rows, runs, ui
 from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.forecast_ledger import MANUAL_MAX_SCORE
@@ -39,6 +39,10 @@ def _opens(row: dict) -> datetime | None:
         return None if row.get("conflict_id") or row.get("result_source") else utc_datetime(row["report_opens_utc"])
     except (KeyError, TypeError, ValueError):
         return None  # Called off, or an export of an older version.
+
+
+def _final(row: dict) -> dict[str, str]:
+    return {"Home–away": f"{input_rows.show(row.get('home_score'))}–{input_rows.show(row.get('away_score'))}"}
 
 
 def _game(row: dict) -> str:
@@ -106,23 +110,40 @@ else:
                             column_config={"Home score": score, "Away score": score,
                                            "Recorded score": st.column_config.TextColumn(help="Home–away")},
                             disabled=True if not state.writable else list(READ_ONLY))
+    def submitted(table: pd.DataFrame) -> dict[str, dict]:
+        return {queued["fixture_key"]: {
+            **{name: queued.get(name) for name in app_inputs.RESULT_IDENTITY}, "fixture_key": queued["fixture_key"],
+            "home_score": _score(row["Home score"]), "away_score": _score(row["Away score"])}
+            for queued, (_, row) in zip(queue, table.iterrows(), strict=True)}
+
+    shown, present = submitted(frame), {row["fixture_key"]: saved.get(row["fixture_key"]) or {} for row in queue}
+    typed = {name: row for name, row in submitted(edited).items() if row != shown[name]}
+    before = input_rows.opened_rows("results_opened", version, present, typed)
+    conflict = input_rows.conflicts(typed, present, before, _final)
+    others = [row for name, row in typed.items() if name not in conflict]
+    chosen = input_rows.choose("results", conflict, present, {row["fixture_key"]: _game(row) for row in queue},
+                               others=bool(others))
     unsaved = bool((st.session_state.get(key) or {}).get("edited_rows"))
     with st.container(horizontal=True):
         save = st.button("Save", type="primary", icon=":material/save:", disabled=not state.writable or not unsaved)
         start = st.button("Import Manual Results", icon=":material/upload:", disabled=not state.writable or unsaved,
                           help="Save the changes first." if unsaved else "Runs Import Manual Results now.")
-    if save:
-        rows = [{**{name: queued.get(name) for name in app_inputs.RESULT_IDENTITY}, "fixture_key": queued["fixture_key"],
-                 "home_score": _score(row["Home score"]), "away_score": _score(row["Away score"])}
-                for queued, (_, row) in zip(queue, edited.iterrows(), strict=True)]
+    if chosen or save and not conflict:
+        rows = others if chosen == "saved" else list(typed.values())
         try:
-            record = app_inputs.save_results(current.data_dir, rows, fixtures=fixtures)
+            if rows:
+                app_inputs.save_results(current.data_dir, rows, fixtures=fixtures,
+                                        opened={**before, **{name: present[name] for name in conflict}})
+        except app_inputs.ChangedError:
+            st.rerun()  # Saved elsewhere since this run of the page read the file: show both versions.
         except app_inputs.InputError as error:
             ui.errors_box("Nothing was saved", error.errors)
         else:
             st.session_state["results_version"] = version + 1
-            st.session_state["results_notice"] = (f"Saved {len(record['results'])} scores. Import Manual Results "
-                                                  "records them; Daily Update reads them as well.")
+            if rows:
+                st.session_state["results_notice"] = (
+                    f"Saved {len(rows)} {'game' if len(rows) == 1 else 'games'}. Import Manual Results records the "
+                    "scores; Daily Update reads them as well.")
             st.rerun()
     if start:
         problems = ui.start_job(current, [runs.Step("manual")], "Import Manual Results")
