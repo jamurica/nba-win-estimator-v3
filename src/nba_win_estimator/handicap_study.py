@@ -614,6 +614,7 @@ def saved_forecasts(data_dir: Path, stage10: Path, stage11_cache: Path) -> tuple
     from .recalibration_forecasts import Season
     from .recalibration_study import season_frame
     from .team_strength import Fit, schedule_facts, slates
+    from .v40_data import load_advanced
 
     inputs = s11.load_inputs(data_dir)
     by_id = {row.game.game_id: row for row in inputs.rows}
@@ -637,8 +638,9 @@ def saved_forecasts(data_dir: Path, stage10: Path, stage11_cache: Path) -> tuple
         for target, value in ((plain, present.points), (with_m5b, joint.points)):
             target |= {i: float(p[0] - p[1]) for i, p in zip(members.test_ids, value, strict=True) if np.all(np.isfinite(p))}
 
-    labels, _ = q1_labels(data_dir, inputs.history, inputs.labels)
-    boxes, _ = load_player_boxes(data_dir, inputs.history, inputs.labels, labels)
+    advanced = load_advanced(data_dir, inputs.history)
+    labels, _ = q1_labels(data_dir, inputs.history, advanced)
+    boxes, _ = load_player_boxes(data_dir, inputs.history, advanced, labels)
     index = a8.PlayerIndex(boxes, a8.player_scores(data_dir, boxes)[0])
     games = {game.game_id: game for game in inputs.history}
     frames = {}
