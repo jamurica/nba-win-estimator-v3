@@ -34,7 +34,8 @@ from .v40_model import empirical_fair_line, empirical_line_probabilities
 METHOD = "robust-bias-v1"
 PREVIOUS_METHOD = "calibration-median"
 # The first method over every lineup an uncertain player leaves open. Only Q1 lines with an uncertain or a returning
-# player carry this name; without one both methods are the same, to the last digit.
+# player carry this name; without one both methods are the same, to the last digit. It is stored as "cases_method"
+# beside "method", which names the price of the main case, so that v5.2 can still read a journal with such lines.
 CASES_METHOD = "robust-bias-cases-v1"
 METHOD_LABELS = {METHOD: "Robust bias v1", PREVIOUS_METHOD: "Calibration median",
                  CASES_METHOD: "Robust bias v1 with player cases"}
@@ -319,7 +320,7 @@ def unchanged_reason(status: str | None, method: str | None, priced: str) -> str
     """Why an unchanged line may get a new revision: it had no price, or an earlier method priced it."""
     if status != priced:
         return "repaired"
-    return None if method in (METHOD, CASES_METHOD) else "repriced"
+    return None if method == METHOD else "repriced"
 
 
 def by_method(priced: Mapping, method: str) -> dict:
@@ -328,11 +329,10 @@ def by_method(priced: Mapping, method: str) -> dict:
     A line priced over player cases also holds the grade of its main case, which is the plain method. A line without
     an uncertain player has the same price under both.
     """
-    stored = priced.get("method")
-    if stored == method or (stored, method) == (METHOD, CASES_METHOD):
+    if priced.get("cases_method") and method == METHOD:
+        return {**priced, **priced["main"], "cases_method": None}
+    if priced.get("method") == method or (priced.get("method"), method) == (METHOD, CASES_METHOD):
         return dict(priced)
-    if (stored, method) == (CASES_METHOD, METHOD):
-        return {**priced, **priced["main"], "method": METHOD}
     if priced["shadow"]["method"] != method:
         raise ValueError(f"No stored price for the method {method}")
     return {**priced, "ev_robust": None, **priced["shadow"]}

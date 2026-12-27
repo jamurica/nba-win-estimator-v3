@@ -62,7 +62,7 @@ def over_cases(markets: Mapping[str, dict], stored: Mapping, flags: tuple[str, s
             reason = f"depends on {deciding_names(stored, cases[0], cases[worst])}"
         if returns := return_text(stored):
             grade, reason = "PASS", returns
-        output[market] = {**priced, "method": CASES_METHOD, "ev_robust": values[worst], "tier": grade,
+        output[market] = {**priced, "cases_method": CASES_METHOD, "ev_robust": values[worst], "tier": grade,
                           "tier_reason": reason, "main": main, "worst_case": worst,
                           "cases": [{"side": priced["side"], "ev_robust": value} for value in values]}
     points = [{"home": round(markets["home"]["forecast"] - CASE_POINTS * home, 2),

@@ -547,7 +547,7 @@ def _over_cases(line: dict, cases: Sequence[LineupCase], points: Sequence[dict],
         reason = f"depends on {deciding_names(stored, cases[0], cases[deciding])}"
     if returns := return_text(stored):
         tier, reason = "PASS", returns
-    return {**line, "method": CASES_METHOD, "ev_robust": values[worst]["ev_robust"], "tier": tier,
+    return {**line, "cases_method": CASES_METHOD, "ev_robust": values[worst]["ev_robust"], "tier": tier,
             "tier_reason": reason, "main": main, "cases": values, "worst_case": worst}
 
 
@@ -608,7 +608,9 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         if signal["status"] == PRICED:
             residuals = model.distribution(priced["source"], variant, market)
             posterior = book.posterior(q1_family(priced["source"], variant), market)
-            signal["method"] = CASES_METHOD if stored else METHOD
+            signal["method"] = METHOD
+            if stored:
+                signal["cases_method"] = CASES_METHOD
         signal["markets"][market] = result = _price_market(
             line, entry["odds"], float(priced[f"projected_{market}_q1"]), residuals, late=entry["late"],
             confirmed=confirmed, settings=settings, posterior=posterior)
@@ -1133,7 +1135,7 @@ def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) ->
         rows += _market_rows(stale, (), STALE_DATA, (None,), as_of)
     both = [case for case in fresh if case.priced.get("shadow")]
     methods = [METHOD, PREVIOUS_METHOD] if both else []
-    if any(case.priced.get("method") == CASES_METHOD for case in both):
+    if any(case.priced.get("cases_method") == CASES_METHOD for case in both):
         methods.append(CASES_METHOD)  # From the first line with an uncertain or a returning player on.
     for method in methods:
         rows += _market_rows([_graded_by(case, method) for case in both], (), FRESH_DATA, (None,), as_of,
@@ -1209,7 +1211,8 @@ def _bias_columns(signal: Mapping, names: Sequence[str]) -> dict:
     first = priced[0] if priced and any((signal.get("markets") or {}).values()) else {}
     return {**{f"{market}_{name}": row[name] for market, row in details.items() for name in names},
             "bias_note": next((row["bias_note"] for row in priced if row["bias_note"]), None),
-            "pricing_method": first.get("method"), "shadow_method": first.get("shadow_method")}
+            "pricing_method": METHOD_LABELS[signal["cases_method"]] if first and signal.get("cases_method")
+            else first.get("method"), "shadow_method": first.get("shadow_method")}
 
 
 def latest_ridge(snapshot: LedgerSnapshot, fixture: Mapping, before: datetime, version: str | None = None) -> dict | None:

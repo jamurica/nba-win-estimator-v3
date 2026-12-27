@@ -269,7 +269,7 @@ def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
     revisions = [item for item in settle_q1(snapshot) if item.kind in ("evaluated", "pending")]
     # The player cases price Q1 lines only, so their method has no rows for totals and none before the first such line.
     methods = [METHOD, PREVIOUS_METHOD]
-    if any(priced and priced.get("method") == CASES_METHOD for item in revisions
+    if any(priced and priced.get("cases_method") == CASES_METHOD for item in revisions
            for priced in (item.signal.get("markets") or {}).values()):
         methods.append(CASES_METHOD)
     for revision in revisions:

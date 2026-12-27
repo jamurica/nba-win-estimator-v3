@@ -280,7 +280,7 @@ def test_without_an_uncertain_or_returning_player_every_stored_row_is_the_same(t
     _, report = _import(typed, _typed(home=listed, away=[player("x")]))
     for table in TABLES:
         assert _rows(plain, table) == _rows(typed, table), table
-    assert _signal(typed)["method"] == METHOD and "case_players" not in read_snapshot(typed, now=TIP).q1_inputs[0]
+    assert "cases_method" not in _signal(typed) and "case_players" not in read_snapshot(typed, now=TIP).q1_inputs[0]
     assert report.statuses == 6 and len(read_snapshot(typed, now=TIP).player_statuses) == 6
     # The plain journal has no new table at all.
     with closing(sqlite3.connect(plain)) as connection:
@@ -311,7 +311,9 @@ def test_an_uncertain_player_prices_every_case_with_the_flags_forecast(tmp_path)
     for market in MARKETS:
         priced = signal["markets"][market]
         assert priced["ev_robust"] == min(case["ev_robust"] for case in priced["cases"])
-        assert priced["method"] == CASES_METHOD == signal["method"]
+        # The price itself is the plain method's, under its own name, so that v5.2 still reads the line.
+        assert priced["cases_method"] == CASES_METHOD == signal["cases_method"]
+        assert priced["method"] == METHOD == signal["method"]
         assert priced["main"]["ev_robust"] == priced["cases"][0]["ev_robust"]
         assert priced["forecast"] == pytest.approx(signal["b0_offsets"][market])
 
@@ -384,8 +386,8 @@ def test_a_first_game_back_grades_every_line_pass_and_changes_no_number(tmp_path
         priced, same = signal["markets"][market], other["markets"][market]
         assert priced["tier"] == "PASS" and priced["tier_reason"] == "Player star returns after 14 missed games"
         assert priced["main"] == {name: same[name] for name in ("ev_robust", "tier", "tier_reason")}
-        assert {name: priced[name] for name in same if name not in ("tier", "tier_reason", "method")} == {
-            name: value for name, value in same.items() if name not in ("tier", "tier_reason", "method")}
+        assert {name: priced[name] for name in same if name not in ("tier", "tier_reason")} == {
+            name: value for name, value in same.items() if name not in ("tier", "tier_reason")}
     snapshot = read_snapshot(ledger, now=TIP)
     assert (snapshot.q1_inputs[0]["home_missing"], snapshot.q1_inputs[0]["flag_status"]) == ("0", "confirmed")
     row = next(row for row in snapshot.player_statuses if row["player_group"] == LONG_ABSENCE)
@@ -417,11 +419,11 @@ def test_the_second_game_back_is_only_a_note(tmp_path):
     assert _signal(ledger)["markets"]["total"]["tier_reason"] == "Player star returns after 15 missed games"
     _, report = _import(ledger, typed, minutes=60, listed=_listed(returned_on="2026-11-30"))
     signal = _signal(ledger)
-    assert report.recorded == 1 and signal["method"] == METHOD and "cases" not in signal
+    assert report.recorded == 1 and "cases_method" not in signal and "cases" not in signal
     # The same when the minutes rule already has him, or he left the list for another reason.
     other = _issued(tmp_path, "other")
     _import(other, typed, listed=_listed(player_group=CORE, missed_games=""))
-    assert _signal(other)["method"] == METHOD
+    assert "cases_method" not in _signal(other)
     # Lines saved later with a blank flag do not bring the return back either.
     kept = _issued(tmp_path, "kept")
     _import(kept, typed)
@@ -429,7 +431,7 @@ def test_the_second_game_back_is_only_a_note(tmp_path):
     _import(kept, later, minutes=20)
     assert "returns after" in _signal(kept)["markets"]["total"]["tier_reason"]
     _import(kept, {**later, "total_line": 56.5}, minutes=30, listed=_listed(returned_on="2026-11-30"))
-    assert _signal(kept)["method"] == METHOD
+    assert "cases_method" not in _signal(kept)
 
 
 # --- Import, record and evaluation ------------------------------------------------------------------------------------
@@ -476,7 +478,7 @@ def test_a_flag_typed_without_statuses_clears_them_and_a_blank_one_keeps_them(tm
     assert (kept["home_missing"], kept["case_players"]["home"]["uncertain"][0]["athlete_id"]) == ("0", "a")
     _import(ledger, entry(MAIN, home_missing="0"), minutes=7)
     assert "case_players" not in read_snapshot(ledger, now=TIP).q1_inputs[-1]
-    assert _signal(ledger)["method"] == METHOD
+    assert "cases_method" not in _signal(ledger)
 
 
 def test_a_status_after_tipoff_is_stored_as_late_and_counts_nowhere(tmp_path):
