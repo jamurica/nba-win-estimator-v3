@@ -10,7 +10,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator.app import notes, summary, ui
+from nba_win_estimator.app import notes, summary, today_rows, ui
 from nba_win_estimator.app.summary import (
     ALL_TEAMS,
     CURRENCY,
@@ -31,6 +31,14 @@ GAIN, LOSS = ("#5fa3ea", "#e0834a") if DARK else ("#1f5fa8", "#b0591f")
 STRATEGY_LOOK = {"every": ("#2fb3a3" if DARK else "#008573", [6, 3]), "game": (INK, [1, 0]),
                  "day": ("#a583e0" if DARK else "#7a4bb8", [2, 2])}
 CHART_HEIGHT = 300
+HYPHEN = "\u2011"  # Never at the end of a line, so that a date stays in one piece.
+TABLE_ROWS, TABLE_HEIGHT = 8, 318  # The bet tables show about eight rows and scroll.
+TONIGHT_HEIGHT = 720  # The same for the rows of Tonight, which are several lines high because of their checks.
+OLDER_TEXT = ("*EV, older method*: these lines were stored before the cautious EV existed. The column shows their stored "
+              "plain EV, and nothing is calculated afterwards.")
+EV_HELP = f"{notes.CAUTIOUS_EV_TEXT} {OLDER_TEXT}"
+EARLIER_TEXT = ("*Earlier version of the line*: a newer version was stored after the first tipoff of the night, so Best per "
+                "day uses the version stored before it, with its own side, grade and odds.")
 
 
 def _saved() -> dict:
@@ -171,6 +179,50 @@ def _whole(text: str) -> str:
     return text.replace(" ", summary.SPACE)
 
 
+def _bets_table(lines: list[summary.Line], stakes: dict, key: str, alt: str) -> None:
+    """The given bets, newest first, about eight rows high. The numbers stay numbers, so that a click on a column
+    head sorts them; only their text is formatted."""
+    frame = pd.DataFrame([{
+        "Date": line.game_date, "Game": line.game, "Pick": line.market_pick + (" *" if line.earlier else ""),
+        "Grade": line.grade, "Cautious EV": line.shown_ev, "Result": summary.outcome(line),
+        "Profit": summary.profit(line, stakes),
+    } for line in lines])
+    # Fixed widths: the grid would size a column by the bare number and cut the text. Together they fit 820 pixels, the
+    # content of a 1280-pixel window.
+    widths = {"Date": 88, "Game": 92, "Pick": 170, "Grade": 56, "Cautious EV": _ev_width(lines),
+              "Result": 165 if any(line.void for line in lines) else 80, "Profit": 80}
+    st.dataframe(_ev_marked(frame, lines).format(summary.money, na_rep="", subset=["Profit"]), hide_index=True,
+                 width="stretch", height=TABLE_HEIGHT if len(frame) > TABLE_ROWS else "content", key=key, alt=alt,
+                 column_config={name: st.column_config.Column(width=width, help=EV_HELP if name == "Cautious EV" else None)
+                                for name, width in widths.items()})
+    _bet_notes(lines)
+
+
+def _tonight_profit(row: summary.TonightRow) -> str:
+    earned = summary.profit(row.line, view.stakes) if row.chosen else None
+    return "not bet" if not row.chosen else "–" if earned is None else summary.money(earned)
+
+
+def _ev_width(lines: list[summary.Line]) -> int:
+    return 168 if any(line.older_method for line in lines) else 95
+
+
+def _ev_marked(frame: pd.DataFrame, lines: list[summary.Line]):
+    """The table with its EV column as text: signed, and marked where the line is from before the robust EV."""
+    frame["Cautious EV"] = pd.to_numeric(frame["Cautious EV"])
+    old = [index for index, line in enumerate(lines) if line.older_method]
+    styled = frame.style.format(today_rows.signed_ev, na_rep="", subset=["Cautious EV"])
+    return styled.format(lambda value: f"{today_rows.signed_ev(value)} ({today_rows.OLDER_EV})",
+                         subset=pd.IndexSlice[old, ["Cautious EV"]]) if old else styled
+
+
+def _bet_notes(lines: list[summary.Line]) -> None:
+    if any(line.older_method for line in lines):
+        st.caption(OLDER_TEXT)
+    if any(line.earlier for line in lines):
+        st.caption(f"\\* {EARLIER_TEXT}")
+
+
 # --- Header, filters and rules --------------------------------------------------------------------------------
 
 current = ui.page_header("Summary", "What the model's picks would have earned if you had followed them. Nothing here "
@@ -268,15 +320,22 @@ if tonight.open:
                     "together, so the risk is larger than it looks.", icon=":material/link:")
         if night.rows:
             st.subheader("Tonight's graded picks")
-            st.table(pd.DataFrame([{  # Few columns, so that the bet and its checks stay on a phone-wide window.
+            st.table(pd.DataFrame([{
                 "Your bet": f"**{summary.plain(row.stake)}**" if row.chosen else "not chosen",
+                "Date": row.line.game_date.replace("-", HYPHEN),
                 "Game": f"{_whole(row.line.game)}, {row.tipoff.astimezone(WARSAW):%H:%M}",
                 "Pick": f"{_whole(summary.MARKET[row.line.market].short)}: {_whole(row.line.pick)} "
                         f"{_whole(f'at {row.line.odds:.2f}')}",
-                "Grade": row.line.grade, "Check first": ". ".join(row.checks) + ".",
-            } for row in night.rows]), hide_index=True, alt="Tonight's graded picks, the chosen bets first")
+                "Grade": row.line.grade,
+                "Cautious EV": today_rows.cautious_ev(row.line.ev_robust, row.line.ev),
+                "Result": summary.outcome(row.line), "Profit": _tonight_profit(row),
+                "Check first": ". ".join(row.checks) + ".",
+            } for row in night.rows]), hide_index=True, alt="Tonight's graded picks, the chosen bets first",
+                height=TONIGHT_HEIGHT if len(night.rows) > TABLE_ROWS else "content")
             st.caption("Times are Poland time; odds are the stored ones. PASS picks are listed only when you stake "
-                       "them.")
+                       f"them. {notes.CAUTIOUS_EV_TEXT}")
+            if any(row.line.older_method for row in night.rows):
+                st.caption(OLDER_TEXT)
         if night.uncounted:
             st.caption("Stored lines that are not bets here: " + "; ".join(
                 f"{row.away} @ {row.home}, {summary.MARKET[row.market].short} ({row.reason})" for row in night.uncounted)
@@ -309,6 +368,12 @@ if results.open:
             with right:
                 st.metric("Biggest drop", summary.plain(result.drop))
                 st.caption("from the best point, day by day")
+        if listed := summary.finished(chosen):
+            st.subheader("The bets behind these numbers")
+            _bets_table(listed, view.stakes, "summary_results_bets", "The bets behind the numbers above, newest first")
+        if result.waiting:
+            st.caption(f"Without a result yet, and in none of these numbers: {summary.plural(result.waiting, 'bet')}.")
+        if result.settled:
             st.subheader("Profit over time")
             _profit_chart(result)
             st.caption("The line is your result. Shaded: where about 99 of 100 runs of coin-flip bets with the same "
@@ -341,8 +406,8 @@ if strategies.open:
     with strategies:
         st.subheader("Three ways to choose, side by side")
         st.markdown(notes.SUMMARY_SCOREBOARD_TEXT)
-        runs = {name: summary.track(summary.bets(book, replace(view, strategy=name), today), view.stakes)
-                for name in STRATEGIES}
+        placed = {name: summary.bets(book, replace(view, strategy=name), today) for name in STRATEGIES}
+        runs = {name: summary.track(lines, view.stakes) for name, lines in placed.items()}
         if not any(run.settled for run in runs.values()):
             _nothing_settled()
         else:
@@ -356,6 +421,15 @@ if strategies.open:
                 alt="The three strategies with the present filters and stakes")
             st.caption(f"Compare the return per 100 {CURRENCY}, not the profit: a strategy with more bets puts more "
                        "money at risk, so it wins or loses more.")
+            st.subheader("The bets of one strategy")
+            if saved.get("listed_for") != view.strategy:  # Start with the strategy chosen above, and follow it.
+                saved["listed"] = saved["listed_for"] = view.strategy
+            _segmented("The strategy to list", "listed", STRATEGIES, hidden=True)
+            if listed := summary.finished(placed[saved["listed"]]):
+                _bets_table(listed, view.stakes, "summary_strategy_bets",
+                            f"The bets of {STRATEGIES[saved['listed']]}, newest first")
+            else:
+                st.caption("This strategy has no finished bet with these filters.")
             st.subheader("Profit over time, side by side")
             _strategy_chart(runs)
         st.caption(notes.SUMMARY_PAST_TESTS)
@@ -377,20 +451,25 @@ if bets.open:
             shown = [line for line in reversed(finished) if saved["grade"] in ("All", line.grade)]
             ui.show([{
                 "date": line.game_date, "game": line.game, "market": summary.MARKET[line.market].short,
-                "grade": line.grade, "pick": line.pick, "odds": line.odds, "points": line.points, "result": line.result or
+                "grade": line.grade, "ev": line.shown_ev, "pick": line.pick, "odds": line.odds, "points": line.points,
+                "result": line.result or
                 ("Refunded, game postponed" if line in mine else "Game postponed"),
                 "bet": summary.plain(view.stakes[line.grade]) if line in mine else "not bet",
                 "profit": summary.money(summary.gain(line, view.stakes[line.grade])) if line in mine else "not bet",
                 "note": "Earlier version of the line" if line.earlier else None,
             } for line in shown], {
-                "date": "NBA date", "game": "Game", "market": "Market", "grade": "Grade", "pick": "Pick", "odds": "Odds",
+                "date": "NBA date", "game": "Game", "market": "Market", "grade": "Grade", "ev": "Cautious EV",
+                "pick": "Pick", "odds": "Odds",
                 "points": "Points scored", "result": "Result", "bet": "Your bet", "profit": "Profit",
                 **({"note": "Note"} if any(line.earlier for line in shown) else {}),
             }, formats={"odds": ui.ODDS, "points": "%.0f"}, key="summary_bets", pinned=("date",), height=560,
-                alt="Finished picks, newest first, with the bets the strategy skipped marked")
+                alt="Finished picks, newest first, with the bets the strategy skipped marked",
+                style=lambda frame: _ev_marked(frame, shown), helps={"ev": EV_HELP},
+                widths={"ev": _ev_width(shown)})
             st.caption("Newest first. *not bet* marks the finished picks that your strategy or your stakes skipped. A "
                        "refunded bet gives the stake back. *Refunded, game postponed* means that the game was postponed "
                        "or moved after the choice; such a bet is not counted as settled.")
+            if any(line.older_method for line in shown):
+                st.caption(OLDER_TEXT)
             if any(line.earlier for line in shown):
-                st.caption("*Earlier version of the line*: a newer version was stored after the first tipoff of the "
-                           "night, so Best per day uses the version stored before it, with its own side, grade and odds.")
+                st.caption(EARLIER_TEXT)

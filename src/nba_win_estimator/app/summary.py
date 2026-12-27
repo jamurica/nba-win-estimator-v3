@@ -94,6 +94,7 @@ class Line:
     known_off: bool = False  # And that was known before the first tipoff of the date: no bet at all.
     revision: int = 1
     earlier: bool = False  # Best per day only: Evaluation uses a revision stored after the night's first tipoff.
+    ev: float | None = None  # The stored plain EV. It is shown only for a line of an older method, and orders nothing.
 
     @property
     def key(self) -> tuple[str, str, str]:
@@ -113,6 +114,20 @@ class Line:
     @property
     def pick(self) -> str:
         return f"{self.team + ' ' if self.team else ''}{self.side.capitalize()} {self.line:.1f}"
+
+    @property
+    def market_pick(self) -> str:
+        """The pick with its market, for example "Q1 home: DEN Over 29.5"."""
+        return f"{MARKET[self.market].short}: {self.pick}"
+
+    @property
+    def older_method(self) -> bool:
+        """Stored before the robust EV existed: its plain EV is shown instead, and marked."""
+        return self.ev_robust is None and self.ev is not None
+
+    @property
+    def shown_ev(self) -> float | None:
+        return self.ev if self.ev_robust is None else self.ev_robust
 
     @property
     def settled(self) -> bool:
@@ -260,7 +275,8 @@ def _line(revisions: Sequence[Mapping], row: Mapping, market: Market, **settleme
     return Line(
         row["fixture_id"], row["game_date"], row["away_team_id"], row["home_team_id"], market.key, line=value, side=side,
         odds=odds, grade=grade if grade in GRADES else "PASS",
-        ev_robust=_number(row.get(f"{market.prefix}ev_robust")), tipoff=tipoff, stored=stored,
+        ev_robust=_number(row.get(f"{market.prefix}ev_robust")), ev=_number(row.get(f"{market.prefix}ev")),
+        tipoff=tipoff, stored=stored,
         entered=_entered(revisions, row, column) or stored, flags=str(row.get("flag_status") or "").lower(),
         revision=_revision(row), **settlement)
 
@@ -568,7 +584,7 @@ def per_game(view: View) -> list[str]:
 
 def strategy_text(view: View) -> str:
     if view.strategy == BEST_GAME:
-        return "One bet per game: the highest grade, then the highest robust EV, then a fixed order of markets."
+        return "One bet per game: the highest grade, then the highest cautious EV, then a fixed order of markets."
     if view.strategy == BEST_DAY:
         return ("One bet per NBA date, chosen in the same order among all its games. Only lines stored before the "
                 "first tipoff of that night count, as they stood then.")
@@ -586,6 +602,26 @@ def gain(line: Line, stake: float) -> float:
     if line.result == WON:
         return stake * (line.odds - 1)
     return -stake if line.result == LOST else 0.0
+
+
+WAITS = "waiting"
+POSTPONED = "Refunded, game postponed"
+
+
+def outcome(line: Line) -> str:
+    """The result of a bet in words."""
+    return line.result or (POSTPONED if line.void else WAITS)
+
+
+def profit(line: Line, stakes: Mapping[str, float]) -> float | None:
+    """What a bet earned; None while it waits. A postponed game gives the stake back."""
+    return gain(line, stakes[line.grade]) if line.settled or line.void else None
+
+
+def finished(placed: Iterable[Line]) -> list[Line]:
+    """The bets behind the numbers of a track, newest first: the settled ones and the refunds of games that were not
+    played. Bets that wait for a result are in none of its numbers."""
+    return sorted((line for line in placed if line.settled or line.void), key=_time_order, reverse=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -834,6 +870,10 @@ def checks(line: Line, book: Book, now: datetime) -> tuple[str, ...]:
     if line.fixture_id in book.stale:
         found.append("The forecast uses stale data")
     flags = book.flags.get(line.fixture_id)
+    if returns := (flags or {}).get("returning_players"):
+        found.append(f"{returns}: no model knows about it")
+    if MARKET[line.market].product != "full" and (uncertain := (flags or {}).get("uncertain_players")):
+        found.append(f"Uncertain: {uncertain}. The grade uses the worst case")
     if MARKET[line.market].product == "full":
         side = lineup_side(flags)
         if side:

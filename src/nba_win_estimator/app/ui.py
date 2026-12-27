@@ -4,7 +4,7 @@ The helpers select, rename and format columns. They never derive a forecast, a m
 exports.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -74,14 +74,19 @@ def frame(rows: Iterable[Mapping], columns: Mapping[str, str], numeric: Iterable
 
 def show(rows: Sequence[Mapping], columns: Mapping[str, str], *, formats: Mapping[str, str] | None = None,
          height: int | None = None, key: str | None = None, pinned: Iterable[str] = (),
-         alt: str | None = None) -> None:
+         alt: str | None = None, style: Callable[[pd.DataFrame], object] | None = None,
+         helps: Mapping[str, str] | None = None, widths: Mapping[str, int] | None = None) -> None:
     """Show rows as a table. ``formats`` maps a source column to a number format and makes it numeric; ``pinned``
-    source columns stay visible while the table scrolls sideways."""
+    source columns stay visible while the table scrolls sideways. ``style`` turns the finished frame into a styled one,
+    and ``helps`` and ``widths`` give source columns a help text and a width in pixels."""
     formats = dict(formats or {})
     output = frame(rows, columns, numeric=formats)
     config = {columns[source]: st.column_config.NumberColumn(format=fmt) for source, fmt in formats.items()}
     config.update({columns[source]: st.column_config.Column(pinned=True) for source in pinned})
-    st.dataframe(output, hide_index=True, column_config=config, width="stretch", key=key,
+    helps, widths = helps or {}, widths or {}
+    config.update({columns[source]: st.column_config.Column(help=helps.get(source), width=widths.get(source))
+                   for source in {**helps, **widths}})
+    st.dataframe(style(output) if style else output, hide_index=True, column_config=config, width="stretch", key=key,
                  **({"height": height} if height else {}), **({"alt": alt} if alt else {}))
 
 
