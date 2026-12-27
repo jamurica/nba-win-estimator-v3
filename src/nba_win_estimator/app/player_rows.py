@@ -22,6 +22,10 @@ LONG_NOTE = (
 )
 
 
+PLACES = {CORE: "in the core five", player_status.ROTATION: "one of players six to eight",
+          LONG_ABSENCE: "a long absence"}
+
+
 def _number(value: object) -> float:
     try:
         return float(value or 0)  # type: ignore[arg-type]
@@ -51,11 +55,11 @@ def listed() -> dict[tuple[str, str], list[dict]]:
 def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str) -> list[dict]:
     """The listed players with their saved status, or the default. A status nobody clicked follows the present list:
     a long absence becomes Available once he has played."""
-    held = {player_status.player_key(row): row for row in app_inputs.side_players(saved, side)}
+    held = app_inputs.side_players(saved, side)
     out = set(saved.get(f"{side}_out") or []) if not held else set()
     output = []
     for player in players:
-        old = held.get(player_status.player_key(player))
+        old = player_status.same_player(player, held)
         status = (old["status"] if old and old.get("clicked") else
                   player_status.OUT if player["athlete_name"] in out and player["player_group"] == CORE else
                   player_status.default_status(player))
@@ -63,18 +67,46 @@ def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str) -> list
     return output
 
 
-def gone(players: Iterable[Mapping], saved: Mapping, side: str) -> list[str]:
-    """Players with a clicked status in the saved row whom the present list no longer names."""
-    names = {player_status.player_key(player) for player in players}
-    return [f"{row['athlete_name']} ({row['status']})" for row in app_inputs.side_players(saved, side)
-            if row.get("clicked") and player_status.player_key(row) not in names]
+def outdated(players: Iterable[Mapping], saved: Mapping, side: str) -> list[str]:
+    """What the present list says differently about the exceptions saved for one team. The import prices the groups as
+    they were saved, so these players have to be saved again before the present list counts."""
+    players, found = list(players), []
+    rows = app_inputs.side_players(saved, side) or [
+        {"athlete_name": name, "player_group": CORE, "status": player_status.OUT, "clicked": True}
+        for name in (saved.get(f"{side}_out") or [])]
+    if not players:
+        return found
+    for row in rows:
+        now = player_status.same_player(row, players)
+        label = f"{row['athlete_name']} ({row['status']})"
+        if not row.get("clicked"):
+            continue
+        if now is None:
+            found.append(f"{label} is no longer listed")
+        elif (row["status"] != player_status.AVAILABLE and now["player_group"] != row["player_group"]
+              and CORE in (now["player_group"], row["player_group"])):
+            found.append(f"{label} is now {PLACES[now['player_group']]}")
+    return found
+
+
+def show_outdated(found: Mapping[str, Iterable[str]], action: str) -> None:
+    """Warn about saved statuses the present list no longer fits. ``found`` holds them by game, "" for one game."""
+    if lines := [f"- {game + ': ' if game else ''}{text}" for game, texts in found.items() for text in texts]:
+        st.warning("\n".join(lines) + f"\n\nThe import still uses what was saved. {action}",
+                   title="Saved for an older player list", icon=":material/group_remove:")
+
+
+def _back(player: Mapping) -> str:
+    """``returned_on`` is a word instead of a date when the player left the list before the date was stored."""
+    since = player["returned_on"]
+    return "back" if since == player_status.RETURN_UNKNOWN else f"back since {since}"
 
 
 def detail(player: Mapping) -> str:
     """The minutes of a listed player, or what is known about his absence."""
     if player["player_group"] == LONG_ABSENCE:
         missed = f"{_number(player.get('missed_games')):.0f} games missed"
-        return f"back since {player['returned_on']}, {missed} before" if player.get("returned_on") else missed
+        return f"{_back(player)}, {missed} before" if player.get("returned_on") else missed
     if not player.get("window_minutes"):
         return ""
     games = f" in {_number(player['window_games']):.0f} games" if player.get("window_games") else ""
@@ -108,7 +140,7 @@ def return_note(players: Mapping[str, Iterable[Mapping]]) -> str:
 
 def back_note(players: Mapping[str, Iterable[Mapping]]) -> str:
     """The players who have played again but are not yet among the eight."""
-    return "; ".join(f"{row['athlete_name']} is back since {row['returned_on']} after "
+    return "; ".join(f"{row['athlete_name']} is {_back(row)} after "
                      f"{_number(row.get('missed_games')):.0f} missed games"
                      for side in SIDES for row in player_status.back_already(players.get(side) or ()))
 
@@ -130,14 +162,14 @@ def show_cases(flags: Mapping[str, str | None], players: Mapping[str, Iterable[M
 # --- What the import still has to store -------------------------------------------------------------------------------
 
 
-def stored_statuses() -> dict[tuple[str, ...], dict[tuple[str, str], dict]]:
-    """The stored statuses by game (ID, date and teams), then by side and player."""
+def stored_statuses() -> dict[tuple[str, ...], dict[str, list[dict]]]:
+    """The stored statuses by game (ID, date and teams), then by side."""
     table = ui.table("q1_player_statuses")
-    found: dict[tuple[str, ...], dict[tuple[str, str], dict]] = {}
+    found: dict[tuple[str, ...], dict[str, list[dict]]] = {}
     if ui.available(table, quiet=True):
         for row in table.rows:
             game = tuple(str(row.get(name) or "") for name in app_inputs.IDENTITY)
-            found.setdefault(game, {})[row.get("side") or "", player_status.player_key(row)] = row
+            found.setdefault(game, {}).setdefault(row.get("side") or "", []).append(row)
     return found
 
 
@@ -147,9 +179,9 @@ def game_players(game: Mapping) -> list[dict]:
     held = stored_statuses().get(tuple(str(game.get(name) or "") for name in app_inputs.IDENTITY), {})
     lists, rows = listed(), []
     for side in SIDES:
-        members = lists.get((game.get("fixture_id") or "", side)) or [row for (at, _), row in held.items() if at == side]
+        members = lists.get((game.get("fixture_id") or "", side)) or held.get(side, [])
         for player in members:
-            stored = held.get((side, player_status.player_key(player))) or {}
+            stored = player_status.same_player(player, held.get(side, [])) or {}
             rows.append({
                 "team": game.get(f"{side}_team_id"), "player": player["athlete_name"],
                 "group": player_status.GROUP_LABELS.get(player["player_group"], ""),

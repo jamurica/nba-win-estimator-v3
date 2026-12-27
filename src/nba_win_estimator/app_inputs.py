@@ -454,7 +454,7 @@ def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixture
                     derived = flag_from_ticks(names or [])
                     if flag is not None and flag != derived:
                         raise ValueError(f"The {side} flag {flag} does not match the {len(names or [])} core "
-                                         "players ticked out")
+                                         "players marked Out. Mark who is out, or clear the flag")
                     flag = derived
                 values[f"{side}_missing"] = flag
                 values[f"{side}_checked"] = checked

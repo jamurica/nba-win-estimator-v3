@@ -75,12 +75,15 @@ from .player_status import (
     evaluation_rows,
     kept_players,
     lineup_cases,
+    recalled,
     record_rows,
     refreshed,
     return_text,
     shifts,
     status_rows,
+    stored_players,
     uncertain_names,
+    withdrawn,
 )
 from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
 
@@ -510,8 +513,8 @@ def _priced_rows(active: str, confirmed: bool, b0: Mapping | None, offsets: Mapp
 
 def _case_points(case: LineupCase, variant: str, priced: Mapping, b0: Mapping | None, model) -> dict | None:
     """The Q1 points of one possible lineup. The main case is the forecast itself; every other one is the forecast the
-    app would issue for those flags."""
-    if case.main:
+    app would price with for those flags. That is plain B0 whatever they are, while a team is not checked."""
+    if case.main or variant == "b0":
         return _projection(priced)
     if model is None or (variant != RIDGE and b0 is None):
         return None
@@ -528,10 +531,9 @@ def _over_cases(line: dict, cases: Sequence[LineupCase], points: Sequence[dict],
     """Grade a priced line over every possible lineup. The numbers of the main case stay, except the robust EV."""
     main = {name: line[name] for name in ("ev_robust", "tier", "tier_reason")}
     values = [{"side": line["side"], "ev_robust": line["ev_robust"]}]
-    kind = RIDGE if variant == RIDGE else "b0_offsets"
     if len(cases) > 1:
-        residuals = model.distribution(source, kind, market)
-        posterior = book.posterior(q1_family(source, kind), market)
+        residuals = model.distribution(source, variant, market)
+        posterior = book.posterior(q1_family(source, variant), market)
         for case_points in points[1:]:
             forecast = float(case_points[market])
             own = robust_price(residuals, forecast, line["line"], line["odds"], line["odds"], posterior)
@@ -663,10 +665,17 @@ def _stored_method(signal: Mapping) -> str | None:
 type PlayerLists = Mapping[tuple[str, str, str], Sequence[Mapping]]
 
 
-def _players(entry: Mapping, fixture: Mapping, listed: PlayerLists | None) -> dict[str, list[dict]]:
-    """The typed statuses per side, with the calendar facts of the newest player list."""
-    return {side: refreshed(rows, (listed or {}).get((fixture["fixture_id"], fixture["game_date"], side)))
-            for side, rows in (entry.get("players") or {}).items() if rows}
+def _players(entry: Mapping, fixture: Mapping, listed: PlayerLists | None, snapshot: LedgerSnapshot,
+             ) -> dict[str, list[dict]]:
+    """The typed statuses per side, with the calendar facts of the newest player list, or of the journal once the game
+    has started and is listed no more."""
+    output = {}
+    for side, rows in (entry.get("players") or {}).items():
+        if rows:
+            newest = (listed or {}).get((fixture["fixture_id"], fixture["game_date"], side))
+            output[side] = (recalled(rows, stored_players(snapshot, fixture, side)) if newest is None
+                            else refreshed(rows, newest))
+    return output
 
 
 def _case_players(typed: Mapping, players: Mapping[str, Sequence[Mapping]], kept: Mapping, fixture: Mapping,
@@ -729,7 +738,7 @@ def plan_q1_import(
             kept = previous if previous is not None and same_meeting(previous, fixture) else {}
             values = {name: typed[name] if typed[name] is not None else kept.get(name) for name in INPUT_FIELDS}
             known = bool(kept) and (late or not kept["late"])  # Called late before the tipoff moved back: a new entry.
-            players = _players(entry, fixture, listed)
+            players = _players(entry, fixture, listed, snapshot)
             cases = _case_players(typed, players, kept, fixture, listed)
             same = known and all(values[name] == kept.get(name) for name in INPUT_FIELDS) \
                 and case_key(cases) == case_key(kept.get("case_players"))
@@ -756,6 +765,9 @@ def plan_q1_import(
                     offsets = None
             ridges = [] if late else reissue_ridge(snapshot, fixture, row, load=load, recorded_at=recorded_at)
             signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active, book=book)
+            for side in ("home", "away"):
+                if typed[f"{side}_missing"] is not None and not players.get(side):
+                    players[side] = withdrawn(stored_players(snapshot, fixture, side))
             statuses = status_rows(snapshot, fixture, players, recorded_at=recorded_at,
                                    typed_at=entry.get("typed_at_utc"), late=late)
             records.statuses.extend(statuses)

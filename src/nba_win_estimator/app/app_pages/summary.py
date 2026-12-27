@@ -428,6 +428,9 @@ if strategies.open:
             if listed := summary.finished(placed[saved["listed"]]):
                 _bets_table(listed, view.stakes, "summary_strategy_bets",
                             f"The bets of {STRATEGIES[saved['listed']]}, newest first")
+                if void := runs[saved["listed"]].void:
+                    st.caption(f"The list also holds {summary.plural(void, 'bet')} refunded because the game was postponed "
+                               "or moved. The settled bets above leave such refunds out.")
             else:
                 st.caption("This strategy has no finished bet with these filters.")
             st.subheader("Profit over time, side by side")

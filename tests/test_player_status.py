@@ -622,3 +622,92 @@ def test_the_challenger_prices_the_cases_with_its_own_effects(tmp_path):
                          ridges=[ridge], active="ridge-1", book=BiasBook(snapshot))
     assert signal["priced_variant"] == "ridge"
     assert [case["points"]["home"] for case in signal["cases"]] == [28.0, 26.5]
+
+
+# --- Found by the independent review ----------------------------------------------------------------------------------
+
+
+def _unnamed(row):
+    return {**row, "athlete_id": None}
+
+
+def test_a_status_saved_by_name_belongs_to_the_player_the_newer_list_names_by_id(tmp_path):
+    """The first import of this version writes the list with IDs after the statuses were saved from one without."""
+    ledger, listed = _issued(tmp_path), lists_by_side([
+        {"fixture_id": MAIN.game_id, "game_date": MAIN.game_date.isoformat(), "side": "home", "athlete_id": name,
+         "athlete_name": f"Player {name}", "player_group": CORE} for name in "ab"])
+    saved = [_unnamed(player("a", UNCERTAIN)), _unnamed(player("b", OUT))]
+    _import(ledger, _typed(home=saved), listed=listed)
+    assert {row["athlete_id"] for row in read_snapshot(ledger, now=TIP).player_statuses} == {"a", "b"}
+    _, again = _import(ledger, _typed(home=[player("a", UNCERTAIN), player("b", OUT)]), minutes=9, listed=listed)
+    assert (again.recorded, again.statuses) == (0, 0)
+    # Stored by name, because no list with IDs existed at all: still one player in the record.
+    other = _issued(tmp_path, "other")
+    _import(other, _typed(home=saved))
+    _import(other, _typed(home=[player("a", UNCERTAIN), player("b", OUT)]), minutes=9, listed=listed)
+    snapshot = read_snapshot(other, now=TIP)
+    assert len(player_status.record_rows(snapshot)) == 2
+    assert player_status.evaluation_rows(snapshot, as_of=TIP)[0]["players"] == 1
+
+
+def test_an_update_after_tipoff_stores_nothing_that_nobody_typed(tmp_path):
+    """A started game is no longer in the newest list. What the journal knew of the absence stays."""
+    typed, ledger = _typed(home=[away_star(AVAILABLE)]), _issued(tmp_path)
+    _import(ledger, typed, listed=_listed())
+    _import(ledger, typed, minutes=60, listed=_listed(returned_on="2026-11-30"))
+    stored = read_snapshot(ledger, now=FINAL_SEEN)
+    _, late = _import(ledger, typed, minutes=6 * 60, listed={})
+    after = read_snapshot(ledger, now=FINAL_SEEN)
+    assert (late.recorded, late.statuses) == (0, 0)
+    assert (len(after.q1_inputs), len(after.player_statuses)) == (len(stored.q1_inputs), len(stored.player_statuses))
+    # The same for a long absence nobody clicked, whose missed games have been counted on since it was saved.
+    other = _issued(tmp_path, "other")
+    _import(other, _typed(home=[away_star(OUT)]), listed=_listed(missed_games="15"))
+    _, late = _import(other, _typed(home=[away_star(OUT)]), minutes=6 * 60, listed={})
+    assert (late.recorded, late.statuses) == (0, 0)
+
+
+def test_the_reason_counts_the_games_missed_until_this_game(tmp_path):
+    ledger, typed = _issued(tmp_path), _typed(home=[away_star(AVAILABLE)])
+    _import(ledger, typed, listed=_listed())
+    _import(ledger, typed, minutes=60, listed=_listed(missed_games="16"))
+    assert _signal(ledger)["markets"]["total"]["tier_reason"] == "Player star returns after 16 missed games"
+    _import(ledger, entry(MAIN, total_line=56.5), minutes=90, listed=_listed(missed_games="17"))
+    assert _signal(ledger)["markets"]["total"]["tier_reason"] == "Player star returns after 17 missed games"
+
+
+def test_a_flag_typed_over_statuses_withdraws_them_in_the_record(tmp_path):
+    ledger = _issued(tmp_path)
+    _import(ledger, _typed(home=[player("a", UNCERTAIN), player("b")], away=[player("x", UNCERTAIN)]))
+    typed = {**_typed(away=[player("x", UNCERTAIN)]), "home_missing": "1"}
+    _, report = _import(ledger, typed, minutes=9)
+    _, again = _import(ledger, typed, minutes=10)
+    snapshot = read_snapshot(ledger, now=TIP)
+    assert (report.recorded, report.statuses, again.statuses) == (1, 2, 0)
+    assert {row["athlete_id"]: (row["status"], row["revisions"]) for row in player_status.record_rows(snapshot)} == {
+        "a": (player_status.WITHDRAWN, 2), "b": (player_status.WITHDRAWN, 2), "x": (UNCERTAIN, 1)}
+    assert player_status.evaluation_rows(snapshot, as_of=TIP)[0]["players"] == 1
+    # Statuses typed again count again, and a withdrawal after tipoff changes nothing.
+    _import(ledger, _typed(home=[player("a", UNCERTAIN), player("b")], away=[player("x", UNCERTAIN)]), minutes=20)
+    _import(ledger, typed, minutes=6 * 60)
+    snapshot = read_snapshot(ledger, now=FINAL_SEEN)
+    assert player_status.evaluation_rows(snapshot, as_of=FINAL_SEEN)[0]["players"] == 2
+
+
+@pytest.mark.usefixtures("certain_bias")
+def test_with_one_team_unchecked_every_case_has_the_price_the_flags_alone_would_get(tmp_path):
+    settings = Q1Settings(require_confirmed=False)
+    ledger = _issued(tmp_path)
+    _import(ledger, {**_typed(home=[player("a", UNCERTAIN), player("b", OUT)]), "away_missing": None}, settings=settings)
+    signal = _signal(ledger)
+    assert [(case["home_missing"], case["away_missing"]) for case in signal["cases"]] == [("1", None), ("2+", None)]
+    for number, case in enumerate(signal["cases"]):
+        alone = _issued(tmp_path, f"alone{number}")
+        _import(alone, entry(MAIN, total_line=54.5, home_line=27.5, away_line=27.5, home_missing=case["home_missing"]),
+                settings=settings)
+        same = _signal(alone)
+        assert case["points"] == same["b0"]
+        for market in MARKETS:
+            line, plain = signal["markets"][market], same["markets"][market]
+            assert line["cases"][number] == {"side": plain["side"], "ev_robust": plain["ev_robust"]}
+            assert (line["tier"], line["tier_reason"]) == (plain["tier"], plain["tier_reason"])

@@ -152,8 +152,9 @@ def _status_key(context: Context, version: int, identifier: str, side: str, play
 
 
 def _absences(context: Context, version: int, fixture: Mapping, side: str, players: list[dict], saved: Mapping,
-              *, enabled: bool) -> tuple[bool, list[dict]] | None:
-    """The status of each listed player of one team, and whether its absences were checked; None without a list."""
+              journal: Mapping, *, enabled: bool) -> tuple[bool, list[dict]] | None:
+    """The status of each listed player of one team, and whether its absences were checked; None without a list.
+    ``journal`` holds the stored flags."""
     team = fixture.get(f"{side}_team_id") or side
     st.markdown(f"**{team}** ({side})")
     identifier = fixture["fixture_id"]
@@ -169,8 +170,8 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
                 args=(checked_key, {key: player_status.default_status(player) for key, player in keys.items()}),
                 help="Tick when you have read the injury report for this team, even when nobody is out. Without "
                      "it the flag stays blank (unconfirmed).")
-    if missing := player_rows.gone(players, saved, side):
-        st.warning(f"No longer listed: {', '.join(missing)}. Save again to store the present list.")
+    player_rows.show_outdated({"": player_rows.outdated(players, saved, side)}, "Save this game again to use the present "
+                                                                                 "list.")
     typed, group = [], None
     with st.container(gap="xsmall"):
         for key, player in keys.items():
@@ -189,12 +190,17 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
             typed.append({**player, "status": status or player_status.default_status(player)})
     checked = bool(st.session_state.get(checked_key))
     out = player_status.core_out(typed)
+    typed_flag = None if saved.get(f"{side}_checked") else saved.get(f"{side}_missing")
     if checked:
-        core = sum(player["player_group"] == player_status.CORE for player in typed)
-        st.caption(f"Flag: **{app_inputs.flag_from_ticks(out)}** ({len(out)} of {core} core players out)")
-    elif saved.get(f"{side}_missing") and not saved.get(f"{side}_checked"):
-        st.caption(f"Flag: **{saved[f'{side}_missing']}**, saved in the table. Tick Absences checked to set it "
-                   "from the players.")
+        core, flag = sum(player["player_group"] == player_status.CORE for player in typed), app_inputs.flag_from_ticks(out)
+        st.caption(f"Flag: **{flag}** ({len(out)} of {core} core players out)")
+        if typed_flag not in (None, flag):
+            st.warning(f"The flag {typed_flag} typed in the table becomes {flag}. Mark every core player who is out.")
+    elif typed_flag:
+        st.caption(f"Flag: **{typed_flag}**, saved in the table. Tick Absences checked to set it from the players.")
+    elif held := journal.get(f"stored_{side}_missing"):
+        st.caption(f"Flag: blank. The journal keeps its flag **{held}** and the statuses behind it. To change them, tick "
+                   "Absences checked and save.")
     else:
         st.caption("Flag: blank (unconfirmed)")
     return checked, typed
@@ -236,6 +242,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         stored.append(f"Flags (home / away) {flags}; Q1 lines "
                       f"{' / '.join(show(inputs.get(f'stored_{name}_line')) for name in Q1_LINES)}: "
                       f"{inputs.get('status') or '–'}")
+    stored += input_rows.case_names(held)
     if closing:
         stored.append(f"Closing lines: {stored_closing(closing) or 'none'}")
     if problems := context.issues.get(identifier):
@@ -263,7 +270,8 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         columns = st.columns(2)
         for column, side in zip(columns, SIDES, strict=True):
             with column:
-                ticks[side] = _absences(context, version, fixture, side, players[side], opened, enabled=writable)
+                ticks[side] = _absences(context, version, fixture, side, players[side], opened, inputs or {},
+                                        enabled=writable)
         typed = {side: tick[1] for side, tick in ticks.items() if tick and tick[0]}
         player_rows.show_cases({side: app_inputs.flag_from_ticks(player_status.core_out(typed[side]))
                                 if side in typed else opened.get(f"{side}_missing") for side in SIDES}, typed)
@@ -385,13 +393,16 @@ def not_counted(rows: list[dict]) -> None:
             st.info("\n".join(found), title=title.rstrip(": "), icon=":material/history:")
 
 
-def _summary(context: Context, games: list[dict]) -> None:
+def _summary(context: Context, games: list[dict], listed: Mapping) -> None:
     st.progress(1.0, text=f"Summary of {context.day}: {len(games)} games")
-    rows = []
+    rows, older = [], {}
     for fixture in games:
         identifier = fixture["fixture_id"]
         saved = saved_of(context.saved, fixture)
         q1 = identifier in context.fixtures.q1 or context.stored(fixture).q1
+        if identifier in context.fixtures.q1:
+            older[f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"] = [
+                text for side in SIDES for text in player_rows.outdated(listed.get((identifier, side), []), saved, side)]
         standing = input_rows.standing(saved, fixture, context.fixtures, context.stored(fixture), context.now)
         rows.append({
             "game": f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}",
@@ -409,6 +420,7 @@ def _summary(context: Context, games: list[dict]) -> None:
     ui.show(rows, {"game": "Game", "tipoff": "Tipoff (Poland)", "line": "Saved line", "flags": "Saved flags",
                    "players": "Saved exceptions", "q1": "Saved Q1 lines", "closing": "Saved closing lines", "pending": "Not imported yet"},
             formats={"line": ui.POINTS}, key=f"wizard_summary_{context.day}")
+    player_rows.show_outdated(older, "Go back to the game and save it again to use the present list.")
     waiting = [row for row in rows if row["pending"]]
     if waiting:
         st.warning(f"{len(waiting)} of {len(games)} games have saved values the journal does not hold yet.",
@@ -441,7 +453,7 @@ def render(context: Context) -> None:
     step = min(st.session_state.get(f"wizard_step_{context.day}", 0), len(games))
     version = st.session_state.get(f"wizard_version_{context.day}", 0)
     if step == len(games):
-        _summary(context, games)
+        _summary(context, games, player_rows.listed())
         return
     fixture = games[step]
     saved = saved_of(context.saved, fixture)

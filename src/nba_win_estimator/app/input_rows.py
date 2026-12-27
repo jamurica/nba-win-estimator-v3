@@ -14,7 +14,7 @@ from nba_win_estimator import app_inputs
 from nba_win_estimator.app import player_rows, ui
 from nba_win_estimator.closing_lines import MARKET_LABELS
 from nba_win_estimator.current_data import utc_datetime
-from nba_win_estimator.player_status import player_key
+from nba_win_estimator.player_status import same_player
 
 SIDES = ("home", "away")
 Q1_LINES = ("total", "home", "away")
@@ -60,7 +60,7 @@ class Stored:
     line_in_time: dict = field(default_factory=dict)
     q1: dict = field(default_factory=dict)
     q1_in_time: dict = field(default_factory=dict)
-    players: dict = field(default_factory=dict)  # The stored statuses by side and player.
+    players: dict = field(default_factory=dict)  # The stored statuses by side.
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +112,13 @@ def q1_row(listed: Mapping | None, stored: Stored) -> Mapping | None:
             "status": f"{'Late input stored' if row.get('late') == 'Yes' else 'Stored'} (r{row['revision']})"}
 
 
+def case_names(stored: Stored) -> list[str]:
+    """The uncertain and returning players the stored Q1 lines are priced with."""
+    row = stored.q1_in_time or stored.q1
+    return [f"{label}: {row[name]}" for name, label in (("uncertain_players", "Uncertain"),
+                                                         ("returning_players", "First game back")) if row.get(name)]
+
+
 def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, stored: Stored,
              now: datetime) -> Standing:
     """Compare a saved row with the journal, not with today's listing, which drops a game on the next day."""
@@ -154,14 +161,12 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
 
 def _place_players(saved: Mapping, side: str, stored: Stored, result: Standing, *, listed: bool) -> None:
     """Whether the journal holds the saved player statuses of one side."""
-    typed = {player_key(row): row["status"] for row in app_inputs.side_players(saved, side)}
-    if not typed:
-        return
-    held = {name: stored.players.get((side, name)) or {} for name in typed}
-    if any(row.get("newest_status") != typed[name] for name, row in held.items()):
+    held = [(row["status"], same_player(row, stored.players.get(side, [])) or {})
+            for row in app_inputs.side_players(saved, side)]
+    if any(row.get("newest_status") != status for status, row in held):
         (result.waiting if listed else result.missed).append(f"{side} player statuses")
-    elif any(row.get("newest_late") == "Yes" and row.get("status") != typed[name] or row.get("late") == "Yes"
-             for name, row in held.items()):
+    elif any(row.get("newest_late") == "Yes" and row.get("status") != status or row.get("late") == "Yes"
+             for status, row in held):
         result.late.append(f"{side} player statuses")
 
 

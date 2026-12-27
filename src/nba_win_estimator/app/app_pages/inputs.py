@@ -55,8 +55,9 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
             "Odds": market_odds if market else None,
             "Model signal (unproven)": (line or {}).get("tier"),
             "Line status": (line or {}).get("status") if line else "Not listed for total lines",
-            "Stored flags": (input_wizard.flags_text(inputs.get("stored_home_missing"),
-                                                     inputs.get("stored_away_missing")) if inputs else ""),
+            "Stored flags": "; ".join((input_wizard.flags_text(inputs.get("stored_home_missing"),
+                                                               inputs.get("stored_away_missing")),
+                                       *input_rows.case_names(held))) if inputs else "",
             "Stored Q1 lines": q1_stored if inputs else "",
             "Q1 odds": q1_odds if q1 else None,
             "Q1 status": (inputs or {}).get("status") if inputs else "No Q1 inputs for this game",
@@ -109,11 +110,12 @@ def _player_table(day: str, version: int, identity: dict, players: dict) -> dict
 
 
 def _submitted(identities: list[dict], edited: pd.DataFrame, players: dict[tuple[str, str], list[dict]],
-               statuses: dict[tuple[str, str, str], str]) -> dict[str, dict]:
+               statuses: dict[tuple[str, str, str], str], older: dict[tuple[str, str], list[str]]) -> dict[str, dict]:
     """The rows of the table as they would be saved, by fixture ID. ``statuses`` holds the shown player statuses.
 
-    A changed status or a new tick in a checked column sets the flag from the players. A flag typed as 0, 1 or 2+
-    replaces them, and an unticked column clears them.
+    A changed status or a new tick in a checked column sets the flag from the players, but never against a flag typed
+    without names: the two have to agree, or the store refuses the row. A flag typed as 0, 1 or 2+ replaces the
+    statuses, and an unticked column clears them. The teams in ``older`` are saved with the present list.
     """
     rows = {}
     for identity, (_, row) in zip(identities, edited.iterrows(), strict=True):
@@ -128,10 +130,10 @@ def _submitted(identities: list[dict], edited: pd.DataFrame, players: dict[tuple
                                                        player["status"])} for player in members]
             ticked = bool(row[CHECKS[f"{side}_checked"]])
             changed = [player["status"] for player in typed] != [player["status"] for player in members]
-            if changed or ticked and not held:
+            if changed or ticked and (not held or older.get((identifier, side)) and values[flag] == saved.get(flag)):
                 values.update({f"{side}_checked": True, f"{side}_out": player_status.core_out(typed),
                                f"{side}_players": player_status.clean_players(typed, side) or None})
-                if values[flag] == saved.get(flag):
+                if held and values[flag] == saved.get(flag):
                     values[flag] = None  # The store sets it from the players. A flag typed as well has to agree.
             elif held and ticked and values[flag] == saved.get(flag):
                 values.update({name: saved[name] for name in (f"{side}_checked", f"{side}_out", f"{side}_players")
@@ -189,9 +191,17 @@ def _table(day: str, saved_rows: dict) -> None:
         st.warning("\n".join(f"- {item}" for item in waiting), title="Saved but not imported yet",
                    icon=":material/pending:")
     input_wizard.not_counted([row["_standing"] for row in identities])
-    shown = _submitted(identities, frame, players, {})
-    present_rows = _submitted(identities, edited, players, statuses)
+    older = {(row["fixture_id"], side): player_rows.outdated(players.get((row["fixture_id"], side), []), row["_saved"], side)
+             for row in identities if row["fixture_id"] in fixtures.q1 for side in SIDES}
+    named: dict[str, list[str]] = {}
+    for row in identities:
+        named.setdefault(row["_standing"]["game"], []).extend(
+            text for side in SIDES for text in older.get((row["fixture_id"], side), []))
+    player_rows.show_outdated(named, "Press Save to use the present list.")
+    shown = _submitted(identities, frame, players, {}, older)
+    present_rows = _submitted(identities, edited, players, statuses, older)
     typed = {name: row for name, row in present_rows.items() if row != shown[name]}
+    again = {name for (name, _), texts in older.items() if texts} - set(typed)  # Saved with the others, on Save.
     for identity in identities:
         row = present_rows[identity["fixture_id"]]
         held = {side: app_inputs.side_players(row, side) for side in SIDES}
@@ -206,14 +216,14 @@ def _table(day: str, saved_rows: dict) -> None:
     unsaved = _edited(day, version)
     with st.container(horizontal=True):
         save = st.button("Save", key=f"save_{day}", type="primary", icon=":material/save:",
-                         disabled=not state.writable or not unsaved)
+                         disabled=not state.writable or not (unsaved or again))
         start = st.button("Import now", key=f"import_{day}", icon=":material/upload:",
                           disabled=not state.writable or unsaved,
                           help="Save the changes first." if unsaved else
                           "Runs Import Market Lines, then Import Q1 Inputs, for every saved date.")
     if chosen or save and not conflict:
         # Only the games typed into are saved and checked. Keeping a saved version saves the others.
-        rows = others if chosen == "saved" else list(typed.values())
+        rows = [*(others if chosen == "saved" else typed.values()), *(present_rows[name] for name in sorted(again))]
         try:
             if rows:
                 app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures,

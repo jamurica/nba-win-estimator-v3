@@ -7,7 +7,7 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from nba_win_estimator.app import data, notes, today_rows  # noqa: E402
+from nba_win_estimator.app import data, notes, player_rows, today_rows  # noqa: E402
 from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV, AppPaths  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
@@ -187,3 +187,24 @@ def test_a_line_of_the_older_method_shows_its_plain_ev_marked():
     assert today_rows.cautious_ev("0.0312", "0.06") == "+0.031"
     assert today_rows.cautious_ev(None, "-0.0312") == "\u22120.031 (EV, older method)"
     assert today_rows.cautious_ev("", "") == ""
+
+
+def test_a_line_priced_on_an_earlier_forecast_says_so(demo):
+    """The price stays as it was stored, while the points shown are the newest forecast."""
+    note = lambda **values: today_rows.q1_rows([_q1(**values)])[0]["Note"]  # noqa: E731
+    assert note(**_line("home", "B", "0.03", edge="0.5")) == ""  # 27.5 + 0.5 is the 28.0 shown.
+    assert note(**_line("home", "B", "0.03", edge="1.3")) == "Priced on an earlier forecast (28.8)"
+    assert note(**_line("total", "B", "0.03", edge="27.5")) == ""
+    game = {"matchup": "A @ B", "ensemble_home": "110.0", "ensemble_away": "111.0", "market_line": "216.5"}
+    assert today_rows.earlier_priced([{**game, "market_edge": "4.5"}, {**game, "market_edge": None},
+                                      {**game, "market_line": None}]) == []
+    assert today_rows.earlier_priced([{**game, "market_edge": "3.1"}]) == ["A @ B (219.6)"]
+    _rewrite(demo, "daily_ensemble", lambda rows: [{**row, "market_edge": 1.0 if row.get("fixture_id") == "SYNTH-04"
+                                                    else row.get("market_edge")} for row in rows])
+    assert "Priced on an earlier forecast, with this total: MIA @ CHI (217.5)." in _texts(_open())
+
+
+def test_a_player_who_left_the_list_without_a_known_date_is_only_back(demo):
+    row = {"player_group": "long_absence", "athlete_name": "X", "missed_games": "24", "returned_on": "unknown"}
+    assert player_rows.detail(row) == "back, 24 games missed before"
+    assert player_rows.detail({**row, "returned_on": "2026-01-10"}) == "back since 2026-01-10, 24 games missed before"

@@ -111,6 +111,9 @@ with lines:
         _short(today_rows.total_rows(slate), "Each game with its points, its total line, the pick and the grade")
         if champion := today_rows.champion_only(slate):
             st.caption(f"Champion points, because no ensemble forecast was issued: {', '.join(champion)}.")
+        if moved := today_rows.earlier_priced(slate):
+            st.caption(f"Priced on an earlier forecast, with this total: {', '.join(moved)}. The pick and the EV stay as "
+                       "they were stored; the points are the newest ones.")
     elif priced:
         prices = ui.t2_prices()
         st.subheader("Price (T2 shrink to line)")

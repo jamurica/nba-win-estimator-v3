@@ -157,6 +157,10 @@ def test_a_bet_on_a_game_postponed_later_shows_as_refunded(demo):
     row, = table[table["Result"] == "Refunded, game postponed"].to_dict("records")
     assert row["Game"] == bet.game and row["Your bet"] == "100\u00a0PLN" and row["Profit"] == "0\u00a0PLN"
     assert "1 refunded because the game was postponed or moved" in _texts(_tab(app, "Results"))
+    _tab(app, "Strategies")
+    settled = app.table[0].value.set_index("Strategy")["Settled bets"].iloc[1]
+    assert len(_bet_rows(app)) == int(settled) + 1
+    assert "The list also holds 1 bet refunded because the game was postponed or moved" in _texts(app)
 
 
 def test_every_bet_notes_a_bet_on_an_earlier_version_of_a_line(demo):

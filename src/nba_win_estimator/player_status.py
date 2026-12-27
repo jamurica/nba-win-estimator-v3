@@ -13,7 +13,7 @@ consecutive games of the team in this season and last played for this team (the 
 He is never a missing core player. Before his first game back every Q1 line of the game is graded PASS.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -32,6 +32,8 @@ GROUP_LABELS = {CORE: "Core five", ROTATION: "Players six to eight", LONG_ABSENC
 SIDES = ("home", "away")
 MAX_LISTED = 20  # The eight and the long absences of one team; more is not a player list.
 NAME_LIMIT = 100
+WITHDRAWN = "Withdrawn"  # Never typed: the record of a player whose team got a plain 0, 1 or 2+ instead.
+RETURN_UNKNOWN = "unknown"  # Stored for a long absence that left the list without a date of the first game back.
 
 
 # --- The list of one team -----------------------------------------------------------------------------------------
@@ -132,6 +134,17 @@ def player_key(player: Mapping) -> str:
     return str(player.get("athlete_id") or player.get("athlete_name") or "")
 
 
+def same_player(player: Mapping, rows: Iterable[Mapping]) -> Mapping | None:
+    """The row of the same player: by athlete ID, or by name when one of the two was saved from a list without IDs."""
+    rows, identifier = list(rows), player.get("athlete_id")
+    if identifier:
+        found = next((row for row in rows if row.get("athlete_id") == identifier), None)
+        if found is not None:
+            return found
+    return next((row for row in rows if row.get("athlete_name") == player.get("athlete_name")
+                 and not (identifier and row.get("athlete_id"))), None)
+
+
 def _whole(value: object) -> int | None:
     if value in (None, ""):
         return None
@@ -193,19 +206,37 @@ def back_already(players: Iterable[Mapping]) -> list[Mapping]:
 
 
 def refreshed(players: Iterable[Mapping], listed: Iterable[Mapping] | None) -> list[dict]:
-    """Typed statuses with the calendar facts of the newest list: games missed so far, and a first game back that has
-    been played since. A long absence that is no longer listed is over."""
-    current = None if listed is None else {player_key(row): row for row in listed}
-    output = []
+    """Typed statuses with the facts of the newest list: the ID of a player saved by name, the games missed so far, and
+    a first game back that has been played since. A long absence that is no longer listed is over."""
+    if listed is None:
+        return [dict(player) for player in players]
+    listed, output = list(listed), []
     for player in players:
-        player = dict(player)
-        if player.get("player_group") == LONG_ABSENCE and current is not None:
-            row = current.get(player_key(player))
+        player, row = dict(player), same_player(player, listed)
+        if row is not None and not player.get("athlete_id"):
+            player["athlete_id"] = row.get("athlete_id") or None
+        if player.get("player_group") == LONG_ABSENCE:
             if row is None or row.get("player_group") != LONG_ABSENCE:
                 player["over"] = True
             else:
                 player.update(missed_games=_whole(row.get("missed_games")) or player.get("missed_games"),
                               returned_on=row.get("returned_on") or None)
+        output.append(player)
+    return output
+
+
+def recalled(players: Iterable[Mapping], stored: Sequence[Mapping]) -> list[dict]:
+    """Typed statuses of a game the newest list no longer holds because it has started: the journal's last word on
+    each long absence stays, so nothing changes that nobody typed."""
+    output = []
+    for player in players:
+        player, held = dict(player), same_player(player, stored)
+        if held is not None and not player.get("athlete_id"):
+            player["athlete_id"] = held.get("athlete_id")
+        if held is not None and player.get("player_group") == held["player_group"] == LONG_ABSENCE:
+            over = held.get("returned_on") == RETURN_UNKNOWN
+            player.update(missed_games=held["missed_games"], returned_on=None if over else held.get("returned_on"),
+                          **({"over": True} if over else {}))
         output.append(player)
     return output
 
@@ -229,17 +260,19 @@ def case_players(players: Iterable[Mapping]) -> dict:
 
 def kept_players(stored: Mapping, listed: Iterable[Mapping] | None) -> dict:
     """The stored case players of a team whose flag was left blank, without a player who has come back since."""
-    away = returning(refreshed(({"player_group": LONG_ABSENCE, **player} for player in stored.get("returning", ())),
-                               listed))
-    keys = {player_key(player) for player in away}
-    held = [player for player in stored.get("returning", ()) if player_key(player) in keys]
+    listed, held = None if listed is None else list(listed), []
+    for player in stored.get("returning", ()):
+        now = refreshed([{"player_group": LONG_ABSENCE, **player}], listed)
+        if returning(now):
+            held.append({**player, "missed_games": now[0]["missed_games"]})
     return {**{key: value for key, value in stored.items() if key != "returning"},
             **({"returning": held} if held else {})}
 
 
 def case_key(stored: Mapping | None) -> tuple:
-    """What makes two inputs price alike, beside the flags and lines. The number of missed games does not."""
-    return tuple((side, name, tuple(sorted(player_key(player) for player in (stored or {}).get(side, {}).get(name, ()))))
+    """What makes two inputs price and read alike, beside the flags and lines."""
+    return tuple((side, name, tuple(sorted((player_key(player), player.get("missed_games") or 0) for player in
+                                           (stored or {}).get(side, {}).get(name, ()))))
                  for side in SIDES for name in ("uncertain", "returning"))
 
 
@@ -341,16 +374,33 @@ EVALUATION_ROWS = (
 )
 
 
-def _slot(row: Mapping) -> tuple[str, str, str, str]:
-    """One player of one team in one game on its date: a status of another date is not a status of this game."""
-    return row["fixture_id"], row["game_date"], row["team_id"], player_key(row)
+type Slot = tuple[str, str, str, str]
 
 
-def _latest(rows: Iterable[dict]) -> dict[tuple, dict]:
-    latest: dict[tuple, dict] = {}
-    for row in rows:  # In the order they were recorded.
-        latest[_slot(row)] = row
-    return latest
+def _slots(*tables: Iterable[Mapping]) -> Callable[[Mapping], Slot]:
+    """The slot of a row: one player of one team in one game on its date, because a status of another date is not a
+    status of this game. A row stored without an ID belongs to the player of that name with an ID in another row."""
+    place = lambda row: (row["fixture_id"], row["game_date"], row["team_id"])  # noqa: E731
+    known = {(*place(row), row["athlete_name"]): row["athlete_id"] for rows in tables for row in rows
+             if row.get("athlete_id")}
+    return lambda row: (*place(row), str(row.get("athlete_id") or known.get((*place(row), row["athlete_name"]))
+                                         or row["athlete_name"]))
+
+
+def _latest(rows: Iterable[dict], slot: Callable[[Mapping], Slot]) -> dict[Slot, dict]:
+    return {slot(row): row for row in rows}  # In the order they were recorded.
+
+
+def stored_players(snapshot: LedgerSnapshot, fixture: Mapping, side: str) -> list[dict]:
+    """The last stored status of each player of one team in a game on its present date."""
+    rows = [row for row in snapshot.player_statuses if row["fixture_id"] == fixture["fixture_id"]
+            and row["game_date"] == fixture["game_date"] and row["team_id"] == fixture[f"{side}_team_id"]]
+    return list(_latest(rows, _slots(rows)).values())
+
+
+def withdrawn(stored: Iterable[Mapping]) -> list[dict]:
+    """The stored players of a team that got a plain flag instead of statuses: from now on nothing is said of them."""
+    return [{**row, "status": WITHDRAWN, "clicked": False} for row in stored]
 
 
 def _said(row: Mapping | None) -> tuple:
@@ -360,19 +410,19 @@ def _said(row: Mapping | None) -> tuple:
 def status_rows(snapshot: LedgerSnapshot, fixture: Mapping, players: Mapping[str, Iterable[Mapping]], *,
                 recorded_at: datetime, typed_at: str | None, late: bool) -> list[dict]:
     """The typed statuses of a game that are new or differ from the last stored ones of the same player."""
-    latest = _latest(snapshot.player_statuses)
     output = []
     for side in SIDES:
+        stored = stored_players(snapshot, fixture, side)
         for player in players.get(side, ()):
             over = bool(player.get("over"))
             row = {
                 **{key: fixture[key] for key in FIXTURE_KEYS}, "side": side, "team_id": fixture[f"{side}_team_id"],
                 **_person(player), "player_group": player["player_group"], "status": player["status"],
                 "clicked": bool(player.get("clicked")), "missed_games": player.get("missed_games"),
-                "returned_on": player.get("returned_on") or ("unknown" if over else None), "source": TYPED,
+                "returned_on": player.get("returned_on") or (RETURN_UNKNOWN if over else None), "source": TYPED,
                 "typed_at_utc": typed_at, "recorded_at_utc": utc_text(recorded_at), "late": late,
             }
-            held = latest.get(_slot(row))
+            held = same_player(row, stored)
             if held is not None and _said(held) == _said(row) and (late or not held["late"]):
                 continue
             output.append({**row, "status_id": fingerprint(row)})
@@ -383,9 +433,10 @@ def appearance_rows(snapshot: LedgerSnapshot, index: CoreIndex | None, *, now: d
     """Whether each player with a stored status appeared, from the player box of that team in that game."""
     if index is None or not snapshot.player_statuses:
         return []
-    known = _latest(snapshot.player_appearances)
+    slots = _slots(snapshot.player_statuses)
+    known = _latest(snapshot.player_appearances, slots)
     output = []
-    for slot, status in sorted(_latest(snapshot.player_statuses).items()):
+    for slot, status in sorted(_latest(snapshot.player_statuses, slots).items()):
         box = index.boxes.get((status["fixture_id"], status["team_id"]))
         if box is None or box.game_date.isoformat() != status["game_date"]:
             continue
@@ -404,10 +455,11 @@ def appearance_rows(snapshot: LedgerSnapshot, index: CoreIndex | None, *, now: d
 def _last_before_tipoff(snapshot: LedgerSnapshot) -> list[tuple[dict, dict | None, list[dict]]]:
     """The last status in time of each player and game, whether he appeared, and every status stored for him."""
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
-    appeared = _latest(snapshot.player_appearances)
-    slots: dict[tuple, list[dict]] = {}
+    slot_of = _slots(snapshot.player_statuses)
+    appeared = _latest(snapshot.player_appearances, slot_of)
+    slots: dict[Slot, list[dict]] = {}
     for row in snapshot.player_statuses:
-        slots.setdefault(_slot(row), []).append(row)
+        slots.setdefault(slot_of(row), []).append(row)
     output = []
     for slot, rows in slots.items():
         fixture = fixtures.get(slot[0])

@@ -71,6 +71,26 @@ def champion_only(slate: Iterable[Mapping]) -> list[str]:
             and number(game.get("champion_home")) is not None]
 
 
+def _moved(line: object, edge: object, now: object) -> str:
+    """The points a line was priced with, when they are not the ones shown now; else an empty text. The price of a
+    stored line stays, while a later update can issue a new forecast."""
+    line, edge, now = number(line), number(edge), number(now)
+    if line is None or edge is None or now is None or abs(line + edge - now) < 0.05:
+        return ""
+    return f"{line + edge:.1f}"
+
+
+def earlier_priced(slate: Iterable[Mapping]) -> list[str]:
+    """The games whose total line was priced on an earlier forecast than the shown one, each with that total."""
+    output = []
+    for game in slate:
+        home, away = number(game.get("ensemble_home")), number(game.get("ensemble_away"))
+        now = None if home is None or away is None else home + away
+        if then := _moved(game.get("market_line"), game.get("market_edge"), now):
+            output.append(f"{game['matchup']} ({then})")
+    return output
+
+
 def q1_points(row: Mapping) -> tuple[object, object]:
     """The Q1 points behind the prices: the promoted Challenger's, else B0 with the offsets of the flags, else B0."""
     names = ["offsets", "b0"]
@@ -101,6 +121,9 @@ def q1_note(row: Mapping, market: str | None) -> str:
     """What to know before trusting the pick, in a few words."""
     reason = str(row.get(f"{market}_tier_reason") or "") if market else ""
     uncertain = row.get("uncertain_players")
+    home, away = (number(value) for value in q1_points(row))
+    now = {"home": home, "away": away, "total": None if home is None or away is None else home + away}
+    then = _moved(row.get(f"{market}_line"), row.get(f"{market}_edge"), now[market]) if market else ""
     notes = [
         "Stale data" if row.get("signal_status") == STALE else "",
         "Late input" if row.get("signal_status") == "Late input" else "",
@@ -108,6 +131,7 @@ def q1_note(row: Mapping, market: str | None) -> str:
         "Flags not confirmed" if str(row.get("flag_status") or "").lower() != CONFIRMED.lower() else "",
         (reason[0].upper() + reason[1:] if reason.startswith("depends on") else f"Uncertain: {uncertain}")
         if uncertain else "",
+        f"Priced on an earlier forecast ({then})" if then else "",
     ]
     return "; ".join(filter(None, notes))
 
