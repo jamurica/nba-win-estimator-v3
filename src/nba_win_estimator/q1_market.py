@@ -9,6 +9,10 @@ with the new flags. Its signal prices each entered line with the active Q1 model
 when both flags are entered, otherwise B0; for a promoted Challenger its own forecast. The price uses the shape of
 the model's residuals and an uncertain bias (see bias_pricing); the previous method is stored beside it for
 comparison. Tiers are hypotheses to measure.
+
+An uncertain core player opens other flags for the game (see player_status). The forecast and side stay those of the
+main case, where he plays; the robust EV becomes the lowest of that side over the possible cases, and the tier follows
+it. A player who may play his first game after a long absence caps every line at PASS and changes no number.
 """
 
 import math
@@ -20,6 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .bias_pricing import (
+    CASES_METHOD,
     CREDIBLE_LEVEL,
     METHOD,
     METHOD_LABELS,
@@ -35,6 +40,7 @@ from .bias_pricing import (
     previous_price,
     q1_family,
     robust_price,
+    robust_value,
     unchanged_reason,
 )
 from .current_data import INACTIVE_STATES, utc_datetime
@@ -56,6 +62,25 @@ from .freshness import (
     STALE_DATA,
     FreshnessIndex,
     carried,
+)
+from .player_status import (
+    EVALUATION_COLUMNS,
+    EVALUATION_FILE,
+    RECORD_COLUMNS,
+    RECORD_FILE,
+    LineupCase,
+    case_key,
+    case_players,
+    deciding_names,
+    evaluation_rows,
+    kept_players,
+    lineup_cases,
+    record_rows,
+    refreshed,
+    return_text,
+    shifts,
+    status_rows,
+    uncertain_names,
 )
 from .q1_operational import BUCKET_LABELS, Q1Model, bucket_value
 
@@ -110,6 +135,7 @@ FORECAST_COLUMNS = (
     "active_q1_model", "challenger_model_version", "challenger_home", "challenger_away", "challenger_total",
     *(f"challenger_{market}_edge" for market in MARKETS), "challenger_flag_status", "challenger_issued_pl", "message",
     *(f"{market}_{name}" for market in MARKETS for name in BIAS_COLUMNS), "bias_note", "pricing_method",
+    "uncertain_players", "returning_players", *(f"{market}_tier_reason" for market in MARKETS),
 )
 FIXTURES_FILE = "q1_fixtures.csv"
 FIXTURE_COLUMNS = (
@@ -129,7 +155,15 @@ JOURNAL_COLUMNS = (
                    "tier", "tier_reason", "actual", "result", "profit")),
     "used_in_evaluation", "evaluation_note", "notes", "input_id",
     *(f"{market}_{name}" for market in MARKETS for name in (*BIAS_COLUMNS, *SHADOW_COLUMNS)), "bias_note",
-    "pricing_method", "shadow_method",
+    "pricing_method", "shadow_method", "uncertain_players", "returning_players",
+    *(f"{market}_main_{name}" for market in MARKETS for name in ("ev_robust", "tier")),
+)
+# The possible lineups of each game with an uncertain player, and the robust EV of the stored side in each.
+CASE_FILE = "q1_cases.csv"
+CASE_COLUMNS = (
+    "fixture_id", "game_date", "matchup", "revision", "case", "main", "who_plays", "home_missing", "away_missing",
+    "home_q1", "away_q1", "total_q1",
+    *(f"{market}_{name}" for market in MARKETS for name in ("line", "side", "ev_robust", "case_side", "worst")),
 )
 POINT_FILE = "q1_point_evaluation.csv"
 POINT_COLUMNS = (
@@ -190,6 +224,7 @@ class Q1Import:
     repaired: int = 0
     repriced: int = 0
     unchanged: int = 0
+    statuses: int = 0
     issues: list[dict] = field(default_factory=list)
 
 
@@ -473,13 +508,57 @@ def _priced_rows(active: str, confirmed: bool, b0: Mapping | None, offsets: Mapp
     return "b0", b0
 
 
+def _case_points(case: LineupCase, variant: str, priced: Mapping, b0: Mapping | None, model) -> dict | None:
+    """The Q1 points of one possible lineup. The main case is the forecast itself; every other one is the forecast the
+    app would issue for those flags."""
+    if case.main:
+        return _projection(priced)
+    if model is None or (variant != RIDGE and b0 is None):
+        return None
+    home, away = ((priced["base_home_q1"], priced["base_away_q1"]) if variant == RIDGE
+                  else (b0["projected_home_q1"], b0["projected_away_q1"]))
+    home_shift, away_shift = shifts(model, case)
+    home, away = home + home_shift, away + away_shift
+    return {"home": home, "away": away, "total": home + away}
+
+
+def _over_cases(line: dict, cases: Sequence[LineupCase], points: Sequence[dict], market: str, *, stored: Mapping,
+                variant: str, source: str, model, book: BiasBook, settings: Q1Settings, late: bool,
+                confirmed: bool) -> dict:
+    """Grade a priced line over every possible lineup. The numbers of the main case stay, except the robust EV."""
+    main = {name: line[name] for name in ("ev_robust", "tier", "tier_reason")}
+    values = [{"side": line["side"], "ev_robust": line["ev_robust"]}]
+    kind = RIDGE if variant == RIDGE else "b0_offsets"
+    if len(cases) > 1:
+        residuals = model.distribution(source, kind, market)
+        posterior = book.posterior(q1_family(source, kind), market)
+        for case_points in points[1:]:
+            forecast = float(case_points[market])
+            own = robust_price(residuals, forecast, line["line"], line["odds"], line["odds"], posterior)
+            values.append({"side": own["side"], "ev_robust": robust_value(
+                residuals, forecast, line["line"], line["odds"], posterior, line["side"])})
+    worst = min(range(len(values)), key=lambda index: values[index]["ev_robust"])
+    tier, _ = assign_q1_tier(values[worst]["ev_robust"], settings, late=late, confirmed=confirmed)
+    against = [index for index, value in enumerate(values) if value["side"] != line["side"]]
+    deciding = min(against, key=lambda index: values[index]["ev_robust"]) if against else worst
+    tier = "PASS" if against else tier
+    reason = main["tier_reason"]
+    if tier != main["tier"]:
+        reason = f"depends on {deciding_names(stored, cases[0], cases[deciding])}"
+    if returns := return_text(stored):
+        tier, reason = "PASS", returns
+    return {**line, "method": CASES_METHOD, "ev_robust": values[worst]["ev_robust"], "tier": tier,
+            "tier_reason": reason, "main": main, "cases": values, "worst_case": worst}
+
+
 def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, load: ModelLoader,
                 settings: Q1Settings, *, ridges: Sequence[Mapping] = (), active: str = ACTIVE_B0,
                 book: BiasBook) -> dict:
     """The frozen signal of one input revision, priced with the active Q1 model.
 
     ``book`` supplies the bias of the priced forecast's family and tells stale forecasts apart.
-    Lines paired with a forecast on stale team box scores get no probabilities and stay PASS.
+    Lines paired with a forecast on stale team box scores get no probabilities and stay PASS. Without an uncertain or
+    a returning player nothing below differs from a price without player statuses.
     """
     confirmed = entry["flag_status"] == CONFIRMED
     variant, priced = _priced_rows(active, confirmed, b0, offsets, ridges)
@@ -508,6 +587,15 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         model, signal["status"] = _priced_model(load, priced)
         if book.freshness.is_stale(priced):
             signal["status"] = STALE
+    stored = entry.get("case_players") or {}
+    cases: list[LineupCase] = []
+    points: list[dict | None] = []
+    if stored and priced is not None and not entry["late"]:
+        cases = lineup_cases(entry["home_missing"], entry["away_missing"], stored)
+        points = [_case_points(case, variant, priced, b0, model) for case in cases]
+        signal["cases"] = [{"home_missing": case.home, "away_missing": case.away, "main": case.main,
+                            "who_plays": case.who, "points": value}
+                           for case, value in zip(cases, points, strict=True)]
     for market in MARKETS:
         line = entry.get(f"{market}_line")
         if line is None:
@@ -520,12 +608,18 @@ def price_input(entry: Mapping, b0: Mapping | None, offsets: Mapping | None, loa
         if signal["status"] == PRICED:
             residuals = model.distribution(priced["source"], variant, market)
             posterior = book.posterior(q1_family(priced["source"], variant), market)
-            signal["method"] = METHOD
-        signal["markets"][market] = _price_market(
+            signal["method"] = CASES_METHOD if stored else METHOD
+        signal["markets"][market] = result = _price_market(
             line, entry["odds"], float(priced[f"projected_{market}_q1"]), residuals, late=entry["late"],
             confirmed=confirmed, settings=settings, posterior=posterior)
+        if stored and residuals is not None:
+            signal["markets"][market] = _over_cases(
+                result, cases, points, market, stored=stored, variant=variant, source=priced["source"], model=model,
+                book=book, settings=settings, late=entry["late"], confirmed=confirmed)
         if signal["status"] == STALE:
             signal["markets"][market]["tier_reason"] = STALE
+        if residuals is None and (returns := return_text(stored)):
+            result["tier_reason"] = f"{result['tier_reason']}; {returns}"
     return {**signal, "signal_id": fingerprint(signal)}
 
 
@@ -564,15 +658,40 @@ def _stored_method(signal: Mapping) -> str | None:
     return signal.get("method")
 
 
+type PlayerLists = Mapping[tuple[str, str, str], Sequence[Mapping]]
+
+
+def _players(entry: Mapping, fixture: Mapping, listed: PlayerLists | None) -> dict[str, list[dict]]:
+    """The typed statuses per side, with the calendar facts of the newest player list."""
+    return {side: refreshed(rows, (listed or {}).get((fixture["fixture_id"], fixture["game_date"], side)))
+            for side, rows in (entry.get("players") or {}).items() if rows}
+
+
+def _case_players(typed: Mapping, players: Mapping[str, Sequence[Mapping]], kept: Mapping, fixture: Mapping,
+                  listed: PlayerLists | None) -> dict:
+    """The uncertain and returning players of both teams. A blank flag keeps them with the stored flag, and a flag
+    typed without statuses clears them."""
+    output = {}
+    for side in ("home", "away"):
+        rows = (listed or {}).get((fixture["fixture_id"], fixture["game_date"], side))
+        found = (case_players(players.get(side, ())) if typed[f"{side}_missing"] is not None
+                 else kept_players((kept.get("case_players") or {}).get(side, {}), rows))
+        if found:
+            output[side] = found
+    return output
+
+
 def plan_q1_import(
     snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: Q1Settings, *, recorded_at: datetime,
-    load: ModelLoader, active: str = ACTIVE_B0,
+    load: ModelLoader, active: str = ACTIVE_B0, listed: PlayerLists | None = None,
 ) -> tuple[Q1Records, Q1Import]:
     """Validate typed flags and lines and return new revisions, their B0+offsets and Challenger forecasts and
     signals.
 
     A blank cell keeps the stored value; enter a new value to change it. A revision recorded at or after tipoff
-    is stored as late, priced as PASS and never issues a forecast.
+    is stored as late, priced as PASS and never issues a forecast. ``listed`` holds the newest player lists; they say
+    whether a player back from a long absence has played since his status was typed. Every new or changed player status
+    is stored, also when the flags and lines stay the same.
     """
     stamp = utc_text(recorded_at)
     submitted = [entry for entry in entries if _submitted(entry)]
@@ -608,7 +727,10 @@ def plan_q1_import(
             kept = previous if previous is not None and same_meeting(previous, fixture) else {}
             values = {name: typed[name] if typed[name] is not None else kept.get(name) for name in INPUT_FIELDS}
             known = bool(kept) and (late or not kept["late"])  # Called late before the tipoff moved back: a new entry.
-            same = known and all(values[name] == kept.get(name) for name in INPUT_FIELDS)
+            players = _players(entry, fixture, listed)
+            cases = _case_players(typed, players, kept, fixture, listed)
+            same = known and all(values[name] == kept.get(name) for name in INPUT_FIELDS) \
+                and case_key(cases) == case_key(kept.get("case_players"))
             stored = signals.get(previous["input_id"], {}) if same else {}
             reason = ("new" if not known else "changed" if not same
                       else unchanged_reason(stored.get("status"), _stored_method(stored), PRICED))
@@ -619,6 +741,7 @@ def plan_q1_import(
                 "revision": previous["revision"] + 1 if previous else 1, "recorded_at_utc": stamp, "late": late,
                 "reason": reason,
                 "notes": str(entry.get("notes") or "").strip()[:500],
+                **({"case_players": cases} if cases else {}),
             }
             row["input_id"] = fingerprint(row)
             forecasts = snapshot.q1_forecasts
@@ -631,6 +754,10 @@ def plan_q1_import(
                     offsets = None
             ridges = [] if late else reissue_ridge(snapshot, fixture, row, load=load, recorded_at=recorded_at)
             signal = price_input(row, b0, offsets, load, settings, ridges=ridges, active=active, book=book)
+            statuses = status_rows(snapshot, fixture, players, recorded_at=recorded_at,
+                                   typed_at=entry.get("typed_at_utc"), late=late)
+            records.statuses.extend(statuses)
+            report.statuses += len(statuses)
             if same:
                 if reason is None or late or previous["late"] or signal["status"] != PRICED:
                     report.unchanged += 1
@@ -655,12 +782,13 @@ def plan_q1_import(
 def import_q1_inputs(
     ledger: Path, entries: Iterable[Mapping], settings: Q1Settings, *, load: ModelLoader,
     now: datetime | None = None, backup_dir: Path | None = None, active: str = ACTIVE_B0,
+    listed: PlayerLists | None = None,
 ) -> tuple[LedgerSnapshot, Q1Import]:
     recorded_at = now or datetime.now(UTC)
     entries = list(entries)
     return append_q1_records(
         ledger, lambda snapshot: plan_q1_import(snapshot, entries, settings, recorded_at=recorded_at, load=load,
-                                                active=active),
+                                                active=active, listed=listed),
         now=recorded_at, backup_dir=backup_dir,
     )
 
@@ -988,8 +1116,9 @@ def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) ->
 
     Rows with data status Fresh are the headline. Lines priced from a stale forecast are counted in
     ``stale_excluded`` and, when there are any, have cumulative rows of their own. Rows with method As recorded grade
-    each line with the method it was priced with; the rows of the two named methods grade both on the same lines,
-    over all flag groups.
+    each line with the method it was priced with; the rows of the named methods grade each of them on the same lines,
+    over all flag groups. The method with player cases differs from robust bias v1 only on lines with an uncertain or a
+    returning player.
     """
     every = market_cases(settled)
     stale = [case for case in every if case.stale]
@@ -1003,7 +1132,10 @@ def market_evaluation_rows(settled: Sequence[Q1Revision], *, as_of: datetime) ->
     if stale:
         rows += _market_rows(stale, (), STALE_DATA, (None,), as_of)
     both = [case for case in fresh if case.priced.get("shadow")]
-    for method in (METHOD, PREVIOUS_METHOD) if both else ():
+    methods = [METHOD, PREVIOUS_METHOD] if both else []
+    if any(case.priced.get("method") == CASES_METHOD for case in both):
+        methods.append(CASES_METHOD)  # From the first line with an uncertain or a returning player on.
+    for method in methods:
         rows += _market_rows([_graded_by(case, method) for case in both], (), FRESH_DATA, (None,), as_of,
                              method=METHOD_LABELS[method], groups=("All",))
     return rows
@@ -1059,7 +1191,14 @@ def _market_fields(item: Q1Revision | None) -> dict:
         for name in ("line", "edge", "p_over", "p_push", "side", "ev", "min_odds", "fair_line", "tier"):
             fields[f"{market}_{name}"] = priced.get(name) if priced else None
         fields[f"{market}_result"] = graded.get("result")
-    return {**fields, **_bias_columns(item.signal if item else {}, BIAS_COLUMNS)}
+        fields[f"{market}_tier_reason"] = priced.get("tier_reason") if priced else None
+    return {**fields, **_bias_columns(item.signal if item else {}, BIAS_COLUMNS),
+            **_player_fields(item.entry if item else {})}
+
+
+def _player_fields(entry: Mapping) -> dict:
+    stored = entry.get("case_players")
+    return {"uncertain_players": uncertain_names(stored) or None, "returning_players": return_text(stored) or None}
 
 
 def _bias_columns(signal: Mapping, names: Sequence[str]) -> dict:
@@ -1164,9 +1303,41 @@ def journal_rows(settled: Sequence[Q1Revision]) -> list[dict]:
                 row[f"{market}_{name}"] = priced.get(name)
             row.update({f"{market}_actual": graded.get("actual"), f"{market}_result": graded.get("result"),
                         f"{market}_profit": graded.get("profit")})
+            row.update({f"{market}_main_{name}": (priced.get("main") or {}).get(name)
+                        for name in ("ev_robust", "tier")})
         row.update(_bias_columns(signal, (*BIAS_COLUMNS, *SHADOW_COLUMNS)))
+        row.update(_player_fields(entry))
         rows.append(row)
     return sorted(rows, key=lambda row: (row["recorded_pl"], row["fixture_id"], row["revision"]), reverse=True)
+
+
+def case_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision]) -> list[dict]:
+    """The possible lineups of the shown revision of each game, newest date first, with the worst case of each line."""
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    output = []
+    for item in _display(settled).values():
+        entry, markets = item.entry, item.signal.get("markets") or {}
+        fixture = fixtures.get(entry["fixture_id"])
+        if fixture is not None and _present(item, fixture) is None:
+            continue
+        for number, case in enumerate(item.signal.get("cases") or (), start=1):
+            points = case["points"] or {}
+            row = {
+                "fixture_id": entry["fixture_id"], "game_date": entry["game_date"],
+                "matchup": f"{entry['away_team_id']} @ {entry['home_team_id']}", "revision": entry["revision"],
+                "case": number, "main": "Yes" if case["main"] else "", "who_plays": case["who_plays"],
+                "home_missing": case["home_missing"], "away_missing": case["away_missing"],
+                **{f"{market}_q1": points.get(market) for market in MARKETS},
+            }
+            for market in MARKETS:
+                priced = markets.get(market) or {}
+                own = (priced.get("cases") or [None] * number)[number - 1] or {}
+                row.update({f"{market}_line": priced.get("line"), f"{market}_side": priced.get("side"),
+                            f"{market}_ev_robust": own.get("ev_robust"), f"{market}_case_side": own.get("side"),
+                            f"{market}_worst": "Yes" if own and priced.get("worst_case") == number - 1 else ""})
+            output.append(row)
+    output.sort(key=lambda row: (row["fixture_id"], row["case"]))
+    return sorted(output, key=lambda row: row["game_date"], reverse=True)
 
 
 def _names(core: Mapping[tuple[str, str], str], fixture_id: str, side: str) -> str:
@@ -1199,7 +1370,9 @@ def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now
             flags = f"flags {stored['home_missing'] or '?'}/{stored['away_missing'] or '?'} {stored['flag_status']}"
             tiers = ", ".join(f"{market} {priced['tier']}" for market, priced in
                               ((item.signal.get("markets") or {}) if item else {}).items() if priced)
-            status = f"Stored r{stored['revision']}: {flags}" + (f"; {tiers}" if tiers else "")
+            uncertain, returns = uncertain_names(stored.get("case_players")), return_text(stored.get("case_players"))
+            status = f"Stored r{stored['revision']}: {flags}" + "".join(
+                f"; {part}" for part in (tiers, f"uncertain: {uncertain}" if uncertain else "", returns) if part)
         output.append({
             **{key: fixture.get(key) for key in ("fixture_id", "game_date", "away_team_id", "home_team_id",
                                                  "tipoff_utc", "fixture_state")},
@@ -1351,6 +1524,9 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
                                                                       message=message, active=active))
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, settled, now=now, core=core))
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
+    write_csv(output / CASE_FILE, CASE_COLUMNS, case_rows(snapshot, settled))
+    write_csv(output / RECORD_FILE, RECORD_COLUMNS, record_rows(snapshot))
+    write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(snapshot, as_of=now))
     write_csv(output / POINT_FILE, POINT_COLUMNS,
               point_evaluation_rows(point_cases(snapshot, accepted, settled), as_of=now))
     write_csv(output / MARKET_FILE, MARKET_COLUMNS, market_evaluation_rows(settled, as_of=now))

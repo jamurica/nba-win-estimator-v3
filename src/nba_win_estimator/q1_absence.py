@@ -142,7 +142,8 @@ class CoreIndex:
         position = bisect_left(self.appearance_dates.get(athlete, []), before)
         return self.appearances[athlete][position - 1][2] if position else None
 
-    def core(self, team: str, season: int, before: date) -> CoreList:
+    def core(self, team: str, season: int, before: date, size: int = CORE_SIZE) -> CoreList:
+        """The ``size`` players with most minutes. A longer list starts with the same core five."""
         window, source = self._window(team, season, before)
         minutes: Counter = Counter()
         games: Counter = Counter()
@@ -156,7 +157,7 @@ class CoreIndex:
         players = []
         skipped = []
         for athlete in ranked:
-            if len(players) == CORE_SIZE:
+            if len(players) == size:
                 break
             if self.latest_team_before(athlete, before) != team:
                 skipped.append(athlete)

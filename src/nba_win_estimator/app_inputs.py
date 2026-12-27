@@ -21,6 +21,7 @@ from . import closing_lines, run_state
 from .current_data import LEAGUE_ZONE, utc_datetime
 from .forecast_ledger import fixture_key, manual_scores, utc_text
 from .members import RECIPES
+from .player_status import SIDES, clean_players, core_out
 from .q1_absence import CORE_SIZE
 from .q1_comparison import gate_settings
 from .q1_market import flag_value, q1_line, q1_settings
@@ -57,7 +58,10 @@ CLOSING_FIELDS = tuple(closing_lines.ENTRY_FIELDS.values())
 CLOSING_MARKET_OF = {name: market for market, name in closing_lines.ENTRY_FIELDS.items()}
 # Absences of the core players, kept in data/inputs only: whether a side was checked and the players ticked out.
 TICK_FIELDS = ("home_checked", "away_checked", "home_out", "away_out")
-GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS, *TICK_FIELDS)
+# The status of every listed player of a checked side. The names marked out above are taken from it. Rows saved up to
+# v5.2 have none, and a flag typed as 0, 1 or 2+ removes it.
+PLAYER_FIELDS = ("home_players", "away_players")
+GAME_FIELDS = (*IDENTITY, "line", "notes", *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS, *TICK_FIELDS, *PLAYER_FIELDS)
 RESULT_IDENTITY = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
 VALUE_FIELDS = (*LINE_FIELDS, *Q1_FIELDS, "q1_notes", *CLOSING_FIELDS)
 NOT_VALUES = {*RESULT_IDENTITY, "fixture_key", "saved_at_utc"}  # What a saved row says about its game, not about a value.
@@ -369,6 +373,11 @@ def _ticks(row: Mapping, side: str) -> tuple[bool, list[str] | None]:
     return True, names  # Ticking a player checks the side.
 
 
+def side_players(row: Mapping, side: str) -> list[dict]:
+    """The statuses of one side of a saved row; empty for a row saved without them."""
+    return list(row.get(f"{side}_players") or []) if row.get(f"{side}_checked") else []
+
+
 def saved_values(row: Mapping) -> dict:
     """What a saved row says, whenever it was saved: two rows with the same values say the same."""
     return {name: float(value) if isinstance(value, int | float) and not isinstance(value, bool) else value
@@ -437,6 +446,9 @@ def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixture
             values["notes"] = _note(row.get("notes"))
             for side in ("home", "away"):
                 flag = _flag(row.get(f"{side}_missing"))
+                players = clean_players(row.get(f"{side}_players") or [], side)
+                if players:
+                    row = {**row, f"{side}_checked": True, f"{side}_out": core_out(players)}
                 checked, names = _ticks(row, side)
                 if checked:
                     derived = flag_from_ticks(names or [])
@@ -447,6 +459,8 @@ def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixture
                 values[f"{side}_missing"] = flag
                 values[f"{side}_checked"] = checked
                 values[f"{side}_out"] = names
+                if players:
+                    values[f"{side}_players"] = players
             for market in ("total", "home", "away"):
                 values[f"{market}_line"] = q1_line(_blank(row.get(f"{market}_line")), market)
             values["q1_notes"] = _note(row.get("q1_notes"))
@@ -567,6 +581,19 @@ def _cell(value: object) -> object:
     return value
 
 
+def _typed_players(saved: Mapping) -> dict:
+    """The player statuses of a saved row for the import, with the time they were saved. Unreadable ones are left out:
+    the flag was saved with them and stays."""
+    players = {}
+    for side in SIDES:
+        try:
+            players[side] = clean_players(side_players(saved, side), side)
+        except (ValueError, TypeError):
+            continue
+    players = {side: rows for side, rows in players.items() if rows}
+    return {"players": players, "typed_at_utc": saved.get("saved_at_utc")} if players else {}
+
+
 def _game_rows(data_dir: Path, fixtures: Mapping[str, dict]) -> list[tuple[dict, dict]]:
     """Saved rows whose fixture the export still lists with the same identity, in export order."""
     by_day: dict[str, dict[str, dict]] = {}
@@ -611,7 +638,7 @@ def read_app_inputs(data_dir: Path, request: Mapping | None = None) -> tuple[dic
             continue
         q1_entries.append({**{key: saved[key] for key in IDENTITY},
                            **{name: _cell(saved.get(name)) for name in Q1_FIELDS},
-                           "notes": saved.get("q1_notes"), "row": len(q1_entries) + 1})
+                           "notes": saved.get("q1_notes"), "row": len(q1_entries) + 1, **_typed_players(saved)})
     entries = []
     for key, saved in sorted(load_results(data_dir).items()):
         queued = fixtures.results.get(key)

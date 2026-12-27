@@ -27,6 +27,7 @@ from .bias_pricing import (
     BLOCK_DAYS,
     BOOTSTRAP_SEED,
     BOOTSTRAP_TRIALS,
+    CASES_METHOD,
     METHOD,
     METHOD_LABELS,
     MIN_BLOCKS,
@@ -62,7 +63,7 @@ ENTRY_FIELDS = {"total": "closing_line", "q1_total": "closing_q1_total", "q1_hom
 MANUAL_SOURCE = "manual"
 WINDOW = timedelta(days=7)
 SEGMENTS = ("A", "B", "A+B", "PASS")
-METHODS = (AS_RECORDED, METHOD_LABELS[METHOD], METHOD_LABELS[PREVIOUS_METHOD])
+METHODS = (AS_RECORDED, METHOD_LABELS[METHOD], METHOD_LABELS[PREVIOUS_METHOD], METHOD_LABELS[CASES_METHOD])
 MIN_DATES = 20
 PRIMARY = {"data_status": FRESH_DATA, "market": MARKET_LABELS["total"], "method": AS_RECORDED, "segment": "A+B"}
 PRIMARY_MIN_LINES = 100
@@ -239,10 +240,10 @@ def clv_points(side: str, line: float, closing: float) -> float:
     raise ValueError(f"Unknown side {side!r}")
 
 
-def _sides(priced: Mapping) -> dict:
+def _sides(priced: Mapping, methods: Sequence[str] = (METHOD, PREVIOUS_METHOD)) -> dict:
     sides = {AS_RECORDED: (priced["side"], priced.get("tier") or "PASS")}
     if priced.get("shadow"):
-        for method in (METHOD, PREVIOUS_METHOD):
+        for method in methods:
             try:
                 chosen = _by_method(priced, method)
             except (KeyError, ValueError):
@@ -265,14 +266,18 @@ def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
             continue
         cases.append(_case(item.line, "total", item.line["line"], item.line["recorded_at_utc"], item.stale,
                            _sides(item.signal), closings, schedule))
-    for revision in settle_q1(snapshot):
-        if revision.kind not in ("evaluated", "pending"):
-            continue
+    revisions = [item for item in settle_q1(snapshot) if item.kind in ("evaluated", "pending")]
+    # The player cases price Q1 lines only, so their method has no rows for totals and none before the first such line.
+    methods = [METHOD, PREVIOUS_METHOD]
+    if any(priced and priced.get("method") == CASES_METHOD for item in revisions
+           for priced in (item.signal.get("markets") or {}).values()):
+        methods.append(CASES_METHOD)
+    for revision in revisions:
         for name, priced in (revision.signal.get("markets") or {}).items():
             if not priced or not priced.get("side"):
                 continue
             cases.append(_case(revision.entry, f"q1_{name}", priced["line"], revision.entry["recorded_at_utc"],
-                               revision.stale, _sides(priced), closings, schedule))
+                               revision.stale, _sides(priced, methods), closings, schedule))
     return sorted(cases, key=lambda case: (case.tipoff, case.fixture["fixture_id"], CLOSING_MARKETS.index(case.market)))
 
 
@@ -380,6 +385,8 @@ def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
                    if method == AS_RECORDED or any(method in case.sides for case in members)]
         for market in CLOSING_MARKETS:
             for method in methods:
+                if method == METHOD_LABELS[CASES_METHOD] and market == "total":
+                    continue
                 eligible = [case for case in members if case.market == market and method in case.sides]
                 for segment in SEGMENTS:
                     chosen = [case for case in eligible if _in_segment(case.sides[method][1], segment)]

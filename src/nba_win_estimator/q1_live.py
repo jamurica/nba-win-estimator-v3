@@ -18,6 +18,7 @@ from .current_data import FINAL, SUPPORTED_SEASON, GameObservation, utc_datetime
 from .data import Game
 from .forecast_ledger import LedgerSnapshot, Q1Records, append_q1_records, utc_text
 from .freshness import assess
+from .player_status import appearance_rows, listed_players
 from .q1_market import (
     ACTIVE_B0,
     b0_row,
@@ -37,6 +38,13 @@ CORE_FILE = "q1_core_players.csv"
 CORE_COLUMNS = (
     "fixture_id", "game_date", "side", "team_id", "rank", "athlete_name", "window_minutes", "window_games",
     "window_start", "window_end", "core_source", "boxes_through",
+)
+# The eight players of each team by minutes and its long absences. The core lists above stay as they were.
+LIST_FILE = "q1_player_list.csv"
+LIST_COLUMNS = (
+    "fixture_id", "game_date", "side", "team_id", "rank", "athlete_id", "athlete_name", "player_group",
+    "missed_games", "first_missed", "returned_on", "window_minutes", "window_games", "window_start", "window_end",
+    "core_source", "boxes_through",
 )
 CORE_DAYS = 7
 NO_MODEL = "No Q1 model is registered for this NBA date. Run 16 Fit Q1 Model."
@@ -266,11 +274,12 @@ def _tracked(snapshot: LedgerSnapshot) -> set[str]:
 
 def record_q1(
     ledger: Path, *, reports: Sequence[dict], now: datetime, issue: dict | None = None,
-    backup_dir: Path | None = None,
+    backup_dir: Path | None = None, index: Any = None,
 ) -> tuple[LedgerSnapshot, dict]:
     """Append new Q1 observations for fixtures with Q1 forecasts or inputs and, with ``issue``, this update's
     Q1 forecasts. ``issue`` holds the keyword arguments of :func:`plan_issue` except the snapshot, and optionally
-    ``challenger``: the keyword arguments of :func:`plan_challenger` other than the shared ones."""
+    ``challenger``: the keyword arguments of :func:`plan_challenger` other than the shared ones. ``index`` holds the
+    player boxes that say whether the players with a stored status appeared."""
 
     def plan(snapshot: LedgerSnapshot) -> tuple[Q1Records, dict]:
         options = dict(issue or {})
@@ -284,7 +293,8 @@ def record_q1(
         stamp = utc_text(now)
         observed = [row for row in reports if row["fixture_id"] in tracked and row["observed_at_utc"] <= stamp]
         results = result_rows(snapshot, observed, now=now)
-        return Q1Records(forecasts=forecasts, results=results, model_forecasts=ridges), {
+        appearances = appearance_rows(snapshot, index, now=now)
+        return Q1Records(forecasts=forecasts, results=results, model_forecasts=ridges, appearances=appearances), {
             "q1_forecasts_issued": sum(row["variant"] == "b0" for row in forecasts),
             "q1_fallback_forecasts": sum(row["variant"] == "b0" and row["source"] == "fallback_v3" for row in forecasts),
             "q1_challenger_issued": len(ridges), "q1_skipped": [*skipped, *ridge_skipped],
@@ -297,16 +307,18 @@ def record_q1(
 # --- Core-player lists -----------------------------------------------------------------------------------------
 
 
+def _listed_fixtures(snapshot: LedgerSnapshot, now: datetime) -> list[dict]:
+    """The eligible fixtures of the next week."""
+    return [fixture for fixture in snapshot.fixtures if fixture.get("tipoff_utc") and eligible_fixture(fixture)
+            and now <= utc_datetime(fixture["tipoff_utc"]) <= now + timedelta(days=CORE_DAYS)]
+
+
 def core_lists(context: Q1Context, snapshot: LedgerSnapshot, *, now: datetime) -> tuple[list[dict], dict]:
     """Core players of each eligible fixture in the next week, from player boxes on earlier NBA dates only."""
     if context.index is None:
         return [], {}
     rows, names = [], {}
-    for fixture in snapshot.fixtures:
-        tipoff = fixture.get("tipoff_utc")
-        if not tipoff or not eligible_fixture(fixture) or not now <= utc_datetime(tipoff) <= now + timedelta(
-                days=CORE_DAYS):
-            continue
+    for fixture in _listed_fixtures(snapshot, now):
         day = datetime.fromisoformat(fixture["game_date"]).date()
         for side in ("home", "away"):
             team = fixture[f"{side}_team_id"]
@@ -323,6 +335,38 @@ def core_lists(context: Q1Context, snapshot: LedgerSnapshot, *, now: datetime) -
             } for player in core.players)
     rows.sort(key=lambda row: (row["game_date"], row["fixture_id"], row["side"] != "away", row["rank"]))
     return rows, names
+
+
+def player_lists(context: Q1Context, snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
+    """The eight players and the long absences of both teams of each eligible fixture in the next week."""
+    if context.index is None:
+        return []
+    rows = []
+    for fixture in _listed_fixtures(snapshot, now):
+        day = datetime.fromisoformat(fixture["game_date"]).date()
+        for side in ("home", "away"):
+            team = fixture[f"{side}_team_id"]
+            rows.extend({"fixture_id": fixture["fixture_id"], "game_date": fixture["game_date"], "side": side,
+                         "team_id": team, **player, "boxes_through": context.boxes_through}
+                        for player in listed_players(context.index, team, fixture["season_end_year"], day))
+    return sorted(rows, key=lambda row: (row["game_date"], row["fixture_id"], row["side"] != "away", row["rank"]))
+
+
+def lists_by_side(rows: Iterable[Mapping]) -> dict[tuple[str, str, str], list[Mapping]]:
+    """The listed players by fixture, NBA date and side."""
+    output: dict[tuple[str, str, str], list[Mapping]] = {}
+    for row in rows:
+        output.setdefault((row["fixture_id"], row["game_date"], row["side"]), []).append(row)
+    return output
+
+
+def stored_lists(output: Path) -> list[dict]:
+    """The rows of the last written player list; empty before the first Daily Update that writes one."""
+    path = output / LIST_FILE
+    if not path.is_file():
+        return []
+    with path.open(encoding="utf-8", newline="") as stream:
+        return list(csv.DictReader(stream))
 
 
 def stored_core(output: Path) -> dict[tuple[str, str], str]:
@@ -400,13 +444,16 @@ def q1_step(
     ledger = output / "forecast_ledger.sqlite3"
     load = registry_loader(data_dir)
     reports = [*api_reports(observations), *espn_reports(context, games)]
-    _, recorded = record_q1(ledger, reports=reports, now=now, backup_dir=backup_dir)
+    snapshot, recorded = record_q1(ledger, reports=reports, now=now, backup_dir=backup_dir, index=context.index)
+    if context.index is not None:
+        write_csv(output / LIST_FILE, LIST_COLUMNS, player_lists(context, snapshot, now=now))
+    listed = lists_by_side(stored_lists(output))
     report = Q1Import()
     if q1 is not None and q1.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": q1["error"]})
     elif q1 is not None:
         _, report = import_q1_inputs(ledger, q1.get("entries", ()), q1["settings"], load=load, now=now,
-                                     backup_dir=backup_dir, active=context.active)
+                                     backup_dir=backup_dir, active=context.active, listed=listed)
     skipped = list((issued or {}).get("q1_skipped", ()))
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS, [
         {**row, "as_of_utc": utc_text(now)} for row in [*report.issues, *skipped]])
@@ -428,6 +475,7 @@ def q1_step(
         "q1_challenger": context.challenger.model_version if context.challenger else "",
         "q1_active_model": context.active, "q1_message": context.message,
         "q1_results_recorded": recorded["q1_results_recorded"], "q1_inputs_recorded": report.recorded,
+        **({"q1_statuses_recorded": report.statuses} if report.statuses else {}),
         "q1_inputs_repaired": report.repaired, "q1_inputs_repriced": report.repriced, "q1_input_issues": len(report.issues) + len(skipped), **counts,
     }
     if context.index is not None:
