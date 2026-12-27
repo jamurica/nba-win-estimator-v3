@@ -22,6 +22,7 @@ from .handicap_data import (
     BOOKS,
     CONTRADICTION_P,
     CONTRADICTION_POINTS,
+    CONTRADICTS,
     MIN_OTHERS,
     PINNACLE,
     Game,
@@ -384,8 +385,9 @@ def winner_bets(pairs: Pairs, e: np.ndarray, result: np.ndarray, scored: Sequenc
                 np.where(home, pairs.chance, 1 - pairs.chance)[rows])
 
 
-def part_b(games: Sequence[Game], lines: Lines, ok: np.ndarray) -> dict:
-    result = scored_margin(games)
+def part_b(games: Sequence[Game], lines: Lines, reason: np.ndarray) -> dict:
+    """``reason`` comes from ``wrong_rows``: one version of the slope takes the contradicting rows back."""
+    result, ok = scored_margin(games), reason == ""
     rows, bets, weights = [], [], []
 
     def study(name: str, pairs: Pairs, periods: Mapping[str, Sequence[int]], reverse: bool = False) -> None:
@@ -419,7 +421,8 @@ def part_b(games: Sequence[Game], lines: Lines, ok: np.ndarray) -> dict:
     study(PRIMARY_B, primary, PERIODS)
     study("price-adjusted", pair_up(lines, ok, adjust=True), PERIODS)
     study("margin removed by the power method", pair_up(lines, ok, method=power), PERIODS)
-    study("with rows that contradict the winner's odds", pair_up(lines, ok, keep_contradictions=True), PERIODS)
+    study("with rows that contradict the winner's odds", pair_up(lines, ok | (reason == CONTRADICTS),
+                                                                keep_contradictions=True), PERIODS)
     own = lines_of_a(games)
     study(REPLICATED, pair_up(own, np.ones(len(own.line), dtype=bool)), {"2018-19 to January 2023": REPLICATION})
     study(REVERSED, primary, PERIODS, reverse=True)
@@ -709,7 +712,10 @@ def check_part_d(rows: Sequence[Mapping], games: Sequence[Game], with_m5b: Mappi
 
 
 def suspicious(tables: Mapping[str, Sequence[Mapping]]) -> list[str]:
-    """Everything that is too good to be believed without a search for leakage and data errors."""
+    """Everything that is too good to be believed without a search for leakage and data errors.
+
+    Bets on the winner have uneven odds, so their win rate says nothing by itself and is not flagged.
+    """
     found = []
     for table, rows in tables.items():
         for row in rows:
@@ -768,7 +774,7 @@ def run(args: argparse.Namespace) -> dict:
     agreement = compare_datasets(games, markets)
     print("Lines compared; now reading results", flush=True)
     c = part_c(games, markets)
-    b = part_b(games, handicaps, wrong_rows(handicaps) == "")
+    b = part_b(games, handicaps, wrong_rows(handicaps))
     print("Parts B and C done", flush=True)
     a = part_a(games, args.workers)
     print("Part A done", flush=True)

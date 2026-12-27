@@ -277,6 +277,9 @@ def bad_margin(first: np.ndarray, second: np.ndarray) -> np.ndarray:
     return ~((total >= BOOK_MARGIN[0]) & (total <= BOOK_MARGIN[1]))
 
 
+CONTRADICTS = "contradicts the winner's odds"
+
+
 def wrong_rows(lines: Lines) -> np.ndarray:
     """The first rule each row breaks, or an empty string. Results are not used."""
     reason = np.full(len(lines.line), "", dtype=object)
@@ -293,7 +296,7 @@ def wrong_rows(lines: Lines) -> np.ndarray:
     mark("reversed sign", (count >= 2) & (np.abs(lines.line - middle) >= REVERSED_GAP)
          & (np.abs(-lines.line - middle) <= REVERSED_FIT))
     p = winner_probability(lines)
-    mark("contradicts the winner's odds", ((p >= CONTRADICTION_P) & (lines.line <= 0))
+    mark(CONTRADICTS, ((p >= CONTRADICTION_P) & (lines.line <= 0))
          | ((p <= 1 - CONTRADICTION_P) & (lines.line >= 0)))
     return reason
 

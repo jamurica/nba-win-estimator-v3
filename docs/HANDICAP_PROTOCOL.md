@@ -177,6 +177,16 @@ Smallest true effect found in 80% of samples: 2.8 standard errors on development
 - An independent reviewer without prior context recomputes the main numbers with own code. Confirmed findings are fixed and the study is rerun into a new directory; earlier runs are kept.
 - The private data copy has the same checksums before and after.
 
+## Corrections after the results (2026-12-27)
+
+An independent reviewer recomputed the main numbers with own code and found no error in them. No rule, variant, threshold or period changed. The text above stays as it was committed.
+
+- **Corrected code.** The Part B slope "with the rows that contradict the winner's odds" brought back only the 82 rows that are 4 points or more away, not the 80 on the wrong side. It now brings back both. This version is reported next to the primary test and decides nothing.
+- **Two smallest effects were stated too low.** From the intervals of the run, the replication of Part B on dataset A can find a slope of 1.35, not 0.89, and *t* against the median 0.40 for handicaps and 0.43 for totals, not 0.35. The formula ignored that errors have fat tails and that games of the same days move together.
+- **Details the text left open.** Elo also learns from playoff and neutral games. The form of a team uses every earlier game of the season with a line. The 14 games with different scores are not scored, but they still feed Elo and form. The flag for a win rate above 55% leaves out bets on the winner, whose odds are uneven.
+- **What a "no" in Part A covers.** Both variants learn the mean of (result − line), while a cover depends on its median. Favourites by 0.5 to 6.5 points miss the line by 0.6 to 0.7 points on average, yet cover 50% to 51%. A model fitted directly to covers was not tested and is not added now.
+- **Tests.** The reviewer planted 29 effective mistakes in copies of the code and the tests caught 17. Tests for the other 12 were added.
+
 ## Reproduce
 
 ```powershell

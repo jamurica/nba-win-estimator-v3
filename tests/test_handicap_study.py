@@ -2,6 +2,7 @@
 
 import csv
 import math
+from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -254,6 +255,8 @@ def test_a_strong_penalty_returns_the_line_and_a_weak_one_finds_the_effect():
     trees = hm.boosting_forecasts(x[:3000], y[:3000], x[3000:], 1)
     assert set(trees) == {(1, n) for n in hm.TREES}
     assert np.corrcoef(trees[(1, 300)], x[3000:, 3])[0, 1] > 0.9
+    others = np.concatenate([x[3000:3010], 50 + 9 * x[3010:]])  # the other new games must not matter
+    assert np.array_equal(found[100.0][:10], hm.ridge_forecasts(x[:3000], y[:3000], others)[100.0][:10])
     nothing = hm.boosting_forecasts(x[:3000], np.zeros(3000), x[3000:], 1)
     assert np.all(nothing[(1, 25)] == 0)  # it starts at the line
 
@@ -314,6 +317,13 @@ def test_cover_rates_take_the_side_of_the_home_team_or_the_favourite():
     assert rows["favourite by 0.5 to 3"]["p_holm"] > 0.05
 
 
+def test_cover_rates_never_read_the_confirmation_seasons_of_part_a():
+    games = make_games(range(2008, 2027), 100)
+    changed = [replace(g, home_score=g.home_score + 30) if g.season >= 2023 else g for g in games]
+    x = hm.features(games)
+    assert hs.cover_rates(games, x) == hs.cover_rates(changed, x)
+
+
 # --- Statistics and bets ---------------------------------------------------------------------------------------
 
 
@@ -337,6 +347,8 @@ def test_a_push_returns_the_stake_and_counts_in_the_return_only():
     assert (row["bets"], row["won"], row["lost"], row["pushes"]) == (4, 2, 1, 1)
     assert row["win_rate"] == pytest.approx(2 / 3) and row["return"] == pytest.approx(25)
     assert row["above_price"] == pytest.approx(2 / 3 - 0.5)
+    dearer = hs.bet_table(hs.Cohort.of(games, np.arange(200)), replace(bets, fair=np.full(4, 0.6)))
+    assert dearer["win_rate"] == row["win_rate"] and dearer["above_price"] == pytest.approx(2 / 3 - 0.6)
 
 
 def test_one_bet_per_game_takes_the_highest_score_and_the_first_bookmaker_of_a_tie():
@@ -372,13 +384,13 @@ def part_b_sample(share, seed=11):
 
 def test_part_b_finds_a_planted_slope_and_rejects_a_zero_one():
     games, lines = part_b_sample(1.0)
-    found = hs.part_b(games, lines, np.ones(len(lines.line), dtype=bool))
+    found = hs.part_b(games, lines, hd.wrong_rows(lines))
     own = {r["period"]: r for r in found["rows"] if r["version"] == hs.PRIMARY_B}
     assert own["development"]["slope"] == pytest.approx(1, abs=0.25)
     assert found["decision"]["adds information"]
     assert next(r for r in found["bets"] if r["period"] == "both")["return"] > 0
     games, lines = part_b_sample(0.0)
-    found = hs.part_b(games, lines, np.ones(len(lines.line), dtype=bool))
+    found = hs.part_b(games, lines, hd.wrong_rows(lines))
     assert not any(found["decision"].values())
 
 
@@ -419,6 +431,83 @@ def test_the_weight_comes_from_earlier_seasons_and_stays_between_zero_and_one():
     found = hs.earlier_slopes(season, x, y, np.ones(150, dtype=bool), (2009, 2010))
     assert found[2009]["raw"] == pytest.approx(3) and found[2009]["used"] == 1
     assert found[2010]["raw"] == pytest.approx(-3) and found[2010]["used"] == 0
+
+
+def test_the_errors_behind_a_bet_come_from_earlier_seasons_only():
+    games = make_games((2008, 2009, 2010), 600, sd=6)
+    lines = winner_lines(games, np.asarray([g.line for g in games]))
+    pairs = hs.pair_up(lines, np.ones(len(lines.line), dtype=bool))
+    pairs = replace(pairs, d=np.where(lines.season == 2010, np.random.default_rng(2).choice([-0.45, 0.45], len(pairs.d)), 0),
+                    usable=np.ones(len(pairs.d), dtype=bool))
+    result = hs.scored_margin(games)
+    season = np.asarray([g.season for g in games] + [0])
+    for changed, same in ((2010, True), (2009, False)):
+        # A shift of 0.45 only just pays; one season of errors 50 points larger takes all its bets away.
+        line = np.asarray([g.line for g in games] + [0])
+        other = np.where(season == changed, result + np.where(result >= line, 50, -50), result)
+        chosen = [hs.handicap_bets(pairs, r, (2010,), {2010: 1.0}).game.tolist() for r in (result, other)]
+        assert len(chosen[0]) == 600 and (chosen[0] == chosen[1]) == same
+
+
+def test_games_outside_the_cohort_never_enter_part_b():
+    games, lines = part_b_sample(0.0)
+    games = [replace(g, neutral=True, home_score=g.home_score + 50) if i % 5 == 0 else g for i, g in enumerate(games)]
+    result = hs.scored_margin(games)
+    assert np.isnan(result[::5]).all() and np.isfinite(result[1::5]).all()
+    found = hs.part_b(games, lines, hd.wrong_rows(lines))
+    counted = {r["period"]: r["games"] for r in found["rows"] if r["version"] == hs.PRIMARY_B}
+    assert counted["development"] == 7 * 480 and counted["confirmation"] == 3 * 480
+
+
+def test_every_row_that_contradicts_the_winners_odds_returns_in_its_own_version():
+    games = make_games(range(2008, 2019), 600)
+    implied = np.asarray([np.clip(g.line, -11, 11) for g in games])
+    offered = implied.copy()
+    last = np.flatnonzero(np.asarray([g.season for g in games]) == 2018)
+    wrong_side = last[implied[last] >= 6][:7]
+    far = last[(implied[last] >= 0) & (implied[last] <= 3)][:5]
+    offered[wrong_side], offered[far] = -0.5, implied[far] + 7
+    lines = winner_lines(games, implied, 1, offered)
+    reason = hd.wrong_rows(lines)
+    assert Counter(reason.tolist()) == {"": 6600 - 7, hd.CONTRADICTS: 7}
+    ok, _, table = hs.usable_rows(lines, make_lines("total", [2018], [0], [0], [200]))
+    assert np.flatnonzero(~ok).tolist() == sorted([*wrong_side, *far])
+    assert {r["reason"]: r["rows"] for r in table if r["market"] == "handicap"} == {
+        "usable": 6588, hd.CONTRADICTS: 7, "4 points or more from the winner's odds": 5}
+    rows = {(r["version"], r["period"]): r["rows"] for r in hs.part_b(games, lines, reason)["rows"]}
+    assert rows[(hs.PRIMARY_B, "confirmation")] == 1800 - 12
+    assert rows[("with rows that contradict the winner's odds", "confirmation")] == 1800
+
+
+def test_a_cheap_side_moves_the_offered_line_towards_it():
+    lines = make_lines("handicap", [2010, 2010], [0, 1], [0, 0], [5.0, -5.0], first=[1.8, 2.05], second=[2.05, 1.8],
+                       win_home=1.9, win_away=1.9)
+    moved = hs.pair_up(lines, np.ones(2, dtype=bool), adjust=True).line - lines.line
+    assert moved == pytest.approx([(2.05 / 3.85 - 0.5) / 0.033, -(2.05 / 3.85 - 0.5) / 0.033]) and moved[0] > 0
+
+
+def test_the_price_adjusted_slope_measures_the_result_from_the_adjusted_line():
+    games = make_games(range(2008, 2019), 600)
+    rng = np.random.default_rng(13)
+    lean = rng.choice([-0.06, 0, 0.06], len(games))  # chance the prices add to the home side: up to 1.8 points
+    truth = np.asarray([np.clip(g.line, -11, 11) for g in games]) + lean / hs.PRICE_PER_POINT
+    games = [replace(g, home_score=g.away_score + int(round(v) or 1)) for g, v in
+             zip(games, truth + rng.normal(0, 2, len(games)), strict=True)]
+    lines = winner_lines(games, truth + rng.choice([-1.0, 1.0], len(games)), 1, truth - lean / hs.PRICE_PER_POINT)
+    lines = replace(lines, first=1 / (1.04 * (0.5 + lean)), second=1 / (1.04 * (0.5 - lean)))
+    rows = {(r["version"], r["period"]): r["slope"] for r in hs.part_b(games, lines, hd.wrong_rows(lines))["rows"]}
+    # The offered handicap and its own price hold everything, so the winner's odds add nothing to the two together.
+    assert rows[("price-adjusted", "both")] == pytest.approx(0, abs=0.1)
+    assert rows[(hs.PRIMARY_B, "both")] > 0.3
+
+
+def test_part_b_is_decided_two_sided_on_development_and_one_sided_on_confirmation():
+    def rows(low, p5):
+        return [{"version": hs.PRIMARY_B, "period": "development", "ci": [low, 1.0], "p5": low + 0.1},
+                {"version": hs.PRIMARY_B, "period": "confirmation", "ci": [p5 - 0.1, 1.0], "p5": p5}]
+
+    for low, p5, expected in ((0.01, 0.05, True), (-0.01, 0.05, False), (0.01, -0.01, False)):
+        assert hs.decide_b(rows(low, p5), [])["adds information"] == expected
 
 
 # --- Part C ----------------------------------------------------------------------------------------------------
@@ -463,6 +552,32 @@ def test_the_gap_bets_on_the_side_that_gets_the_better_line():
         assert bets.odds.tolist() == [1.8, 2.1]  # home or over, then visitor or under
         assert bets.fair == pytest.approx([2.1 / 3.9, 1.8 / 3.9])
     assert len(hs.gap_bets(hs.Gaps(lines, np.asarray([-2.5, 2.5]), np.asarray([0.0, 0])), 1.0, 1.5).game) == 0
+
+
+def test_a_gap_needs_at_least_three_other_bookmakers():
+    games = make_games((2010,), 8)
+    game = np.repeat([0, 1], [3, 4])
+    lines = make_lines("total", [2010] * 7, game, [0, 1, 2, 0, 1, 2, 3], [200, 202, 202, 200, 202, 202, 203])
+    found = hs.gaps_of(games, lines, np.ones(7, dtype=bool))
+    assert set(found.lines.game.tolist()) == {1} and found.gap.tolist() == [-2, 0, 0, 1]
+
+
+def test_part_c_must_pass_every_check_with_and_without_large_gaps():
+    kinds = ("all", "without gaps of 3 or more")
+
+    def decided(changes):
+        bets = [{"market": "total", "gap": 1.0, "rows": kind, "period": period, "above_price_ci": [0.01, 0.1],
+                 "above_price_p": 0.01, "above_price_p5": 0.001, "return": 2.0, "return_ci": [0.5, 4.0],
+                 **changes.get((period, kind), {})}
+                for period in ("development", "confirmation", "both") for kind in kinds]
+        return hs.decide_c(bets, ["total"])["total"]
+
+    assert all(decided({}).values())
+    for kind in kinds:
+        for period, change in (("development", {"above_price_ci": [-0.01, 0.1]}), ("development", {"above_price_p": 0.06}),
+                               ("confirmation", {"above_price_p5": -0.001})):
+            found = decided({(period, kind): change})
+            assert not found[f"passes on {period}"] and not found["adds information"] and not found["worth building"]
 
 
 def test_two_interchangeable_bookmakers_give_one_half_whatever_the_results():
