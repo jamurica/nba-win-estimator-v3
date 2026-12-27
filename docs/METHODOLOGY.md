@@ -659,7 +659,7 @@ The lowest value over a set can only fall when a case is added, so an uncertain 
 
 A team whose absences were not checked has no flag. The lines of the game are then priced from B0 without any flag, as before, so an uncertain player of the other team changes no price. They stay PASS while only confirmed flags are priced.
 
-The groups are those of the list the statuses were saved with. When the core five change afterwards, the Inputs page asks to save them again.
+The groups are those of the list the statuses were saved with. When the core five change afterwards, the Inputs page asks to save them again. From tipoff on the saved groups stay.
 
 ### First game back
 

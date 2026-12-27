@@ -295,7 +295,7 @@ Each team lists the **eight players with the most minutes over its last 10 games
 
 The full-game total, its price and the win probability do not use statuses.
 
-**When the list changes after you saved.** New games can change who the core five are. The import prices the players in the groups they were saved in. When this matters for a player you marked, a box *Saved for an older player list* names him: save the game again to use the present list.
+**When the list changes after you saved.** New games can change who the core five are. The import prices the players in the groups they were saved in. When this matters for a player you marked, a box *Saved for an older player list* names him: save the game again to use the present list. After tipoff the game keeps the list it was saved with, so saving a closing line changes no flag.
 
 **One team not checked.** While a team is unchecked, Q1 lines are priced without any flag, as before. All open lineups then have the same price, and the grade is PASS by the default setting.
 
