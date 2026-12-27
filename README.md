@@ -12,7 +12,7 @@ The project began as a personal Excel workbook. Since v5.0.0 it no longer uses E
 
 - **Summary** shows in plain words what the model's picks would have earned, as a scoreboard and not as advice.
 - **Today** shows the slate with the Champion and ensemble forecasts, fair odds, priced total lines and Q1.
-- **Inputs, Results and Settings** take total lines, Q1 lines, flags for missing core players, closing lines, manual scores and settings.
+- **Inputs, Results and Settings** take total lines, Q1 lines, player statuses (out or uncertain), closing lines, manual scores and settings.
 - **Operations** starts every operation, from Daily Update to training, model changes and backups.
 - **Evaluation, Models, Journal and Data status** show how the forecasts did, which model is live and whether the data is complete.
 
@@ -28,7 +28,7 @@ The app listens on 127.0.0.1 only. It writes `data/inputs` and its run records i
 
 ## Q1 Points Estimator
 
-**B0** is the league's first-quarter (Q1) share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. **B0 + offsets** shifts it for missing core players (0, 1 or 2+ per team). Typed Q1 lines get probabilities, expected value and a provisional label from the active Q1 model.
+**B0** is the league's first-quarter (Q1) share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. **B0 + offsets** shifts it for missing core players (0, 1 or 2+ per team). When a core player is uncertain, a Q1 line is graded by the worst of the possible lineups. Typed Q1 lines get probabilities, expected value and a provisional label from the active Q1 model.
 
 A standalone Ridge **Challenger** runs in shadow beside B0. It keeps Q1 forecasts independent of the full-game ensemble; it was not more accurate in research. A non-inferiority gate on common prospective games decides whether it may become the active model, and only after you confirm it. Run **Fit Q1 Model** and **Train Q1 Challenger** once before the first Daily Update and again after each new ensemble version or Champion change. [Q1 methodology](docs/METHODOLOGY.md#q1-points-estimator-v10)
 

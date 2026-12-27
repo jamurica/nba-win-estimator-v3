@@ -450,6 +450,8 @@ Revisions follow the v4.1 rules. A change to any flag or line adds the next revi
 
 Since robust pricing, the probabilities, the fair line and the tier treat the bias as uncertain. See [Line pricing under an uncertain bias](#line-pricing-under-an-uncertain-bias).
 
+The flags can come from typed player statuses. An uncertain core player then opens several lineups, and the tier uses the worst of them. See [Player statuses in Q1 prices](#player-statuses-in-q1-prices).
+
 ### Results and settlement
 
 Q1 scores come from two sources: BALLDONTLIE period fields that sum to the final score, and ESPN linescores verified as in Phase A. Each source counts only when its final score matches the journal's accepted final. Agreeing sources give `Confirmed`. A single source is used alone. A disagreement stays open and keeps the fixture pending until operation `10` **Resolve Result Conflict** records which source to use, with a reason.
@@ -599,6 +601,7 @@ The market evaluations of both products add a method column:
 
 - **As recorded** grades each line as it was priced: the record that counts.
 - **Robust bias v1** and **Calibration median** grade both methods on the same settled lines: the fresh lines whose signal stores both prices.
+- **Robust bias v1 with player cases** is added for Q1 from the first line with an uncertain or a returning player on, again on the same lines. It differs from Robust bias v1 only on those lines.
 
 ### Data freshness
 
@@ -624,6 +627,64 @@ Operation `16` **Fit Q1 Model** first replays the active ensemble's calibration 
 - The current bias is a short-window median. Within a season the bias can change faster than 30 NBA dates show.
 - Normal approximations are used for the posterior and the credible interval. The bootstrap and the floor reduce, but do not remove, the risk of understating `SE_cur`.
 - The model still has no injury, rest or lineup information, while the market does.
+
+## Player statuses in Q1 prices
+
+The app takes a status for each player instead of a count of missing players. Nothing was fitted for this. The Q1 offsets, thresholds and the pricing rule are the ones above; a status only decides for which flags a line is priced.
+
+### Who is listed
+
+- **The eight.** The eight players of a team with the most minutes over its last 10 games, by the core rule of [Phase A](#method): the window is filled from the previous season while the team has fewer than five games, and a player who last played for another team is skipped. The first five are the core five.
+- **Long absences.** A player who was in the core five on the date of the first game he missed, has missed at least 10 consecutive games of the team in this season, and last played for this team. This is the definition of returns in the [availability protocol](AVAILABILITY_PROTOCOL.md). Only his latest run of at least 10 missed games counts. He leaves the group when the minutes rule puts him among the eight.
+
+Both lists use only games on earlier NBA dates.
+
+### What a status means
+
+A status is **Available** (the default), **Uncertain** or **Out**. GTD, Doubtful and Questionable mean Uncertain; Probable counts as Available. A long absence is Out by default until the first game back.
+
+The flag of a team is the number of its core five who are Out: 0, 1 or 2+. The offsets were fitted on the number of missing core-five players, so no other status enters a price: those of players six to eight are stored for later research, and a long absence never counts as a missing core player.
+
+### Cases
+
+An Uncertain core player plays, or he does not. All combinations of a game reduce to the possible flags of each team, so there are at most nine cases. Each case has exactly the price that its flags alone would get: the forecast the app prices with for those flags, with the residuals and the posterior bias of that forecast.
+
+- **Main case.** Every Uncertain player plays. Its flags are stored, and its forecast is the only one of the game, so the point evaluation is not mixed. This is a convention, not a measured rate.
+- **Side, points, P(over), EV and fair line** are those of the main case.
+- **Cautious EV** is the lowest EV robust of that side over all cases. The tier uses it with the unchanged thresholds.
+- **PASS**, when another case favours the other side.
+- When the tier is lower than in the main case, the reason is *depends on NAME*: the uncertain players of the teams whose flag differs in the deciding case.
+
+The lowest value over a set can only fall when a case is added, so an uncertain player never raises a tier.
+
+A team whose absences were not checked has no flag. The lines of the game are then priced from B0 without any flag, as before, so an uncertain player of the other team changes no price. They stay PASS while only confirmed flags are priced.
+
+The groups are those of the list the statuses were saved with. When the core five change afterwards, the Inputs page asks to save them again.
+
+### First game back
+
+A player of the group Long absences who is Available or Uncertain for his first game back caps every Q1 line of that game at PASS, with the reason *NAME returns after N missed games*. No number changes. The full-game total keeps its tier and shows the same words as a warning. From the second game on there is only a note.
+
+No points are added for a return. The Stage 8a study, run by the [availability protocol](AVAILABILITY_PROTOCOL.md), found no stable error of the ensemble in such games (120 and 57 team-games), and its correction by player value overshot.
+
+### Records
+
+- The method is stored as `robust-bias-cases-v1` in `cases_method`, beside `method`, which names the price of the main case. The line stores the main case's EV robust and tier, and the side and EV robust of every case. A line without an uncertain or a returning player stores nothing new and is identical to one priced before.
+- Every status of a checked team is a row in the append-only journal table `player_statuses`, with the player, team, game, source `typed`, the time it was typed and the time it was recorded. A change is a new row. A flag typed as 0, 1 or 2+ over the statuses of a team adds a row *Withdrawn* for each of its players, who then count nowhere. A status recorded at or after tipoff is marked late. An update after tipoff adds nothing that nobody typed.
+- After the game, `player_appearances` stores whether the player has minutes in the box score of that team and game. This is recorded for evaluation and never enters a forecast.
+
+### Evaluation
+
+**Did the uncertain players play?** counts one status per player and game, the last one recorded before tipoff. Rows are the core five and players six to eight marked Uncertain, and first games back marked Available or Uncertain. The share with a Wilson 95% interval is shown from 50 players on; below that, counts only. No decision follows from the table. It collects data for a later, pre-registered test of lineups on real pregame information.
+
+### Limitations
+
+- That the main case is right most of the time is an assumption until the record shows it.
+- The worst case ignores how likely it is. A player who almost certainly plays lowers a tier as much as a true game-time decision.
+- The offsets were fitted on target-game minutes and know only the number of missing players, not who they are.
+- The full-game total, its price and the win probability do not use statuses.
+- A player who comes back for one game and is lost again counts as returned. His next comeback is an ordinary game unless he misses 10 more games in a row.
+- Early in a season the core five come from the season before. The group then also holds players who left the league or were released: they last played for this team.
 
 ## Closing line value
 
@@ -656,7 +717,7 @@ The export `clv_evaluation.csv` reports, for each data status (Fresh, Stale), ma
 - the mean CLV with a 95% interval;
 - the share of positive CLV with a 95% Wilson interval, and the shares at zero and negative. All three share one denominator: the lines with a closing line.
 
-The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
+The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. For the Q1 markets, Robust bias v1 with player cases joins them from the first line with an uncertain or a returning player on; the rows of the total do not change. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
 
 ### Pre-registered reading
 

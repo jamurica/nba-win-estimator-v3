@@ -16,7 +16,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 |---|---|---|---|
 | ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
 | ☐ | Check the slate banner and that no row says *Stale* | Today | – |
-| ☐ | Enter the total lines, Q1 lines and missing-core flags, then import | Inputs | Import now (14 + 15) |
+| ☐ | Enter the total lines, Q1 lines and the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
 | ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
 
@@ -58,9 +58,9 @@ The full routine, with screenshots, is in the app guide: [The daily routine](USE
 
 1. Start the app with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Operations → Daily Update** for today. The run panel ends with a status line such as `Success | 8 upcoming, …`.
-3. **Inputs**, game by game: tick who is out and **Absences checked** for each team, enter the total line and Q1 lines, **Save and next**.
+3. **Inputs**, game by game: mark who is *Out* or *Uncertain*, tick **Absences checked** for each team, enter the total line and Q1 lines, **Save and next**. GTD, Questionable and Doubtful all mean *Uncertain*.
 4. **Import now**. *Not imported yet* should be empty afterwards.
-5. **Today**: read the priced lines.
+5. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
 6. After tipoff, enter the closing lines and **Import now** again. You have 7 days.
 7. Next day, Daily Update settles yesterday's games. Anything without a result appears on **Results**.
 
@@ -327,7 +327,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **Preseason** | Preseason games are not forecast. A new season needs its calendar in the code (`SUPPORTED_SEASON` and `CALENDARS` in `current_data.py`, with its neutral-site games) | Get the code update before opening night. Then **9 Backup Database**, **11 Check API Key** and a first Daily Update on opening day |
 | **Opening weeks** | Few games per team. The v3 Champion's total input is imputed with the training median until a team has a scoring history, so many totals sit at about 223–224. The current bias needs 30 settled games in the last 30 NBA dates; until then lines are priced from the season prior alone and note *Current bias missing*. Core players are filled from the previous season | Expect *Preliminary* rows and wide intervals. Do not train or change models on these weeks |
 | **NBA Cup final** | A neutral site: no home advantage, no Q1 forecast, outside the evaluation cohort | Nothing |
-| **Trade deadline** | The models see teams, not players. Ratings and form follow a traded roster only as games are played. Core players come from each team's last 10 games, so they catch up after a few games | Check the core players on Inputs before flagging. No model change for the deadline alone |
+| **Trade deadline** | The models see teams, not players. Ratings and form follow a traded roster only as games are played. The listed players come from each team's last 10 games, so they catch up after a few games. A traded player leaves the list of his old team after his first game for the new one | Check the listed players on Inputs before marking them. No model change for the deadline alone |
 | **All-Star break** | Several days without games. Daily Update succeeds with no forecasts | Nothing. A good moment for a backup and a look at Evaluation |
 | **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one is treated as a normal home game | Report it; the calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
 | **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
@@ -381,6 +381,13 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A game was **postponed** or canceled | Postponed, canceled and abandoned games never hold back the other games. New lines for them are refused (*Fixture is postponed or canceled*) | Nothing. Forecasts and lines for the original date are not graded against a result on another date; the game gets new forecasts on its new date |
 | A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again; for the last two run 12 or 16 first |
 | A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
+| A Q1 line is PASS and says *NAME returns after N missed games* | A player of **Long absences** is marked *Available* or *Uncertain* for his first game back. No model knows about the return | Nothing, or mark him *Out* if the return is cancelled |
+| A Q1 grade is lower and says *depends on NAME* | The grade holds only if the uncertain player plays | Set his status when you know it, save, Import now |
+| Inputs lists **only five players** per team | The longer list is written by Daily Update from the version with player statuses on | Run Daily Update |
+| *Saved for an older player list* on Inputs | The core five changed after you saved. The import still uses the saved groups | Look at the named players and save the game again, then Import now |
+| The table refuses to save: *flag 1 does not match the 0 core players marked Out* | A flag typed without names disagrees with the statuses | Mark who is out, or clear the flag |
+| *Priced on an earlier forecast* on Today | A later update issued a new forecast. A stored price stays | Nothing. A changed line or status is priced on the newest forecast |
+| A core player is **not listed** | He missed the last games, so he has few minutes in them. From 10 games missed in a row he is under **Long absences** | Nothing. Only listed core players count for the flag |
 | A line is **late** | It was recorded at or after tipoff | Nothing; it is stored as PASS and left out of evaluation. If the tipoff was moved back and the game has not begun, press **Import now** again: the line is then recorded in time |
 | A game **moved to another date** and its fields are empty again | The line, flags and closing lines of the old date do not count for the new one | Enter them again, even when they are the same, then **Import now** |
 | A game is **missing on Inputs** | Inputs lists the dates of the last Daily Update; earlier dates are in its Archive tab. *The listed games are not today's or tomorrow's* means none ran today | Run Daily Update, for tomorrow if needed |
@@ -432,7 +439,7 @@ The same entry lets the finished season pass its check next summer (*Season … 
 | Backup | When | Where | Contains |
 |---|---|---|---|
 | **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); and `receipt.json` with the SHA-256 of every file |
-| Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code |
+| Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code. `pre_statuses` is the journal before its first player status; going back to v5.2.1 does not need it |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
 Inside a Backup Database folder the journal is in a **subfolder named `forecast_ledger.sqlite3`**, as `forecast_ledger.sqlite3\forecast_ledger_pre_v32_<UTC time>.sqlite3`. The file name keeps an old label; it is the full current journal. A data folder without `data/inputs` is backed up without it.
@@ -494,6 +501,14 @@ Keep the `before_restore_*` folder until you are sure the restore is what you wa
 ### Going back to older code
 
 Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
+
+### Going back from the version with player statuses to v5.2.1
+
+Nothing has to be restored. Tested on a copy: v5.2.1 runs Daily Update and opens every page on a journal and saved inputs with player statuses, and the newer version goes on after it. While v5.2.1 runs:
+
+- Inputs shows the flag 0, 1 or 2+ but not the statuses. Saving a game there drops its *Uncertain* marks and its long absences; the flag stays.
+- No line is priced over the possible lineups. Lines priced that way before keep their grade, and Evaluation counts them under *Robust bias v1*.
+- No status and no appearance is recorded. The rows already stored stay in the journal, and the newer version adds the missing appearances.
 
 ### Going back from v5.2.1
 
@@ -571,7 +586,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 
 | # | Operation | Code | What it does | API | Typical duration | Start | When |
 |---:|---|---|---|---|---|---|---|
-| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, closing lines and scores | About 1 request | 10–25 s | One click, today or tomorrow | Every day |
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared | About 1 request | 10–25 s | One click, today or tomorrow | Every day |
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
@@ -585,7 +600,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: recipe, optional reason | Ensemble threshold reached; back up first |
 | 13 | Evaluate Ensemble Models | `evaluate-ensemble` | Refreshes the ensemble comparison | None | Not logged | One click | Monthly, after 12 |
 | 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s | One click (part of Import now) | After entering lines |
-| 15 | Import Q1 Inputs | `q1` | Records flags and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s | One click (part of Import now) | After entering flags |
+| 15 | Import Q1 Inputs | `q1` | Records flags, player statuses and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s | One click (part of Import now) | After entering flags |
 | 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline* | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
@@ -597,14 +612,14 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 
 | Path | Content |
 |---|---|
-| `data/exports/current/forecast_ledger.sqlite3` | The journal: forecasts, results, lines, Q1, closing lines. Append-only, schema 5 |
+| `data/exports/current/forecast_ledger.sqlite3` | The journal: forecasts, results, lines, Q1, closing lines, player statuses. Append-only, schema 5. The tables `player_statuses` and `player_appearances` are added when the first row is stored |
 | `data/exports/current/*.csv`, `*.json` | Exports the app reads, including `control_status.csv`, `q1_control_status.csv`, `operations_log.json` (last 50 operations), `learning_status.json`, `model_registry.csv`, `promotion_gate.csv`, `q1_model_registry.csv`, `q1_promotion.csv`. `elo_games.csv` and `learning_calibration.csv` were read only by the workbooks; they are still written |
 | `data/exports/current/launcher.lock`, `update.lock` | Operation locks. The files stay between runs; a lock is held only while its process runs |
 | `data/exports/modeling/holdout/model_parameters.json` | The frozen v3 Champion |
 | `data/models/v32/` | `registry.json` (models and decisions) and `artifacts/` (`v32-ridge-*`, `v40-ensemble-*`, `q1-b0-*`, `q1-ridge-*`) |
 | `data/cache/balldontlie-nba-v1/` | Verified API snapshots |
 | `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
-| `data/inputs/` | App input source, settings, lines and flags per date, manual scores |
+| `data/inputs/` | App input source, settings, lines, flags and player statuses per date, manual scores |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
 | `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
 | `data/backups/` | Backups (section 7) |
@@ -616,6 +631,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |
 | `data/exports/current/ensemble_gate.csv` | The ensemble gate: Active, Candidate, progress and, after the verdict, its evidence. The frozen verdicts are in `registry.json` (`ensemble_gate_verdicts`), the activations and rollbacks in `ensemble_decisions` |
 | `data/exports/current/market_t2.csv`, `market_t2_evaluation.csv`, `market_ladder_t2.csv`, `drift_warnings.csv` | The T2 price of every stored line, its evaluation against the stored price and 0.5, the T2 ladder, the drift warnings. Every older export keeps its columns |
+| `data/exports/current/q1_player_list.csv`, `q1_cases.csv`, `q1_player_statuses.csv`, `q1_player_evaluation.csv` | The eight players and long absences of each team, the possible lineups of each game, the status that counts for each player and game, and how often uncertain players played. `q1_core_players.csv` keeps the core five as before |
 | `%TEMP%\nba-win-estimator-balldontlie-free-v1` | The shared request timer for the 15-second spacing |
 
 ### Settings and defaults
@@ -668,9 +684,14 @@ New line revisions store the odds and thresholds in force when they are imported
 ## 9. What the notes in the app mean
 
 - **Price (T2 shrink to line).** The displayed price of a total line: P(over), P(under) and fair odds from the forecast moved only w = 0.03 of the way from the line towards the ensemble total. It shows no measurable edge and has no side, label or EV. It assumes the entered line is the main line. *Refit due* means the line belongs to a later season than w was fitted for; w is still used. Q1 lines have no T2 price. [Recalibration protocol](RECALIBRATION_PROTOCOL.md)
-- **Model signal (unproven).** A, B or PASS is the stored price's (robust bias v1) reading of a line, not a betting signal. A needs an EV robust of at least 5% and, for totals, a model range of at most 15 points; B at least 2%. In a research benchmark the bookmaker line was more accurate than every model, and the 2025–26 A and B total lines won 48.3% at an assumed 1.91, a return of −7.7%. The stored price stays fixed because the closing-line-value test measures it. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
+- **Model signal (unproven).** A, B or PASS is the stored price's (robust bias v1) reading of a line, not a betting signal. A needs an EV robust of at least 5% and, for totals, a model range of at most 15 points; B at least 2%. For a Q1 line with an uncertain player the lowest EV robust of the possible lineups counts. In a research benchmark the bookmaker line was more accurate than every model, and the 2025–26 A and B total lines won 48.3% at an assumed 1.91, a return of −7.7%. The stored price stays fixed because the closing-line-value test measures it. [Market benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md)
 - **Lineup note** (Today → Game detail): the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups; in 2022–25 such a depleted home team was overrated by about 4.3 points of margin. Information only.
-- **EV robust** is the lower EV of the chosen side at the two ends of the bias interval. A line has to be good at both ends to reach A or B. [Line pricing under an uncertain bias](METHODOLOGY.md#line-pricing-under-an-uncertain-bias)
+- **Cautious EV** in the short tables is the same number as **EV robust** in the full ones: the lower EV of the chosen side at the two ends of the bias interval. A line has to be good at both ends to reach A or B. [Line pricing under an uncertain bias](METHODOLOGY.md#line-pricing-under-an-uncertain-bias)
+- **EV, older method** marks a line from before v4.4.0. It has no cautious EV, so its stored plain EV is shown. The two are not comparable.
+- **Possible lineups** (Inputs, Today → Game detail): an uncertain core player plays or does not. The stored forecast is the case where he plays, a convention and not a measured rate. The grade uses the worst case. [Player statuses in Q1 prices](METHODOLOGY.md#player-statuses-in-q1-prices)
+- **Withdrawn** (Today → Game detail): a flag 0, 1 or 2+ was typed over the statuses of the team. They count nowhere from then on.
+- **depends on NAME**: the grade would be higher if the uncertain player certainly played.
+- **NAME returns after N missed games**: the first game back after a long absence. Every Q1 line of the game is PASS; the full-game total keeps its grade with a warning.
 - **Current bias missing** means fewer than 30 settled games in the last 30 NBA dates; the season prior prices the line alone. Normal in the opening weeks.
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)
