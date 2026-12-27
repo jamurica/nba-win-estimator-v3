@@ -1,4 +1,4 @@
-"""Publish local Excel views derived from the immutable forecast journal."""
+"""Publish local views derived from the immutable forecast journal."""
 
 from datetime import datetime
 from math import log
@@ -28,11 +28,13 @@ JOURNAL_COLUMNS = (
     "model_parameters_sha256", "p_elo", "p_home_rate", "p_logistic_elo", "p_logistic_full",
     "p_margin_normal", "feature_origin", "pregame_features", "raw_predictors",
     "imputed_predictors", "missing_predictors", "actual_total", "result_id", "projected_total", "source_id",
-    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column; the workbooks select their columns by name.
+    *FAIR_ODDS_COLUMNS,  # Appended after every earlier column, so the earlier order stays.
 )
-# One Champion row per fixture for the local app; the workbooks build the same view in Power Query.
+# One Champion row per fixture for the local app.
 SUMMARY_FILE = "forecast_journal_summary.csv"
-RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source")
+RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source",
+                       # Appended last: exports before v5.2.0 and v5.2.1 do not have them.
+                       "status_first_seen_utc", "report_opens_utc")
 CONFLICT_COLUMNS = (
     "conflict_id", "fixture_id", "game_date", "home_team_id", "away_team_id",
     "api_home_score", "api_away_score", "manual_home_score", "manual_away_score",
@@ -46,7 +48,9 @@ OPERATION_COLUMNS = (
 
 
 def _belongs(row: dict, result: dict) -> bool:
-    return all(row[field] == result[field] for field in ("fixture_id", "game_date", "home_team_id", "away_team_id")) and (
+    """A result without a valid tipoff grades nothing: nobody can say whether the forecast came before it."""
+    return bool(result["tipoff_utc"]) and all(
+        row[field] == result[field] for field in ("fixture_id", "game_date", "home_team_id", "away_team_id")) and (
         utc_datetime(row["generated_at_utc"]) < min(utc_datetime(row["tipoff_utc"]), utc_datetime(result["tipoff_utc"]))
     )
 
@@ -90,6 +94,8 @@ def journal_rows(snapshot: LedgerSnapshot, now: datetime) -> list[dict]:
             status = "fixture_revised"
         elif fixture.get("fixture_state") in {"postponed", "canceled", "abandoned", "in_progress", "delayed", "suspended"}:
             status = fixture["fixture_state"]
+        elif result is not None and not result["tipoff_utc"]:
+            status = "fixture_revised"
         else:
             status = "scheduled" if utc_datetime(row["tipoff_utc"]) >= now else "awaiting_result"
         features = row.get("pregame_features")
@@ -155,7 +161,8 @@ def write_journal_views(
     } for row in snapshot.results]
     write_csv(output / "forecast_journal.csv", JOURNAL_COLUMNS, records)
     write_csv(output / SUMMARY_FILE, JOURNAL_COLUMNS, journal_summary(records))
-    write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, recent)
+    write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, [
+        {**row, "status_first_seen_utc": snapshot.status_first_seen.get(row["fixture_id"])} for row in recent])
     write_csv(output / "result_conflicts.csv", CONFLICT_COLUMNS, snapshot.conflicts)
     write_csv(output / "manual_result_issues.csv", MANUAL_ISSUE_COLUMNS, manual_issues)
     return {

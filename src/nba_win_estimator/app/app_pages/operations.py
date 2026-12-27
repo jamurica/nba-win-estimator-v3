@@ -14,6 +14,7 @@ from nba_win_estimator import app_inputs
 from nba_win_estimator.app import notes, runs, ui
 from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
+from nba_win_estimator.members import DEFAULT_RECIPE, RECIPES
 from nba_win_estimator.source_state import estimate_full_requests, read_catalogue
 
 DIRECT = {
@@ -40,7 +41,7 @@ DESCRIPTIONS = {
     "evaluate-q1": "Runs the Q1 promotion gate with the gate settings.",
     "rebuild": "Rebuilds the team ratings from the verified results.",
     "backup": "Saves a verified copy of the journal, the models and your inputs (data/inputs) with checksums in "
-              "a new folder under data/backups. It does not copy the API cache, the box scores or the workbooks.",
+              "a new folder under data/backups. It does not copy the API cache or the box scores.",
     "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
            "key works.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
@@ -101,6 +102,10 @@ def operation_dialog(operation: str) -> None:
         if operation in runs.OFFLINE_OPERATIONS:
             step_options["offline"] = st.checkbox("Offline", key=f"dialog_offline_{operation}",
                                                   help="Use the stored data only; no API request is made.")
+        if operation == "train-ensemble":
+            values["recipe"] = st.radio("Recipe", tuple(RECIPES), format_func=notes.RECIPE_LABELS.get,
+                                        index=tuple(RECIPES).index(DEFAULT_RECIPE), key="dialog_recipe")
+            st.caption(notes.RECIPE_TEXT)
         reason = _reason(f"dialog_reason_{operation}", required=False)
         if reason:
             values["reason"] = reason
@@ -220,6 +225,7 @@ current = ui.page_header("Operations", "Every launcher operation. A run continue
                                        "sidebar follows it.")
 state = ui.input_state(current)
 ui.input_banner(state)
+ui.leftovers_box(current)
 disabled = not state.writable
 
 st.subheader("Daily")
@@ -259,8 +265,6 @@ with st.container(horizontal=True):
         st.button(_title(operation), icon=ICONS[operation], disabled=disabled, help=DESCRIPTIONS[operation],
                   key=f"open_{operation}", on_click=operation_dialog, args=(operation,))
 
-ui.skip_refresh_option(disabled=disabled)
-
 st.subheader("Recent runs")
 recent = [] if current.demo else runs.recent_runs(current.data_dir, limit=20)
 if not recent:
@@ -272,7 +276,7 @@ else:
         run["operations"] = " → ".join(step.get("operation", "") for step in run.get("steps") or [])
     ui.show(recent, {"started_at_utc": "Started UTC", "label": "Run", "operations": "Operations",
                      "status": "Status", "exit_code": "Exit code", "elapsed": "Minutes",
-                     "skip_refresh": "Workbook refresh skipped", "run_id": "Run ID"},
+                     "run_id": "Run ID"},
             formats={"elapsed": "%.1f"}, key="operations_runs")
     chosen = st.selectbox("Log of run", recent, key="operations_log",
                           format_func=lambda run: f"{run.get('started_at_utc')} · {run.get('label')} · "

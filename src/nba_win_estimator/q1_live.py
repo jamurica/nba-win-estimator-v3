@@ -193,7 +193,7 @@ def plan_issue(
         except ValueError as error:
             skipped.append({"fixture_id": fixture.game_id, "message": str(error)})
             continue
-        entry = latest_input(snapshot.q1_inputs, fixture.game_id, issued_at)
+        entry = latest_input(snapshot.q1_inputs, stored, issued_at)
         rows.extend((b0, offsets_row(b0, entry, model, issued_at)))
     return rows, skipped
 
@@ -216,7 +216,7 @@ def plan_challenger(
             skipped.append({"fixture_id": stored["fixture_id"], "message": "No Q1 Challenger features in this update"})
             continue
         base = model.base([row])[0]
-        entry = latest_input(snapshot.q1_inputs, stored["fixture_id"], issued_at)
+        entry = latest_input(snapshot.q1_inputs, stored, issued_at)
         rows.append(ridge_row(stored, model=model, base=(float(base[0]), float(base[1])),
                               feature_sha256=feature_sha256(row), entry=entry, generated_at=issued_at,
                               freshness=freshness))

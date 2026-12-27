@@ -1,3 +1,4 @@
+import dataclasses
 import math
 from datetime import timedelta
 
@@ -25,7 +26,9 @@ from nba_win_estimator.forecast_ledger import (
     read_snapshot,
     resolve_q1_conflict,
     settle_results,
+    utc_text,
 )
+from nba_win_estimator.q1_comparison import comparison_cases
 from nba_win_estimator.q1_live import (
     Q1Context,
     api_reports,
@@ -49,6 +52,7 @@ from nba_win_estimator.q1_market import (
     point_evaluation_rows,
     q1_line,
     q1_settings,
+    result_rows,
     results_rows,
     settle_q1,
 )
@@ -324,3 +328,26 @@ def test_q1_input_window_follows_nba_dates_and_skips_ineligible_fixtures():
         "w-next", "w-after"]
     assert payload_settings(None) == payload_settings({"error": "Q1 settings: bad"}) == Q1Settings()
     assert payload_settings({"settings": Q1Settings(bias_min_games=45)}).bias_min_games == 45
+
+
+def test_a_final_without_a_valid_tipoff_grades_no_q1_line(tmp_path):
+    """Nobody can say what came before such a game began, so it waits, as a total line does. It stops nothing."""
+    ledger = _issued(tmp_path)
+    _import(ledger, [entry(total_line=50.5)])
+    snapshot = _settled(ledger)
+    assert set(q1_outcomes(snapshot)[0]) == {MAIN.game_id}
+    unknown = dataclasses.replace(snapshot, results=[{**row, "tipoff_utc": None} for row in snapshot.results])
+    accepted, conflicts = q1_outcomes(unknown)
+    assert (accepted, conflicts) == ({}, []) and [item.kind for item in settle_q1(unknown)] == ["pending"]
+    assert point_cases(unknown, accepted, settle_q1(unknown)) == [] == comparison_cases(unknown)
+    assert results_rows(unknown, accepted, conflicts)[0]["q1_status"] == "Final score pending"
+
+
+def test_an_unchanged_q1_score_is_stored_again_for_a_corrected_date(tmp_path):
+    snapshot = _settled(_issued(tmp_path))
+    report = {**snapshot.q1_results[0], "observed_at_utc": utc_text(FINAL_SEEN + timedelta(hours=1))}
+    assert result_rows(snapshot, [report], now=FINAL_SEEN + timedelta(hours=2)) == []
+    moved = dataclasses.replace(snapshot, fixtures=[
+        {**row, "game_date": "2027-02-01"} if row["fixture_id"] == MAIN.game_id else row for row in snapshot.fixtures])
+    row, = result_rows(moved, [report], now=FINAL_SEEN + timedelta(hours=2))
+    assert (row["game_date"], row["home_q1"], row["away_q1"]) == ("2027-02-01", report["home_q1"], report["away_q1"])

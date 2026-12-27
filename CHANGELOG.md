@@ -1,15 +1,80 @@
 # Changelog
 
-## Unreleased
+## v5.2.1: One game does not stop the others
 
-Research only. Nothing changes in the app, the launcher, the forecasts or the prices.
+- **A problem with one game no longer stops the forecasts of the others.** Daily Update leaves out or marks that game, names it, ends with Review and issues the rest. Data status lists the games under *Games To Check*, and those that were moved or called off under *Games Changed*. A game without an accepted result is never trained on: training stops before its date. On an ordinary day forecasts, prices and journal rows are the same as in v5.2.0. [Rule and table](docs/METHODOLOGY.md#one-game-does-not-stop-the-others)
+  - A neutral-site game that is postponed, cancelled or moved is a warning. If the teams meet on another date, that game keeps the venue the provider lists, and the warning asks to check `NEUTRAL_GAMES`. `SCHEDULE_EXCEPTIONS` records such a change by hand and lets the finished season pass its check. [What to do](docs/MAINTENANCE_GUIDE.md#a-neutral-site-game-changes)
+  - A game that disappears from the provider's list is asked for by its ID. A new date is recorded. Without a useful answer only this game is left out, unverified, with a warning at every update until it is settled. A list that leaves out more than 15 known games at once is treated as incomplete: the update stops and records nothing.
+  - A meeting of two teams never counts twice, also when the provider gives it a new ID or a score was typed for it. A typed score that differs from a final the provider takes back is not used until you decide the conflict. A final that the provider changes is named with both versions, and so are two games of one team on a date.
+  - A final score can be typed on Results from six hours after the scheduled tipoff, also while the provider lists the game as scheduled or in progress. Results names the games that wait and the time.
+  - A game without a valid tipoff time is left out with a warning, and so is a row that cannot be read. Every game of the day that gets no forecast although it has not begun is named, and so is a known game that is moved or called off later.
+  - Shortly after midnight Eastern the forecasts wait for games still being played, as before. A game that is not over four hours after its tipoff no longer holds them back.
+  - A result without a valid tipoff time counts in the history but grades no forecast and no line. In older versions it could end every update.
+- **Saving inputs checks only the games you save.** A saved game that has left the list no longer refuses every other save of its date, and it keeps its values and ticked players in both entry modes.
+- **Inputs compares saved values with the journal, not with today's list.** Lines of past dates are no longer shown as *Not imported yet*. A line stored after tipoff says that it is late and does not count, and a value that can no longer be imported says so.
+- **A game saved in another tab is not overwritten.** Inputs and Results refuse the save, show both versions and let you choose.
+- **A stored line belongs to the game by date and teams.** A new tipoff on the same date keeps the closing line, and a line is late by the real tipoff. A new date is a new entry: the old line, flags and closing lines do not count for it, and the same values can be stored again. A closing line that is already stored is no longer reported after the 7 days. CLV, prices and grades are calculated as before. [Rule](docs/METHODOLOGY.md#line-records-and-pairing)
+- **Failures are visible.** A failed drift check, ensemble gate or T2 step turns *Success* into *Review*, and the message names the step. A fault in the program that nobody expected is recorded as *Error*; before, the status of the earlier run stayed.
+- **An export file that another program has open no longer stops an operation.** The write is tried again for a moment and once more at the end. If the file is still open, the forecasts are issued all the same, the operation ends with Review and the message names the file.
+- **Force API Refresh of later dates** also reads the dates between, so no unseen day is left out of the history.
+- **Backup Database checks every registered model file** against its registered checksum. If one is missing or damaged, it saves everything else, ends with Review and names it.
+- **`results_queue.csv` has a new last column**, `report_opens_utc`: from when a final score can be typed. Exports without it still work.
+
+## v5.2.0: Summary page
+
+- **New page: Summary.** It shows in plain words what the model's picks would have earned: tonight's bets, results, three strategies side by side and every finished pick. It reads the existing exports and counts the same lines, results and odds as Evaluation. You choose the team, the market, the period, the strategy and the stake per grade; the choices last for the session.
+- **One verdict only**, for the main rules (Best per game; 100, 100 and 0 PLN) over the whole season, read at every hundredth settled bet against coin flips (z = 2.576). Between two readings it changes only when a result arrives late or is corrected. A season without skill reads "better than luck" about 1 time in 80 with 300 bets and 1 in 40 with 1,200. Past tests do not support betting real money, and the page says so, with the study its numbers come from.
+- **Postponed games.** A bet whose game is postponed or moved after the choice is a refund, and no other line takes its place. *Best per day* uses each line as it stood at the first tipoff of the night.
+- **Demo:** a fictional season of lines and results, evaluated with the production code.
+- **`results_queue.csv` has a new last column**, `status_first_seen_utc`: when the journal first saw a game with its present date and status. Exports without it still work.
+- Forecasts, prices, grades, the journal, inputs and operations are unchanged, and so is the rest of the exports.
+- [App guide](docs/USER_GUIDE_APP.md#view)
+
+### Research in this release
+
+These two studies change no version, forecast or price.
+
+- **Team lines and strategies** (Stage 12, `team_lines_study`): research only. The ensemble's home and away points add nothing to team lines implied by the market total and spread, and no simple way of choosing bets is better than a random graded line. [Protocol](docs/TEAM_LINES_PROTOCOL.md)
+- **First-quarter points and the starting five** (Stage 5, `q1_starters_study`): stopped. The gap between a team's starters and its bench did not improve the Q1 forecast on 2022–23 to 2024–25 (team MAE −0.002 [−0.008, +0.003]). Research only. [Protocol](docs/Q1_STARTERS_PROTOCOL.md)
+
+## v5.1.0: M5b in the next ensemble Candidate
+
+- **Training can add a fifth member.** In the app, 12 Train Ensemble Candidate now asks for a recipe: five members (M1–M4 and M5b, the default) or four (M1–M4, as before). The console menu does not ask and trains five. M5b is the dynamic team-strength model of the Stage 11 study: its parameters are fixed and committed, and training fits only its fusion weight and calibration, in the same windows as the others. For four members in the console: `--operation train-ensemble --recipe four`. Before it starts, every training prints which recipe it trains and how to choose the four-member one.
+- **Training with M5b checks the finished seasons first.** Up to 5 games whose score was corrected since M5b was fitted give a note that names them, and training goes on. With more, or when a finished game is missing or was added, training stops before it begins and names the games. Four members do not need the check.
+- **Nothing changes until you train.** With the present models, forecasts, prices, journal rows and exports are the same as in v5.0.0. A five-member ensemble starts as the Candidate and has to pass the unchanged ensemble gate.
+- **Daily Update** computes M5b only when the Candidate or the Active ensemble contains it, from games finished before the forecast date. If M5b fails, the five-member ensemble issues nothing: the Active falls back to the Champion, the Candidate is not journaled, and the status line and Models say why. It is never replaced by a forecast of the other four.
+- **App.** Models shows the recipe of each ensemble and warns when the last update did not journal the Candidate. The ranges and texts on Today follow the members of the Active ensemble.
+- **Artifact schema 3** stores the list of members, the M5b parameters with a checksum, and the calibration residuals of home and away points, paired by game, for later use. Schema 1 and 2 artifacts load and forecast as before.
+- **Unchanged:** the gate and its thresholds, the T2 price, the model signal (its range and agreement rule still use the Champion and M1–M4; whether M5b should count there is decided after a pass), the closing-line reading and the journal schema.
+- **Fixed:** on a date with a neutral-site game, which no ensemble forecasts, the Candidate was not journaled for the other games either. This affected every Candidate since v4.9.0.
+- **The warning that the Candidate was not journaled** now also names missing box scores and a missing Active ensemble as the cause, and an operation that issues no forecasts no longer clears it.
+- **Fixed:** after the update that gave the gate's verdict, 8 Change Active Model still refused the Candidate until the next Daily Update, because the registry export was written before the verdict. This affected every version since v4.9.0.
+- **Going back:** v5.0.0 and older versions cannot read an ensemble trained under v5.1.0, with either recipe. [Going back to v5.0.0](docs/MAINTENANCE_GUIDE.md#going-back-to-v500)
+- `daily_ensemble_forecasts.csv` gains `m5b_*` columns at the end, only while a five-member ensemble is Active. A five-member Candidate's journal rows also keep the forecast of M5b alone; nothing shows it.
+- [M5b in the ensemble](docs/METHODOLOGY.md#m5b-in-the-ensemble) · [February checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate) · [App guide](docs/USER_GUIDE_APP.md)
+
+### Research in this release
+
+These studies change nothing in the app, the launcher, the forecasts or the prices.
 
 - **Three pre-registered studies added**, each with its protocol, code and tests:
   - **Player props** (Stage 8b, `player_props_study`, `player_props_shape`): stopped. The correction of P(over) for points and points + rebounds + assists failed its clean test on 2026–27. There is no app page. The new definition of a known absence stays.
-  - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. M5b is not in production.
+  - **Team strength** (Stage 11, `team_strength_study`): continues. Both versions of the new model M5 pass the rule. The maintainer chose M5b after the results, although the protocol prefers the simpler M5a; the reasons are in the protocol. It is the fifth member described above.
   - **Uncertainty per game** (Stage 4, `game_uncertainty_study`): stopped. No variant passed, and one constant spread stays.
 - Fixed: the provenance record of the research studies always said `git_dirty: false`, and could hold the hash of another study's file. `git_dirty: false` in earlier runs of the recalibration and availability studies is therefore not reliable. Their results are not affected.
-- [Methodology](docs/METHODOLOGY.md#player-props-team-strength-and-game-uncertainty-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)
+- [Methodology](docs/METHODOLOGY.md#player-props-team-strength-game-uncertainty-team-lines-and-q1-starters-research) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md)
+
+## v5.0.0: no Excel, one launcher in Python
+
+- **The app is the only place for inputs.** No workbook is read, opened or refreshed, so an operation ends when its Python step ends: in the maintainer's logs, a Daily Update took 4 to 5 minutes, of which all but about 15 to 20 seconds was Excel.
+- **If the input source is still the workbooks, nothing runs** and nothing switches by itself. The launcher says how to switch: Data status → *Use the app as the input source*. Settings already copied into the app stay. To copy settings that exist only in a workbook, switch in v4.9.1 first.
+- **New launcher** `python -m nba_win_estimator.launcher` replaces `update_forecasts.ps1` for the app and for `update_forecasts.cmd`, with the same operation codes, checks, lock, key lookup, status lines, log and exit codes. The old option names still work. It and the launcher of v4.9.1 exclude each other. [The launcher](docs/LAUNCHER.md)
+- **Interrupted runs.** The launcher, Data status and Operations list what an interrupted run left behind, in plain words, and delete nothing. A process number that Windows has given to another program no longer blocks the app: before, a run cut off by a crash or a restart could block it until that program ended.
+- **Removed from the app:** *Skip workbook refresh*, the workbook lines of a run, the switch back to the workbooks and the copy of settings from workbooks.
+- **Removed from the code:** `workbook_input.py`, `--workbook`, `--q1-workbook`, `--ensemble` and `--sync-flag` of the control panel, which now runs only through the launcher, and the `excel_com` test marker.
+- **Archived in [excel/archive](excel/archive/README.md):** the Excel scripts, the Demo workbooks, the old launcher and their tests.
+- Forecasts, pricing, the journal, the input files and every export are unchanged, also the exports that only the workbooks read. Old and new gave the same files, journal rows and exit codes on two copies of the same data.
+- **Going back** to v4.9.1 needs no change to the data. [Going back to v4.9.1](docs/MAINTENANCE_GUIDE.md#going-back-to-v491)
 
 ## v4.9.1: current dates first, older dates in an Archive
 

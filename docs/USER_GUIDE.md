@@ -1,8 +1,10 @@
 # NBA Win Estimator v3.2 user guide
 
+> **Archived.** This guide describes a workbook that is no longer updated. Since v5.0.0 the [local app](USER_GUIDE_APP.md) replaces it; v4.9.1 is the last version that supports it. The files named here are in [excel/archive](../excel/archive/README.md).
+
 For v4.0 and its two score ensemble views, use the [illustrated v4.0 guide](USER_GUIDE_V40.md). The instructions below cover the shared journal, team ratings and legacy workbook controls.
 
-Open the public `.xlsx` in Microsoft 365 Excel for Windows to explore Demo. Build `outputs/NBA_Win_Estimator_DAILY.xlsx` for your own data, then double-click `update_forecasts.cmd` whenever you want to update the journal. Both workbooks use the `.xlsx` format and run without workbook macros. [Open the public Demo workbook](../excel/NBA_Win_Estimator_v3.2.xlsx)
+Open the public `.xlsx` in Microsoft 365 Excel for Windows to explore Demo. Build `outputs/NBA_Win_Estimator_DAILY.xlsx` for your own data, then double-click `update_forecasts.cmd` whenever you want to update the journal. Both workbooks use the `.xlsx` format and run without workbook macros. [Open the public Demo workbook](../excel/archive/NBA_Win_Estimator_v3.2.xlsx)
 
 ## First use
 

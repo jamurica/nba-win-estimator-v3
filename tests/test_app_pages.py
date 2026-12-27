@@ -1,5 +1,6 @@
 """Every app page renders on the Demo data and on an empty data directory, without writing anything."""
 
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
-PAGES = ("today", "journal", "evaluation", "models", "teams", "status", "inputs", "results", "settings",
+PAGES = ("today", "summary", "journal", "evaluation", "models", "teams", "status", "inputs", "results", "settings",
          "operations")
 
 
@@ -197,6 +198,22 @@ def test_start_command_listens_locally_without_telemetry(tmp_path):
     assert arguments[arguments.index("--browser.gatherUsageStats") + 1] == "false"
     # Without exports the command stops before starting a server.
     assert main(["--data-dir", str(tmp_path)]) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_app_starts_on_copied_backups_so_that_the_source_can_be_chosen(tmp_path, monkeypatch):
+    from streamlit.web import cli
+
+    from nba_win_estimator.app.__main__ import main
+
+    monkeypatch.setattr(cli, "main", lambda: 0)
+    monkeypatch.setattr("sys.argv", ["app"])
+    monkeypatch.setenv(DATA_DIR_ENV, "")
+    monkeypatch.setenv(DEMO_ENV, "")
+    (tmp_path / "backups").mkdir()
+    assert main(["--data-dir", str(tmp_path)]) == 0
+    assert (tmp_path / "exports" / "current").is_dir()
+
 
 def test_training_backtest_rows_are_labelled_apart_from_live_forecasts(demo):
     assert notes.source_label("retrospective_2025_26") == notes.TRAINING_BACKTEST
@@ -236,3 +253,50 @@ def test_the_journal_lists_results_newest_first(demo):
     app = _render("journal")
     queue = next(frame.value for frame in app.dataframe if "Can report" in frame.value.columns)
     assert list(queue["Date"]) == ["2026-01-17", "2026-01-17", "2026-01-15", "2026-01-15"]
+
+
+def test_the_recipe_of_every_ensemble_is_shown_and_a_missed_candidate_is_named(demo):
+    from nba_win_estimator.ensemble_gate import GATE_COLUMNS, GATE_FILE
+    from nba_win_estimator.forecast_ledger import write_csv
+
+    app = _render("models")
+    texts = _texts(app)
+    assert "(4 members: M1–M4)" in texts and "(5 members: M1–M4 and M5b)" in texts
+    assert "did not journal the Candidate" not in texts
+    table = next(frame.value for frame in app.dataframe if "Ensemble recipe" in frame.value.columns)
+    assert list(table["Ensemble recipe"].fillna("")) == ["", "", "4 members: M1–M4", "5 members: M1–M4 and M5b"]
+    path = demo / "exports" / "current" / GATE_FILE
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    write_csv(path, GATE_COLUMNS, [{**rows[0], "reasons": "M5b could not be computed."}])
+    assert "**The last update did not journal the Candidate.** M5b could not be computed." in _texts(_render("models"))
+
+
+def test_today_shows_a_five_member_ensemble_without_a_fixed_number_of_members(demo):
+    from nba_win_estimator.forecast_ledger import write_csv
+    from nba_win_estimator.members import KNOWN_MEMBERS
+    from nba_win_estimator.v40_daily_view import (
+        DAILY_ENSEMBLE_COLUMNS,
+        DAILY_ENSEMBLE_FILE,
+        STRENGTH_COLUMNS,
+        model_ranges,
+    )
+
+    def models():
+        app = _render("today")
+        return _texts(app), next(list(frame.value["Model"]) for frame in app.dataframe if "Model" in frame.value.columns)
+
+    texts, listed = models()
+    assert "Range of M1–M4 (Complete)" in texts and listed == ["Champion", "M1", "M2", "M3", "M4", "ensemble"]
+    path = demo / "exports" / "current" / DAILY_ENSEMBLE_FILE
+    with path.open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    five = {"m5b_home": 131.0, "m5b_away": 101.0, "m5b_margin": 30.0, "m5b_total": 232.0, "m5b_home_win": 0.9,
+            "m5b_version": "demo-ensemble-v5-m5b"}
+    for row in rows[1:]:
+        row.update(five)
+        row.update(model_ranges(row, KNOWN_MEMBERS))
+    write_csv(path, (*DAILY_ENSEMBLE_COLUMNS, *STRENGTH_COLUMNS), rows)
+    texts, listed = models()
+    assert "Range of M1–M4 and M5b (Complete)" in texts
+    assert listed == ["Champion", "M1", "M2", "M3", "M4", "M5b", "ensemble"]

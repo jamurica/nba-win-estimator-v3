@@ -1,8 +1,8 @@
 # Local app guide
 
-The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. Once you switch the input source to the app, you also enter lines, flags, scores and settings there and start every launcher operation from it.
+The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. You also enter lines, flags, scores and settings there and start every operation from it.
 
-Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run the same launcher, `update_forecasts.ps1`, that `update_forecasts.cmd` runs. The app writes only two folders:
+Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only two folders:
 
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/app/runs`: one folder per run started from the app, with its log.
@@ -39,21 +39,11 @@ The app listens only on 127.0.0.1, so other computers cannot reach it, and Strea
 
 ## The input source
 
-The launcher reads its inputs from one source at a time:
+Since v5.0.0 the app is the only place for inputs. Every operation reads what you saved under `data/inputs`; no workbook is read, opened or refreshed.
 
-- **the workbooks** (the default): the Market Lines, Q1 Inputs and Results Input sheets and the control panels of the workbooks in `outputs`;
-- **the app**: the values saved under `data/inputs`.
+If `data/inputs/input_source.json` still names the workbooks, or is missing, no operation runs and the Inputs, Results, Settings and Operations pages are view-only until you switch once. Nothing switches by itself. [Switching from the workbooks](#switching-from-the-workbooks)
 
-The two are never mixed. While the workbooks are the input source, the Inputs, Results, Settings and Operations pages are view-only, and you keep working in the workbooks and `update_forecasts.cmd` as before. The sidebar and the Data status page say which source is in use. [Switching the input source](#switching-the-input-source) explains the switch.
-
-With the app as the input source:
-
-- the launcher opens no workbook input sheet and passes no workbook to Python;
-- it runs in ensemble mode;
-- it prints `Input source: app (…\data\inputs). Workbook input sheets were not read.` at the start, in `-ListWorkbooks` and after the workbook summary;
-- after an operation it still refreshes the workbooks, now as view-only copies, unless you skip the refresh.
-
-`update_forecasts.cmd` keeps working with the app as the input source and reads the same saved values. Four operations take values that only the app can give, so the console refuses them with "start it from the app": Change Active Model, Change Active Q1 Model, Force API Refresh and Resolve Result Conflict. Full Data Refresh still asks you to type FULL in the console.
+`update_forecasts.cmd` opens the same operations as a menu in a console and reads the same saved values. Four operations take values that only the app can give, so the console refuses them with "start it from the app": Change Active Model, Change Active Q1 Model, Force API Refresh and Resolve Result Conflict. Full Data Refresh asks you to type FULL in the console.
 
 ## Pages
 
@@ -83,7 +73,7 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
 
   EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the model signal.
 - **Game detail.** For one game:
-  - each model's projection, the M1–M4 range and the ensemble's 80% and 95% intervals;
+  - each model's projection, the range of the ensemble's members and the ensemble's 80% and 95% intervals. The members are M1–M4, and M5b when the Active ensemble has five members; the page names them;
   - the T2 price of the stored line and, below it, the model signal;
   - the line ladder: with a stored line, alternative lines priced with T2 around it; without one, the model ladder, marked unproven;
   - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
@@ -94,6 +84,44 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
 ![Total lines on the Demo data: the T2 price above the model signal](user-guide-assets/app-today-lines.png)
 
 ![Game detail on the Demo data: the T2 price, the T2 ladder and a lineup note](user-guide-assets/app-today-detail.png)
+
+**Summary** shows in plain words what the model's picks would have earned if you had followed them. Nothing on it was really bet, and it changes nothing: the page only reads the exports. It counts the same lines, results and odds as the Evaluation page: the last valid line before tipoff, at its stored odds, without stale data. A refunded bet (a push) gives the stake back. There is no tax.
+
+A game has up to four lines: the full-game total, the Q1 total, Q1 home and Q1 away. Above the tabs you choose:
+
+- **Team**: the full-game and Q1 totals of the team's games and its own Q1 line, home or away as it played, never the opponent's line.
+- **Market**: all, full game or first quarter.
+- **Period**: the season of the newest line, or the last 30 or 7 NBA dates up to today. Tonight does not use it.
+- **How you bet**:
+  - *Every pick*: each line with a stake is a separate bet.
+  - *Best per game*: one bet per game, the highest grade, then the highest robust EV, then a fixed order of markets (full-game total, Q1 total, Q1 home, Q1 away). A line stored before v4.4.0 has no robust EV and comes after those that have one.
+  - *Best per day*: one bet per NBA date in the same order, only among lines stored before the first tipoff of that night. If you change a line after that tipoff, the version stored before it counts, with its own side, grade and odds.
+
+  The choice is made among the lines that pass the filters and have a stake. It never looks at a result.
+
+  **Postponed games.** A bet stays chosen when its game is postponed or moved to another date afterwards: the stake comes back, and no other line takes its place. A line is left out from the start only if the app's data shows that the change was known before the first tipoff of that night. From v5.2.0 the results queue keeps the time when the present date and status of a past game were first seen, so a past night shows the same choice as the evening itself. If the data cannot show it, the bet is a refund. That is so for exports of an earlier version, and for a moved game until its new tipoff has passed.
+- **Stake** on each grade, with the slider, the number field or the buttons 0 and 100.
+
+The **main rules** are *Best per game* with 100 PLN on A, 100 PLN on B and nothing on PASS. *Best per game* is the main strategy only because it places fewer bets. With another strategy or other stakes the page warns that a better number proves nothing, and **Back to main rules** restores them. Your choices last until you close or reload the browser tab.
+
+The four tabs:
+
+- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and the graded lines that were not chosen. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together.
+- **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
+- **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation.
+- **Every bet.** All finished picks, newest first. *not bet* marks those that your strategy or your stakes skipped. *Refunded, game postponed* marks a bet whose game was postponed or moved after the choice. It is not counted as a settled bet, because Evaluation has no result for it. With *Best per day*, the note *Earlier version of the line* marks a bet on a line that was changed after the first tipoff of the night: the bet uses the version stored before it, so it can differ from the line on Evaluation.
+
+**Can this be trusted yet?** Only one view gets a verdict: the main rules with all teams, all markets and the whole season. It is read at 100, 200, 300 and so on settled bets, and stays the same in between unless a result arrives late or is corrected. Before 100 it says *Too early to say*; then the result was better than luck usually gives, no sign of skill, or worse than luck usually gives. Every other view only describes. Even without any skill, *Better than luck usually gives* would appear at some reading in about 1 season in 80 with 300 settled bets, and in about 1 in 40 with 1,200.
+
+**Past tests do not support betting real money.** On full-game lines of 2022–23 to 2024–25 each of the three strategies, and a graded line picked at random, lost about 8 PLN per 100 PLN staked at odds of 1.85; coin flips lose 7.50 PLN. Q1 lines were not tested. A and B are the model's own labels: on the totals of those seasons they won 49.7%, and PASS 51.6%. In 2025–26 A and B were ahead of PASS at odds of 1.85 (49.3% to 47.7%) but not at 1.91 (48.3% to 48.4%). The numbers come from the project's [Stage 12 study](METHODOLOGY.md#team-lines-and-strategies-stage-12-no-added-information).
+
+![Summary, the Results tab, on the Demo data](user-guide-assets/app-summary-results.png)
+
+![Summary, the Tonight tab, on the Demo data](user-guide-assets/app-summary-tonight.png)
+
+![Summary, the Strategies tab, on the Demo data](user-guide-assets/app-summary-strategies.png)
+
+![Summary, the Every bet tab, on the Demo data](user-guide-assets/app-summary-bets.png)
 
 **Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict, newest date first.
 
@@ -129,9 +157,11 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 
 **Models** lists both model registries. Under the full-game registry it shows the ensemble gate, the evidence of the promotion gate for each full-game candidate against the active model, the training readiness, the drift warnings and, on the Q1 tab, the Q1 promotion gate.
 
+**Ensemble recipe**, a column of the registry, says which members an ensemble has: *4 members: M1–M4* or *5 members: M1–M4 and M5b*. The ensemble gate shows it beside the Active and the Candidate. M5b is the dynamic team-strength model. [M5b in the ensemble](METHODOLOGY.md#m5b-in-the-ensemble)
+
 **Ensemble gate** shows the **Active ensemble**, which prices the total lines and is the base of Q1, and the **Candidate**, a newly trained ensemble journaled beside it. Tiles give the progress: **Common games** against 300 and **NBA dates** against 20. The box below says what the state means:
 
-- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown.
+- *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason. Those games do not count, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
 - *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.
@@ -152,7 +182,8 @@ They are warnings only: nothing changes by itself, and the data status is not af
 
 **Data status** covers:
 
-- the input source and the switch;
+- the input source;
+- what an interrupted run left behind, if anything;
 - the last full-game and Q1 operations;
 - the operation log;
 - data completeness and team box-score freshness;
@@ -167,7 +198,7 @@ They are warnings only: nothing changes by itself, and the data status is not af
 **Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
 
 - the matchup, the tipoff in Poland time, the forecast total (the ensemble, or the Champion in a Fallback row) and the Q1 total of the priced Q1 model;
-- what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import and the saved values not imported yet;
+- what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import, the saved values not imported yet, and those that do not count (see [Saved values and the journal](#saved-values-and-the-journal));
 - **NBA injury report**, a link to the official report (the address is a setting);
 - the five core players of each team, with their minutes over the team's last 10 games, as *out* checkboxes, and an **Absences checked** box per team;
 - the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
@@ -184,6 +215,8 @@ The buttons:
 - **Save and next** saves the game and opens the next one. If a value is invalid, nothing is saved and every problem is listed. A step you did not touch stores no flag.
 - **Skip** opens the next game without saving.
 - **Back** opens the previous game. Unsaved changes on a step are dropped when you leave it.
+
+Save checks only the game you save, and the table only the games you changed. Every other saved game of the date stays as it is, with its ticked players, also when it is no longer listed.
 
 After the last game a summary lists every game of the date: the saved line, flags, Q1 lines and closing lines, and what is not imported yet. **Import now** there records them in the journal, as it does under the table.
 
@@ -210,13 +243,34 @@ The read-only columns beside each row show:
 - the line status and the Q1 status;
 - the issues the last import reported;
 - the core players behind the flags;
-- *Not imported yet*: saved values that differ from what the journal holds. An amber box under the table lists them too.
+- *Not imported yet*: saved values that the next *Import now* records. An amber box under the table lists them too.
 
 Odds are not entered per game. A new line is stored at the default odds on the Settings page, shown in the Odds and Q1 odds columns.
 
-A blank cell keeps the value the journal holds, as in the workbook sheets. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
+A blank cell keeps the value the journal holds. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
+
+#### Saved values and the journal
+
+Both modes compare what you saved with the journal, on earlier dates too:
+
+| The page says | What it means | What to do |
+|---|---|---|
+| *Not imported yet* | The journal does not hold this value yet | Press **Import now** |
+| *Stored after tipoff, so late; they do not count* | The journal holds it as a late entry. It is PASS and left out of evaluation; a line stored in time before it still counts | Nothing |
+| *Saved but never imported, and can no longer be imported* | The game has left the list, or the 7 days for a closing line are over | Nothing; import on the same day next time |
+
+If a game moves to another date, its line, flags and closing lines of the old date do not count for the new one. The new date opens with empty fields: enter the values again, even when they are the same. A new tipoff on the same date keeps everything.
+
+#### The same game in two tabs
+
+If you save a game in one tab of the browser while another tab still shows the older values, the other tab does not overwrite it:
+
+- With nothing typed there, its fields change to the saved values.
+- With something typed there, saving is refused, and a box shows each value that differs: *Saved now* and *On this page*. Nothing is lost until you choose **Keep the saved version** or **Save this page's version**. To combine them, correct the fields first, then save this page's version. In the table, keeping the saved version of one game saves your other changes.
+
+Results works the same way for a final score.
 
 #### Archive
 
@@ -238,26 +292,24 @@ The closing line is **the last pregame line, the one offered just before tipoff,
 
 The Evaluation page turns them into [closing line value](#view).
 
-**Results** lists the games the results queue can take a manual score for, games with an open result conflict, and games you saved a score for, newest date first. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
+**Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** holds what the control panels of the workbooks held:
+**Settings** has four blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
-- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted. This setting belongs to the app: it is never compared with or copied from the workbooks.
+- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
 ### Run
 
-**Operations** starts every launcher operation. Each start runs `update_forecasts.ps1` in the background, so you can keep using the app or close it. See [Operations and confirmations](#operations-and-confirmations).
+**Operations** starts every operation. Each start runs the launcher in the background, so you can keep using the app or close it: the run goes on when you close the browser or the app. See [Operations and confirmations](#operations-and-confirmations).
 
-The **run panel** in the sidebar follows a running operation: its name, elapsed time, step and the end of its log. When the run ends, the panel shows its result: the status line Python printed, the workbook refresh lines and the newest operation-log entry. Every page then reads the new exports.
+The **run panel** in the sidebar follows a running operation: its name, elapsed time, step and the end of its log. When the run ends, the panel shows its result: the status line the operation printed, why it stopped if it did, and the newest operation-log entry. Every page then reads the new exports.
 
 ## The daily routine
-
-With the app as the input source:
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
@@ -271,7 +323,7 @@ With the app as the input source:
 5. **Read the forecasts.** On Today, the Total lines tab shows the T2 price of each line, and below it the unproven model signal; the Q1 tab shows the Q1 lines with their model signal.
 6. **Before tipoff, when something changes** (a new line or an injury), correct the game, save and press Import now again. Each import records a new revision.
 7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
-8. **Next day.** Daily Update settles yesterday's games. If a game has no result after its tipoff, or the API and a saved score disagree, it appears on Results. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
+8. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
 9. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 
 ## Operations and confirmations
@@ -287,14 +339,15 @@ With the app as the input source:
 
 Two of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache, the box scores or the workbooks. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
 
 The steps ask for:
 
 - **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
+  - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training. The run log starts with the recipe that is trained. With five members it also names up to 5 finished games whose score was corrected since M5b was fitted. If there are more, or a finished game is missing or was added, training stops before it begins and names them. [What to do then](MAINTENANCE_GUIDE.md#6-if--then-)
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
-- **Force API Refresh:** a start and an end date, the end no later than today.
+- **Force API Refresh:** a start and an end date, the end no later than today. If the start is after the last date already read, the dates between are read too.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
 - **Full Data Refresh:** shows the estimated number of API requests and minutes, then asks you to type FULL.
 - **Change Active Model, Change Active Q1 Model:** a model from the registry that is not active, or a rollback, and a reason. The step shows the promotion gate evidence of the last evaluation and asks you to type CONFIRM. The operation applies the gate again and refuses a model that does not pass.
@@ -311,14 +364,12 @@ Every value is checked before anything starts:
 
 A refused start lists the reasons and starts nothing. Python checks the typed word again before Full Data Refresh or a model change does anything.
 
-**Skip workbook refresh** (off by default) skips the refresh of the view-only workbooks after the runs you start while it is ticked, for example while a workbook is open in Excel. A workbook that is open in Excel is skipped anyway.
-
 **One operation at a time.** While an operation runs:
 
 - the start buttons are disabled;
 - a second start is refused by the app's own claim on the run;
-- an operation started from `update_forecasts.cmd` blocks the app too;
-- the launcher keeps its own lock.
+- an operation started from `update_forecasts.cmd` blocks the app too, and the app names it;
+- the launcher keeps its own lock. The lock ends with the process, so an interrupted run never blocks the next one.
 
 Saving inputs is refused as well until the run ends.
 
@@ -326,33 +377,27 @@ Saving inputs is refused as well until the run ends.
 
 ![Operations page on the Demo data](user-guide-assets/app-operations.png)
 
-## Switching the input source
+![The step of Train Ensemble Candidate with the recipe, on the Demo data](user-guide-assets/app-operations-recipe.png)
 
-The switch is on the Data status page. It is refused while an operation runs.
+**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
-**To the app:**
+## Switching from the workbooks
 
-1. Open *Switch to the app*.
-2. The app preselects the workbooks the launcher would read in `outputs`. Check them or choose others, then look over the settings it will copy.
-3. Press *Switch to the app*.
+This is needed once, and only if the workbooks were still your input source in v4.9.1. Data status then says so.
 
-The settings are copied once, into `data/inputs/settings.json`, and the Settings page shows where they came from. If settings are already saved in the app, they are kept and no workbook is read. Lines, flags and scores are not copied: enter the current ones on Inputs and Results.
+1. Open **Data status**.
+2. If it says that no settings are saved in the app, decide first: every setting will use its default. To copy the settings from your workbooks, switch in v4.9.1, which can still read them, and then come back.
+3. Press *Use the app as the input source*. It is refused while an operation runs.
 
-**Back to the workbooks:**
+Settings, lines and scores already saved in the app stay as they are. Your workbooks are not opened, changed or deleted; they are simply no longer updated. [Old workbooks](MAINTENANCE_GUIDE.md#old-workbooks-in-outputs)
 
-1. Open *Switch back to the workbooks*.
-2. Look at the table of settings that differ between the app and the workbook control panels. After the switch, the workbook values apply again.
-3. Tick *I have checked the settings that change* and press *Switch to the workbooks*.
-
-Values saved in the app stay in `data/inputs` but are not read while the workbooks are the input source.
-
-![The input source switch on the Demo data, which has no workbooks](user-guide-assets/app-status-switch.png)
+![Data status on the Demo data when the input source still names the workbooks](user-guide-assets/app-status-switch.png)
 
 The files under `data/inputs` are JSON with `"format": 1`:
 
 | File | Content |
 |---|---|
-| `input_source.json` | `"workbook"` or `"app"`, when it was switched, and which workbooks the settings were copied from. A missing file means the workbooks |
+| `input_source.json` | `"app"`, when it was switched, and which workbooks the settings were first copied from. If the file is missing or names the workbooks, nothing runs until you switch |
 | `settings.json` | The training, market and Q1 settings |
 | `games/<NBA date>.json` | The saved lines, flags, Q1 lines and notes of one NBA date |
 | `results.json` | The saved manual scores |
@@ -374,8 +419,8 @@ The app shows whatever the last run wrote. If an export is older than the curren
 
 | What you see | Why | What to do |
 |---|---|---|
-| Inputs, Results, Settings and Operations are greyed out with "Input source: workbooks" | The workbooks are the input source | Switch on Data status, or keep using the workbooks |
-| "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Switch the input source again on Data status; the launcher also stops with this message until then |
+| Inputs, Results, Settings and Operations are greyed out with "The app is not the input source yet" | `input_source.json` names the workbooks or is missing | [Switch once](#switching-from-the-workbooks) on Data status |
+| "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Press *Use the app as the input source* on Data status; no operation runs until then |
 | Buttons are disabled with "… is running" | An operation is running, from the app or from `update_forecasts.cmd` | Wait for it; the sidebar shows its progress |
 | "The listed games are not today's or tomorrow's" | No Daily Update has run today | Run Daily Update |
 | "Nothing was saved" with a list | A value failed a check, such as a line not on the 0.5 grid, or Q1 values for a game without Q1 inputs | Correct the listed rows and save again; nothing else changed |
@@ -383,10 +428,12 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | A flag stays blank after Save and next | **Absences checked** was not ticked for that team | Tick it (with nobody out it confirms 0), then save again |
 | The closing fields are locked, "A closing line can be entered from tipoff" | The game has not started | Enter the closing line after tipoff |
 | "A closing line can be entered up to 7 days after tipoff" | The game tipped off more than 7 days ago | It can no longer be entered; CLV counts the line as having no closing line |
+| "… saved again since you opened it" | The game was saved in another tab or window after this page opened | [Choose a version](#the-same-game-in-two-tabs) |
+| "The saved inputs of … could not be read" | The file of that date in `data/inputs/games` is damaged. Saving is refused so that nothing is written over it | Move the file away or restore it from a [backup](MAINTENANCE_GUIDE.md#7-backups-and-recovery), then open the page again |
 | "Closing lines are taken for games with a priced line" | The game has no priced line with a side | Nothing to do: CLV covers priced lines only |
 | *Not imported yet* stays after Import now | The import reported an issue for that game | Read the Issues column and the run log, correct the row, Save, Import now |
 | A model change step offers no model, or its start is refused | Only registered models that are not active can be chosen, and the gate must pass | Run the evaluation first and read the gate evidence on Models |
-| Console says "start it from the app" | The app is the input source and the operation needs values from the app | Start it on Operations |
+| Console says "start it from the app" | The operation needs values from the app | Start it on Operations |
 | A run shows *Ended unexpectedly* | Its process disappeared, for example after a restart | Read its log under `data/app/runs`, then start the operation again |
-| Workbook lines show *Skipped … open in Excel* | A workbook was open during the refresh | Close it; the next operation refreshes it |
+| *Left by an interrupted run* | A crash, a restart or a closed console cut an operation off | Read what the box says about each file, then run the operation again. Never delete `forecast_ledger.sqlite3-journal` |
 | A page says an export "is not there yet" | The operation that writes it has not run yet | Run the operation it names |

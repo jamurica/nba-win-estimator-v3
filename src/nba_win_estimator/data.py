@@ -6,8 +6,11 @@ import hashlib
 import io
 import json
 import re
+import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -219,12 +222,73 @@ def read_games(
     return _parse_csv(_read_bytes(Path(path)), seasons, require_complete=require_complete)
 
 
-def _atomic_write(path: Path, content: bytes) -> None:
+LOCK_WAIT_SECONDS = 2.0  # A program that only reads a file, such as the app, lets it go at once.
+_HELD: ContextVar[dict[Path, bytes] | None] = ContextVar("exports held by another program", default=None)
+
+
+class LockedFileError(PermissionError):
+    """A file that has to be replaced is held by another program."""
+
+    def __str__(self) -> str:
+        return (f"{self.filename} could not be written: another program has it open. Close it there and run the "
+                "operation again")
+
+
+def _atomic_write(path: Path, content: bytes, *, wait: float | None = None) -> None:
+    """Write a file whole, through a temporary file. Windows refuses to replace a file that another program has open,
+    so try again for ``wait`` seconds before saying which file it is."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete_on_close=False) as temp:
         temp.write(content)
         temp.close()
-        Path(temp.name).replace(path)
+        deadline = time.monotonic() + (LOCK_WAIT_SECONDS if wait is None else wait)
+        while True:
+            try:
+                Path(temp.name).replace(path)
+                return
+            except PermissionError as error:
+                if time.monotonic() >= deadline:
+                    raise LockedFileError(error.errno, error.strerror, str(path)) from error
+                time.sleep(0.05)
+
+
+@contextmanager
+def held_exports() -> Iterator[dict[Path, bytes]]:
+    """Let an operation go on when another program has an export open: its content waits for ``write_held``."""
+    held: dict[Path, bytes] = {}
+    token = _HELD.set(held)
+    try:
+        yield held
+    finally:
+        _HELD.reset(token)
+
+
+def write_export(path: Path, content: bytes) -> None:
+    """Write a view of the journal, which the journal can always make again. Sources, models and the journal itself
+    never go through here: without them an operation stops."""
+    held = _HELD.get()
+    try:
+        # One wait is enough for an operation: a second locked file is tried again at its end.
+        _atomic_write(path, content, wait=0 if held else None)
+    except LockedFileError:
+        if held is None:
+            raise
+        held[path] = content
+    else:
+        if held:
+            held.pop(path, None)
+
+
+def write_held(held: dict[Path, bytes]) -> list[Path]:
+    """Try the waiting exports once more and return those that are still held."""
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    for path, content in list(held.items()):
+        try:
+            _atomic_write(path, content, wait=max(0.0, deadline - time.monotonic()))
+        except LockedFileError:
+            continue
+        del held[path]
+    return sorted(held)
 
 
 def _provenance(content: bytes, *, mode: str) -> dict:

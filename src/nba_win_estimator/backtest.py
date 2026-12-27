@@ -16,7 +16,14 @@ import numpy as np
 import sklearn
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 
-from .data import DEFAULT_CACHE_DIR, SOURCE_VERSION, Game, _atomic_write, read_games
+from .data import (
+    DEFAULT_CACHE_DIR,
+    SOURCE_VERSION,
+    Game,
+    _atomic_write,
+    read_games,
+    write_export,
+)
 from .features import EloConfig, FeatureRow, build_features
 from .modeling import (
     LOGISTIC_C,
@@ -396,7 +403,7 @@ def _snapshot(path: Path, seasons: Sequence[int]) -> list[Game]:
 
 
 def _write_json(path: Path, value: dict) -> None:
-    _atomic_write(path, (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8"))
+    write_export(path, (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8"))
 
 
 def _write_forecasts(path: Path, forecasts: Sequence[GameForecast]) -> None:

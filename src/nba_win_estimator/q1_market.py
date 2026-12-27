@@ -69,8 +69,10 @@ from .v41_market import (
     _poland,
     _round_half,
     bias_fields,
+    counts_for,
     input_dates,
     nba_date,
+    same_meeting,
     wilson_interval,
 )
 
@@ -400,10 +402,10 @@ def latest_forecast(forecasts: Iterable[dict], fixture: Mapping, variant: str, b
     return max(rows, key=lambda row: (row["generated_at_utc"], row["forecast_id"]), default=None)
 
 
-def latest_input(inputs: Iterable[dict], fixture_id: str, before: datetime) -> dict | None:
-    """The newest timely input revision recorded at or before ``before``."""
-    rows = [row for row in inputs if row["fixture_id"] == fixture_id and not row["late"]
-            and utc_datetime(row["recorded_at_utc"]) <= before]
+def latest_input(inputs: Iterable[dict], fixture: Mapping, before: datetime) -> dict | None:
+    """The newest timely input revision for the present date of a game, recorded at or before ``before``."""
+    rows = [row for row in inputs if row["fixture_id"] == fixture["fixture_id"] and not row["late"]
+            and same_meeting(row, fixture) and utc_datetime(row["recorded_at_utc"]) <= before]
     return max(rows, key=lambda row: row["revision"], default=None)
 
 
@@ -601,12 +603,14 @@ def plan_q1_import(
                 raise ValueError("Fixture is postponed or canceled")
             typed = _typed(entry)
             previous = latest.get(identifier)
-            values = {name: typed[name] if typed[name] is not None else (previous or {}).get(name)
-                      for name in INPUT_FIELDS}
             late = recorded_at >= utc_datetime(fixture["tipoff_utc"])
-            same = previous is not None and all(values[name] == previous.get(name) for name in INPUT_FIELDS)
+            # The flags and lines of another date do not count for this one, not even for a blank cell.
+            kept = previous if previous is not None and same_meeting(previous, fixture) else {}
+            values = {name: typed[name] if typed[name] is not None else kept.get(name) for name in INPUT_FIELDS}
+            known = bool(kept) and (late or not kept["late"])  # Called late before the tipoff moved back: a new entry.
+            same = known and all(values[name] == kept.get(name) for name in INPUT_FIELDS)
             stored = signals.get(previous["input_id"], {}) if same else {}
-            reason = ("new" if previous is None else "changed" if not same
+            reason = ("new" if not known else "changed" if not same
                       else unchanged_reason(stored.get("status"), _stored_method(stored), PRICED))
             row = {
                 **{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), **values,
@@ -679,7 +683,7 @@ def result_rows(snapshot: LedgerSnapshot, reports: Iterable[Mapping], *, now: da
             continue
         old = latest.get((report["fixture_id"], report["source"]))
         if old is not None and (
-            (old["home_q1"], old["away_q1"], old["home_score"], old["away_score"]) == values
+            (old["home_q1"], old["away_q1"], old["home_score"], old["away_score"]) == values and same_meeting(old, fixture)
             or old["observed_at_utc"] >= report["observed_at_utc"]
         ):
             continue
@@ -747,6 +751,7 @@ def _priced_forecast(signal: Mapping, rows: Mapping[str, dict]) -> dict | None:
 def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = None) -> list[Q1Revision]:
     """Grade the latest valid pre-tipoff revision of each fixture against the accepted Q1 score."""
     accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     signals = {row["input_id"]: row for row in snapshot.q1_signals}
     freshness = FreshnessIndex(snapshot)
     issued = {row["forecast_id"]: row for row in (*snapshot.q1_forecasts, *snapshot.q1_model_forecasts)}
@@ -757,15 +762,10 @@ def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = No
     for fixture_id, revisions in by_fixture.items():
         revisions.sort(key=lambda row: row["revision"])
         outcome = accepted.get(fixture_id)
+        known = outcome or fixtures.get(fixture_id)
 
-        def valid(row: dict, outcome: dict | None = outcome) -> bool:
-            if row["late"]:
-                return False
-            if outcome is None:
-                return True
-            recorded = utc_datetime(row["recorded_at_utc"])
-            return (all(row[key] == outcome[key] for key in ("game_date", "home_team_id", "away_team_id"))
-                    and recorded < min(utc_datetime(row["tipoff_utc"]), utc_datetime(outcome["tipoff_utc"])))
+        def valid(row: dict, known: dict | None = known) -> bool:
+            return not row["late"] and (known is None or counts_for(row, known))
 
         chosen = next((row for row in reversed(revisions) if valid(row)), None)
         for row in revisions:
@@ -806,6 +806,11 @@ def _display(settled: Sequence[Q1Revision]) -> dict[str, Q1Revision]:
         if current is None or rank > (current.kind in ("evaluated", "pending"), current.entry["revision"]):
             shown[fixture_id] = item
     return shown
+
+
+def _present(item: Q1Revision | None, fixture: Mapping) -> Q1Revision | None:
+    """The shown revision of a game, unless it was typed for another date of it."""
+    return item if item is not None and same_meeting(item.entry, fixture) else None
 
 
 # --- Evaluation ------------------------------------------------------------------------------------------------
@@ -1104,7 +1109,7 @@ def forecast_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], accep
         offsets = latest_forecast(rows, fixture, "b0_offsets", moment)
         if b0 is None:
             continue
-        item = shown.get(fixture_id)
+        item = _present(shown.get(fixture_id), fixture)
         outcome = accepted.get(fixture_id)
         ridge = latest_ridge(snapshot, fixture, moment)
         output.append({
@@ -1183,7 +1188,9 @@ def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now
             continue
         tipoff = fixture["tipoff_utc"]
         stored = latest.get(fixture["fixture_id"])
-        item = shown.get(fixture["fixture_id"])
+        if stored is not None and not same_meeting(stored, fixture):
+            stored = None  # The flags and lines of another date: this one needs its own.
+        item = _present(shown.get(fixture["fixture_id"]), fixture)
         if stored is None:
             status = "No Q1 inputs stored"
         elif stored["late"]:
@@ -1271,6 +1278,7 @@ def scenario_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader)
             continue
         moment = now + timedelta(microseconds=1)
         stored = latest.get(fixture["fixture_id"])
+        stored = stored if stored is not None and same_meeting(stored, fixture) else None
         b0 = latest_forecast([row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]],
                              fixture, "b0", moment)
         ridge = latest_ridge(snapshot, fixture, moment)
@@ -1296,7 +1304,7 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
     book = BiasBook(snapshot, min_games=settings.bias_min_games, level=settings.credible_level)
     output = []
     for fixture, b0 in _upcoming(snapshot, now):
-        item = shown.get(fixture["fixture_id"])
+        item = _present(shown.get(fixture["fixture_id"]), fixture)
         if item is None or item.entry["late"]:
             continue
         rows = [row for row in snapshot.q1_forecasts if row["fixture_id"] == fixture["fixture_id"]]

@@ -54,7 +54,7 @@ Ridge reduced margin MAE by 0.70 points [0.50, 0.96] and total MAE by 1.22 point
 
 The historical archive supplies scores and dates. Exact pregame power rankings, smoothed opponent buckets, pace, efficiency and the original PPG splits are unavailable for this benchmark. Legacy A/B/C therefore have no historical comparison on the common cohort. Their verified formula reproduction is documented separately. Calendar-day cutoffs approximate result availability when tipoff and observation timestamps are absent. [Legacy findings](KNOWN_ISSUES.md)
 
-## Excel exports
+## Evaluation exports
 
 `data/exports/modeling/holdout/games.csv` carries matchup identifiers, dates and exclusive cutoffs, observed scores, model probabilities, margin, total, projected scores, and four raw pregame predictors. Blank predictors represent missing inputs. `model_parameters.json` gives the fitted medians, centers, scales, intercepts and ordered coefficients, plus the margin residual sigma and the SHA-256 of the frozen selection. A spreadsheet can recover a fitted linear score by imputing from the exported medians, applying `(value - center) / scale` to each input, and appending the corresponding missing indicators before the coefficient product. Observed outcomes in the file support evaluation and display.
 
@@ -93,11 +93,38 @@ python -m nba_win_estimator.v31_experiment holdout
 
 ### Forecasts and results
 
-All dates used for feature cutoffs are NBA Eastern league dates. A fixture must have a verified scheduled UTC tipoff later than the forecast timestamp. The feature state for that date contains accepted final results from earlier league dates. Previously observed games that disappear from an active source window block adoption of that window until the schedule is verified. Incomplete earlier days cap the eligible training history.
+All dates used for feature cutoffs are NBA Eastern league dates. A fixture must have a verified scheduled UTC tipoff later than the forecast timestamp. The feature state for that date contains accepted final results from earlier league dates. A game without an accepted result never enters the feature state, and training stops before the first date with such a game ([One game does not stop the others](#one-game-does-not-stop-the-others)).
 
 The SQLite journal stores immutable forecast payloads and a separate history of fixture observations, score revisions and explicit resolutions. Each forecast records the raw predictors, training-median imputation, model version and parameter hash alongside its outputs. The earliest eligible forecast for each fixture and model version is used for monitoring. Identity and orientation must agree with the effective result. A schedule revision must still place the forecast before the earlier known tipoff. v3.1 forecasts retain the inputs that were actually recorded at issuance.
 
 Matching manual and provider scores become API-confirmed. Disagreements remain open until an operator records the chosen source and the reason. All accepted finals feed the same date-grouped feature and Elo replay. The daily Elo export contains before and after ratings, form and game counts for all 30 teams. Season carryover and game deltas are recorded separately.
+
+From v5.2.0 the column `status_first_seen_utc` of `results_queue.csv` is the time when the journal first saw a game with its present date and status. Scheduled, live and final count as one status, and a postponement and the new date that follows it as one change. Only the Summary page of the app reads it, to tell whether a postponement was known before the first tipoff of a night. From v5.2.1 `report_opens_utc` is the time from which a final score of the game can be typed; it is blank for a game that was called off.
+
+### One game does not stop the others
+
+From v5.2.1 a problem with one game leaves out or marks that game, Daily Update names it and ends with Review, and the other games get their forecasts. The journal is the memory: it keeps every game that was ever listed, so a game that disappears from a newer read of its date is noticed.
+
+| Problem | What happens |
+|---|---|
+| A game seen before is missing from a newer read of its date | The provider is asked for this one game by its ID. A new date, a postponement or a cancellation is recorded. If the answer does not help, the last observation is kept and marked as unverified: no forecast, and the game does not count as played, not even when a final score was seen before. A typed score of such a game counts, and the provider is still asked for seven days so that the two are compared |
+| An earlier game has no final score | It waits. A final score can be typed from six hours after the scheduled tipoff, also while the provider still lists the game as scheduled or in progress. A later final from the provider confirms the typed score or opens a conflict |
+| A game was not read again since its tipoff | As before, a final score can be typed from three hours after the scheduled tipoff |
+| A game has no valid tipoff time | No forecast. A valid tipoff lies on the NBA date of the game in Eastern time and is not midnight. Its final score can be typed from six hours after the end of its NBA date. Its result counts in the history, but no forecast and no line is graded against it |
+| A row cannot be read, or its status is unknown | No forecast and no result for this game |
+| The provider lists one team twice on a date, or the same final of two teams at most two days apart | One of the two is wrong and nobody can say which, so both count as listed. Daily Update names them while the date is still read |
+| The provider has the same two teams twice on one date, or a game under a new ID | One of the two is used, the other is marked as cancelled and named. Two teams meet once a date, so a meeting never counts twice, also when one of the scores was typed. With two different final scores neither counts until one is typed |
+| A neutral-site game is not on the schedule of its date | A warning. If the teams meet on another date, that game keeps the venue the provider lists, a normal home game, until `NEUTRAL_GAMES` says otherwise |
+| A typed score and the provider's differ | The game counts for nothing until the conflict is decided |
+| The provider takes a final score back | The game has no result again. If an earlier typed score differs from the score taken back, the typed one is not used by itself, also when the conflict was decided before: that is a new conflict to decide, each time it happens. A score typed after the provider's last word counts |
+| The provider changes a final score, its date or its teams | The newer version counts, and Daily Update names both once |
+| A game of the opening slate is not known | A warning until it is recorded in `SCHEDULE_EXCEPTIONS`. Without any game of that slate the season is not read from its start, which is an error |
+
+**What a missing result changes.** Elo, form, scoring and rest are computed from the accepted games, so for the two teams of an unsettled game they are one game behind until it is settled. Forecasts already issued are not changed. Training, the training readiness counts and the bias of a new fit use only the games before the first unsettled one, so a hole in the results is never trained on.
+
+The forecasts of a date still wait until the earlier games are over, also shortly after midnight Eastern: the first forecast of a game is the one that is evaluated, so it needs their results. A game that is not over four hours after its tipoff, or is missing, does not hold them back. What Daily Update says once, such as a new date or a changed final, is said by the next update that completes if one fails.
+
+At most twelve games are asked for by ID in one operation, 15 seconds apart and only while the schedule stays fresh enough for forecasts; the rest are asked for first at the next update. A list that leaves out more than 15 known games at once, a full NBA date, says nothing about single games: it is treated as incomplete, and the update stops without recording anything. The check of a finished season still requires a complete season and names what is missing. A game that was moved or cancelled for good is recorded by hand in `SCHEDULE_EXCEPTIONS` (`current_data.py`), and the check then accepts it.
 
 ### Prospective monitoring and registry
 
@@ -125,23 +152,44 @@ The score models use the same NBA Eastern cutoff for training and live inference
 - **M2, opponent-adjusted scoring** uses separate offense and defense team effects with Ridge regularization. It estimates the two scores using points for and against by venue, recent form, opponent strength and league scoring.
 - **M3, possessions and efficiency** estimates team possessions as `FGA + 0.44 * FTA - OREB + TOV` using verified total turnovers. The average across both teams estimates game possessions. Pace scales that estimate to 48 minutes using the verified game duration. The scoring-efficiency target uses 100 times a team's points divided by the shared estimate. The historical rating features use the previous team's and opponent's separate estimated possessions for offense and defense. A fitted full-game possession component and the two scoring-efficiency estimates yield both projected scores. The model also uses eFG, turnover rate, offensive rebounding and free throw rate from earlier dates. The target game's box score supplies the postgame labels.
 - **M4, gradient boosting** fits bounded-depth regressors with a small, predetermined search, using the earlier score, context, strength, pace and efficiency features.
+- **M5b, dynamic team strength** (optional, from v5.1.0) follows each team's attack and defence from game to game and adds the effects of the schedule. [M5b in the ensemble](#m5b-in-the-ensemble)
+
+An ensemble names its own members. Artifacts trained before v5.1.0 have M1–M4; a new one has M1–M4 and M5b, or M1–M4 when that recipe is chosen.
 
 The fusion compares a selected single model, equal weights and constrained common or separate weights for margin and total. Both sets of learned weights are nonnegative and sum to one. The final score pair determines the signed margin and total. Normal, empirical and sigmoid win estimates are compared using later calibration data. The central 80% and 95% score intervals use paired residuals so both score errors contribute to the joint margin and total uncertainty.
 
 ### Issuance and evaluation
 
-The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the four-model fusion unavailable and the workbook displays the production fallback.
+The model registry verifies the local ensemble artifact by SHA-256. A Daily Update appends each available component and the ensemble to the same SQLite journal as the Champion. Stored fields include the versions, prediction cutoff, raw inputs, imputed values, source receipts, weights, win probabilities and prediction intervals. The update uses fixed parameters. A missing M3 output makes the fusion unavailable, and the production fallback is shown.
 
 Use the retrospective and prospective comparison cohorts separately. The latter uses actual issued forecasts, joins finalized results by identity, and evaluates the earliest valid entries per version on common games. The published v3 and v3.1 experiments remain available alongside the v4 reports. A new periodic candidate uses a separate version and an earlier-date fitting, fusion and calibration sequence. The first operational release uses the frozen v3 Champion and allows v4 artifacts for shadow evaluation.
 
 From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 workbook computed in Power Query, so other readers such as the local app need no formula of their own. The new columns follow every earlier column:
 
-- `range_min_*` and `range_max_*`: the lowest and highest M1–M4 value of the home, away, total and margin points and the home win probability.
-- `range_inputs`: `Complete` when all four models have every metric, otherwise `Partial (n/4)` or `Unavailable`.
+- `range_min_*` and `range_max_*`: the lowest and highest value of the ensemble's members (M1–M4, and M5b in a five-member ensemble) for the home, away, total and margin points and the home win probability.
+- `range_inputs`: `Complete` when all members have every metric, otherwise `Partial (n/4)`, or `(n/5)` with five members, or `Unavailable`.
 - `range_wide_*`: 1 when the range, rounded to ten decimals, is at least 10 points for a team score or the margin, 15 for the total or 0.15 for the probability.
 - `forecast_data_status`: `Fresh` or `Stale` for the team box scores behind the ensemble forecast, from the journal; blank for a Champion fallback row.
+- `m5b_*`: the values of M5b. These columns come last and exist only when a five-member ensemble issued a forecast (from v5.1.0).
 
 `forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
+
+### M5b in the ensemble
+
+M5b is the model of the [team-strength study](TEAM_STRENGTH_PROTOCOL.md): a Kalman filter of each team's attack, defence, the scoring level and home advantage, with 12 schedule effects (rest, schedule density, travel, time zones and altitude, for the home and the away side). From v5.1.0 it can be the fifth member of an ensemble. The study's decision was made by the maintainer after its results; see [Dynamic team strength](#dynamic-team-strength-stage-11-continues-with-m5b).
+
+- **Fixed parameters.** The 10 filter parameters and 12 effects were fitted once and are committed in `src/nba_win_estimator/team_strength_m5b.json` with a pinned SHA-256. A game of season *s* uses the parameters fitted on the seasons before *s*. The production fit covers 2018–19 to 2025–26 (9,519 games) and serves 2026–27 and later seasons. Two older fits, through 2023–24 and through 2024–25, are used only where a training window or a backtest reaches back into 2024–25 or 2025–26. Neither training nor a Daily Update fits or tunes them.
+- **State.** For every forecast the filter replays the finished regular-season games of earlier NBA dates. Nothing of the state is stored, so a corrected score takes effect with the next update. Games of the forecast date never enter, also when they are already final.
+- **Schedule facts** use only games finished before the forecast date, and the date and venue of the game itself. They count all stages, as in the study.
+- **Neutral site.** As before, no ensemble forecasts a neutral-site game, so M5b does not either. The finished game does enter the state, with home advantage, travel, time zones and altitude at zero, because the source does not name the venue. After it, each team is taken to be back home.
+- **Postponed and cancelled games** are not in the history. They count neither for the strength nor for the rest of a team. The game is forecast again on its new date.
+- **A missing result of an earlier date** follows the existing rule: no new forecasts are issued until the result arrives. When only the box scores are late, the forecast of a five-member ensemble is marked *Stale* like any other, although M5b itself needs only the scores.
+- **Failure.** If M5b cannot be computed, a five-member ensemble issues nothing. For the Active ensemble the Champion fallback is shown with the reason, and a total line without an earlier ensemble forecast of that day gets no price; a Candidate is not journaled in that update and the update ends in *Review*. A forecast of the other four members never appears under a five-member version.
+- **Training.** M1–M4 are trained as before. M5b enters the same windows for the fusion weights, the calibration and the backtest, forecast date by date.
+- **Finished seasons.** The fixed parameters belong to the results they were fitted on, so training a five-member ensemble first compares the finished seasons 2018–19 to 2025–26, all stages, with that fit. A game is its date and its two teams. Up to 5 games with another score, venue flag or stage are named in the log and stored in the artifact's provenance, and training goes on; the parameters stay as they are. With more, or with a missing or an added game, training stops before it downloads or fits anything and names the games. The committed file `team_strength_m5b_games.json` holds only checksums, no scores.
+- **What an ensemble stores.** Artifact schema 3 holds the list of members, the parameters of M5b with their checksum, and the calibration residuals of the home and away points, paired by game. Nothing uses these paired residuals yet. Schema 1 and 2 artifacts load and forecast as before.
+- **Unchanged.** The range and agreement rule of the model signal still use the Champion and M1–M4, so the signal's definition does not depend on the recipe. The maintainer decides whether M5b should count there only after a five-member Candidate has passed. The gate, its thresholds, T2 and the closing-line reading are the same.
+- **M5b alone.** A five-member Candidate's journal row also keeps the forecast of M5b alone, with its schedule facts, in `member_forecasts`. It is for a description after the verdict; no page or export reads it.
 
 ### Ensemble activation gate
 
@@ -168,6 +216,11 @@ The evaluation reports a retrospective probability integral transform (PIT) of t
 Each import records one time for all lines and keeps only valid entries. A valid line is a number, a multiple of 0.5 between 100 and 350, and belongs to a known fixture whose date and teams match the latest verified schedule. A new fixture receives revision 1 and a changed line the next revision. An unchanged line adds nothing. A cleared cell never deletes a stored line. Each revision freezes the default odds for both sides and the tier thresholds in force at recording. Later changes to the Control Panel affect only new revisions.
 
 A line recorded at or after the verified tipoff is stored with `late` set. It receives tier PASS and is excluded from evaluation. Recorded times are import times. In a Daily Update, the import runs after that update has issued its forecasts, so the new forecasts can pair with the lines.
+
+A stored line belongs to a game by its date and teams, and the game's present tipoff decides whether it came in time:
+
+- A new tipoff on the same date keeps the line. If the game began before the line was recorded, the line does not count. If the tipoff moved back after a line was stored as late, the next import before the new tipoff records the line again, in time; the late revision stays as it was stored.
+- A game on a new date is a new entry. The old line, flags and closing lines do not count for it, not even for a blank cell, and the same values can be recorded again, with reason `new`. Lines of the old date are counted under *Fixture date, teams or tipoff changed*.
 
 The signal pairs a revision with the latest ensemble forecast for the same fixture identity issued before the line was recorded. It also uses the M1–M4 forecasts from the same ensemble version and issuance, and the latest Champion forecast issued at or before that time. The probabilities come from the ensemble calibration of the paired forecast's own artifact, after its checksum is verified. Suppose the latest revision has no probabilities and an O/U-capable forecast now exists before tipoff. The next import then stores the unchanged line as a new revision with reason `repaired`.
 
@@ -229,9 +282,9 @@ A total MAE alarm was dropped: it never fired in the study.
 
 The Stage 8a availability study ([protocol](AVAILABILITY_PROTOCOL.md)) stopped: the pre-registered rule passed no correction (Tipoff V3 margin MAE −0.083 points, Holm p = 0.117). Its descriptive table is shown as a note when the stored Q1 flags say one team misses two or more core players and the other none: in 2022–23 to 2024–25, measured with who actually played, the forecast overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note changes no forecast.
 
-## Player props, team strength and game uncertainty research
+## Player props, team strength, game uncertainty, team lines and Q1 starters research
 
-Three pre-registered studies, finished on 2026-12-24. They change no forecast, price, artifact or export. Differences are new minus present, so negative is better. Intervals are 95% from a paired bootstrap of 14-day blocks, and p values are Holm-adjusted. None of the studies shows a betting edge.
+Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change no forecast, price, artifact or export. Differences are new minus present, so negative is better. Intervals are 95% from a paired bootstrap of 14-day blocks, and p values are Holm-adjusted. None of the studies shows a betting edge.
 
 ### Player props (Stage 8b): stopped
 
@@ -254,7 +307,7 @@ Three pre-registered studies, finished on 2026-12-24. They change no forecast, p
 - **Reused holdout 2025–26.** It shows no difference between the two: log loss −0.0087 and −0.0086, total MAE −0.14 and −0.15 points.
 - **Against the line.** The ensemble with M5b is still 0.50 points behind the line on the total and adds nothing the line does not contain.
 - **Part of the gain may come from fresher fitting.** Against an ensemble whose models are refitted right up to the season, M5a gains only 0.04 points on the total in development (exploratory, not significant).
-- **Next.** M5b is not in production. It would enter a new Candidate, which the [activation gate](#ensemble-activation-gate) judges on new games. The gate shows that a Candidate is not clearly worse, not that it is better.
+- **Next.** From v5.1.0 a new ensemble Candidate can contain [M5b as its fifth member](#m5b-in-the-ensemble). The [activation gate](#ensemble-activation-gate) judges it on new games. The gate shows that a Candidate is not clearly worse, not that it is better.
 
 ### Uncertainty per game (Stage 4): stopped
 
@@ -262,6 +315,21 @@ Three pre-registered studies, finished on 2026-12-24. They change no forecast, p
 
 - The largest gain was 0.30% on the margin and 0.13% on the total (both U2). One constant spread fitted on more past errors gained as much (0.33% and 0.12%), so nothing came from telling games apart.
 - **Decision.** One constant spread stays for all games. Its 80% interval covered 78.7% of the totals and 80.7% of the margins.
+
+### Team lines and strategies (Stage 12): no added information
+
+[Protocol](TEAM_LINES_PROTOCOL.md). Home and away lines are implied from one total and one spread of unknown timing; every price is assumed.
+
+- **Weight.** In `L + w (F − L)` for team points, w = 0.00 [−0.07, 0.05] on 7,247 lines of 2022–23 to 2024–25. At that weight P(over) is a coin flip, so its log loss equals that of 0.5.
+- **Grades.** With the robust-bias method and no model-range criterion, A and B lines won 49.6% [48.0%, 51.2%] at 1.85, PASS lines 49.5%.
+- **Totals of the same games**, with their production grade at 1.85: A and B won 49.7% [47.1%, 52.4%], PASS 51.6% [49.4%, 53.9%]. In 2025–26 the order depends on the assumed odds: A and B 49.3% against 47.7% for PASS at 1.85, and 48.3% against 48.4% at 1.91.
+- **Strategies.** At 1.85, every pick, the best pick per game, the best per night and a random graded line lost 8.0 to 8.3 per 100 staked; coin flips lose 7.5. The best line per game minus a random graded line of the same game: −0.2 per 100 staked [−1.6, +1.3]. A higher robust EV does not win more often. No strategy is profitable.
+- **Known limit.** The season prior of the grades comes from refits whose fixed fusion weights were fitted on 2024–25. The Stage 10 grades share this. Other weights change no decision.
+- **Dependence.** Total and team results against their lines correlate 0.80, so three lines of one game are far fewer than three independent bets.
+
+### Starters versus bench in Q1 (Stage 5): stopped
+
+[Protocol](Q1_STARTERS_PROTOCOL.md). The gap in points per 36 minutes between starters and bench over a team's last ten games was added to B0 and compared with B0 plus a constant on 3,679 games of 2022–23 to 2024–25. The MAE of team Q1 points changed by −0.002 [−0.008, +0.003]; the rule asked for an interval below 0. One standard deviation of the own gap is worth +0.26 [+0.08, +0.43] points, that of the opponent −0.01 [−0.15, +0.13]. The design detects effects of about 0.6 points.
 
 ## Q1 points research (Phase A)
 
@@ -406,7 +474,7 @@ The market evaluation reports each window, market (all, total, team) and flag gr
 
 ## Q1 Points Estimator v1.0
 
-The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. The Q1 workbook is the only source of Q1 settings, flags, lines, model selections and Q1 conflict decisions.
+The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. Q1 settings, flags, lines, model selections and Q1 conflict decisions come from the app; up to v4.9.1 they could come from the Q1 workbook.
 
 ### Challenger
 
@@ -578,7 +646,7 @@ A line's return depends on the result of each game, which is mostly noise. Sever
 
 ### Records
 
-Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A typed value equal to the latest revision is unchanged; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
+Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A closing line belongs to the game by its date and teams, so a new tipoff on the same date keeps it. A typed value equal to the latest revision is unchanged, however long ago it was stored; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
 
 ### Evaluation
 

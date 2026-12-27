@@ -18,7 +18,7 @@ TIPOFF = datetime(2026, 12, 2, 1, tzinfo=UTC)
 FIXTURE = Fixture("bdl:123", 2027, SLATE, "BOS", "PHI")
 
 
-def test_resultless_scheduled_row_and_past_pending_gate():
+def test_a_scheduled_game_is_on_the_slate_until_its_tipoff():
     raw = {
         "id": 123,
         "date": SLATE.isoformat(),
@@ -39,10 +39,9 @@ def test_resultless_scheduled_row_and_past_pending_gate():
     assert game.fixture == FIXTURE
     assert game.completed_game() is None
     assert game.home_score is None and game.away_score is None
-    assert daily_forecast._upcoming([game], SLATE, ISSUED) == [game]
-    assert daily_forecast._upcoming([game], SLATE, TIPOFF) == []
-    with pytest.raises(DataValidationError, match="earlier NBA results are pending"):
-        daily_forecast._upcoming([game], SLATE + timedelta(days=1), TIPOFF)
+    assert daily_forecast.slate_games([game], SLATE, ISSUED) == ([game], [], [])
+    assert daily_forecast.slate_games([game], SLATE, TIPOFF) == ([], [], [])
+    assert daily_forecast.slate_games([game], SLATE + timedelta(days=1), TIPOFF) == ([], [], [])
 
 
 def _final_raw(**fields):

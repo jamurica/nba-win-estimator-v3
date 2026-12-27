@@ -15,7 +15,9 @@ from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import Ridge
 
 from .current_model import _number, _restore_linear
+from .data import Game
 from .features import EloConfig, FeatureRow, Fixture
+from .members import BASE_MEMBERS, STRENGTH_MEMBER, StrengthError, check_members
 from .modeling import (
     PREDICTOR_NAMES,
     LinearModel,
@@ -24,17 +26,19 @@ from .modeling import (
     Vector,
     predictor_values,
 )
+from .strength_member import StrengthMember
 from .teams import TEAM_IDS
 
-MODEL_NAMES = ("M1", "M2", "M3", "M4")
+MODEL_NAMES = BASE_MEMBERS  # The members fitted here; an artifact can add M5b (see ``members``).
 STRATEGIES = ("equal", "shared", "separate")
 PAIR_METRICS = ("home_points", "away_points", "margin", "total")
 INTERVAL_LEVELS = (80, 95)
 PROBABILITY_METHODS = ("normal", "empirical", "sigmoid")
-ARTIFACT_SCHEMA = 2
-SUPPORTED_ARTIFACT_SCHEMAS = (1, 2)
+ARTIFACT_SCHEMA = 3  # Lists its members and stores the paired home and away residuals of every calibration.
+SUPPORTED_ARTIFACT_SCHEMAS = (1, 2, 3)
 PROBABILITY_FLOOR = 1e-6
 MARKET_TOTALS_UNAVAILABLE = "Retrain candidate for O/U"
+MISSING_POSSESSIONS = "Verified recent possession inputs are unavailable"
 
 type Pregame = FeatureRow | FeatureRow[Fixture]
 type Predictors = dict[str, int | float | None]
@@ -359,7 +363,7 @@ def _simplex(design: Vector, target: Vector) -> Vector:
     errors = design - target[:, None]
     quadratic = errors.T @ errors / len(errors)
     quadratic /= max(float(np.max(np.diag(quadratic))), 1)
-    start = np.full(len(MODEL_NAMES), 1 / len(MODEL_NAMES))
+    start = np.full(design.shape[1], 1 / design.shape[1])
     optimum = minimize(
         lambda w: w @ quadratic @ w, start, jac=lambda w: 2 * quadratic @ w,
         bounds=[(0, 1)] * len(start), constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1,
@@ -377,15 +381,16 @@ class Fusion:
     strategy: str
     margin: tuple[float, ...]
     total: tuple[float, ...]
+    names: tuple[str, ...] = MODEL_NAMES
 
     @classmethod
-    def fit(cls, strategy: str, forecasts: Vector, actual: Vector) -> "Fusion":
-        validate_aligned_pairs(forecasts, actual)
+    def fit(cls, strategy: str, forecasts: Vector, actual: Vector, names: tuple[str, ...] = MODEL_NAMES) -> "Fusion":
+        validate_aligned_pairs(forecasts, actual, names)
         margin = forecasts[:, :, 0] - forecasts[:, :, 1]
         total = forecasts.sum(axis=2)
         outcomes = score_coordinates(actual)
         if strategy == "equal":
-            margin_weights = total_weights = np.full(len(MODEL_NAMES), 1 / len(MODEL_NAMES))
+            margin_weights = total_weights = np.full(len(names), 1 / len(names))
         elif strategy == "shared":
             margin_weights = total_weights = _simplex(np.concatenate((margin, total)), outcomes[:, 2:].T.ravel())
         elif strategy == "separate":
@@ -393,32 +398,32 @@ class Fusion:
                 for values, labels in zip((margin, total), outcomes[:, 2:].T, strict=True))
         else:
             raise ValueError(f"Unknown fusion strategy {strategy}")
-        return cls(strategy, tuple(margin_weights.tolist()), tuple(total_weights.tolist()))
+        return cls(strategy, tuple(margin_weights.tolist()), tuple(total_weights.tolist()), names)
 
     @classmethod
-    def restore(cls, strategy: str, body: dict) -> "Fusion":
-        margin, total = (tuple(_number(body[coordinate][name], "fusion weight") for name in MODEL_NAMES)
+    def restore(cls, strategy: str, body: dict, names: tuple[str, ...] = MODEL_NAMES) -> "Fusion":
+        margin, total = (tuple(_number(body[coordinate][name], "fusion weight") for name in names)
                          for coordinate in ("margin", "total"))
         if strategy not in STRATEGIES or any(
             min(weights) < 0 or abs(sum(weights) - 1) > 1e-8 for weights in (margin, total)
         ) or (strategy in ("equal", "shared") and margin != total) or (
-            strategy == "equal" and margin != (0.25,) * len(MODEL_NAMES)
+            strategy == "equal" and margin != (1 / len(names),) * len(names)
         ):
             raise ValueError("Invalid fusion weights")
-        return cls(strategy, margin, total)
+        return cls(strategy, margin, total, names)
 
     def combine(self, forecasts: Vector) -> Vector:
         return _from_margin_total((forecasts[:, :, 0] - forecasts[:, :, 1]) @ self.margin,
                                   forecasts.sum(axis=2) @ self.total)
 
     def parameters(self) -> dict[str, dict[str, float]]:
-        return {"margin": dict(zip(MODEL_NAMES, self.margin, strict=True)),
-                "total": dict(zip(MODEL_NAMES, self.total, strict=True))}
+        return {"margin": dict(zip(self.names, self.margin, strict=True)),
+                "total": dict(zip(self.names, self.total, strict=True))}
 
 
-def validate_aligned_pairs(forecasts: Vector, actual: Vector) -> None:
+def validate_aligned_pairs(forecasts: Vector, actual: Vector, names: tuple[str, ...] = MODEL_NAMES) -> None:
     if (actual.ndim != 2 or actual.shape[1] != 2 or not len(actual)
-        or forecasts.shape != (len(actual), len(MODEL_NAMES), 2)
+        or forecasts.shape != (len(actual), len(names), 2)
         or not np.all(np.isfinite(forecasts)) or not np.all(np.isfinite(actual))):
         raise ValueError("Weight fitting requires finite, matchup-aligned home and away scores for all models")
 
@@ -477,6 +482,8 @@ class ScoreCalibration:
     home_away_residual_correlation: float | None
     residual_total: Vector | None = None
     total_bias: float | None = None
+    # Home and away residual of each game, in game order. Stored from schema 3 for a later use; nothing reads them.
+    residual_pairs: Vector | None = None
 
     @classmethod
     def fit(cls, predictions: Vector, actual: Vector, method: str) -> "ScoreCalibration":
@@ -505,7 +512,7 @@ class ScoreCalibration:
         ).T.tolist()) for level in INTERVAL_LEVELS)
         residual_total = coordinates[:, 3]
         return cls(method, np.sort(residual_margin), bias, sigma, sigmoid, offsets, correlation,
-                   np.sort(residual_total), float(residual_total.mean()))
+                   np.sort(residual_total), float(residual_total.mean()), residuals)
 
     @property
     def supports_market_totals(self) -> bool:
@@ -561,6 +568,8 @@ class ScoreCalibration:
         # Schema-1 calibrations serialize exactly as before because they omit the total residual keys.
         if self.residual_total is not None:
             body.update(residual_total=self.residual_total.tolist(), total_bias=self.total_bias)
+        if self.residual_pairs is not None:
+            body.update(residual_pairs=self.residual_pairs.tolist())
         return body
 
     @classmethod
@@ -591,9 +600,16 @@ class ScoreCalibration:
             if (len(totals) != len(residuals) or np.any(np.diff(totals) < 0)
                 or abs(float(totals.mean()) - total_bias) > 1e-6 * max(1.0, abs(total_bias))):
                 raise ValueError("Invalid total residual summary")
+        pairs = None
+        if "residual_pairs" in body:
+            pairs = np.asarray([[_number(x, "paired residual") for x in pair] for pair in body["residual_pairs"]])
+            if (totals is None or pairs.shape != (len(residuals), 2)
+                or not np.allclose(np.sort(pairs[:, 0] - pairs[:, 1]), residuals, rtol=0, atol=1e-9)
+                or not np.allclose(np.sort(pairs.sum(axis=1)), totals, rtol=0, atol=1e-9)):
+                raise ValueError("The paired residuals disagree with the margin and total residuals")
         return cls(method, residuals, _number(body["margin_bias"], "residual bias"), sigma, sigmoid,
                    tuple(tuple(tuple(pair) for pair in level) for level in offsets.tolist()), correlation,
-                   totals, total_bias)
+                   totals, total_bias, pairs)
 
 
 @dataclass(frozen=True, slots=True)
@@ -630,10 +646,23 @@ def _artifact_bytes(body: dict) -> bytes:
     return (json.dumps(body, sort_keys=True, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def make_artifact(metadata: dict, models: dict[str, BaseModel], fusion: Fusion, calibrations: dict[str, ScoreCalibration]) -> bytes:
-    if not all(value.supports_market_totals for value in calibrations.values()):
-        raise ValueError("A current ensemble artifact requires total residuals in every calibration")
-    body = {"schema": ARTIFACT_SCHEMA, "metadata": metadata,
+type Member = BaseModel | StrengthMember
+
+
+def member_points(models: Mapping[str, Member], rows: Sequence[Pregame],
+                  history: Sequence[Game] | None = None) -> dict[str, Vector]:
+    """Home and away points of every member. Only M5b reads ``history``, the finished games it replays."""
+    return {name: model.predict(rows, history) if name == STRENGTH_MEMBER else model.predict(rows)
+            for name, model in models.items()}
+
+
+def make_artifact(metadata: dict, models: dict[str, Member], fusion: Fusion, calibrations: dict[str, ScoreCalibration]) -> bytes:
+    if not all(value.supports_market_totals and value.residual_pairs is not None for value in calibrations.values()):
+        raise ValueError("A current ensemble artifact requires total and paired residuals in every calibration")
+    names = check_members(models)
+    if fusion.names != names or set(calibrations) != {*names, "ensemble"}:
+        raise ValueError("The fusion weights and calibrations must cover exactly the ensemble's members")
+    body = {"schema": ARTIFACT_SCHEMA, "members": list(names), "metadata": metadata,
             "models": {name: model.parameters() for name, model in models.items()},
             "fusion": {"strategy": fusion.strategy, **fusion.parameters()},
             "calibrations": {name: value.parameters() for name, value in calibrations.items()}}
@@ -650,10 +679,14 @@ class V40Ensemble:
     trained_at_utc: datetime
     elo_config: EloConfig
     metadata: dict
-    models: dict[str, BaseModel]
+    models: dict[str, Member]
     fusion: Fusion
     calibrations: dict[str, ScoreCalibration]
     schema: int = ARTIFACT_SCHEMA
+
+    @property
+    def members(self) -> tuple[str, ...]:
+        return tuple(self.models)
 
     @property
     def supports_market_totals(self) -> bool:
@@ -677,22 +710,36 @@ class V40Ensemble:
             trained = datetime.fromisoformat(metadata["trained_at_utc"])
             fingerprint = hashlib.sha256(_artifact_bytes(body)).hexdigest()[:16]
             schema = body["schema"]
-            if (type(schema) is not int or schema not in SUPPORTED_ARTIFACT_SCHEMAS
-                or version != f"v40-ensemble-{cutoff:%Y%m%d}-{fingerprint}"
+            if type(schema) is not int or schema not in SUPPORTED_ARTIFACT_SCHEMAS:
+                raise ValueError("Unsupported v4 ensemble artifact schema")
+            # Artifacts before schema 3 have exactly M1-M4; from schema 3 the artifact names its members.
+            names = check_members(body.get("members", ())) if schema >= 3 else MODEL_NAMES
+            if (version != f"v40-ensemble-{cutoff:%Y%m%d}-{fingerprint}"
                 or trained.utcoffset() is None or cutoff >= trained.date()
-                or set(body["models"]) != set(MODEL_NAMES)
-                or set(body["calibrations"]) != {*MODEL_NAMES, "ensemble"}):
+                or set(body["models"]) != set(names)
+                or set(body["calibrations"]) != {*names, "ensemble"}
+                or schema >= 3 and any(set(body["fusion"][part]) != set(names) for part in ("margin", "total"))):
                 raise ValueError("Unsupported v4 ensemble artifact metadata")
             calibrations = {name: ScoreCalibration.restore(value) for name, value in body["calibrations"].items()}
             if any(value.supports_market_totals != (schema >= 2) for value in calibrations.values()):
                 raise ValueError("Ensemble calibration residuals do not match the artifact schema")
+            if any((value.residual_pairs is not None) != (schema >= 3) for value in calibrations.values()):
+                raise ValueError("Paired calibration residuals do not match the artifact schema")
             return cls(version, digest, cutoff, trained, EloConfig(**metadata["elo"]), metadata,
-                       {name: BaseModel.restore(name, body["models"][name]) for name in MODEL_NAMES},
-                       Fusion.restore(body["fusion"]["strategy"], body["fusion"]), calibrations, schema)
+                       {name: StrengthMember.restore(body["models"][name]) if name == STRENGTH_MEMBER
+                        else BaseModel.restore(name, body["models"][name]) for name in names},
+                       Fusion.restore(body["fusion"]["strategy"], body["fusion"], names), calibrations, schema)
         except (AttributeError, IndexError, KeyError, TypeError, OverflowError) as error:
             raise ValueError("Malformed v4 ensemble artifact") from error
 
-    def predict_many(self, rows: Sequence[Pregame]) -> list[V40Forecast]:
+    def member_points(self, rows: Sequence[Pregame], history: Sequence[Game] | None = None) -> dict[str, Vector]:
+        return member_points(self.models, rows, history)
+
+    def predict_many(self, rows: Sequence[Pregame], history: Sequence[Game] | None = None) -> list[V40Forecast]:
+        """Forecast each row. ``history`` holds the finished games; it is required when M5b is a member.
+
+        Without M5b's forecasts a five-member ensemble raises ``StrengthError``: it never becomes a four-member one.
+        """
         weights = self.fusion.parameters()
         output = [V40Forecast({}, {}, weights, self.fusion.strategy) for _ in rows]
         ready = []
@@ -704,16 +751,30 @@ class V40Ensemble:
             else:
                 ready.append(index)
                 continue
-            output[index].unavailable.update(dict.fromkeys((*MODEL_NAMES, "ensemble"), reason))
+            output[index].unavailable.update(dict.fromkeys((*self.members, "ensemble"), reason))
         if not ready:
             return output
         selected = [rows[index] for index in ready]
-        predictions = {name: model.predict(selected) for name, model in self.models.items()}
+        audits: dict[str, Predictors] = {}
+        predictions = {}
+        for name, model in self.models.items():
+            if name != STRENGTH_MEMBER:
+                predictions[name] = model.predict(selected)
+                continue
+            if history is None:
+                raise StrengthError("M5b needs the finished games, and none were given.")
+            strength = model.forecasts(history, [row.game for row in selected])
+            missing = [row.game.game_id for row in selected if row.game.game_id not in strength]
+            values = [strength.get(row.game.game_id) for row in selected]
+            if missing or not all(np.isfinite((value.home, value.away)).all() for value in values):
+                raise StrengthError(f"M5b gave no forecast for {len(missing) or 'some'} of {len(selected)} games.")
+            predictions[name] = np.asarray([(value.home, value.away) for value in values])
+            audits = {row.game.game_id: model.audit(value) for row, value in zip(selected, values, strict=True)}
         predictions["ensemble"] = self.fusion.combine(np.stack(list(predictions.values()), axis=1))
         for name, points in predictions.items():
             available = np.all(np.isfinite(points), axis=1)
             if name in ("M3", "ensemble"):
-                reason = "Verified recent possession inputs are unavailable"
+                reason = MISSING_POSSESSIONS
                 for position in np.flatnonzero(~available):
                     output[ready[position]].unavailable[name] = reason
             calibrated = self.calibrations[name]
@@ -727,6 +788,8 @@ class V40Ensemble:
                            for feature, value in result.raw_predictors.items()}
                     imputed = {f"{model}.{feature}": value for model, result in forecast.predictions.items()
                                for feature, value in result.imputed_predictors.items()}
+                elif name == STRENGTH_MEMBER:
+                    raw, imputed = audits[selected[position].game.game_id], {}
                 else:
                     raw, imputed = self.models[name].input_audit(selected[position])
                 forecast.predictions[name] = V40Prediction(float(pair[0]), float(pair[1]), float(probability), {

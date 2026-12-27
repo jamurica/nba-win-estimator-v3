@@ -1,4 +1,7 @@
-"""Run the workbook's saved settings through one serialized local control panel."""
+"""Run one operation with the inputs saved in the app, and record its status.
+
+``launcher.py`` is the entry point: it holds the launcher lock and then calls ``main`` here.
+"""
 
 import argparse
 import hashlib
@@ -7,6 +10,8 @@ import os
 import sqlite3
 import sys
 import time
+import traceback
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
@@ -24,6 +29,7 @@ from .daily_forecast import (
     mark_daily_stale,
     run_pipeline,
 )
+from .data import held_exports, write_held
 from .forecast_ledger import (
     _sqlite_backup,
     read_snapshot,
@@ -32,8 +38,10 @@ from .forecast_ledger import (
     utc_text,
     write_csv,
 )
+from .game_problems import listing
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
+from .members import DEFAULT_RECIPE, RECIPES
 from .model_registry import (
     ENSEMBLE_VERSION,
     PROMOTION_GATE_COLUMNS,
@@ -44,6 +52,7 @@ from .model_registry import (
     activate_model,
     has_q1_for_base,
     promotion_gate_rows,
+    registered_files,
     registry_rows,
     rollback_active_ensemble,
     rollback_model,
@@ -55,12 +64,6 @@ from .source_state import estimate_full_requests, read_catalogue
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
 from .v41_market import market_settings, market_step
-from .workbook_input import (
-    excel_date,
-    read_market_inputs,
-    read_q1_workbook,
-    read_workbook_inputs,
-)
 
 OPERATIONS = {
     "daily": "Daily Update",
@@ -88,10 +91,10 @@ MARKET_OPERATIONS = {"market"}
 Q1_OPERATIONS = {"q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1"}
 Q1_GATE_OPERATIONS = {"evaluate-q1", "model-q1"}
 MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
-NO_Q1_WORKBOOK = ("Import Q1 Inputs needs the Q1 Points Estimator workbook. Build outputs\\NBA_Q1_Estimator_DAILY.xlsx "
-                  "with excel\\build_excel_q1.ps1, or pass -Q1WorkbookPath.")
+NO_MARKET_INPUTS = "Import Market Lines needs the inputs saved in the app"
+NO_Q1_INPUTS = "Import Q1 Inputs needs the inputs saved in the app"
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
-# With the app as the input source, these take their parameters from a per-run request the app writes.
+# These take their parameters from a per-run request the app writes.
 APP_ONLY_OPERATIONS = ("model", "model-q1", "force", "resolve")
 Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 
@@ -103,6 +106,12 @@ def _integer(values: dict, key: str, default: int | None, *, lower: int, upper: 
     if type(value) is not int or not lower <= value <= upper:
         raise ValueError(f"{key.replace('_', ' ').capitalize()} must be an integer from {lower} to {upper}")
     return value
+
+
+def _refresh_date(value: object) -> date:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Enter a complete date")
+    return date.fromisoformat(value.strip())
 
 
 def training_settings(values: dict) -> dict:
@@ -259,7 +268,7 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
     if operation == "model-q1":
         return _change_q1_model(data_dir, day, q1, q1_controls, controls, confirmed=confirmed)
     if q1 is None:
-        raise ValueError(NO_Q1_WORKBOOK)
+        raise ValueError(NO_Q1_INPUTS)
     if q1.get("error"):
         raise ValueError(q1["error"])
     moment = datetime.now(UTC)
@@ -303,8 +312,10 @@ def backup_bundle(data_dir: Path) -> Path:
     """Copy the journal, the models and the app's inputs to a new folder under data/backups, with checksums.
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
-    NBA date and the manual scores. A data directory without data/inputs is backed up without them. If any step
-    fails, the new folder is removed again, so every folder this writes holds a complete backup and its receipt.
+    NBA date and the manual scores. A data directory without data/inputs is backed up without them. Every registered
+    model file is compared with its registered checksum; the receipt lists what is missing or damaged under
+    ``problems``, and everything else is saved all the same. If a step fails, the new folder is removed again, so
+    every folder this writes has a receipt.
     """
     ledger = data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3"
     started = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -322,10 +333,11 @@ def backup_bundle(data_dir: Path) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)
             copied.append(target)
+        checksums = {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+                     for file in copied}
         _write_json(backup / "receipt.json", {
-            "created_at_utc": utc_text(datetime.now(UTC)),
-            "sha256": {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
-                       for file in copied},
+            "created_at_utc": utc_text(datetime.now(UTC)), "sha256": checksums,
+            "problems": _model_problems(data_dir, checksums),
         })
     except BaseException:
         # A failed backup leaves no folder that could be mistaken for a backup; the folder was created above.
@@ -334,13 +346,41 @@ def backup_bundle(data_dir: Path) -> Path:
     return backup
 
 
+def _model_problems(data_dir: Path, saved: Mapping[str, str]) -> list[str]:
+    """Which registered model files the backup lacks, or holds with another content than was registered."""
+    problems = [] if MODEL_PARAMETERS in saved else [f"{MODEL_PARAMETERS} is missing"]
+    registry, artifacts = (REGISTRY_DIR / "registry.json").as_posix(), f"{REGISTRY_DIR.as_posix()}/artifacts/"
+    if registry not in saved:
+        # Without any model file nothing was ever registered: the data directory holds only the v3 benchmark.
+        return [*problems, f"{registry} is missing"] if any(name.startswith(artifacts) for name in saved) else problems
+    try:
+        registered = registered_files(data_dir)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        return [*problems, f"{registry} is damaged ({error})"]
+    return [*problems, *(f"{name} is {'damaged' if name in saved else 'missing'}"
+                         for name, checksum in registered.items() if saved.get(name) != checksum)]
+
+
+def _backup(data_dir: Path) -> tuple[str, dict]:
+    folder = backup_bundle(data_dir)
+    problems = json.loads((folder / "receipt.json").read_bytes())["problems"]
+    if not problems:
+        return f"Verified backup saved in {folder.relative_to(data_dir)}", {}
+    return (f"Backup saved in {folder.relative_to(data_dir)}, but it is not complete: {'; '.join(problems)}. "
+            "Everything else is in it. Restore the missing file from an earlier backup", {"backup_problems": problems})
+
+
 def _scrub(message: str) -> str:
     key = os.environ.get(API_KEY_ENV, "").strip()
     return message.replace(key, "[redacted]") if key else message
 
 
 def _record(output: Path, label: str, status: str, message: str, usage: RequestUsage,
-            started: float, details: dict | None) -> None:
+            started: float, details: dict | None, held: dict[Path, bytes]) -> None:
+    """Store how the operation ended and print it. ``held`` holds the exports another program has open."""
+    locked = write_held(held)
+    if locked:
+        message, status = message.rstrip(".") + _locked_text(locked), "Error" if status == "Error" else "Review"
     log_path = output / "operations_log.json"
     entries = json.loads(log_path.read_bytes())["operations"] if log_path.is_file() else []
     entry = {
@@ -363,7 +403,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     latest_training = values.get("latest_training", model)
     learning = values.get("learning", {})
     completeness = "Stale" if values.get("refresh_stale") else (
-        "Check conflicts or pending earlier results" if values.get("conflicts") or values.get("message") else
+        "Check conflicts or pending earlier results" if values.get("conflicts") or values.get("message") or (
+            values.get("game_warnings")) else
         "Verified through " + values["source_through"] if values.get("source_through") else "No verified update"
     )
     summary = {
@@ -391,6 +432,10 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
             "Collecting eligible games"
         ),
     }
+    if values.get("game_warnings"):
+        summary["Games To Check"] = "; ".join(values["game_warnings"])
+    if values.get("game_notes"):
+        summary["Games Changed"] = "; ".join(values["game_notes"])
     if values.get("ensemble_status") or values.get("ensemble_candidate"):
         summary.update({
             "Ensemble Status": values.get("ensemble_status"),
@@ -438,7 +483,28 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         write_csv(output / "q1_control_status.csv", CONTROL_COLUMNS, [
             {"item": key, "value": value} for key, value in q1_summary.items()
         ])
-    print(f'{status} | {entry["message"]} | API requests {usage.attempts}')
+    text = entry["message"]
+    if late := [path for path in write_held(held) if path not in locked]:
+        # The files that store this message could not be written: at least the line on the screen names them.
+        text, status = text.rstrip(".") + _locked_text(late), "Error" if status == "Error" else "Review"
+    print(f"{status} | {text} | API requests {usage.attempts}")
+
+
+FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error")  # Steps that fail without stopping an update.
+
+
+def _failed_steps(result: Mapping) -> str:
+    return "".join(f". {result[name]}" for name in FAILED_STEPS if result.get(name))
+
+
+def _locked_text(paths: Iterable[Path]) -> str:
+    """Name the exports another program has open. The journal holds everything they show."""
+    names = [path.name for path in paths]
+    if not names:
+        return ""
+    several = len(names) > 1
+    return (f". Not written, because another program has {'them' if several else 'it'} open: {', '.join(names)}. "
+            f"Close {'them' if several else 'it'} there and run the operation again. The journal is complete")
 
 
 def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries: list[dict],
@@ -447,7 +513,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     settings["ensemble_enabled"] = controls.get("_ensemble", False)
     market = market_payload(controls.get("_market")) if settings["ensemble_enabled"] else None
     if market is not None and controls.get("_closing"):
-        market["closing"] = list(controls["_closing"])  # Closing lines typed in the app; the workbooks have none.
+        market["closing"] = list(controls["_closing"])
     q1 = q1_payload(controls.get("_q1"))
     if market is not None and operation == "daily":
         settings["market"] = market
@@ -459,7 +525,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         return _q1_operation(data_dir, operation, day, q1, controls, confirmed=confirmed)
     if operation in MARKET_OPERATIONS:
         if market is None:
-            raise ValueError("Import Market Lines needs the v4.1 workbook with the Market Lines sheet")
+            raise ValueError(NO_MARKET_INPUTS)
         if market.get("error"):
             raise ValueError(market["error"])
         result = market_step(data_dir, output, market, backup_dir=data_dir / "backups")
@@ -469,7 +535,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         if result.get("closing_lines_recorded") or result.get("closing_line_issues"):
             message += (f'. {result.get("closing_lines_recorded", 0)} closing lines recorded, '
                         f'{result.get("closing_line_issues", 0)} closing-line issues')
-        return message, result
+        return message + _failed_steps(result), result
     if operation in {"daily", "manual", "force", "full", "rebuild", "resolve"}:
         q1_conflict = str(((controls.get("_q1") or {}).get("controls") or {}).get("conflict_id") or "").strip()
         if operation == "resolve" and q1_conflict:
@@ -485,8 +551,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             )
         dates = None
         if operation == "force":
-            dates = tuple(date.fromisoformat(excel_date(controls.get(name)))
-                          for name in ("refresh_start", "refresh_end"))
+            dates = tuple(_refresh_date(controls.get(name)) for name in ("refresh_start", "refresh_end"))
         if operation == "full" and not confirmed:
             raise ValueError("Full Data Refresh requires confirmation after the page estimate")
         result = run_pipeline(
@@ -498,10 +563,16 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             f'{result["upcoming_forecasts"]} upcoming, {result["settled_forecasts"]} settled, '
             f'{result["conflicts"]} conflicts, {result["manual_issues"]} input issues'
         )
+        for kind in ("game_warnings", "game_notes"):
+            if result.get(kind):
+                message += ". " + listing(result[kind])
         if result.get("learning_notice"):
             message += ". " + result["learning_notice"]
-        if result.get("ensemble_status"):
+        if result.get("ensemble_status") and result["ensemble_status"] != result.get("message"):
             message += ". " + result["ensemble_status"]
+        if result.get("ensemble_candidate_problem"):
+            message += ". Candidate: " + result["ensemble_candidate_problem"]
+        message += _failed_steps(result)
         if result.get("market_error"):
             message += ". " + result["market_error"]
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
@@ -519,7 +590,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". Run Daily Update to issue new forecasts."
         return message, result
     if operation == "backup":
-        return f"Verified backup saved in {backup_bundle(data_dir).relative_to(data_dir)}", {}
+        return _backup(data_dir)
 
     frozen = load_frozen_model(data_dir)
     details = {}
@@ -529,7 +600,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         current = registry_rows(data_dir, frozen_v3=frozen)
         champion = next(row["model_version"] for row in current if row["is_active"])
         if operation == "train-ensemble":
-            notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"])
+            notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"],
+                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE))
             evaluate_ensemble(data_dir, champion=champion)
         else:
             notice = evaluate_ensemble(data_dir, champion=champion)
@@ -592,8 +664,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     }
 
 
-def _menu_title(ensemble: bool) -> str:
-    title = MENU_TITLE if ensemble else "NBA Win Estimator v3.2"
+def _menu_title() -> str:
+    title = MENU_TITLE
     try:
         title.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
     except (UnicodeEncodeError, LookupError):
@@ -601,12 +673,11 @@ def _menu_title(ensemble: bool) -> str:
     return title
 
 
-def _select_menu(*, ensemble: bool = False, app: bool = False) -> str | None:
-    print(_menu_title(ensemble))
-    choices = [operation for operation in OPERATIONS
-               if ensemble or operation not in ENSEMBLE_OPERATIONS | MARKET_OPERATIONS | Q1_OPERATIONS]
+def _select_menu() -> str | None:
+    print(_menu_title())
+    choices = list(OPERATIONS)
     for index, code in enumerate(choices, start=1):
-        note = " (start it from the app)" if app and code in APP_ONLY_OPERATIONS else ""
+        note = " (start it from the app)" if code in APP_ONLY_OPERATIONS else ""
         print(f"  {index:2}  {OPERATIONS[code]}{note}")
     print("   0  Exit")
     try:
@@ -622,10 +693,13 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
                   entries: list[dict], confirmed: bool = False) -> int:
     started = time.monotonic()
     output = data_dir / CURRENT_OUTPUT
-    with _locked(output / "update.lock"), track_requests() as usage:
+    with _locked(output / "update.lock"), track_requests() as usage, held_exports() as held:
         try:
             message, details = _dispatch(data_dir, operation, day, controls, entries, confirmed=confirmed)
-        except (OSError, sqlite3.Error, ValueError, BadZipFile) as error:
+        except Exception as error:
+            expected = isinstance(error, (OSError, sqlite3.Error, ValueError, BadZipFile))
+            if not expected:  # A fault in the code. Its place is for the run log, its status for everyone.
+                print(_scrub(traceback.format_exc()), file=sys.stderr)
             if OPERATIONS[operation] in DATA_REFRESH_OPERATIONS:
                 mark_daily_stale(output, day)
                 if controls.get("_ensemble"):
@@ -633,18 +707,19 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             details = {"ensemble_status": "Stale. See the latest operation error."} if controls.get("_ensemble") and (
                 OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
             ) else None
-            _record(output, OPERATIONS[operation], "Error", str(error), usage, started, details)
+            message = str(error) if expected else f"Unexpected error, {type(error).__name__}: {error}"
+            _record(output, OPERATIONS[operation], "Error", message, usage, started, details, held)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
-                  "team_box_stale")
+                  "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", *FAILED_STEPS)
         status = "Review" if any(details.get(key) for key in review) else "Success"
-        _record(output, OPERATIONS[operation], status, message, usage, started, details)
+        _record(output, OPERATIONS[operation], status, message, usage, started, details, held)
     return 0
 
 
 def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple[dict, list[dict]]:
-    """The app's saved inputs in the workbook readers' shapes, with the per-run parameters of the request."""
+    """The app's saved inputs, with the per-run parameters of the request."""
     if operation in APP_ONLY_OPERATIONS and request is None:
         raise ValueError(f"{OPERATIONS[operation]} takes its parameters from the app: start it from the app")
     if request is not None:
@@ -659,47 +734,34 @@ def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple
     return controls, entries
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: None) -> None:
+    """Run the operation of ``argv``. ``chosen`` hears the operation, which a menu choice decides only here."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("menu", *OPERATIONS), nargs="?", default="daily")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
-    parser.add_argument("--workbook", type=Path)
-    parser.add_argument("--q1-workbook", type=Path, help="The Q1 Points Estimator workbook with Q1 inputs")
     parser.add_argument("--offline", action="store_true",
                         help="Fit Q1 models from the player-box snapshots already saved, without downloading")
-    parser.add_argument("--sync-flag", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
-    parser.add_argument("--ensemble", action="store_true", help="Use the local v4 shadow-forecast workflow")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
-    parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app (app input source)")
+    parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
+    parser.add_argument("--recipe", choices=tuple(RECIPES),
+                        help="Members of a new ensemble: five (M1-M4 and M5b, the default) or four (M1-M4)")
     args = parser.parse_args(argv)
     try:
-        # The one place where the input source is chosen: the workbooks, or the app's store under data/inputs.
-        app_mode = app_inputs.input_source(args.data_dir) == app_inputs.APP
+        if app_inputs.input_source(args.data_dir) != app_inputs.APP:
+            raise ValueError("The input source is not the app. Switch it on the app's Data status page")
         request = app_inputs.read_request(args.request) if args.request else None
-        if not app_mode and request is not None:
-            raise ValueError("--request is used only when the input source is the app")
-        if app_mode and (args.workbook or args.q1_workbook):
-            raise ValueError("The input source is the app, so workbooks are not read. Run the launcher without "
-                             "-WorkbookPath and -Q1WorkbookPath, or switch the input source back to the workbooks")
-        if args.operation == "menu":
-            operation = _select_menu(ensemble=args.ensemble or app_mode, app=app_mode)
-        else:
-            operation = args.operation
+        operation = _select_menu() if args.operation == "menu" else args.operation
         if operation is None:
             return
+        chosen(operation)
         if operation == "key":
             print("BALLDONTLIE key is configured." if os.environ.get(API_KEY_ENV, "").strip()
                   else "BALLDONTLIE key is missing.")
             return
-        if app_mode:
-            controls, entries = _app_controls(args.data_dir, operation, request)
-        else:
-            controls, entries = read_workbook_inputs(args.workbook) if args.workbook else ({}, [])
-            controls["_ensemble"] = args.ensemble
-            controls["_market"] = read_market_inputs(args.workbook) if args.workbook and args.ensemble else None
-            controls["_q1"] = read_q1_workbook(args.q1_workbook) if args.q1_workbook else None
+        controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
+        controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):
@@ -729,14 +791,10 @@ def main(argv: list[str] | None = None) -> None:
             return
         result = run_operation(args.data_dir, operation, day=day, controls=controls,
                                entries=entries, confirmed=confirmed)
-        if args.sync_flag is not None:
-            # The launcher reads the operation code to choose which workbooks to refresh, also after a menu choice.
-            with args.sync_flag.open("x", encoding="ascii") as flag:
-                flag.write(operation)
         raise SystemExit(result)
     except (OSError, sqlite3.Error, ValueError, BadZipFile, EOFError) as error:
         parser.exit(1, f"Control Panel error. {_scrub(str(error))}\n")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit("Start operations with: python -m nba_win_estimator.launcher --operation CODE, or --menu")

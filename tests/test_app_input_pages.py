@@ -1,4 +1,4 @@
-"""The input pages: Inputs, Results, Settings, Operations and the input source switch on Data status.
+"""The input pages: Inputs, Results, Settings and Operations, and the input source and leftovers on Data status.
 
 They save only with the app as the input source, outside the Demo and while no operation runs; saving goes through
 the validators of app_inputs, and starting an operation goes through runs.start_run.
@@ -6,6 +6,7 @@ the validators of app_inputs, and starting an operation goes through runs.start_
 
 import csv
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +19,7 @@ from nba_win_estimator import app_inputs  # noqa: E402
 from nba_win_estimator.app import notes, runs, ui  # noqa: E402
 from nba_win_estimator.app.demo import AS_OF, CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
+from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
 EDITOR = f"inputs_{SLATE_DAY}_0"
@@ -68,8 +70,8 @@ def app_dir(tmp_path, monkeypatch):
 def started(monkeypatch):
     calls = []
 
-    def fake_start(data_dir, steps, *, label, skip_refresh=False, **_):
-        calls.append({"steps": list(steps), "label": label, "skip_refresh": skip_refresh})
+    def fake_start(data_dir, steps, *, label, **_):
+        calls.append({"steps": list(steps), "label": label})
         return {"run_id": "test"}
 
     monkeypatch.setattr(runs, "start_run", fake_start)
@@ -99,7 +101,7 @@ def test_inputs_save_a_valid_line_and_refuse_an_invalid_one(app_dir):
     assert not app.exception
     saved = app_inputs.load_games(app_dir, SLATE_DAY)
     assert saved["SYNTH-03"]["line"] == 230.5
-    assert "Saved 2 games" in _texts(app)
+    assert "Saved 1 game of" in _texts(app)  # The other game was not touched.
 
     before = (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").read_bytes()
     editor = f"inputs_{SLATE_DAY}_1"
@@ -115,7 +117,7 @@ def test_import_now_starts_market_then_q1_as_one_run(app_dir, started):
     _button(app, f"import_{SLATE_DAY}").click().run()
     assert not app.exception
     assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
-    assert started[0]["label"] == "Import now" and started[0]["skip_refresh"] is False
+    assert started[0]["label"] == "Import now"
 
 
 def test_workbook_source_makes_the_input_pages_view_only(app_dir):
@@ -309,6 +311,20 @@ def test_full_data_refresh_starts_only_after_full_is_typed(app_dir, started):
     assert step.operation == "full" and step.request == {"operation": "full", "values": {}, "confirmation": "FULL"}
 
 
+def test_a_new_ensemble_has_five_members_unless_four_are_chosen(app_dir, started):
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert app.radio(key="dialog_recipe").value == "five" and notes.RECIPE_TEXT in _texts(app)
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request == {"operation": "train-ensemble", "values": {"recipe": "five"}}
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    app.radio(key="dialog_recipe").set_value("four").run()
+    app.text_area(key="dialog_reason_train-ensemble").set_value("M5b has a problem").run()
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request["values"] == {"recipe": "four", "reason": "M5b has a problem"}
+
+
 def test_model_change_needs_a_reason_and_confirm(app_dir, monkeypatch):
     spawned = []
     monkeypatch.setattr(runs, "_spawn", lambda folder, root: spawned.append(folder) or 4242)
@@ -326,46 +342,49 @@ def test_model_change_needs_a_reason_and_confirm(app_dir, monkeypatch):
                        "values": {"model_id": "demo-ridge-candidate", "reason": "Passed the gate"}}
 
 
-def test_switching_back_to_workbooks_shows_the_settings_that_change(app_dir, monkeypatch):
-    workbook = app_dir.parent / "outputs" / "Book.xlsx"
-    monkeypatch.setattr(app_inputs, "workbook_candidates", lambda outputs: {"full": [workbook], "q1": []})
-    monkeypatch.setattr(app_inputs, "copy_workbook_settings", lambda full, q1: app_inputs.empty_settings())
-    st.cache_data.clear()
-    app = _open("status")
-    shown = next(frame.value for frame in app.dataframe if "Workbook (after)" in frame.value.columns)
-    assert "review_after" in set(shown["Setting"])
-    assert "Book.xlsx" in _texts(app)
-    assert _button(app, "switch_to_workbooks").disabled
-    app.checkbox(key="switch_checked").check().run()
-    _button(app, "switch_to_workbooks").click().run()
-    assert app_inputs.input_source(app_dir) == app_inputs.WORKBOOK
-    # Back to the app: the saved settings are kept, no workbook is read.
+def _workbook_source(app_dir):
+    path = app_inputs.inputs_dir(app_dir) / app_inputs.SOURCE_FILE
+    path.write_text(json.dumps({"format": 1, "input_source": "workbook"}), encoding="utf-8")
+
+
+def test_the_switch_to_the_app_is_one_button_and_keeps_the_saved_settings(app_dir):
+    _workbook_source(app_dir)
     before = (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes()
+    app = _open("status")
+    assert "No operation runs until you switch" in _texts(app)
+    assert app_inputs.input_source(app_dir) == app_inputs.WORKBOOK  # Opening the page switches nothing.
+    _button(app, "switch_to_app").click().run()
+    assert not app.exception and app_inputs.input_source(app_dir) == app_inputs.APP
+    assert (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes() == before
+    app.run()
+    assert not [button for button in app.button if (button.key or "").startswith("switch")]
+
+
+def test_the_switch_without_saved_settings_warns_that_they_start_from_defaults(app_dir):
+    _workbook_source(app_dir)
+    (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).unlink()
+    app = _open("status")
+    assert "every value will use its default" in _texts(app)
     _button(app, "switch_to_app").click().run()
     assert app_inputs.input_source(app_dir) == app_inputs.APP
-    assert (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).read_bytes() == before
+    assert not (app_inputs.inputs_dir(app_dir) / app_inputs.SETTINGS_FILE).exists()
 
 
-def test_switching_to_the_app_copies_the_workbook_settings_once(tmp_path, monkeypatch):
-    folder = tmp_path / "data"
-    (folder / "exports" / "current").mkdir(parents=True)
-    monkeypatch.setenv(DATA_DIR_ENV, str(folder))
-    monkeypatch.setenv(DEMO_ENV, "0")
-    copied = app_inputs.empty_settings()
-    copied["market"]["odds"] = 1.9
-    monkeypatch.setattr(app_inputs, "copy_workbook_settings", lambda full, q1: copied)
-    st.cache_data.clear()
-    app = _open("status")
-    _button(app, "switch_to_app").click().run()
-    record = json.loads((app_inputs.inputs_dir(folder) / app_inputs.SOURCE_FILE).read_text(encoding="utf-8"))
-    assert record["input_source"] == "app"
-    assert app_inputs.load_settings(folder)["market"]["odds"] == 1.9
-
-
-def test_switching_back_without_any_workbook_says_so(app_dir):
-    app = _open("status")
-    assert any("No input workbook" in str(warning.proto.title) for warning in app.warning) or \
-        "No input workbook was found" in _texts(app)
+def test_what_an_interrupted_run_left_is_shown_and_never_deleted(app_dir):
+    folder = app_dir.parent / "outputs" / ".excel-0123"
+    folder.mkdir(parents=True)
+    (folder / "previous.xlsx").write_bytes(b"kept")
+    temporary = app_inputs.exports_dir(app_dir) / "daily_forecasts.csv.x.tmp"
+    temporary.write_text("half", encoding="utf-8")
+    os.utime(temporary, (0, 0))
+    for page in ("status", "operations"):
+        app = _open(page)
+        texts = _texts(app)
+        assert "previous.xlsx" in texts and "daily_forecasts.csv.x.tmp" in texts
+        assert "Nothing is deleted automatically" in texts
+        assert not [button for button in app.button if "delete" in button.label.lower()]
+    assert (folder / "previous.xlsx").read_bytes() == b"kept" and temporary.is_file()
+    assert not _button(app, "direct_backup").disabled
 
 
 # --- Current dates and the archive ----------------------------------------------------------------------------------
@@ -524,6 +543,40 @@ def test_results_list_the_newest_date_first_and_save_each_score_to_its_game(app_
             for row in saved} == typed
 
 
+def test_results_name_a_waiting_game_and_take_its_score_once_six_hours_have_passed(app_dir, monkeypatch):
+    path = app_inputs.exports_dir(app_dir) / "results_queue.csv"
+    with path.open(encoding="utf-8", newline="") as stream:
+        header, *rows = csv.reader(stream)
+    typed = app_inputs.load_results(app_dir)
+    waiting, off, *_ = (row for row in (dict(zip(header, row, strict=True)) for row in rows)
+                        if row["fixture_key"] not in typed)
+    for row in (waiting, off):
+        row.update(actual_home_score="", actual_away_score="", result_source="", conflict_id="", can_report="False",
+                   result_status="not_eligible", fixture_state="in_progress", report_opens_utc="2026-01-17T06:00:00+00:00")
+    off.update(fixture_state="postponed", report_opens_utc="")
+    write_csv(path, header, [waiting, off])
+    name = f"{waiting['away_team_id']} @ {waiting['home_team_id']} ({waiting['game_date']})"
+
+    _clock(monkeypatch, "2026-01-17T05:59:00+00:00")
+    app = _open("results")
+    assert not app.exception and not app.dataframe
+    assert f"{name}: a score can be typed from 2026-01-17 06:00 UTC" in _texts(app)
+    assert off["home_team_id"] not in _texts(app)  # A game that was called off waits for nothing.
+
+    _clock(monkeypatch, "2026-01-17T06:00:00+00:00")  # Nothing ran in between: the page goes by the clock.
+    app = _open("results")
+    assert list(app.dataframe[0].value["NBA date"]) == [waiting["game_date"]]
+    assert list(app.dataframe[0].value["Status"]) == ["awaiting_result"]
+    assert f"{name}, listed as in progress" in _texts(app) and "played to its end" in _texts(app)
+
+
+def test_data_status_lists_the_games_an_update_names(app_dir):
+    path = app_inputs.exports_dir(app_dir) / "control_status.csv"
+    path.write_text(path.read_text(encoding="utf-8") + 'Games To Check,"PHI @ BOS (2026-01-16) is missing"\n', encoding="utf-8")
+    app = _open("status")
+    assert "PHI @ BOS (2026-01-16) is missing" in app.dataframe[0].value["Value"].tolist()
+
+
 def test_a_saved_notice_does_not_move_the_tabs(app_dir):
     """The browser rebuilds the tabs, and opens the first one, when an element is added above them."""
     def above(app: AppTest) -> int:
@@ -556,3 +609,246 @@ def test_an_unsaved_score_never_moves_to_another_game_when_the_queue_changes(app
     assert list(shown["Game"]) == ["MIA @ CHI", "NYK @ BOS"]
     assert list(shown["Home score"].fillna(0)) == [0, 112]  # NYK @ BOS keeps its own saved score.
     assert next(button for button in app.button if button.label == "Save").disabled  # The typed row is gone.
+
+
+# --- Rows of other games, what the journal holds, and rows saved in another tab -------------------------------------
+
+
+def _export(app_dir, name: str, *rows: dict, key: str = "fixture_id") -> None:
+    """Add rows to an export, first removing the present rows of the same games."""
+    path = app_inputs.exports_dir(app_dir) / name
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        present, columns = list(reader), reader.fieldnames
+    games = {row[key] for row in rows}
+    write_csv(path, columns, [*(row for row in present if row[key] not in games), *rows])
+
+
+def _priced_game(fixture: str, day: str) -> dict:
+    return {"fixture_id": fixture, "game_date": day, "away_team_id": "NYK", "home_team_id": "MIA"}
+
+
+def _save_file(app_dir, day: str, *rows: dict) -> None:
+    app_inputs.write_json(app_inputs.inputs_dir(app_dir) / "games" / f"{day}.json", {
+        "format": 1, "game_date": day, "saved_at_utc": AS_OF, "games": [{"saved_at_utc": AS_OF, **row} for row in rows]})
+
+
+def _edit(app: AppTest, day: str, version: int, *edits: dict) -> None:
+    """Type into the table: one mapping of column to value per row, None for an untouched row."""
+    app.session_state[f"inputs_{day}_{version}"] = {
+        "edited_rows": {index: values for index, values in enumerate(edits) if values}, "added_rows": [],
+        "deleted_rows": []}
+    app.run()
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_game_no_longer_listed_neither_stops_a_closing_line_nor_changes(app_dir, mode):
+    """N8, as it was found: a saved row of a game that has left the listing refused every save of the date."""
+    _priced(app_dir, ("SYNTH-90", OLDER))
+    gone = {**_priced_game("SYNTH-97", OLDER), "away_team_id": "UTA", "line": 219.5, "home_missing": "1",
+            "home_checked": True, "home_out": ["Player A"], "closing_line": 220.5, "saved_at_utc": AS_OF}
+    _save_file(app_dir, OLDER, gone)
+    app = _open("inputs")
+    app.selectbox(key="inputs_archive_date").select(OLDER).run()
+    if mode == "Table":
+        _table(app, OLDER)
+        _edit(app, OLDER, 0, {"Closing total": 222.5})
+        _button(app, f"save_{OLDER}").click().run()
+    else:
+        app.number_input(key=_wizard(OLDER, 0, "SYNTH-90", "closing_line")).set_value(222.5).run()
+        _button(app, _wizard(OLDER, 0, "SYNTH-90", "save")).click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, OLDER)
+    assert saved["SYNTH-90"]["closing_line"] == 222.5 and saved["SYNTH-97"] == gone
+
+
+def test_the_table_checks_only_the_games_it_changed(app_dir):
+    """A saved row that would be refused today, here a line on no half point, belongs to its own game."""
+    first, second = (app_inputs.load_games(app_dir, SLATE_DAY)[key] for key in ("SYNTH-03", "SYNTH-04"))
+    second = {**second, "line": 214.3}
+    _save_file(app_dir, SLATE_DAY, first, second)
+    app = _table(_open("inputs"))
+    _edit(app, SLATE_DAY, 0, {"Total line": 230.5})
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)
+    assert saved["SYNTH-03"]["line"] == 230.5 and saved["SYNTH-04"] == second
+
+
+def _titles(app: AppTest) -> str:
+    return "\n".join(str(item.proto.title) for item in (*app.info, *app.warning))
+
+
+def _standing(app_dir, mode: str, day: str, fixture: str) -> tuple[AppTest, str]:
+    """Open a date at one game, and everything its page says."""
+    app = _open("inputs")
+    if day != SLATE_DAY:
+        app.selectbox(key="inputs_archive_date").select(day).run()
+    if mode == "Table":
+        _table(app, day)
+        return app, "\n".join((_titles(app), _texts(app), app.dataframe[0].value.loc[fixture].to_string()))
+    while not any(fixture in (button.key or "") for button in app.button):
+        next(button for button in app.button if (button.key or "").endswith("_skip") and day in button.key).click().run()
+    return app, _texts(app)
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_past_date_is_compared_with_the_journal(app_dir, mode):
+    """N39: from the next day on a game is not in today's listing, but the journal holds its line and Q1 inputs."""
+    _priced(app_dir, ("SYNTH-90", OLDER), ("SYNTH-92", OLDER))
+    imported, missed = (_priced_game(key, OLDER) for key in ("SYNTH-90", "SYNTH-92"))
+    _save_file(app_dir, OLDER,
+               {**imported, "line": 220.5, "home_missing": "1", "away_missing": "0", "total_line": 55.5},
+               {**missed, "line": 218.5})
+    _export(app_dir, "market_journal.csv", {**imported, "revision": 1, "late": "No", "line": 220.5, "tier": "PASS"})
+    _export(app_dir, "q1_journal.csv", {**imported, "revision": 1, "late": "No", "home_missing": "1",
+                                        "away_missing": "0", "total_line": 55.5})
+    app, text = _standing(app_dir, mode, OLDER, "SYNTH-90")
+    assert "Saved but not imported yet" not in _titles(app) and "not imported yet: line 220.5" not in text
+    if mode == "Table":
+        row = app.dataframe[0].value.loc["SYNTH-90"]
+        assert (row["Not imported yet"], row["Stored line"], row["Stored flags"]) == ("", 220.5, "1 / 0")
+    # The other game was never imported, and an import can no longer take it: the page does not send you there.
+    app, text = _standing(app_dir, mode, OLDER, "SYNTH-92")
+    assert "line 218.5" in text and "can no longer be imported" in text
+    # A journal row of another date is another entry (N19).
+    _export(app_dir, "market_journal.csv", {**imported, "game_date": NEWEST, "revision": 1, "late": "No", "line": 220.5})
+    assert "line 220.5" in _standing(app_dir, mode, OLDER, "SYNTH-90")[1]
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_line_stored_after_tipoff_says_that_it_is_late(app_dir, monkeypatch, mode):
+    """N17: the import has stored it, so it is not waiting; the line stored in time keeps counting."""
+    game = {key: app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"][key] for key in app_inputs.IDENTITY}
+    _save_file(app_dir, SLATE_DAY, {**game, "line": 226.5, "total_line": 58.5, "home_missing": "1", "away_missing": "0"})
+    _export(app_dir, "market_journal.csv", {**game, "revision": 2, "late": "Yes", "line": 226.5, "tier": "PASS"},
+            {**game, "revision": 1, "late": "No", "line": 224.5, "tier": "A"})
+    _export(app_dir, "q1_journal.csv",
+            {**game, "revision": 2, "late": "Yes", "home_missing": "1", "away_missing": "0", "total_line": 58.5},
+            {**game, "revision": 1, "late": "No", "home_missing": "1", "away_missing": "0"})
+    _clock(monkeypatch, "2026-01-18T03:30:00+00:00")  # After the tipoff.
+    app, text = _standing(app_dir, mode, SLATE_DAY, "SYNTH-03")
+    assert "Saved but not imported yet" not in _titles(app) and "not imported yet: line" not in text
+    assert "after tipoff" in text and "line 226.5" in text and "Q1 total 58.5" in text and "not count" in text
+    assert "flag 1" not in text  # The flags were stored in time.
+
+
+def _other_tab(app_dir, **values) -> None:
+    row = {key: value for key, value in app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"].items()
+           if key != "saved_at_utc"}
+    app_inputs.save_game(app_dir, SLATE_DAY, {**row, **values})
+
+
+def _type(app: AppTest, mode: str, version: int, line: float) -> None:
+    if mode == "Table":
+        _edit(app, SLATE_DAY, version, {"Total line": line})
+    else:
+        app.number_input(key=_wizard(SLATE_DAY, version, "SYNTH-03", "line")).set_value(line).run()
+
+
+def _press_save(app: AppTest, mode: str, version: int) -> None:
+    key = f"save_{SLATE_DAY}" if mode == "Table" else _wizard(SLATE_DAY, version, "SYNTH-03", "save")
+    _button(app, key).click().run()
+    assert not app.exception, [error.value for error in app.exception]
+
+
+def _both_versions(app: AppTest) -> dict:
+    table = next(item.value for item in app.dataframe if "On this page" in item.value.columns)
+    return {row["Value"]: (row["Saved now"], row["On this page"]) for _, row in table.iterrows()}
+
+
+@pytest.mark.parametrize("choice", ["saved", "page"])
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_game_saved_in_another_tab_is_refused_with_both_versions(app_dir, mode, choice):
+    """N20: the older tab used to erase the newer line without a word."""
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    path = app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json"
+    before = path.read_bytes()
+    _type(app, mode, 0, 223.5)
+    _press_save(app, mode, 0)
+    assert path.read_bytes() == before  # Refused.
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5")
+    assert "DAL @ DEN: saved again since you opened it" in _titles(app)
+    app.run()  # Both stay until one is chosen.
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5") and path.read_bytes() == before
+    _button(app, f"versions_{SLATE_DAY}_{choice}").click().run()
+    assert not app.exception and not app.error
+    assert not any("On this page" in item.value.columns for item in app.dataframe)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == (227.5 if choice == "saved" else 223.5)
+    if choice == "saved":
+        shown = (app.dataframe[0].value.loc["SYNTH-03", "Total line"] if mode == "Table"
+                 else app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value)
+        assert shown == 227.5
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_third_version_is_shown_before_it_can_be_replaced(app_dir, mode):
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    _type(app, mode, 0, 223.5)
+    assert _both_versions(app)["Total line"] == ("227.5", "223.5")
+    _other_tab(app_dir, line=228.5)
+    _button(app, f"versions_{SLATE_DAY}_page").click().run()
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == 228.5
+    assert _both_versions(app)["Total line"] == ("228.5", "223.5")
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_page_without_typed_values_shows_what_another_tab_saved(app_dir, mode):
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _other_tab(app_dir, line=227.5)
+    app.run()
+    assert not app.exception and not any("On this page" in item.value.columns for item in app.dataframe)
+    if mode == "Table":
+        assert app.dataframe[0].value.loc["SYNTH-03", "Total line"] == 227.5
+        _type(app, mode, 0, 223.5)
+        _press_save(app, mode, 0)
+    else:
+        assert app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value == 227.5
+        _type(app, mode, 1, 223.5)
+        _press_save(app, mode, 1)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == 223.5
+
+
+def test_the_table_saves_the_other_games_when_the_saved_version_of_one_is_kept(app_dir):
+    app = _table(_open("inputs"))
+    _other_tab(app_dir, line=227.5)
+    _edit(app, SLATE_DAY, 0, {"Total line": 223.5}, {"Total line": 215.5})
+    _press_save(app, "Table", 0)
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]["line"] != 215.5
+    _button(app, f"versions_{SLATE_DAY}_saved").click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)
+    assert (saved["SYNTH-03"]["line"], saved["SYNTH-04"]["line"]) == (227.5, 215.5)
+
+
+def test_the_ticked_names_of_both_versions_are_shown(app_dir):
+    app = _open("inputs")
+    _other_tab(app_dir, home_missing=None, home_checked=True, home_out=["Demo player DEN-1", "Demo player DEN-3"])
+    app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).check().run()
+    assert _both_versions(app)["Home missing"] == ("2+ (Demo player DEN-1, Demo player DEN-3)", "1 (Demo player DEN-2)")
+
+
+@pytest.mark.parametrize("choice", ["saved", "page"])
+def test_a_score_saved_in_another_tab_is_refused_with_both_versions(app_dir, choice):
+    app = _open("results")
+    key = app.dataframe[0].value.index[0]
+    row = app_inputs.load_results(app_dir)[key]
+    app_inputs.save_results(app_dir, [{**row, "home_score": 131, "away_score": 99}])
+    path = app_inputs.inputs_dir(app_dir) / app_inputs.RESULTS_FILE
+    before = path.read_bytes()
+    app.session_state["results_0"] = {"edited_rows": {0: {"Home score": 128, "Away score": 97}}, "added_rows": [],
+                                      "deleted_rows": []}
+    app.run()
+    next(button for button in app.button if button.label == "Save").click().run()
+    assert not app.exception and path.read_bytes() == before
+    assert _both_versions(app)["Home–away"] == ("131–99", "128–97")
+    _button(app, f"versions_results_{choice}").click().run()
+    assert not app.exception and not app.error
+    assert app_inputs.load_results(app_dir)[key]["home_score"] == (131 if choice == "saved" else 128)

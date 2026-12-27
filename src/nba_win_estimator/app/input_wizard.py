@@ -7,72 +7,36 @@ is set here only for a team whose absences were checked: it is the number of tic
 of the date ends the steps, with one Import now.
 """
 
-import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import runs, ui
+from nba_win_estimator.app import input_rows, runs, ui
+from nba_win_estimator.app.input_rows import (
+    CLOSING,
+    Q1_LINES,
+    SIDES,
+    number,
+    show,
+    text,
+)
 from nba_win_estimator.app.paths import AppPaths
 from nba_win_estimator.closing_lines import MARKET_LABELS
 from nba_win_estimator.q1_absence import CORE_WINDOW
 from nba_win_estimator.q1_market import q1_settings
 from nba_win_estimator.v41_market import market_settings
 
-SIDES = ("home", "away")
-Q1_LINES = ("total", "home", "away")
-# The closing-line fields of a game, with the column of the closing listing that holds the stored value.
-CLOSING = {name: (market, f"closing_{market}") for market, name in
-           ((app_inputs.CLOSING_MARKET_OF[name], name) for name in app_inputs.CLOSING_FIELDS)}
 CLOSING_NOTE = ("The closing line is the last line before tipoff, not a live (in-game) line. Enter it from tipoff "
                 "for 7 days.")
+LATE_TEXT = "Stored after tipoff, so late; they do not count: "
+MISSED_TEXT = "Saved but never imported, and can no longer be imported: "
 Q1_LABELS = {"b0": "B0", "b0_offsets": "B0+offsets", "ridge": "Challenger"}
 
 
 # --- Shared with the table ------------------------------------------------------------------------------------------
-
-
-def number(value: object) -> float | None:
-    try:
-        result = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-    return None if math.isnan(result) else result
-
-
-def text(value: object) -> str | None:
-    if value is None or (isinstance(value, float) and math.isnan(value)):
-        return None
-    result = str(value).strip()
-    return result or None
-
-
-def show(value: object) -> str:
-    result = number(value)
-    return "–" if result is None else f"{result:g}"
-
-
-def pending(saved: Mapping, market: Mapping | None, q1: Mapping | None, closing: Mapping | None) -> list[str]:
-    """Saved values the journal does not hold yet: they are recorded by the next Import now."""
-    items = []
-    if saved.get("line") is not None and number(saved["line"]) != number((market or {}).get("stored_line")):
-        items.append(f"line {show(saved['line'])}")
-    for side in SIDES:
-        value = saved.get(f"{side}_missing")
-        if value is not None and value != (q1 or {}).get(f"stored_{side}_missing"):
-            items.append(f"{side} flag {value}")
-    for name in Q1_LINES:
-        value = saved.get(f"{name}_line")
-        if value is not None and number(value) != number((q1 or {}).get(f"stored_{name}_line")):
-            items.append(f"Q1 {name} {show(value)}")
-    for name, (market_name, column) in CLOSING.items():
-        value = saved.get(name)
-        if value is not None and number(value) != number((closing or {}).get(column)):
-            items.append(f"closing {MARKET_LABELS[market_name]} {show(value)}")
-    return items
 
 
 def stored_closing(closing: Mapping | None) -> str:
@@ -144,6 +108,7 @@ class Context:
     q1_odds: float | None
     issues: dict[str, list[str]]
     now: datetime
+    stored: Callable[[Mapping], input_rows.Stored]  # What the journal holds of a game.
 
 
 def _forecasts() -> tuple[dict[str, tuple[str, float | None]], dict[str, tuple[str, float | None]]]:
@@ -238,7 +203,9 @@ def _line(label: str, value: object, key: str, *, enabled: bool, low: float = 0.
                            disabled=not enabled, placeholder="Blank keeps the stored value")
 
 
-def _step(context: Context, version: int, index: int, games: list[dict], forecasts: tuple, core: Mapping) -> None:
+def _step(context: Context, version: int, index: int, games: list[dict], forecasts: tuple, core: Mapping,
+          opened: dict) -> None:
+    """One game. ``opened`` is the saved row its fields were opened with; the file may hold a newer one."""
     fixture = games[index]
     identifier = fixture["fixture_id"]
     market = context.fixtures.market.get(identifier)
@@ -258,20 +225,26 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         st.metric(f"Forecast total ({label})", "–" if total is None else f"{total:.1f}")
         st.metric(f"Q1 total ({q1_label})", "–" if q1_total is None else f"{q1_total:.1f}")
     stored = []
-    if market:
-        stored.append(f"Line {show(market.get('stored_line'))}, model signal {market.get('tier') or '–'}: "
-                      f"{market.get('status') or '–'}")
-    if q1:
-        stored.append(f"Flags (home / away) {flags_text(q1.get('stored_home_missing'), q1.get('stored_away_missing'))}"
-                      f"; Q1 lines {' / '.join(show(q1.get(f'stored_{name}_line')) for name in Q1_LINES)}: "
-                      f"{q1.get('status') or '–'}")
+    held = context.stored(fixture)
+    if line := input_rows.market_row(market, held):
+        stored.append(f"Line {show(line.get('stored_line'))}, model signal {line.get('tier') or '–'}: "
+                      f"{line.get('status') or '–'}")
+    if inputs := input_rows.q1_row(q1, held):
+        flags = flags_text(inputs.get("stored_home_missing"), inputs.get("stored_away_missing"))
+        stored.append(f"Flags (home / away) {flags}; Q1 lines "
+                      f"{' / '.join(show(inputs.get(f'stored_{name}_line')) for name in Q1_LINES)}: "
+                      f"{inputs.get('status') or '–'}")
     if closing:
         stored.append(f"Closing lines: {stored_closing(closing) or 'none'}")
     if problems := context.issues.get(identifier):
         stored.append("Issues: " + "; ".join(problems))
-    waiting = pending(saved, market, q1, closing)
-    if waiting:
-        stored.append("Saved, not imported yet: " + ", ".join(waiting))
+    standing = input_rows.standing(saved, fixture, context.fixtures, held, context.now)
+    if standing.waiting:
+        stored.append("Saved, not imported yet: " + ", ".join(standing.waiting))
+    if standing.late:
+        stored.append(LATE_TEXT + ", ".join(standing.late))
+    if standing.missed:
+        stored.append(MISSED_TEXT + ", ".join(standing.missed))
     st.markdown("**In the journal**\n" + "\n".join(f"- {item}" for item in stored or ["Nothing stored yet"]))
 
     settings = {}
@@ -286,7 +259,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         columns = st.columns(2)
         for column, side in zip(columns, SIDES, strict=True):
             with column:
-                ticks[side] = _absences(context, version, fixture, side, core.get((identifier, side), []), saved,
+                ticks[side] = _absences(context, version, fixture, side, core.get((identifier, side), []), opened,
                                         enabled=writable)
     else:
         st.caption("Q1 inputs and flags cover regular-season games at a home venue that the Q1 listing holds.")
@@ -294,14 +267,14 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     key = lambda name: _key(context, version, identifier, name)  # noqa: E731
     values: dict[str, object] = {}
     with st.container(horizontal=True):
-        values["line"] = _line("Total line", saved.get("line"), key("line"), enabled=writable and bool(market))
-        values["notes"] = st.text_input("Line notes", value=saved.get("notes") or "", key=key("notes"),
+        values["line"] = _line("Total line", opened.get("line"), key("line"), enabled=writable and bool(market))
+        values["notes"] = st.text_input("Line notes", value=opened.get("notes") or "", key=key("notes"),
                                         max_chars=app_inputs.NOTE_LIMIT, disabled=not (writable and market))
     with st.container(horizontal=True):
         for name in Q1_LINES:
-            values[f"{name}_line"] = _line(f"Q1 {name}", saved.get(f"{name}_line"), key(f"{name}_line"),
+            values[f"{name}_line"] = _line(f"Q1 {name}", opened.get(f"{name}_line"), key(f"{name}_line"),
                                            enabled=writable and bool(q1))
-        values["q1_notes"] = st.text_input("Q1 notes", value=saved.get("q1_notes") or "", key=key("q1_notes"),
+        values["q1_notes"] = st.text_input("Q1 notes", value=opened.get("q1_notes") or "", key=key("q1_notes"),
                                            max_chars=app_inputs.NOTE_LIMIT, disabled=not (writable and q1))
     st.caption(f"Stored at the default odds: total {show(context.market_odds)}, Q1 {show(context.q1_odds)} "
                "(Settings page). Blank keeps the value the journal holds.")
@@ -313,7 +286,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
                + ("" if closing else " Closing lines are taken for games with a priced line."))
     with st.container(horizontal=True):
         for name, (market_name, _column) in CLOSING.items():
-            values[name] = _line(f"Closing {MARKET_LABELS[market_name]}", saved.get(name), key(name),
+            values[name] = _line(f"Closing {MARKET_LABELS[market_name]}", opened.get(name), key(name),
                                  enabled=closing_enabled)
 
     row = {name: fixture.get(name) for name in app_inputs.IDENTITY}
@@ -329,12 +302,20 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
             row[f"{side}_checked"], row[f"{side}_out"] = checked, names
             if checked:
                 row[f"{side}_missing"] = None  # The store sets it from the ticks.
-            elif saved.get(f"{side}_checked"):
-                row[f"{side}_missing"], row[f"{side}_out"] = None, None  # Unchecked again: blank, as untouched.
+            else:  # A flag typed in the table stays; one set from the players goes blank when unchecked again.
+                row[f"{side}_missing"] = None if opened.get(f"{side}_checked") else opened.get(f"{side}_missing")
+                row[f"{side}_out"] = None
     if closing_enabled:
         row.update({name: values[name] for name in CLOSING})
     st.session_state[f"wizard_opened_{context.day}"] = {key(name): value for name, value in _opened(
-        saved, {side: core.get((identifier, side), []) for side in SIDES}).items()}
+        opened, {side: core.get((identifier, side), []) for side in SIDES}).items()}
+
+    name = f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"
+    conflict = input_rows.conflicts({identifier: row}, {identifier: saved}, {identifier: opened}, input_rows.game_text)
+    chosen = input_rows.choose(context.day, conflict, {identifier: saved}, {identifier: name})
+    if chosen == "saved":
+        discard(context.day)
+        st.rerun()
 
     with st.container(horizontal=True):
         back = st.button("Back", key=key("back"), icon=":material/arrow_back:", disabled=index == 0)
@@ -342,15 +323,16 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
                          disabled=not writable)
         skip = st.button("Skip", key=key("skip"), icon=":material/skip_next:",
                          help="Go to the next game without saving this one.")
-    if save:
+    if chosen == "page" or save and not conflict:
         try:
             app_inputs.save_game(context.current.data_dir, context.day, row, fixtures=context.fixtures,
-                                 now=context.now)
+                                 opened={identifier: saved if chosen else opened}, now=context.now)
+        except app_inputs.ChangedError:
+            st.rerun()  # Saved elsewhere since this run of the page read the file: show both versions.
         except app_inputs.InputError as error:
             ui.errors_box("Nothing was saved", error.errors)
             return
-        st.session_state["inputs_notice"] = (f"Saved {fixture.get('away_team_id')} @ {fixture.get('home_team_id')}. "
-                                             "Import now records it in the journal.")
+        st.session_state["inputs_notice"] = f"Saved {name}. Import now records it in the journal."
         _go(context.day, index + 1)
     elif back:
         _go(context.day, index - 1)
@@ -390,14 +372,21 @@ def _go(day: str, step: int) -> None:
     st.rerun()
 
 
+def not_counted(rows: list[dict]) -> None:
+    """Name the saved values of a date that no import will make count: stored late, or never stored."""
+    for part, title in (("late", LATE_TEXT), ("missed", MISSED_TEXT)):
+        if found := [f"- {row['game']}: {row[part]}" for row in rows if row[part]]:
+            st.info("\n".join(found), title=title.rstrip(": "), icon=":material/history:")
+
+
 def _summary(context: Context, games: list[dict]) -> None:
     st.progress(1.0, text=f"Summary of {context.day}: {len(games)} games")
     rows = []
     for fixture in games:
         identifier = fixture["fixture_id"]
         saved = saved_of(context.saved, fixture)
-        market, q1 = context.fixtures.market.get(identifier), context.fixtures.q1.get(identifier)
-        closing = context.fixtures.closing.get(identifier)
+        q1 = identifier in context.fixtures.q1 or context.stored(fixture).q1
+        standing = input_rows.standing(saved, fixture, context.fixtures, context.stored(fixture), context.now)
         rows.append({
             "game": f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}",
             "tipoff": (fixture.get("tipoff_pl") or "").replace("T", " ")[:16],
@@ -406,7 +395,8 @@ def _summary(context: Context, games: list[dict]) -> None:
             "q1": " / ".join(show(saved.get(f"{name}_line")) for name in Q1_LINES) if q1 else "",
             "closing": ", ".join(f"{MARKET_LABELS[market_name]} {show(saved.get(name))}"
                                  for name, (market_name, _column) in CLOSING.items() if saved.get(name) is not None),
-            "pending": ", ".join(pending(saved, market, q1, closing)),
+            "pending": ", ".join(standing.waiting), "late": ", ".join(standing.late),
+            "missed": ", ".join(standing.missed),
         })
     ui.show(rows, {"game": "Game", "tipoff": "Tipoff (Poland)", "line": "Saved line", "flags": "Saved flags",
                    "q1": "Saved Q1 lines", "closing": "Saved closing lines", "pending": "Not imported yet"},
@@ -415,8 +405,9 @@ def _summary(context: Context, games: list[dict]) -> None:
     if waiting:
         st.warning(f"{len(waiting)} of {len(games)} games have saved values the journal does not hold yet.",
                    title="Saved but not imported yet", icon=":material/pending:")
-    else:
+    elif not any(row["missed"] for row in rows):
         st.caption("The journal holds every saved value of this date.")
+    not_counted(rows)
     with st.container(horizontal=True):
         if st.button("Back", key=f"wizard_summary_back_{context.day}", icon=":material/arrow_back:"):
             _go(context.day, len(games) - 1)
@@ -443,5 +434,15 @@ def render(context: Context) -> None:
     version = st.session_state.get(f"wizard_version_{context.day}", 0)
     if step == len(games):
         _summary(context, games)
-    else:
-        _step(context, version, step, games, _forecasts(), _core())
+        return
+    fixture = games[step]
+    saved = saved_of(context.saved, fixture)
+    key, mark = f"wizard_base_{context.day}", (version, fixture["fixture_id"])
+    held_mark, opened = st.session_state.get(key, (None, {}))
+    if held_mark != mark:
+        opened = saved
+    elif not unsaved(context.day) and app_inputs.saved_values(opened) != app_inputs.saved_values(saved):
+        discard(context.day)  # Nothing typed here: the fields follow what another tab saved.
+        version, opened = version + 1, saved
+    st.session_state[key] = ((version, fixture["fixture_id"]), opened)
+    _step(context, version, step, games, _forecasts(), _core(), opened)

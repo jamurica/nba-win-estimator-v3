@@ -23,6 +23,7 @@ from .balldontlie import (
     GameSnapshot,
     _locked,
     fetch_games_snapshot,
+    request_wait,
     track_requests,
 )
 from .current_data import (
@@ -34,7 +35,6 @@ from .current_data import (
     GAME_STATES,
     INACTIVE_STATES,
     LEAGUE_ZONE,
-    SCHEDULED,
     SUPPORTED_SEASON,
     GameObservation,
     normalize_observation,
@@ -44,21 +44,36 @@ from .current_data import (
     validate_live_history,
 )
 from .current_model import FrozenV3Model
-from .data import DEFAULT_SEASONS, DataValidationError, Game, _atomic_write
+from .data import DEFAULT_SEASONS, DataValidationError, Game, write_export
 from .drift_warnings import DRIFT_COLUMNS, DRIFT_FILE, write_drift_warnings
 from .elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS, build_elo_history
 from .ensemble_gate import gate_step
 from .features import build_fixture_features
 from .forecast_ledger import (
     QUALITY_COLUMNS,
+    LedgerSnapshot,
     fair_odds_fields,
     fingerprint,
     forecast_envelope,
+    meeting,
     read_snapshot,
     record_update,
     settle_results,
     utc_text,
     write_csv,
+)
+from .game_problems import (
+    MAX_QUESTIONS,
+    QUESTION_TIME,
+    AskLater,
+    before_gap,
+    complete_season,
+    known_games,
+    provider_answer,
+    review_games,
+    season_fixtures,
+    slate_games,
+    unsettled,
 )
 from .journal_views import write_journal_views
 from .learning_monitor import write_learning_exports
@@ -81,7 +96,9 @@ from .source_state import (
     force_catalogue,
     incremental_snapshot,
     interval,
+    last_review,
     manifest_references,
+    matchup,
     read_catalogue,
     refresh_ranges,
     snapshot_time,
@@ -89,6 +106,7 @@ from .source_state import (
 )
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import (
+    EnsembleSlate,
     issue_candidate_rows,
     issue_shadow_rows,
     open_ensemble,
@@ -241,46 +259,6 @@ def _load_current(data_dir: Path, slate_date: date) -> tuple[list[GameObservatio
     return reconcile_observations(observations), snapshots
 
 
-def _upcoming(
-    observations: list[GameObservation], day: date, checked_at: datetime,
-    *, settled_ids: frozenset[str] = frozenset(),
-) -> list[GameObservation]:
-    """Use only the requested slate's future scheduled games with verified tipoff times."""
-    verified = settled_ids | {row.fixture.game_id for row in observations if row.state == FINAL}
-    pending = _earlier_unsettled(observations, verified, day)
-    if pending:
-        raise DataValidationError(
-            f"{len(pending)} earlier NBA results are pending ({pending[0].fixture.game_date})"
-        )
-    slate = [row for row in observations if row.fixture.game_date == day]
-    if any(row.state == "unknown" for row in slate):
-        raise DataValidationError("NBA slate contains an unknown game status")
-    upcoming = []
-    for row in slate:
-        if row.state != SCHEDULED:
-            continue
-        tipoff = row.tipoff_utc
-        if tipoff is None or tipoff.astimezone(LEAGUE_ZONE).date() != day:
-            raise DataValidationError(f"Missing or invalid tipoff time for {row.fixture.game_id}")
-        if checked_at < tipoff:
-            upcoming.append(row)
-    return sorted(upcoming, key=lambda row: (row.tipoff_utc, row.fixture.game_id))
-
-
-def _earlier_unsettled(observations: list[GameObservation], accepted: set[str], day: date) -> list[GameObservation]:
-    return [
-        row for row in observations if row.fixture.game_date < day and row.state not in INACTIVE_STATES
-        and row.fixture.game_id not in accepted
-    ]
-
-
-def _complete_training_history(history: list[Game], pending: list[GameObservation]) -> list[Game]:
-    if not pending:
-        return history
-    first_gap = min(row.fixture.game_date for row in pending)
-    return [game for game in history if game.game_date < first_gap]
-
-
 def _provenance(
     snapshots: list[GameSnapshot], model: FrozenV3Model, day: date, generated_at: datetime
 ) -> dict:
@@ -321,11 +299,12 @@ def _last_source_time(path: Path) -> str:
     return row.get("source_observed_at_utc", "")
 
 
-def _validate_continuity(path: Path, final_ids: set[str]) -> None:
+def _validate_continuity(path: Path, known_ids: set[str]) -> None:
+    """Every final of the last update must still be known, listed or in the journal, or data was lost."""
     if not path.is_file():
         return
     previous = json.loads(path.read_bytes())
-    missing = set(previous.get("current_season_final_ids", ())) - final_ids
+    missing = set(previous.get("current_season_final_ids", ())) - known_ids
     if missing:
         raise DataValidationError(f"{len(missing)} previously verified NBA finals are absent")
 
@@ -362,6 +341,8 @@ def _get_sources(
         left = CALENDARS[min(CLOSED_SEASONS)].opening_day
         return force_catalogue(data_dir, prior, refresh_ranges(left, day, day), day), None
     if operation == "force" and dates is not None:
+        if dates[0] > previous_day:  # The days between too: training would pass over games that nobody has seen.
+            dates = max(previous_day, CALENDARS[SUPPORTED_SEASON].opening_day), dates[1]
         ranges = refresh_ranges(*dates, day)
         if not ranges:
             raise DataValidationError("No verified NBA season overlaps the selected dates")
@@ -395,14 +376,39 @@ def _issue_rows(model, role: str, model_rows, predictions, upcoming, *, now: dat
     return scheduled
 
 
+def _questions(cache: Path, fresh: GameSnapshot | None):
+    """Ask the provider for single games: some in one operation, and only while the schedule read stays fresh."""
+    asked = 0
+
+    def ask(row: dict) -> GameObservation:
+        nonlocal asked
+        # An answer that asks for a pause would make the schedule too old for every game.
+        late = fresh is not None and datetime.now(UTC) + request_wait() - _extraction_start(fresh) > QUESTION_TIME
+        if asked >= MAX_QUESTIONS or late:
+            raise AskLater
+        asked += 1
+        return provider_answer(cache, row)
+
+    return ask
+
+
 def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
-    """Replay verified scores for training without obtaining or issuing a forecast."""
+    """Replay verified scores for training without obtaining or issuing a forecast.
+
+    Training stops before the first game without an accepted result.
+    """
     output = data_dir / CURRENT_OUTPUT
     now = datetime.now(UTC)
     day = now.astimezone(LEAGUE_ZONE).date()
     sources, _ = _get_sources(data_dir, output, day, "offline", None)
     ledger = read_snapshot(output / "forecast_ledger.sqlite3", now=now)
-    by_id = {game.game_id: game for game in _completed(sources.current)}
+    listed = {row.fixture.game_id: row for row in sources.season.rows}
+    by_id = {game.game_id: game for game in _completed(listed.values())}
+    for row in ledger.fixtures:
+        # Also a final that the journal does not accept, such as one the provider no longer confirms.
+        newer = listed.get(row["fixture_id"])
+        if newer is None or newer.observed_at <= utc_datetime(row["source_observed_at_utc"]):
+            by_id.pop(row["fixture_id"], None)
     for row in ledger.results:
         by_id[row["fixture_id"]] = Game(
             row["fixture_id"], row["season_end_year"], date.fromisoformat(row["game_date"]),
@@ -411,9 +417,20 @@ def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
         )
     for row in ledger.conflicts:
         by_id.pop(row["fixture_id"], None)
-    history = _complete_training_history(_archive(data_dir) + _completed(sources.closed) + [
+    counted = {meeting(row): row["fixture_id"] for row in ledger.results}  # One meeting never counts under two IDs.
+    by_id = {key: game for key, game in by_id.items() if counted.get(
+        (game.game_date.isoformat(), frozenset({game.home_team_id, game.away_team_id})), key) == key}
+    settled = {(game.game_date, frozenset({game.home_team_id, game.away_team_id})) for game in by_id.values()}
+    gaps = [
+        *(date.fromisoformat(row["game_date"]) for row in unsettled(ledger, day) if row["fixture_id"] not in by_id),
+        *(row.fixture.game_date for row in listed.values() if row.fixture.game_date < day
+          and row.state not in INACTIVE_STATES and matchup(row) not in settled),
+        *(bad.day for bad in sources.season.unreadable.values() if not bad.foreign and bad.fixture_id not in by_id
+          and bad.meeting not in settled),
+    ]
+    history = before_gap(_archive(data_dir) + _completed(sources.closed) + [
         game for game in by_id.values() if game.game_date < day
-    ], _earlier_unsettled(sources.current, set(by_id), day))
+    ], gaps)
     return history, max(game.game_date for game in history), {
         "archive_sha256": SNAPSHOT_SHA256,
         "source_manifests": manifest_references(sources.snapshots),
@@ -435,19 +452,26 @@ def run_pipeline(
     selection = load_models(data_dir, frozen, slate_date=day)
     ensemble_slate = open_ensemble(data_dir, day, online=operation == "daily") if settings.get("ensemble_enabled") else None
     sources, fresh = _get_sources(data_dir, output, day, operation, dates)
+    before = read_snapshot(journal)
+    reviewed = last_review(output)
+    told = read_snapshot(journal, now=reviewed) if reviewed else before
+    current, game_notes = complete_season(
+        sources.season, before,
+        ask=_questions(data_dir / SOURCE_CACHE, fresh) if operation in {"daily", "force", "full"} else None,
+    )
     now = datetime.now(UTC)
-    api_finals = {row.fixture.game_id for row in sources.current if row.state == FINAL}
-    _validate_continuity(output / "live_quality.json", api_finals)
+    api_finals = {row.fixture.game_id for row in current if row.state == FINAL}
+    _validate_continuity(output / "live_quality.json", {row.fixture.game_id for row in current} | {
+        row["fixture_id"] for row in before.fixtures})
     settlement = settle_results(
-        journal, observations=sources.current, manual_entries=manual_entries, now=now,
+        journal, observations=current, manual_entries=manual_entries, now=now,
         backup_dir=data_dir / "backups",
     )
     history = pinned_history + _completed(sources.closed) + [
         game for game in settlement.games if game.season_end_year == SUPPORTED_SEASON
     ]
-    settled_ids = {row["fixture_id"] for row in settlement.snapshot.results}
-    pending = _earlier_unsettled(sources.current, settled_ids, day)
-    eligible_history = _complete_training_history(history, pending)
+    review = review_games(sources.season, current, told, settlement.snapshot, day, now)
+    eligible_history = before_gap(history, review.gaps)
     candidate = None
     learning_notice = ""
     if operation == "daily":
@@ -487,12 +511,18 @@ def run_pipeline(
         try:
             if not now - RECENT_SNAPSHOT <= _extraction_start(fresh) <= observed_at <= now:
                 raise DataValidationError("Latest schedule snapshot is too old for issuing forecasts")
-            if any(row["game_date"] < day.isoformat() for row in settlement.snapshot.conflicts):
-                raise DataValidationError("Resolve the earlier score conflict before issuing forecasts")
-            if pending:
-                raise DataValidationError(f"{len(pending)} earlier NBA results are pending ({pending[0].fixture.game_date})")
-            validate_live_history(sources.current, day)
-            upcoming = _upcoming(sources.current, day, now, settled_ids=frozenset(settled_ids))
+            if review.playing:
+                # The first forecast of a game is the one that is evaluated, so it waits for the results it needs.
+                raise DataValidationError(
+                    f"{len(review.playing)} earlier NBA {'result is' if len(review.playing) == 1 else 'results are'} "
+                    f"pending: {', '.join(review.playing[:3])}{' and others' if len(review.playing) > 3 else ''}")
+            opening = validate_live_history(
+                ((date.fromisoformat(row["game_date"]), frozenset({row["home_team_id"], row["away_team_id"]}))
+                 for row in season_fixtures(settlement.snapshot)), day)
+            upcoming, left_out, off = slate_games(current, day, now)
+            upcoming, older = known_games(upcoming, settlement.snapshot)
+            review.warnings.extend([*left_out, *older, *filter(None, [opening])])
+            review.notes.extend(off)
         except DataValidationError as error:
             reason = str(error)
         else:
@@ -552,7 +582,7 @@ def run_pipeline(
             _write_json(output / "live_quality.json", {
                 "summary": quality, "paired_results": paired, "latest_update": provenance,
                 "history_games": len(history), "current_season_final_ids": sorted(api_finals),
-                "status_counts": {key: sum(row.state == key for row in sources.current) for key in GAME_STATES},
+                "status_counts": {key: sum(row.state == key for row in current) for key in GAME_STATES},
             })
             write_csv(output / "live_quality.csv", QUALITY_COLUMNS, [quality])
         state = "error" if reason else "ready" if persisted else "no_upcoming"
@@ -565,7 +595,7 @@ def run_pipeline(
         try:
             q1_context = q1_context or _open_q1(data_dir, day, history, ensemble_slate, online=operation == "daily")
             market_status.update(q1_step(
-                data_dir, output, q1_context, q1=settings.get("q1"), observations=sources.current,
+                data_dir, output, q1_context, q1=settings.get("q1"), observations=current,
                 games=[game for game in history if game.season_end_year == SUPPORTED_SEASON], issued=q1_issued,
                 now=datetime.now(UTC), backup_dir=data_dir / "backups",
             ))
@@ -610,10 +640,8 @@ def run_pipeline(
             # Warnings only: a failed check leaves its file empty and never stops the update.
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
-        try:
-            status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC)))
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            status["ensemble_gate_error"] = f"The ensemble gate was not evaluated. {error}"
+        status.update(_gate_status(data_dir, output, snapshot, day, ensemble_slate,
+                                   forecasting=fresh is not None and not reason, frozen=frozen))
         write_comparison_view(output, snapshot, champion=model.model_version,
                               research=data_dir / "exports/v40/comparisons")
         write_total_calibration_view(output, data_dir / "exports/v40/total_calibration")
@@ -629,7 +657,7 @@ def run_pipeline(
                     "Review due" if new_games >= settings.get("review_after", 100) else "Collecting eligible games"
                 ),
             )
-    adopt_catalogue(output, sources)
+    adopt_catalogue(output, sources, reviewed_at=now)
     active = next(row for row in registry if row["is_active"])
     return {
         **status, "learning": learning, "model": active, "upcoming_forecasts": len(persisted),
@@ -638,7 +666,28 @@ def run_pipeline(
         "elo_through": max(game.game_date for game in history).isoformat(),
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
+        "game_warnings": review.warnings, "game_notes": [*game_notes, *review.notes],
     }
+
+
+def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date, slate: EnsembleSlate, *,
+                 forecasting: bool, frozen: FrozenV3Model | None = None) -> dict:
+    """The gate step of this update, and why it did not journal the Candidate, for the status line and Models.
+
+    An update that issues no forecasts says nothing new about the Candidate, so the earlier reason stays on Models.
+    """
+    status, problem = {}, slate.gate_message
+    try:
+        status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
+                                problem=problem if problem or forecasting else None))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        status["ensemble_gate_error"] = f"The ensemble gate was not evaluated, so Models shows the earlier count. {error}"
+    if "ensemble_gate_verdict" in status:
+        # This update exported the registry before the verdict, and activation reads the Candidate's status from it.
+        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
+    if problem:
+        status["ensemble_candidate_problem"] = problem
+    return status
 
 
 def _market_status(data_dir: Path, output: Path, market: dict | None) -> dict:
@@ -690,7 +739,7 @@ def _write_daily(output: Path, day: date, state: str, message: str, observed: da
         old = path.read_bytes()
         with path.open(encoding="utf-8", newline="") as stream:
             if next(csv.DictReader(stream), {}).get("update_state") == "ready":
-                _atomic_write(output / "daily_forecasts_last_good.csv", old)
+                write_export(output / "daily_forecasts_last_good.csv", old)
     status = _status_row(day, state, message, datetime.now(UTC), utc_text(observed))
     write_csv(path, FORECAST_COLUMNS, [status, *rows])
 
@@ -701,7 +750,7 @@ def mark_daily_stale(output: Path, day: date) -> None:
     if path.is_file() and previous:
         with path.open(encoding="utf-8", newline="") as stream:
             if next(csv.DictReader(stream), {}).get("update_state") == "ready":
-                _atomic_write(output / "daily_forecasts_last_good.csv", path.read_bytes())
+                write_export(output / "daily_forecasts_last_good.csv", path.read_bytes())
     status = _status_row(day, "error", "Update failed. Last verified journal retained.", datetime.now(UTC), previous)
     write_csv(path, FORECAST_COLUMNS, [status])
 

@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -17,14 +17,17 @@ import numpy as np
 from .backtest import _binary_metrics, _point_metrics
 from .current_data import (
     CALENDARS,
+    DAY,
     INACTIVE_STATES,
     LEAGUE_ZONE,
+    MAX_SCORE,
     NEUTRAL_GAMES,
     GameObservation,
     _stage,
     utc_datetime,
+    valid_tipoff,
 )
-from .data import Game, _atomic_write
+from .data import Game, write_export
 
 QUALITY_COLUMNS = (
     "cohort", "season_end_year", "model_version", "games", "covered_games", "log_loss", "brier",
@@ -40,6 +43,7 @@ CLOSING_SCHEMA = 5  # First version with manual closing lines.
 CLOSING_MARKETS = ("total", "q1_total", "q1_home", "q1_away")
 Q1_MODEL_VARIANTS = ("ridge",)
 MANUAL_MIN_AGE = timedelta(hours=3)
+UNFINISHED_MIN_AGE = timedelta(hours=6)  # The provider still lists the game as scheduled or in progress.
 MANUAL_MAX_SCORE = 250
 FIXTURE_KEYS = ("fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc")
 _OUTCOME_KEYS = FIXTURE_KEYS[:-1]
@@ -222,6 +226,7 @@ class LedgerSnapshot:
     # Rows of an ensemble Candidate under the gate protocol. They are never in ``forecasts``, so no view, price,
     # Q1 base or evaluation can read them; only the ensemble gate does.
     candidate_forecasts: list[dict] = field(default_factory=list)
+    status_first_seen: dict[str, str] = field(default_factory=dict)  # By fixture, see _status_first_seen.
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,7 +324,7 @@ def write_csv(path: Path, columns: tuple[str, ...], rows: Iterable[dict]) -> Non
     writer = csv.DictWriter(buffer, fieldnames=columns, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    _atomic_write(path, buffer.getvalue().encode("utf-8"))
+    write_export(path, buffer.getvalue().encode("utf-8"))
 
 
 def _read_only(path: Path) -> sqlite3.Connection:
@@ -459,6 +464,7 @@ def _fixture_record(observation: GameObservation) -> dict:
         "fixture_state": observation.state,
         "neutral_site": fixture.neutral_site,
         "stage": fixture.stage,
+        **({"source_problem": observation.problem} if observation.problem else {}),
     }
     return {**row, "fixture_key": fixture_key(row)}
 
@@ -531,7 +537,7 @@ def _latest_fixtures(
     if version >= JOURNAL_SCHEMA:
         for fixture_id, payload in connection.execute(
             """SELECT fixture_id, payload FROM fixture_observations WHERE observed_at <= ?
-            ORDER BY observed_at, observation_id""",
+            ORDER BY observed_at, rowid""",  # Of two records of one read the later one is newer.
             (now,),
         ):
             row = json.loads(payload)
@@ -539,6 +545,41 @@ def _latest_fixtures(
             if older is None or row["source_observed_at_utc"] >= older["source_observed_at_utc"]:
                 fixtures[fixture_id] = row
     return fixtures
+
+
+def _status_first_seen(
+    connection: sqlite3.Connection, now: str, forecasts: Iterable[dict], stored_results: Iterable[dict],
+    fixtures: Mapping[str, dict],
+) -> dict[str, str]:
+    """When the journal first saw each game with its present date and status.
+
+    A game that goes from scheduled to live to final keeps its status, and a postponement and the new date that
+    follows it are one change. So this is the first read after the last one that still planned the game for another
+    date, or, for a game that is off now, that still planned it at all. An unknown state proves no change.
+    """
+    reads: dict[str, list[tuple[str, str, bool]]] = {}
+    for row in (*(row for row in forecasts if row.get("forecast_kind", "prospective") == "prospective"),
+                *(row for row in stored_results if row["result_source"] == API_RESULT)):
+        seen = (row.get("source_observed_at_utc") or row.get("observed_at_utc") or row["generated_at_utc"])
+        reads.setdefault(row["fixture_id"], []).append((seen, row["game_date"], True))
+    version, = connection.execute("PRAGMA user_version").fetchone()
+    if version >= JOURNAL_SCHEMA:
+        for fixture_id, seen, day, state in connection.execute(
+            """SELECT fixture_id, observed_at, json_extract(payload, '$.game_date'),
+            json_extract(payload, '$.fixture_state') FROM fixture_observations WHERE observed_at <= ?""", (now,),
+        ):
+            reads.setdefault(fixture_id, []).append((seen, day, state not in INACTIVE_STATES))
+    first_seen = {}
+    for fixture_id, fixture in fixtures.items():
+        day, off = fixture["game_date"], fixture["fixture_state"] in INACTIVE_STATES
+        since = None
+        for seen, planned, on in sorted(reads.get(fixture_id, ()), key=lambda read: utc_datetime(read[0])):
+            if on and (off or planned != day):
+                since = None
+            elif since is None:
+                since = seen
+        first_seen[fixture_id] = utc_text(utc_datetime(since or fixture["source_observed_at_utc"]))
+    return first_seen
 
 
 type _OutcomeSourceKey = tuple[str, ...]
@@ -561,7 +602,7 @@ def _scores(row: Mapping) -> tuple[int, int]:
             value = int(value)
         elif type(value) is float and value.is_integer():
             value = int(value)
-        if type(value) is not int or not 1 <= value <= 2_147_483_647:
+        if type(value) is not int or not 1 <= value <= MAX_SCORE:
             raise ValueError("Both scores must be positive whole numbers")
         points.append(value)
     if points[0] == points[1]:
@@ -584,7 +625,10 @@ def _append_result(
     scores: tuple[int, int],
     source: str,
     observed_at: str,
+    *,
+    again: bool = False,
 ) -> None:
+    """Append a result that says something new; ``again`` also keeps the same score with its later time."""
     key = _outcome_source_key(fixture, source)
     payload = {
         **fixture,
@@ -592,12 +636,14 @@ def _append_result(
         "observed_at_utc": observed_at,
         "home_score": scores[0],
         "away_score": scores[1],
+        **({"repeated": True} if again else {}),  # Nobody typed it anew, so it answers nothing said since.
     }
     old = latest.get(key)
     if old is not None and (
         old["observed_at_utc"] >= observed_at
         or (
-            (old["home_score"], old["away_score"]) == scores
+            not again
+            and (old["home_score"], old["away_score"]) == scores
             and old["neutral_site"] == payload["neutral_site"]
             and old["stage"] == payload["stage"]
             and old["tipoff_utc"] == payload["tipoff_utc"]
@@ -644,35 +690,64 @@ def _observe(
         )
         fixtures[fixture_id] = row
         if row["fixture_state"] == "final":
-            if row["tipoff_utc"] is not None:
+            if _tipoff(row) is not None:
                 if observed_at <= row["tipoff_utc"]:
-                    raise ValueError("A final provider result was observed before tipoff")
+                    continue  # Not a result: it stays an unsettled game, which Daily Update names.
             elif observation.fixture.game_date >= observation.observed_at.astimezone(LEAGUE_ZONE).date():
-                # Date-only observations need a closed Eastern date to enter effective history.
+                # A final without a valid tipoff needs a closed Eastern date to enter effective history.
                 continue
             scores = _scores({"home_score": observation.home_score, "away_score": observation.away_score})
             _append_result(connection, latest, row, scores, API_RESULT, observed_at)
 
 
+def _known_state(fixture: Mapping) -> str:
+    return fixture.get("last_known_state", fixture["fixture_state"])
+
+
 def _known_unfinished(fixture: dict) -> bool:
-    state = fixture.get("last_known_state", fixture["fixture_state"])
+    state = _known_state(fixture)
     observed_at = fixture.get("last_known_observed_at_utc", fixture["source_observed_at_utc"])
     return state in _UNFINISHED or (
         state == "scheduled" and bool(fixture["tipoff_utc"]) and observed_at >= fixture["tipoff_utc"]
     )
 
 
-def _manual_block(fixture: dict, now: datetime) -> str | None:
-    tipoff = fixture["tipoff_utc"]
-    if not tipoff or utc_datetime(tipoff) >= now:
-        return "Fixture has no verified past tipoff"
+def _tipoff(fixture: Mapping) -> datetime | None:
+    return valid_tipoff(utc_datetime(fixture["tipoff_utc"]) if fixture["tipoff_utc"] else None,
+                        date.fromisoformat(fixture["game_date"]))
+
+
+def manual_opens(fixture: dict) -> datetime | None:
+    """From when a final score can be typed for a game, or None for one that is postponed or cancelled.
+
+    Six hours after the scheduled tipoff while the provider lists the game as unfinished, three hours when it was
+    last read before its tipoff. Without a valid tipoff the six hours count from the end of the game's Eastern date.
+    """
+    if _known_state(fixture) in INACTIVE_STATES:
+        return None
+    tipoff = _tipoff(fixture)
+    if tipoff is None:
+        day_after = date.fromisoformat(fixture["game_date"]) + DAY
+        return datetime.combine(day_after, time.min, LEAGUE_ZONE).astimezone(UTC) + UNFINISHED_MIN_AGE
     if _known_unfinished(fixture):
-        return "Provider still lists the fixture as unfinished or inactive"
-    if fixture.get("last_known_state", fixture["fixture_state"]) != "final" and (
-        now < utc_datetime(tipoff) + MANUAL_MIN_AGE
-    ):
-        return "Manual fallback opens three hours after scheduled tipoff"
-    return None
+        return tipoff + UNFINISHED_MIN_AGE
+    return tipoff + (MANUAL_MIN_AGE if _known_state(fixture) != "final" else timedelta(0))
+
+
+def _manual_block(fixture: dict, now: datetime) -> str | None:
+    opens = manual_opens(fixture)
+    if opens is None:
+        return "Provider lists the fixture as postponed or cancelled"
+    tipoff = _tipoff(fixture)
+    if tipoff is not None and tipoff >= now:
+        return "Fixture has no verified past tipoff"
+    if now >= opens:
+        return None
+    if tipoff is None:
+        return "Fixture has no valid tipoff; a score can be typed six hours after the end of its NBA date"
+    if _known_unfinished(fixture):
+        return "Provider still lists the fixture as unfinished; a score can be typed six hours after scheduled tipoff"
+    return "Manual fallback opens three hours after scheduled tipoff"
 
 
 def _apply_manual(
@@ -697,7 +772,7 @@ def _apply_manual(
             if fixture is None:
                 raise ValueError("Fixture ID is not in the schedule")
             identity = {key: row[key] for key in FIXTURE_KEYS}
-            identity["tipoff_utc"] = utc_text(utc_datetime(identity["tipoff_utc"]))
+            identity["tipoff_utc"] = utc_text(utc_datetime(identity["tipoff_utc"])) if identity["tipoff_utc"] else None
             submitted_key = fixture_key(identity)
             if row.get("fixture_key") != submitted_key:
                 raise ValueError("Fixture identity differs from the verified schedule")
@@ -705,15 +780,18 @@ def _apply_manual(
             if max(scores) > MANUAL_MAX_SCORE:
                 raise ValueError(f"Manual scores above {MANUAL_MAX_SCORE} points require an official result")
             previous = latest.get(_outcome_source_key(identity, MANUAL_RESULT))
-            if previous and previous["fixture_key"] == submitted_key and _scores(previous) == scores:
-                # The saved workbook can legitimately retain a previously imported schedule revision.
+            same = bool(previous) and previous["fixture_key"] == submitted_key and _scores(previous) == scores
+            if same and (submitted_key != fixture["fixture_key"] or _counts(previous, fixture)):
+                # A saved score stays saved, also when the schedule was revised after its import.
                 continue
             if submitted_key != fixture["fixture_key"]:
                 raise ValueError("Fixture identity differs from the verified schedule")
             reason = _manual_block(fixture, now)
+            if reason and same:
+                continue  # Imported before. Daily Update names the game while its score does not count.
             if reason:
                 raise ValueError(reason)
-            _append_result(connection, latest, fixture, scores, MANUAL_RESULT, utc_text(now))
+            _append_result(connection, latest, fixture, scores, MANUAL_RESULT, utc_text(now), again=same)
         except (ValueError, KeyError, TypeError) as error:
             issues.append({
                 "fixture_id": identifier,
@@ -723,8 +801,18 @@ def _apply_manual(
     return issues
 
 
-def _result_conflict(fixture: dict, api: dict, manual: dict) -> dict:
-    conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"]})
+def _counts(manual: Mapping, fixture: dict) -> bool:
+    """A typed score counts from its game's tipoff on, for an unfinished game from the time it could be typed."""
+    typed, tipoff, opens = utc_datetime(manual["observed_at_utc"]), _tipoff(fixture), manual_opens(fixture)
+    if opens is None or (tipoff is not None and typed <= tipoff):
+        return False
+    return typed >= opens or not (tipoff is None or _known_unfinished(fixture))
+
+
+def _result_conflict(fixture: dict, api: dict, manual: dict, *, withdrawn_after: str = "") -> dict:
+    """Two scores to decide between. Each time the provider takes back the score it last repeated is a new question."""
+    conflict_id = fingerprint({"api_result_id": api["result_id"], "manual_result_id": manual["result_id"],
+                               **({"withdrawn_after": withdrawn_after} if withdrawn_after else {})})
     return {
         **fixture,
         "conflict_id": conflict_id,
@@ -741,6 +829,19 @@ def is_candidate(row: Mapping) -> bool:
     return row.get("forecast_role") == CANDIDATE_ROLE
 
 
+def meeting(row: Mapping) -> tuple[str, frozenset[str]]:
+    """What a game is, whatever its ID: two teams meet once a date."""
+    return row["game_date"], frozenset({row["home_team_id"], row["away_team_id"]})
+
+
+def _one_result_per_meeting(results: Iterable[dict]) -> list[dict]:
+    """Never count a meeting twice, also when scores came in under two IDs. The provider's goes before a typed one."""
+    chosen: dict[tuple, dict] = {}
+    for row in sorted(results, key=lambda row: (row["result_source"] != API_RESULT, row["fixture_id"])):
+        chosen.setdefault(meeting(row), row)
+    return sorted(chosen.values(), key=lambda row: (row["game_date"], row["fixture_id"]))
+
+
 def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
     every = _forecast_rows(connection, now)
     forecasts = [row for row in every if not is_candidate(row)]
@@ -752,22 +853,32 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
     decisions = dict(connection.execute(
         "SELECT conflict_id, result_id FROM result_resolutions WHERE decided_at <= ?", (now,),
     )) if version >= JOURNAL_SCHEMA else {}
+    repeated = dict(connection.execute(
+        "SELECT fixture_id, MAX(observed_at) FROM fixture_observations WHERE observed_at <= ? "
+        "AND json_extract(payload, '$.fixture_state') = 'final' GROUP BY fixture_id", (now,),
+    )) if version >= JOURNAL_SCHEMA else {}  # When the provider last listed a final score.
     for row in fixtures.values():
-        if _known_unfinished(row):
+        if _known_state(row) in INACTIVE_STATES:
             continue
         api = latest.get(_outcome_source_key(row, API_RESULT))
         manual = latest.get(_outcome_source_key(row, MANUAL_RESULT))
-        if row["tipoff_utc"]:
-            if api and api["observed_at_utc"] <= row["tipoff_utc"]:
-                api = None
-            if manual and manual["observed_at_utc"] <= row["tipoff_utc"]:
-                manual = None
-        chosen = api or manual
+        # The provider took its final score back, or no longer confirms it.
+        withdrawn = bool(api) and (row["fixture_state"] != "final" or bool(
+            row["tipoff_utc"] and api["observed_at_utc"] <= row["tipoff_utc"]))
+        if manual and not _counts(manual, row):
+            manual = None
+        chosen = manual if withdrawn else api or manual
         if chosen is None:
             continue
         resolution = None
-        if api and manual and _scores(api) != _scores(manual):
+        # A score typed after the provider took its own back answers that. An earlier one was in doubt before.
+        last = max(api["observed_at_utc"], repeated.get(row["fixture_id"], "")) if withdrawn else ""
+        answered = withdrawn and manual["fixture_state"] != "final" and not manual.get("repeated") and (
+            manual["observed_at_utc"] > last)
+        if api and manual and _scores(api) != _scores(manual) and not answered:
             conflict = _result_conflict(row, api, manual)
+            if withdrawn and decisions.get(conflict["conflict_id"]) != manual["result_id"]:
+                conflict = _result_conflict(row, api, manual, withdrawn_after=last)
             resolution = conflict["conflict_id"]
             decision = decisions.get(resolution)
             if decision is None:
@@ -826,7 +937,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         )]
     return LedgerSnapshot(
         forecasts,
-        sorted(results, key=lambda row: (row["game_date"], row["fixture_id"])),
+        _one_result_per_meeting(results),
         sorted(fixtures.values(), key=lambda row: (row["game_date"], row["fixture_id"])),
         sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"])),
         lines,
@@ -839,6 +950,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         model_forecasts,
         closing_rows,
         [row for row in every if is_candidate(row)],
+        _status_first_seen(connection, now, forecasts, stored, fixtures),
     )
 
 
@@ -877,13 +989,14 @@ def settle_results(
 
 def results_queue(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
     """Return stable score-entry rows for past fixtures still awaiting a resolution."""
-    finalized = {row["fixture_id"] for row in snapshot.results}
+    finalized = {meeting(row) for row in snapshot.results}
     conflicts = {row["fixture_id"]: row["conflict_id"] for row in snapshot.conflicts}
     queue = []
     for fixture in snapshot.fixtures:
         identifier = fixture["fixture_id"]
-        tipoff = fixture["tipoff_utc"]
-        if identifier in finalized or not tipoff or utc_datetime(tipoff) >= now:
+        tipoff, opens = fixture["tipoff_utc"], manual_opens(fixture)
+        begun = (tipoff and utc_datetime(tipoff) < now) or (opens is not None and opens <= now)
+        if meeting(fixture) in finalized or not begun:
             continue
         conflict = conflicts.get(identifier)
         block = _manual_block(fixture, now)
@@ -892,6 +1005,7 @@ def results_queue(snapshot: LedgerSnapshot, *, now: datetime) -> list[dict]:
             **fixture,
             "result_status": status,
             "can_report": not (block or conflict),
+            "report_opens_utc": utc_text(opens) if opens is not None else None,
             "conflict_id": conflict,
         })
     return queue
@@ -1083,9 +1197,10 @@ def q1_outcomes(snapshot: LedgerSnapshot) -> tuple[dict[str, dict], list[dict]]:
     """Accept one Q1 score per fixture with an accepted final, and list open source disagreements.
 
     A source counts only when its game and final score match the journal's accepted final. Agreeing sources
-    confirm each other, a single source is used alone and a disagreement stays open until a decision.
+    confirm each other, a single source is used alone and a disagreement stays open until a decision. A final without
+    a valid tipoff grades nothing, as for full games.
     """
-    finals = {row["fixture_id"]: row for row in snapshot.results}
+    finals = {row["fixture_id"]: row for row in snapshot.results if row.get("tipoff_utc")}
     latest = latest_q1_results(snapshot)
     decisions = {row["conflict_id"]: row["q1_result_id"] for row in snapshot.q1_resolutions}
     accepted, conflicts = {}, []

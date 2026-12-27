@@ -5,7 +5,7 @@ import pytest
 from nba_win_estimator import source_state
 from nba_win_estimator.balldontlie import GameSnapshot
 from nba_win_estimator.data import DataValidationError
-from nba_win_estimator.source_state import merge_windows
+from nba_win_estimator.source_state import current_season, merge_windows
 
 DAY = date(2026, 12, 1)
 
@@ -50,6 +50,30 @@ def test_snapshot_recognizes_official_correction_and_rejects_retraction(tmp_path
     assert actual.completed_game().home_score == 111
     with pytest.raises(DataValidationError, match="changed fixture identity or final status"):
         merge_windows([prior, corrected, retracted], 2027)
+
+
+def test_the_running_season_keeps_each_problem_with_its_game(tmp_path):
+    def read(hour, *rows):
+        return _snapshot(tmp_path, f"2026-12-02T{hour}:00:00+00:00", rows)
+
+    good, other = _game("final"), {**_game("final"), "id": 124, "home_team": {"id": 1, "abbreviation": "ATL"},
+                                   "visitor_team": {"id": 3, "abbreviation": "BKN"}}
+    season = current_season([read(12, good, other), read(13, other)])
+    assert [row.fixture.game_id for row in season.rows] == ["bdl:124"]  # The journal judges the missing one.
+    assert season.newest_window(DAY).observed_at.hour == 13 and season.newest_window(date(2026, 12, 9)) is None
+
+    season = current_season([read(12, good, other), read(13, _game("in_progress"), other)])
+    assert {row.fixture.game_id: row.state for row in season.rows} == {"bdl:123": "in_progress", "bdl:124": "final"}
+
+    broken = {**good, "home_team": {"id": 1, "abbreviation": "BOS"}}
+    season = current_season([read(12, good, other), read(13, broken, other)])
+    assert [row.fixture.game_id for row in season.rows] == ["bdl:124"]
+    assert season.unreadable["bdl:123"].name == "PHI @ BOS (2026-12-01)" and season.unreadable["bdl:123"].reason
+    assert not current_season([read(12, broken, other), read(13, good, other)]).unreadable  # Readable again.
+
+    # Every row unreadable is a change of the provider's format, not one odd game.
+    with pytest.raises(DataValidationError, match="None of the 3 listed games could be read"):
+        current_season([read(12, *({**good, "id": number, "season": None} for number in (1, 2, 3)))])
 
 
 def test_invalid_forced_window_is_discarded_before_touching_the_live_cache(tmp_path, monkeypatch):

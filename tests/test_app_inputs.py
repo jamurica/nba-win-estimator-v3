@@ -1,4 +1,4 @@
-"""The app's input store: validation reuse, atomic writes, refusal while running, and the workbook readers' shapes.
+"""The app's input store: validation reuse, atomic writes, refusal while running, and the shape of what it submits.
 
 Every fixture, team pairing and score here is fictional.
 """
@@ -6,27 +6,17 @@ Every fixture, team pairing and score here is fictional.
 import json
 import os
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
-from nba_win_estimator import app_inputs, closing_lines
+from nba_win_estimator import app_inputs, closing_lines, run_state
 from nba_win_estimator.forecast_ledger import QUEUE_COLUMNS, fixture_key, write_csv
 from nba_win_estimator.journal_views import CONFLICT_COLUMNS, RESULT_VIEW_COLUMNS
 from nba_win_estimator.q1_market import FIXTURE_COLUMNS as Q1_FIXTURE_COLUMNS
 from nba_win_estimator.q1_market import RESULT_COLUMNS as Q1_RESULT_COLUMNS
 from nba_win_estimator.q1_market import flag_value
 from nba_win_estimator.v41_market import FIXTURE_COLUMNS as MARKET_FIXTURE_COLUMNS
-from nba_win_estimator.workbook_input import (
-    RESULT_HEADERS,
-    read_market_inputs,
-    read_q1_workbook,
-    read_workbook_inputs,
-)
 
-REPOSITORY = Path(__file__).resolve().parents[1]
-V41_DEMO = REPOSITORY / "excel" / "NBA_Win_Estimator_v4.1.xlsx"
-Q1_DEMO = REPOSITORY / "excel" / "NBA_Q1_Estimator_v1.0.xlsx"
 DAY = "2026-12-01"
 TOMORROW = "2026-12-02"
 GAMES = (
@@ -70,7 +60,7 @@ def _row(game, **values):
     return {**{key: value for key, value in _identity(game).items() if key != "tipoff_utc"}, **values}
 
 
-def test_input_source_defaults_to_the_workbooks_and_rejects_an_invalid_file(data_dir):
+def test_a_missing_source_file_never_counts_as_the_app_and_an_invalid_one_is_rejected(data_dir):
     assert app_inputs.input_source(data_dir) == "workbook"
     path = data_dir / "inputs" / "input_source.json"
     path.parent.mkdir()
@@ -81,6 +71,23 @@ def test_input_source_defaults_to_the_workbooks_and_rejects_an_invalid_file(data
     with pytest.raises(ValueError, match="could not be read"):
         app_inputs.input_source(data_dir)
     app_inputs.set_input_source(data_dir, "app")
+    assert app_inputs.input_source(data_dir) == "app"
+
+
+def test_switching_keeps_saved_settings_and_there_is_no_way_back_to_the_workbooks(data_dir):
+    settings = app_inputs.empty_settings()
+    settings["market"]["odds"] = 1.9
+    app_inputs.save_settings(data_dir, settings)
+    path = data_dir / "inputs" / "input_source.json"
+    copied_from = {"workbooks": ["Book.xlsx", None]}
+    path.write_text(json.dumps({"format": 1, "input_source": "workbook", "settings_copied_from": copied_from}),
+                    encoding="utf-8")
+    saved = (data_dir / "inputs" / "settings.json").read_bytes()
+    record = app_inputs.set_input_source(data_dir, "app")
+    assert record["input_source"] == "app" and record["settings_copied_from"] == copied_from
+    assert (data_dir / "inputs" / "settings.json").read_bytes() == saved
+    with pytest.raises(ValueError, match="only input source"):
+        app_inputs.set_input_source(data_dir, "workbook")
     assert app_inputs.input_source(data_dir) == "app"
 
 
@@ -116,7 +123,9 @@ def test_games_are_validated_with_the_import_validators_and_nothing_is_written_o
 def test_saving_is_refused_while_an_operation_runs(data_dir):
     runs = data_dir / "app" / "runs"
     runs.mkdir(parents=True)
-    (runs / "active.json").write_text(json.dumps({"run_id": "x", "pid": os.getpid(), "label": "Daily Update"}),
+    (runs / "active.json").write_text(json.dumps({
+        "run_id": "x", "pid": os.getpid(), "pid_started": run_state.process_started(os.getpid()),
+        "label": "Daily Update"}),
                                       encoding="utf-8")
     with pytest.raises(app_inputs.InputError, match="Daily Update started from the app is running"):
         app_inputs.save_games(data_dir, DAY, [_row(GAMES[0], line=220.5)])
@@ -162,7 +171,22 @@ def test_results_reuse_the_manual_score_checks(data_dir):
     assert app_inputs.load_results(data_dir) == {}
 
 
-def test_app_inputs_have_exactly_the_workbook_readers_shapes(data_dir):
+# What the control panel and the journal take from one operation. These are the fields the workbook readers of v4.9.1
+# returned, written out, so that a change of the app's store cannot change them unnoticed.
+CONTROL_FIELDS = {"start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family", "review_after",
+                  "train_after", "auto_train", "model_id", "reason", "refresh_start", "refresh_end", "conflict_id",
+                  "conflict_preference"}
+MARKET_CONTROLS = {"odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level"}
+Q1_CONTROLS = {"odds", "a_ev", "b_ev", "require_confirmed", "conflict_id", "conflict_preference", "min_games", "margin",
+               "model_id", "reason", "bias_min_games", "credible_level"}
+MARKET_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "line", "notes", "row"}
+Q1_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "home_missing", "away_missing", "total_line",
+            "home_line", "away_line", "notes", "row"}
+RESULT_ENTRY = {"fixture_key", "fixture_id", "game_date", "home_team_id", "away_team_id", "tipoff_utc", "home_score",
+                "away_score"}
+
+
+def test_app_inputs_have_exactly_the_fields_an_operation_takes(data_dir):
     first, second, third = GAMES
     app_inputs.save_games(data_dir, DAY, [_row(first, line=221.0, notes="n", home_missing="1", total_line=54.5),
                                           _row(second, line=219.5)])
@@ -171,15 +195,12 @@ def test_app_inputs_have_exactly_the_workbook_readers_shapes(data_dir):
                                         "away_score": 104}])
     controls, entries, market, q1 = app_inputs.read_app_inputs(data_dir)
 
-    workbook_controls, _ = read_workbook_inputs(V41_DEMO)
-    workbook_market = read_market_inputs(V41_DEMO)
-    workbook_q1 = read_q1_workbook(Q1_DEMO)
-    assert controls.keys() == workbook_controls.keys()
-    assert market.keys() == workbook_market.keys() and market["controls"].keys() == workbook_market["controls"].keys()
-    assert q1.keys() == workbook_q1.keys() and q1["controls"].keys() == workbook_q1["controls"].keys()
-    for ours, theirs in ((market["entries"], workbook_market["entries"]), (q1["entries"], workbook_q1["entries"])):
-        assert ours and all(row.keys() == theirs[0].keys() for row in ours)
-    assert set(entries[0]) == set(RESULT_HEADERS.values())
+    assert controls.keys() == CONTROL_FIELDS
+    assert market.keys() == q1.keys() == {"controls", "entries"}
+    assert market["controls"].keys() == MARKET_CONTROLS and q1["controls"].keys() == Q1_CONTROLS
+    assert all(row.keys() == MARKET_ENTRY for row in market["entries"])
+    assert all(row.keys() == Q1_ENTRY for row in q1["entries"])
+    assert entries[0].keys() == RESULT_ENTRY
 
     assert [row["fixture_id"] for row in market["entries"]] == ["SYNTH-11", "SYNTH-12"]
     assert market["entries"][0]["line"] == 221 and type(market["entries"][0]["line"]) is int
@@ -229,6 +250,8 @@ def test_a_request_fills_the_operation_keys_of_the_right_block(data_dir):
     ({"operation": "daily", "values": {"model_id": "v3"}}, "does not take"),
     ({"operation": "full", "confirmation": "yes"}, "Type FULL"),
     ({"operation": "train", "values": {"reason": 5}}, "must be text"),
+    ({"operation": "train", "values": {"recipe": "four"}}, "does not take recipe"),
+    ({"operation": "train-ensemble", "values": {"recipe": "six"}}, "five-member or the four-member recipe"),
 ])
 def test_requests_are_rejected_before_a_run_starts(data_dir, request_value, message):
     request = {"format": 1, **request_value}
@@ -250,42 +273,11 @@ def test_valid_requests_pass(data_dir):
         {"operation": "force", "values": {"refresh_start": "2026-11-20", "refresh_end": "2026-11-30"}},
         {"operation": "full", "confirmation": "FULL"},
         {"operation": "daily"},
+        {"operation": "train-ensemble"},
+        {"operation": "train-ensemble", "values": {"recipe": "five"}},
+        {"operation": "train-ensemble", "values": {"recipe": "four", "reason": "M5b has a problem"}},
     ):
         app_inputs.validate_request(data_dir, {"format": 1, **request}, today=date(2026, 12, 1))
-
-
-def test_settings_are_copied_once_from_the_workbooks_and_never_lines_or_flags(data_dir):
-    copied = app_inputs.copy_workbook_settings(V41_DEMO, Q1_DEMO)
-    assert copied["training"]["review_after"] == 100 and copied["market"]["odds"] == 1.85
-    assert copied["q1"]["min_games"] == 300 and "model_id" not in copied["q1"]
-    record = app_inputs.set_input_source(data_dir, "app", settings=copied,
-                                         copied_from={"workbook": V41_DEMO.name, "q1_workbook": Q1_DEMO.name})
-    assert record["settings_copied_from"]["workbook"] == V41_DEMO.name
-    assert app_inputs.load_settings(data_dir) == copied
-    assert not (data_dir / "inputs" / "games").exists() and not (data_dir / "inputs" / "results.json").exists()
-
-    changed = app_inputs.load_settings(data_dir)
-    changed["market"]["odds"] = 1.9
-    app_inputs.save_settings(data_dir, changed)
-    app_inputs.set_input_source(data_dir, "workbook")
-    app_inputs.set_input_source(data_dir, "app", settings=copied)  # Saved settings are kept: the copy is one-time.
-    assert app_inputs.load_settings(data_dir)["market"]["odds"] == 1.9
-    differences = app_inputs.settings_differences(app_inputs.load_settings(data_dir), copied)
-    assert differences == [{"block": "market", "setting": "odds", "app": 1.9, "workbook": 1.85}]
-
-
-def test_workbook_candidates_rank_layouts_and_skip_archived_copies(tmp_path):
-    from test_launcher_workbooks import Q1, V32, V41, V42, _book
-
-    _book(tmp_path / "NBA_Win_Estimator_DAILY.xlsx", V32)
-    _book(tmp_path / "NBA_Win_Estimator_V41_DAILY.xlsx", V41)
-    _book(tmp_path / "NBA_Win_Estimator_V41_before_Q1.xlsx", V41)
-    _book(tmp_path / "v42.xlsx", V42)
-    _book(tmp_path / "NBA_Q1_Estimator_DAILY.xlsx", Q1)
-    candidates = app_inputs.workbook_candidates(tmp_path)
-    assert [path.name for path in candidates["full"]] == ["NBA_Win_Estimator_V41_DAILY.xlsx",
-                                                          "NBA_Win_Estimator_DAILY.xlsx"]
-    assert [path.name for path in candidates["q1"]] == ["NBA_Q1_Estimator_DAILY.xlsx"]
 
 
 def test_queue_columns_carry_the_identity_the_results_need():
@@ -376,7 +368,7 @@ def test_save_game_replaces_one_game_and_keeps_the_others(data_dir):
     assert list(app_inputs.load_games(data_dir, DAY)) == ["SYNTH-12"]
 
 
-def test_the_injury_report_link_is_an_app_setting_never_compared_with_the_workbooks(data_dir):
+def test_the_injury_report_link_is_an_app_setting(data_dir):
     settings = app_inputs.empty_settings()
     assert app_inputs.injury_report_url(settings) == app_inputs.INJURY_REPORT_URL
     for url in ("http://example.org/report", "example.org", "https://", "https://x" * 100):
@@ -387,4 +379,114 @@ def test_the_injury_report_link_is_an_app_setting_never_compared_with_the_workbo
     app_inputs.save_settings(data_dir, settings)
     loaded = app_inputs.load_settings(data_dir)
     assert app_inputs.injury_report_url(loaded) == "https://official.nba.com/nba-injury-report-2027-28-season/"
-    assert app_inputs.settings_differences(loaded, app_inputs.empty_settings()) == []
+
+
+# --- Rows of other games, and rows that changed since the page was opened -------------------------------------------
+
+
+UNLISTED = {"fixture_id": "SYNTH-19", "game_date": DAY, "away_team_id": "KKK", "home_team_id": "LLL", "line": 230.5,
+            "notes": "typed in the morning", "home_missing": "2+", "away_missing": None, "total_line": 57.5,
+            "home_line": None, "away_line": None, "q1_notes": None, "home_checked": True,
+            "home_out": ["Player A", "Player B"], "closing_line": 231.5, "saved_at_utc": "2026-12-01T15:00:00+00:00"}
+
+
+def _stored_with_an_unlisted_game(data_dir):
+    path = data_dir / "inputs" / "games" / f"{DAY}.json"
+    app_inputs.write_json(path, {"format": 1, "game_date": DAY, "saved_at_utc": UNLISTED["saved_at_utc"],
+                                 "games": [UNLISTED]})
+    return path
+
+
+@pytest.mark.parametrize("save", [
+    lambda data_dir, row: app_inputs.save_game(data_dir, DAY, row),
+    lambda data_dir, row: app_inputs.save_games(data_dir, DAY, [row]),
+], ids=["one game", "table"])
+def test_a_saved_row_of_a_game_no_longer_listed_neither_stops_a_save_nor_changes(data_dir, save):
+    """N8: only the games being saved are checked."""
+    _stored_with_an_unlisted_game(data_dir)
+    save(data_dir, _row(GAMES[0], line=221.5))
+    saved = app_inputs.load_games(data_dir, DAY)
+    assert saved["SYNTH-19"] == UNLISTED and saved["SYNTH-11"]["line"] == 221.5
+    with pytest.raises(app_inputs.InputError, match="not listed in the fixture exports"):
+        save(data_dir, {**UNLISTED, "line": 231.0})  # It cannot be changed itself.
+    save(data_dir, _row(GAMES[0]))  # Removing the other game keeps it as well.
+    assert app_inputs.load_games(data_dir, DAY) == {"SYNTH-19": UNLISTED}
+
+
+def test_a_save_never_replaces_a_file_it_cannot_read(data_dir):
+    path = _stored_with_an_unlisted_game(data_dir)
+    path.write_text("{broken", encoding="utf-8")
+    for save in (lambda: app_inputs.save_games(data_dir, DAY, [_row(GAMES[0], line=221.5)]),
+                 lambda: app_inputs.save_game(data_dir, DAY, _row(GAMES[0], line=221.5))):
+        with pytest.raises(app_inputs.InputError, match="could not be read"):
+            save()
+    assert path.read_text(encoding="utf-8") == "{broken"
+
+
+def test_a_row_saved_again_elsewhere_refuses_the_save_and_gives_both_versions(data_dir):
+    """N20: ``opened`` holds the saved rows the page was opened with."""
+    first, second, _ = GAMES
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=221.5), _row(second, line=219.5)])
+    opened = app_inputs.load_games(data_dir, DAY)
+    app_inputs.save_game(data_dir, DAY, _row(first, line=224.5, notes="other tab"))
+    path = data_dir / "inputs" / "games" / f"{DAY}.json"
+    before = path.read_bytes()
+    with pytest.raises(app_inputs.ChangedError) as raised:
+        app_inputs.save_games(data_dir, DAY, [_row(first, line=222.5), _row(second, line=218.5)], opened=opened)
+    assert path.read_bytes() == before  # Neither game is written.
+    (saved, typed), = raised.value.versions.values()
+    assert (saved["line"], saved["notes"], typed["line"]) == (224.5, "other tab", 222.5)
+    # A game that nobody else saved is not held up, and the same values are no conflict.
+    app_inputs.save_games(data_dir, DAY, [_row(second, line=218.5)], opened=opened)
+    app_inputs.save_games(data_dir, DAY, [_row(first, line=224.5, notes="other tab")], opened=opened)
+    # Against the version it has seen, the save replaces it.
+    app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened=app_inputs.load_games(data_dir, DAY))
+    assert {key: row["line"] for key, row in app_inputs.load_games(data_dir, DAY).items()} == {
+        "SYNTH-11": 222.5, "SYNTH-12": 218.5}
+
+
+def test_a_new_row_and_a_removed_row_count_as_changed(data_dir):
+    first = GAMES[0]
+    app_inputs.save_game(data_dir, DAY, _row(first, line=221.5))  # Saved in another tab after an empty page opened.
+    with pytest.raises(app_inputs.ChangedError):
+        app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened={})
+    opened = app_inputs.load_games(data_dir, DAY)
+    app_inputs.save_game(data_dir, DAY, _row(first))
+    with pytest.raises(app_inputs.ChangedError):
+        app_inputs.save_game(data_dir, DAY, _row(first, line=222.5), opened=opened)
+
+
+def test_a_score_saved_again_elsewhere_refuses_the_save_and_other_scores_stay(data_dir):
+    key = fixture_key(PAST)
+    other = {"fixture_id": "SYNTH-02", "game_date": "2026-11-29", "home_team_id": "III", "away_team_id": "JJJ",
+             "tipoff_utc": "2026-11-30T01:00:00+00:00"}
+    write_csv(data_dir / "exports" / "current" / "results_queue.csv", RESULT_VIEW_COLUMNS,
+              [{**row, "fixture_key": fixture_key(row), "result_status": "awaiting_result", "can_report": True}
+               for row in (PAST, other)])
+    score = lambda row, home, away: {**row, "fixture_key": fixture_key(row), "home_score": home,  # noqa: E731
+                                     "away_score": away}
+    app_inputs.save_results(data_dir, [score(other, 99, 98)])
+    app_inputs.save_results(data_dir, [score(PAST, 101, 99)], opened={})
+    assert {row["home_score"] for row in app_inputs.load_results(data_dir).values()} == {99, 101}
+    with pytest.raises(app_inputs.ChangedError) as raised:
+        app_inputs.save_results(data_dir, [score(PAST, 110, 99)], opened={})
+    assert raised.value.versions[key][0]["home_score"] == 101 and raised.value.versions[key][1]["home_score"] == 110
+    app_inputs.save_results(data_dir, [score(PAST, 110, 99)], opened=app_inputs.load_results(data_dir))
+    assert app_inputs.load_results(data_dir)[key]["home_score"] == 110
+
+
+def test_a_game_on_a_new_date_takes_the_same_values_again(data_dir):
+    """N19: the saved values stay with the old date, and the new date has none until they are typed again."""
+    first = GAMES[0]
+    values = {"line": 221.5, "home_missing": "1", "away_missing": "0", "total_line": 54.5}
+    app_inputs.save_games(data_dir, DAY, [_row(first, **values)])
+    moved = (first[0], TOMORROW, *first[2:4], "2026-12-03T00:30:00+00:00")
+    out = data_dir / "exports" / "current"
+    for name, columns in (("market_fixtures.csv", MARKET_FIXTURE_COLUMNS), ("q1_fixtures.csv", Q1_FIXTURE_COLUMNS)):
+        write_csv(out / name, columns, [{**_identity(moved), "fixture_state": "scheduled"}])
+    _, _, market, q1 = app_inputs.read_app_inputs(data_dir)
+    assert not market["entries"] and not q1["entries"]  # Nothing of the old date is submitted for the new one.
+    app_inputs.save_games(data_dir, TOMORROW, [_row(moved, **values)], opened=app_inputs.load_games(data_dir, TOMORROW))
+    _, _, market, q1 = app_inputs.read_app_inputs(data_dir)
+    assert [(row["game_date"], row["line"]) for row in market["entries"]] == [(TOMORROW, 221.5)]
+    assert [(row["home_missing"], row["total_line"]) for row in q1["entries"]] == [("1", 54.5)]

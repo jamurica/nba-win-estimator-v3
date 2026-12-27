@@ -37,7 +37,7 @@ The bridge verified 1,319 games in 2023–24, 1,321 in 2024–25 and 1,322 in 20
 
 The Games response has no venue field. The checked calendar records international neutral games and Cup venues, including Las Vegas semifinals through 2025–26. Starting in 2026–27, only the NBA Cup championship among tournament games uses a neutral site. In the 2026–27 season through December 1, the known neutral matches include the explicitly labeled Houston–San Antonio game in Austin and Denver–Indiana in Mexico City. Maintain the calendar and its documented venue exceptions when adding a season. [Cup venue rules](https://pr.nba.com/nba-cup-semifinal-host-sites-coachs-challenge-rules/) · [2023 Cup results](https://www.nba.com/news/nba-in-season-tournament-key-dates-schedule) · [2024 Cup results](https://www.nba.com/news/2024-emirates-nba-cup-tracker) · [2025 Cup records](https://cdn.nba.com/manage/2026/10/2026-27-NBA-Guide_v2.pdf#page=29) · [Austin and Global Games](https://www.nba.com/news/2026-27-schedule-announced) · [NBA Mexico City Game](https://www.nba.com/news/nba-mexico-city-game-2026-everything-to-know)
 
-The latest live window includes a rolling recent-results interval. Past months are cached after the final day has settled. The updater checks the opening slate, known neutral games and continued presence of previously verified final IDs. A first download of an ordinary current-season fixture relies on the provider's coverage. Official NBA pages are used for spot checks.
+The latest live window includes a rolling recent-results interval. Past months are cached after the final day has settled. The updater checks the opening slate, known neutral games and the continued presence of every game the journal has seen. For a journaled game that is missing from a newer read of its date it asks `GET /v1/games/<ID>` of the same provider for that one game; the answer and its manifest are kept under `data/cache/balldontlie-nba-v1/lookups`. A value of an unexpected type is dropped from a row, and a row that repeats an ID replaces the earlier one. The provider documents this request as *Get a Specific Game*. It has been tested only against invented answers, not against the provider itself. A first download of an ordinary current-season fixture relies on the provider's coverage. Official NBA pages are used for spot checks.
 
 ### Advanced features
 
@@ -57,7 +57,7 @@ The possession experiment reads season releases maintained by the SportsDatavers
 
 The archive and BALLDONTLIE results define NBA dates, fixture IDs, participants, home and away roles, venues, and the history of standings and Elo. Supplementary records must agree on NBA date, both team IDs, orientation and both final scores. A final-duration check uses both linescore totals where available. The publisher's 2018–19 schedule contains only the period count. All periods after the fourth add five minutes. Conflicting scores, turnovers, ambiguous matches and invalid time inputs are excluded from possession calculations. The audit keeps their counts and canonical game IDs.
 
-Content-addressed files and the season manifests under `data/v40/` preserve the artifact URL, extracted time, publisher version and SHA-256. A daily update verifies only the active season's release metadata and retrieves changed assets. It still uses BALLDONTLIE Free Games for schedule and results. The workbook shows the last accepted box-score date and the observation time of the cached file. When the source is missing or the model's coverage rule fails, the Champion provides the fallback.
+Content-addressed files and the season manifests under `data/v40/` preserve the artifact URL, extracted time, publisher version and SHA-256. A daily update verifies only the active season's release metadata and retrieves changed assets. It still uses BALLDONTLIE Free Games for schedule and results. The app shows the last accepted box-score date and the observation time of the cached file. When the source is missing or the model's coverage rule fails, the Champion provides the fallback.
 
 ## Q1 labels and player box scores
 
@@ -121,6 +121,7 @@ Checks on this version:
 Caveats:
 
 - The bookmaker and the time of each line are unknown, so the project calls them market lines of unknown timing. The dataset gives no prices for spreads and totals.
+- Every total and spread of 2023–24 and 2024–25 ends in .5 (two games excepted), unlike the other seasons. The bookmaker or the method behind the lines probably changed.
 - The `h2_*` columns are not used, because their meaning is unclear.
 - Play-in games are flagged neither regular season nor playoffs.
 
@@ -152,4 +153,4 @@ $env:PYTHONPATH = 'src'
 .\.venv\Scripts\python.exe -m nba_win_estimator.q1_source_check --data-dir data
 ```
 
-From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed in the private Q1 workbook, `outputs/NBA_Q1_Estimator_DAILY.xlsx`. Missing-core flags, Q1 lines and notes are private user input, typed in the private workbook and stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models, Q1 exports and the private workbook stay local. The public Q1 workbook, `excel/NBA_Q1_Estimator_v1.0.xlsx`, contains only fictional Q1 forecasts, flags, lines, players, models and results for the synthetic Demo fixtures.
+From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed in the app and saved under `data/inputs`; up to v4.9.1 they could be typed in a private Q1 workbook. Missing-core flags, Q1 lines and notes are private user input, stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models and Q1 exports stay local. The archived Q1 Demo workbook, `excel/archive/NBA_Q1_Estimator_v1.0.xlsx`, contains only fictional Q1 forecasts, flags, lines, players, models and results for the synthetic Demo fixtures.
