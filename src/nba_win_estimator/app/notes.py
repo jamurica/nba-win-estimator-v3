@@ -15,6 +15,19 @@ TIER_NOTE = (
     "the line."
 )
 
+SIGNAL_LINE = "The grades come from the model signal, which has not been shown to beat the line."
+CAUTIOUS_EV_TEXT = (
+    "**Cautious EV**: EV if the model's recent average error is at the less favourable end of its likely range."
+)
+CASES_TEXT = (
+    "One row per possible lineup. The stored grade of a line uses its worst case, and it is PASS when another case "
+    "favours the other side. The main case, where an uncertain player plays, is a convention and not a measured rate."
+)
+RETURN_TOTAL_TEXT = (
+    "Every Q1 line of the game is graded PASS. The full-game total keeps its grade, but no model knows about the "
+    "return."
+)
+
 T2_NOTE = (
     "**Price (T2 shrink to line).** This is the honest price of the line: the forecast is moved only w = {w:.2f} of "
     "the way from the line towards the ensemble total (95% interval 0.00 to 0.19, fitted on 5,942 lines of "

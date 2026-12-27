@@ -8,6 +8,8 @@ import streamlit as st
 from nba_win_estimator import closing_lines
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.input_wizard import number
+from nba_win_estimator.bias_pricing import CASES_METHOD, METHOD_LABELS
+from nba_win_estimator.player_status import MIN_PLAYERS
 
 ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
 market, q1, clv, win, comparison, history = st.tabs(
@@ -134,6 +136,22 @@ with q1:
             or ui.rows_where(priced, **selected)
         ui.show(_preliminary(rows, "settled"), {"flag_group": "Flag group", **EVALUATION_COLUMNS},
                 formats=EVALUATION_FORMATS, key="q1_market")
+        if any(row.get("method") == METHOD_LABELS[CASES_METHOD] for row in priced.rows):
+            st.caption(f"*{METHOD_LABELS[CASES_METHOD]}* grades a line by its worst lineup when a core player was "
+                       "uncertain, and as PASS before a first game back. All other lines are the same under both names.")
+    players = ui.table("q1_player_evaluation")
+    if ui.available(players, quiet=True):
+        st.subheader("Did the uncertain players play?")
+        ui.show(players.rows, {
+            "row": "Marked before tipoff", "players": "Player games", "waiting": "Waiting", "played": "Played",
+            "did_not_play": "Did not play", "played_share": "Share played", "share_low95": "95% low",
+            "share_high95": "95% high", "note": "Note",
+        }, formats={"players": ui.COUNT, "waiting": ui.COUNT, "played": ui.COUNT, "did_not_play": ui.COUNT,
+                    "played_share": ui.PROBABILITY, "share_low95": ui.PROBABILITY, "share_high95": ui.PROBABILITY},
+            key="q1_player_eval", alt="How often players marked Uncertain, or back from a long absence, really played")
+        st.caption(f"A player counts once per game, with the last status stored before tipoff. Shares appear from "
+                   f"{MIN_PLAYERS} settled players; until then there is no conclusion. The main case of a Q1 price "
+                   "assumes that an uncertain player plays. This record will show whether that is right.")
 
 CLV_COLUMNS = {
     "segment": "Segment", "lines": "Lines", "with_close": "With closing line", "without_close": "No closing line",
