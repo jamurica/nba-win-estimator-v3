@@ -69,7 +69,6 @@ from .player_status import (
     RECORD_COLUMNS,
     RECORD_FILE,
     LineupCase,
-    case_key,
     case_players,
     deciding_names,
     evaluation_rows,
@@ -79,6 +78,7 @@ from .player_status import (
     record_rows,
     refreshed,
     return_text,
+    same_cases,
     shifts,
     status_rows,
     stored_players,
@@ -741,7 +741,7 @@ def plan_q1_import(
             players = _players(entry, fixture, listed, snapshot)
             cases = _case_players(typed, players, kept, fixture, listed)
             same = known and all(values[name] == kept.get(name) for name in INPUT_FIELDS) \
-                and case_key(cases) == case_key(kept.get("case_players"))
+                and same_cases(cases, kept.get("case_players"))
             stored = signals.get(previous["input_id"], {}) if same else {}
             reason = ("new" if not known else "changed" if not same
                       else unchanged_reason(stored.get("status"), _stored_method(stored), PRICED))

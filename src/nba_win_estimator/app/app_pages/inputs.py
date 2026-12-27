@@ -42,6 +42,8 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
         line, inputs = input_rows.market_row(market, held), input_rows.q1_row(q1, held)
         game = f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"
         identities.append({**{key: fixture.get(key) for key in app_inputs.IDENTITY}, "_saved": saved,
+                           "_ahead": input_rows.ahead(fixture, moment),
+                           "_flags": {side: (inputs or {}).get(f"stored_{side}_missing") for side in SIDES},
                            "_standing": {"game": game, "late": ", ".join(standing.late),
                                          "missed": ", ".join(standing.missed)}})
         q1_stored = " / ".join(show((inputs or {}).get(f"stored_{name}_line")) for name in ("total", "home", "away"))
@@ -79,7 +81,7 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
 def _players(identities: list[dict], listed: dict) -> dict[tuple[str, str], list[dict]]:
     """The listed players of each game open for Q1 inputs, by fixture and side, with their saved or default status."""
     found = {(row["fixture_id"], side): player_rows.with_statuses(listed.get((row["fixture_id"], side), []),
-                                                                  row["_saved"], side)
+                                                                  row["_saved"], side, ahead=row["_ahead"])
              for row in identities if row["fixture_id"] in fixtures.q1 for side in SIDES}
     return {key: members for key, members in found.items() if members}
 
@@ -202,6 +204,13 @@ def _table(day: str, saved_rows: dict) -> None:
     present_rows = _submitted(identities, edited, players, statuses, older)
     typed = {name: row for name, row in present_rows.items() if row != shown[name]}
     again = {name for (name, _), texts in older.items() if texts} - set(typed)  # Saved with the others, on Save.
+    kept = [f"{row['_standing']['game']} {side} **{row['_flags'][side]}**" for row in identities for side in SIDES
+            if (row["fixture_id"], side) in players and row["_flags"][side]
+            and not present_rows[row["fixture_id"]].get(f"{side}_missing")
+            and not present_rows[row["fixture_id"]].get(f"{side}_checked")]
+    if kept:
+        st.caption(f"Blank flags: the journal keeps {', '.join(kept)} and the statuses behind them. To change one, tick "
+                   "its checked column and save.")
     for identity in identities:
         row = present_rows[identity["fixture_id"]]
         held = {side: app_inputs.side_players(row, side) for side in SIDES}

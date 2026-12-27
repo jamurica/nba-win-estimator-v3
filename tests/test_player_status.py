@@ -650,6 +650,25 @@ def test_a_status_saved_by_name_belongs_to_the_player_the_newer_list_names_by_id
     assert player_status.evaluation_rows(snapshot, as_of=TIP)[0]["players"] == 1
 
 
+@pytest.mark.parametrize("ids_first", [False, True])
+def test_a_list_that_starts_or_stops_naming_ids_stores_no_new_revision(tmp_path, ids_first):
+    """The day of the upgrade: imported by name, then updated with the list that holds IDs, then after tipoff."""
+    ledger, long = _issued(tmp_path), {**away_star(AVAILABLE), "athlete_name": "Player star"}
+    by_id = [player("a", UNCERTAIN), player("b", OUT), long]
+    by_name = [_unnamed(row) for row in by_id]
+    first, second = (by_id, by_name) if ids_first else (by_name, by_id)
+    _import(ledger, _typed(home=first))
+    for minutes in (9, 6 * 60):
+        _, again = _import(ledger, _typed(home=second), minutes=minutes)
+        assert (again.recorded, again.statuses) == (0, 0)
+    # Another player under the same number of names is a change.
+    _, other = _import(_issued(tmp_path, "other"), _typed(home=first))
+    ledger = _issued(tmp_path, "changed")
+    _import(ledger, _typed(home=first))
+    _, changed = _import(ledger, _typed(home=[player("c", UNCERTAIN), *second[1:]]), minutes=9)
+    assert (other.recorded, changed.recorded) == (1, 1)
+
+
 def test_an_update_after_tipoff_stores_nothing_that_nobody_typed(tmp_path):
     """A started game is no longer in the newest list. What the journal knew of the absence stays."""
     typed, ledger = _typed(home=[away_star(AVAILABLE)]), _issued(tmp_path)

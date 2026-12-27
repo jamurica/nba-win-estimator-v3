@@ -207,4 +207,4 @@ def test_a_line_priced_on_an_earlier_forecast_says_so(demo):
 def test_a_player_who_left_the_list_without_a_known_date_is_only_back(demo):
     row = {"player_group": "long_absence", "athlete_name": "X", "missed_games": "24", "returned_on": "unknown"}
     assert player_rows.detail(row) == "back, 24 games missed before"
-    assert player_rows.detail({**row, "returned_on": "2026-01-10"}) == "back since 2026-01-10, 24 games missed before"
+    assert player_rows.detail({**row, "returned_on": "2026-01-10"}) == "first game back 2026-01-10, 24 games missed before"

@@ -52,10 +52,13 @@ def listed() -> dict[tuple[str, str], list[dict]]:
     return found
 
 
-def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str) -> list[dict]:
+def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str, *, ahead: bool = True) -> list[dict]:
     """The listed players with their saved status, or the default. A status nobody clicked follows the present list:
-    a long absence becomes Available once he has played."""
-    held = app_inputs.side_players(saved, side)
+    a long absence becomes Available once he has played. A game that has started (not ``ahead``) keeps the list it was
+    saved with, so that saving a closing line changes no flag."""
+    players, held = list(players), app_inputs.side_players(saved, side)
+    if held and players and not ahead:
+        return [{**(player_status.same_player(row, players) or {}), **row} for row in held]
     out = set(saved.get(f"{side}_out") or []) if not held else set()
     output = []
     for player in players:
@@ -97,9 +100,10 @@ def show_outdated(found: Mapping[str, Iterable[str]], action: str) -> None:
 
 
 def _back(player: Mapping) -> str:
-    """``returned_on`` is a word instead of a date when the player left the list before the date was stored."""
+    """``returned_on`` is a word instead of a date when the player left the list before the date was stored. The date
+    does not say that he has played since."""
     since = player["returned_on"]
-    return "back" if since == player_status.RETURN_UNKNOWN else f"back since {since}"
+    return "back" if since == player_status.RETURN_UNKNOWN else f"first game back {since}"
 
 
 def detail(player: Mapping) -> str:

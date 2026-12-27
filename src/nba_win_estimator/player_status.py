@@ -269,11 +269,19 @@ def kept_players(stored: Mapping, listed: Iterable[Mapping] | None) -> dict:
             **({"returning": held} if held else {})}
 
 
-def case_key(stored: Mapping | None) -> tuple:
-    """What makes two inputs price and read alike, beside the flags and lines."""
-    return tuple((side, name, tuple(sorted((player_key(player), player.get("missed_games") or 0) for player in
-                                           (stored or {}).get(side, {}).get(name, ()))))
-                 for side in SIDES for name in ("uncertain", "returning"))
+def same_cases(first: Mapping | None, second: Mapping | None) -> bool:
+    """Whether two inputs price and read alike, beside the flags and lines. A player stored by name is still the same
+    player when a newer list gives his ID."""
+    for side in SIDES:
+        for name in ("uncertain", "returning"):
+            ours, theirs = (list((stored or {}).get(side, {}).get(name, ())) for stored in (first, second))
+            if len(ours) != len(theirs):
+                return False
+            for player in ours:
+                held = same_player(player, theirs)
+                if held is None or (held.get("missed_games") or 0) != (player.get("missed_games") or 0):
+                    return False
+    return True
 
 
 def names(players: Iterable[Mapping]) -> str:

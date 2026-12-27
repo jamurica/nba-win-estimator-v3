@@ -263,7 +263,8 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         pass
     st.link_button("NBA injury report", app_inputs.injury_report_url(settings), icon=":material/open_in_new:",
                    help="The official report; the link can be changed on the Settings page.")
-    players = {side: player_rows.with_statuses(listed.get((identifier, side), []), opened, side) for side in SIDES}
+    players = {side: player_rows.with_statuses(listed.get((identifier, side), []), opened, side,
+                                               ahead=input_rows.ahead(fixture, context.now)) for side in SIDES}
     ticks = {}
     if q1:
         st.caption(f"{player_rows.STATUS_HELP} {player_rows.CORE_NOTE}")
@@ -400,7 +401,7 @@ def _summary(context: Context, games: list[dict], listed: Mapping) -> None:
         identifier = fixture["fixture_id"]
         saved = saved_of(context.saved, fixture)
         q1 = identifier in context.fixtures.q1 or context.stored(fixture).q1
-        if identifier in context.fixtures.q1:
+        if identifier in context.fixtures.q1 and input_rows.ahead(fixture, context.now):
             older[f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"] = [
                 text for side in SIDES for text in player_rows.outdated(listed.get((identifier, side), []), saved, side)]
         standing = input_rows.standing(saved, fixture, context.fixtures, context.stored(fixture), context.now)

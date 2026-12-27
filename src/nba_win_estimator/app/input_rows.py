@@ -119,16 +119,20 @@ def case_names(stored: Stored) -> list[str]:
                                                          ("returning_players", "First game back")) if row.get(name)]
 
 
+def ahead(fixture: Mapping, now: datetime) -> bool:
+    """Whether the game has a known tipoff that is still to come."""
+    try:
+        return now < utc_datetime(str(fixture.get("tipoff_utc") or ""))
+    except ValueError:
+        return False
+
+
 def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, stored: Stored,
              now: datetime) -> Standing:
     """Compare a saved row with the journal, not with today's listing, which drops a game on the next day."""
     identifier = fixture["fixture_id"]
     market, q1, closing = (listing.get(identifier) for listing in (fixtures.market, fixtures.q1, fixtures.closing))
     result = Standing([], [], [])
-    try:
-        ahead = now < utc_datetime(str(fixture.get("tipoff_utc") or ""))
-    except ValueError:
-        ahead = False
 
     def place(label: str, value: object, name: str, newest: Mapping, in_time: Mapping, *, listed: bool) -> None:
         same = lambda row: value == row.get(name) or None is not number(value) == number(row.get(name))  # noqa: E731
@@ -138,7 +142,7 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
             (result.waiting if listed else result.missed).append(label)
         elif newest.get("late") == "Yes" and not same(in_time):
             # Called late by a tipoff that has moved back since: the next import records it in time.
-            (result.waiting if listed and ahead else result.late).append(label)
+            (result.waiting if listed and ahead(fixture, now) else result.late).append(label)
 
     # Without the journal export the listing says what is stored.
     place(f"line {show(saved.get('line'))}", saved.get("line"), "line",

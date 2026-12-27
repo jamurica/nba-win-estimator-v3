@@ -1035,6 +1035,29 @@ def test_a_core_five_that_changed_since_saving_is_named_and_can_be_saved_again(a
 
 
 @pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_started_game_keeps_the_list_it_was_saved_with(app_dir, monkeypatch, mode):
+    """A closing line typed after tipoff must not turn the saved flag into the one of a newer list."""
+    held = _saved_statuses(app_dir, {5: "Out", 6: "Uncertain"})
+    _present_list(app_dir, lambda rank: {5: 6, 6: 5}.get(rank, rank))
+    _clock(monkeypatch, "2026-01-18T03:30:00+00:00")
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+        _edit(app, SLATE_DAY, 0, {"Closing total": 225.5})
+    else:
+        app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "closing_line")).set_value(225.5).run()
+    assert "Saved for an older player list" not in _titles(app)
+    _press_save(app, mode, 0)
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert saved["closing_line"] == 225.5 and not app.error
+    assert {name: saved[name] for name in ("home_missing", "home_out", "home_players")} == {
+        name: held[name] for name in ("home_missing", "home_out", "home_players")}
+    if mode == "Game by game":
+        _button(app, _wizard(SLATE_DAY, 1, "SYNTH-04", "skip")).click().run()
+        assert "Saved for an older player list" not in _titles(app)
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
 def test_a_player_who_left_the_list_is_named_in_both_modes_and_on_the_summary(app_dir, mode):
     _saved_statuses(app_dir, {3: "Out"})
     _present_list(app_dir, lambda rank: rank)
@@ -1061,6 +1084,9 @@ def test_a_team_unticked_again_says_what_the_journal_keeps(app_dir):
         app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "away_checked")).uncheck().run()
     assert keeps in _texts(app)
     _table(app)
+    assert "the journal keeps" not in _texts(app)
+    _edit(app, SLATE_DAY, 0, {"Away checked": False})
+    assert "Blank flags: the journal keeps DAL @ DEN away **0**" in _texts(app)
     stored = app.dataframe[0].value.set_index("Game")["Stored flags"]
     assert "Uncertain: Demo player MIA-2" in stored["MIA @ CHI"]
     assert "Demo player DAL-9 returns after 24 missed games" in stored["DAL @ DEN"]
