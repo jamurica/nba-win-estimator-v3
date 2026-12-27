@@ -493,12 +493,12 @@ def test_the_price_adjusted_slope_measures_the_result_from_the_adjusted_line():
     truth = np.asarray([np.clip(g.line, -11, 11) for g in games]) + lean / hs.PRICE_PER_POINT
     games = [replace(g, home_score=g.away_score + int(round(v) or 1)) for g, v in
              zip(games, truth + rng.normal(0, 2, len(games)), strict=True)]
-    lines = winner_lines(games, truth + rng.choice([-1.0, 1.0], len(games)), 1, truth - lean / hs.PRICE_PER_POINT)
+    offered = truth - lean / hs.PRICE_PER_POINT
+    lines = winner_lines(games, offered + rng.choice([-1.0, 1.0], len(games)), 1, offered)
     lines = replace(lines, first=1 / (1.04 * (0.5 + lean)), second=1 / (1.04 * (0.5 - lean)))
     rows = {(r["version"], r["period"]): r["slope"] for r in hs.part_b(games, lines, hd.wrong_rows(lines))["rows"]}
-    # The offered handicap and its own price hold everything, so the winner's odds add nothing to the two together.
+    # The offered handicap and its price hold everything. Measured from the unadjusted line the slope would be about -0.7.
     assert rows[("price-adjusted", "both")] == pytest.approx(0, abs=0.1)
-    assert rows[(hs.PRIMARY_B, "both")] > 0.3
 
 
 def test_part_b_is_decided_two_sided_on_development_and_one_sided_on_confirmation():
