@@ -52,6 +52,8 @@ with q1:
             "total_tier": "Total model signal (unproven)", "total_result": "Total result", "home_line": "Home line",
             "home_tier": "Home model signal (unproven)", "away_line": "Away line",
             "away_tier": "Away model signal (unproven)", "used_in_evaluation": "Evaluated",
+            "uncertain_players": "Uncertain players", "returning_players": "First game back",
+            "pricing_method": "Pricing method",
         }, formats={"total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS}, key="journal_q1")
     finals = ui.table("q1_results")
     if ui.available(finals, quiet=True):
