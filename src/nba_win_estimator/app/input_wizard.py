@@ -159,13 +159,19 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
     st.markdown(f"**{team}** ({side})")
     identifier = fixture["fixture_id"]
     if not players:
-        st.caption("No players are listed for this team. Daily Update lists them; the flag is not set here.")
+        if saved.get(f"{side}_checked"):
+            out = ", ".join(saved.get(f"{side}_out") or []) or "nobody out"
+            st.caption(f"Flag: **{saved.get(f'{side}_missing')}**, saved without player statuses ({out}). It stays as it is.")
+        else:
+            st.caption("No players are listed for this team. Daily Update lists them; the flag is not set here.")
         return None
     checked_key = _key(context, version, identifier, f"{side}_checked")
     st.session_state.setdefault(checked_key, bool(saved.get(f"{side}_checked")))
     keys = {_status_key(context, version, identifier, side, player): player for player in players}
-    for key, player in keys.items():
-        st.session_state.setdefault(key, player["status"])
+    before = st.session_state.get(f"wizard_opened_{context.day}", {})
+    for key, player in keys.items():  # An untouched status follows the list, also when the game starts meanwhile.
+        if key not in st.session_state or key in before and st.session_state[key] == before[key]:
+            st.session_state[key] = player["status"]
     st.checkbox("Absences checked", key=checked_key, disabled=not enabled, on_change=_uncheck,
                 args=(checked_key, {key: player_status.default_status(player) for key, player in keys.items()}),
                 help="Tick when you have read the injury report for this team, even when nobody is out. Without "

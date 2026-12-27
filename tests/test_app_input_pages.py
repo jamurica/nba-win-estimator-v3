@@ -1058,6 +1058,71 @@ def test_a_started_game_keeps_the_list_it_was_saved_with(app_dir, monkeypatch, m
 
 
 @pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_started_game_keeps_a_flag_saved_from_ticks_only(app_dir, monkeypatch, mode):
+    """The day of the upgrade: the row names who is out but holds no statuses."""
+    held = _saved_statuses(app_dir, {5: "Out"}, home_players=None)
+    _present_list(app_dir, lambda rank: {5: 6, 6: 5}.get(rank, rank))
+    _clock(monkeypatch, "2026-01-18T03:30:00+00:00")
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+        _edit(app, SLATE_DAY, 0, {"Closing total": 225.5})
+    else:
+        assert "Flag: **1**, saved without player statuses (Demo player DEN-5)" in _texts(app)
+        app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "closing_line")).set_value(225.5).run()
+    assert "Saved for an older player list" not in _titles(app)
+    _press_save(app, mode, 0)
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert (saved["closing_line"], saved["home_missing"], saved["home_out"]) == (225.5, "1", held["home_out"])
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_page_left_open_across_tipoff_changes_no_status(app_dir, monkeypatch, mode):
+    """The page opened with the present list, in which he is back; the started game keeps the saved one."""
+    away = clean_players([{**row, "returned_on": "", "status": "Out" if row["player_group"] == "long_absence" else "Available"}
+                          for row in demo_players.players("DAL")], "away")
+    _saved_statuses(app_dir, {}, away_missing="0", away_checked=True, away_out=[], away_players=away)
+    path = app_inputs.exports_dir(app_dir) / "q1_player_list.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = [{**row, **({"returned_on": "2026-01-15"} if row["athlete_name"] == "Demo player DAL-9" else {})}
+                for row in csv.DictReader(stream)]
+    write_csv(path, tuple(rows[0]), rows)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    else:
+        assert "Demo player DAL-9 played his first game back on 2026-01-15 after 24 missed games" in _texts(app)
+    _clock(monkeypatch, "2026-01-18T03:30:00+00:00")
+    app.run()
+    if mode == "Table":
+        _edit(app, SLATE_DAY, 0, {"Closing total": 225.5})
+    else:
+        app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "closing_line")).set_value(225.5).run()
+    assert "First game back" not in _titles(app)
+    _press_save(app, mode, 0)
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert saved["closing_line"] == 225.5 and saved["away_players"] == away
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_status_saved_in_another_tab_is_refused_with_both_versions(app_dir, mode):
+    _saved_statuses(app_dir, {})
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    typed = [{**row, "status": "Uncertain" if row["rank"] == 2 else "Available"} for row in demo_players.players("DEN")]
+    _other_tab(app_dir, home_players=clean_players(typed, "home"))
+    _click_statuses(app, mode, {("home", "DEN-3"): "Uncertain"})
+    _press_save(app, mode, 0)
+    ours = "Demo player DEN-3 Uncertain"  # The table shows what is saved now, with the click on top of it.
+    ours = f"Demo player DEN-2 Uncertain, {ours}" if mode == "Table" else ours
+    assert _both_versions(app)["Home missing"] == ("0 (Demo player DEN-2 Uncertain)", f"0 ({ours})")
+    _button(app, f"versions_{SLATE_DAY}_saved").click().run()
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["home_players"]
+    assert [row["athlete_name"][-1] for row in saved if row["clicked"]] == ["2"]
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
 def test_a_player_who_left_the_list_is_named_in_both_modes_and_on_the_summary(app_dir, mode):
     _saved_statuses(app_dir, {3: "Out"})
     _present_list(app_dir, lambda rank: rank)

@@ -55,9 +55,9 @@ def listed() -> dict[tuple[str, str], list[dict]]:
 def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str, *, ahead: bool = True) -> list[dict]:
     """The listed players with their saved status, or the default. A status nobody clicked follows the present list:
     a long absence becomes Available once he has played. A game that has started (not ``ahead``) keeps the list it was
-    saved with, so that saving a closing line changes no flag."""
+    saved with, so that saving a closing line changes no flag; one saved with ticks only has no such list."""
     players, held = list(players), app_inputs.side_players(saved, side)
-    if held and players and not ahead:
+    if players and not ahead and saved.get(f"{side}_checked"):
         return [{**(player_status.same_player(row, players) or {}), **row} for row in held]
     out = set(saved.get(f"{side}_out") or []) if not held else set()
     output = []
@@ -144,8 +144,9 @@ def return_note(players: Mapping[str, Iterable[Mapping]]) -> str:
 
 def back_note(players: Mapping[str, Iterable[Mapping]]) -> str:
     """The players who have played again but are not yet among the eight."""
-    return "; ".join(f"{row['athlete_name']} is {_back(row)} after "
-                     f"{_number(row.get('missed_games')):.0f} missed games"
+    when = lambda row: ("has played again" if row["returned_on"] == player_status.RETURN_UNKNOWN else  # noqa: E731
+                        f"played his first game back on {row['returned_on']}")
+    return "; ".join(f"{row['athlete_name']} {when(row)} after {_number(row.get('missed_games')):.0f} missed games"
                      for side in SIDES for row in player_status.back_already(players.get(side) or ()))
 
 
