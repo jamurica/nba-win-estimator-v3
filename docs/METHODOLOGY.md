@@ -331,6 +331,16 @@ Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change 
 
 [Protocol](Q1_STARTERS_PROTOCOL.md). The gap in points per 36 minutes between starters and bench over a team's last ten games was added to B0 and compared with B0 plus a constant on 3,679 games of 2022–23 to 2024–25. The MAE of team Q1 points changed by −0.002 [−0.008, +0.003]; the rule asked for an interval below 0. One standard deviation of the own gap is worth +0.26 [+0.08, +0.43] points, that of the opponent −0.01 [−0.15, +0.13]. The design detects effects of about 0.6 points.
 
+### Handicaps (Stage 16): no added information by the rule
+
+[Protocol](HANDICAP_PROTOCOL.md). Lines have no time stamps.
+
+- **A model that corrects the line.** Log loss minus ln 2 on 2012–13 to 2021–22: ridge +0.0006 [0.0000, 0.0013], boosting +0.0004 [0.0000, 0.0008]. The confirmation seasons 2022–23 to 2025–26 were not scored.
+- **Winner's odds against the handicap.** Slope of (result − line) on (implied − offered handicap): 0.34 [−0.10, 0.78] on development, 0.57 on confirmation (above 0 one-sided), −0.23 [−1.18, 0.70] in a second dataset.
+- **A bookmaker at least 1 point from the median of the others.** Wins above the margin-free price: handicaps +5.2 points [1.9, 8.8] on development and +4.2 [−1.1, 9.5] on confirmation; totals +3.5 [1.3, 5.7] and +1.8 [−1.3, 4.7]. Not confirmed.
+- **Fair line** = own + *t* × (other − own). Against the median of the others *t* = 0.79 [0.53, 1.08] for handicaps and 0.67 [0.40, 1.01] for totals; against Pinnacle 0.89 [0.54, 1.13] and 0.83 [0.27, 1.14]. For two interchangeable bookmakers *t* is 0.5 by construction.
+- **One point of line** changes the chance near the line by 3.2% for handicaps and 2.2% for totals (2022–23 to 2025–26).
+
 ## Q1 points research (Phase A)
 
 Phase A estimates home and away first-quarter points offline. It asks whether a dedicated Q1 model beats B0, the league Q1 share times the v4 ensemble's points. It also measures what absences of core players change. The commands are `python -m nba_win_estimator.q1_experiment develop` and then `holdout`. They write only under `data/q1/exports/`. No forecast, journal entry, registry entry or workbook changes. [Q1 protocol](Q1_PROTOCOL.md) · [Q1 sources](DATA_SOURCES.md#q1-labels-and-player-box-scores)

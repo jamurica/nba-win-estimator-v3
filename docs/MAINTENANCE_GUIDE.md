@@ -383,7 +383,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
 | A Q1 line is PASS and says *NAME returns after N missed games* | A player of **Long absences** is marked *Available* or *Uncertain* for his first game back. No model knows about the return | Nothing, or mark him *Out* if the return is cancelled |
 | A Q1 grade is lower and says *depends on NAME* | The grade holds only if the uncertain player plays | Set his status when you know it, save, Import now |
-| Inputs lists **only five players** per team | The longer list is written by Daily Update from the version with player statuses on | Run Daily Update |
+| Inputs lists **only five players** per team | The longer list is written by Daily Update from v5.3.0 on | Run Daily Update |
 | *Saved for an older player list* on Inputs | The core five changed after you saved. The import still uses the saved groups | Look at the named players and save the game again, then Import now |
 | The table refuses to save: *flag 1 does not match the 0 core players marked Out* | A flag typed without names disagrees with the statuses | Mark who is out, or clear the flag |
 | *Priced on an earlier forecast* on Today | A later update issued a new forecast. A stored price stays | Nothing. A changed line or status is priced on the newest forecast |
@@ -502,13 +502,13 @@ Keep the `before_restore_*` folder until you are sure the restore is what you wa
 
 Once the ensemble Candidate has journal rows, code before v4.9.0 would read them as ordinary ensemble forecasts, and its registry code would take the newest registered ensemble, the Candidate, as the live one. **Going back to a version before v4.9.0 is then unsafe.** Make a backup with **9 Backup Database** before the first **12 Train Ensemble Candidate** under v4.9.0. If you must go back, restore that backup (above) together with the older code; everything recorded after it is lost.
 
-### Going back from the version with player statuses to v5.2.1
+### Going back from v5.3.0 to v5.2.1
 
-Nothing has to be restored. Tested on a copy: v5.2.1 runs Daily Update and opens every page on a journal and saved inputs with player statuses, and the newer version goes on after it. While v5.2.1 runs:
+Nothing has to be restored. Tested on a copy: v5.2.1 runs Daily Update and opens every page on a journal and saved inputs with player statuses, and v5.3.0 goes on after it. Close the app, run `git switch --detach` with the merge commit of v5.2.1 (`fb78bac`), and start the app again. While v5.2.1 runs:
 
 - Inputs shows the flag 0, 1 or 2+ but not the statuses. Saving a game there drops its *Uncertain* marks and its long absences; the flag stays.
 - No line is priced over the possible lineups. Lines priced that way before keep their grade, and Evaluation counts them under *Robust bias v1*.
-- No status and no appearance is recorded. The rows already stored stay in the journal, and the newer version adds the missing appearances.
+- No status and no appearance is recorded. The rows already stored stay in the journal, and v5.3.0 adds the missing appearances when you return to it.
 
 ### Going back from v5.2.1
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## v5.3.0: Player statuses and a simpler Today page
+
+- **A status for each player instead of a count.** Inputs lists eight players per team and marks the core five. Each is Available, Uncertain or Out. The flag 0, 1 or 2+ comes from the core five marked Out. Old inputs and typed flags keep working.
+- **Uncertain core players open several lineups.** A Q1 line is priced for each of them. The side comes from the lineup in which the player plays, and the grade uses the lowest EV robust. A lower grade says *depends on NAME*. The method is stored as `robust-bias-cases-v1` in `cases_method`.
+- **Long absences.** A core player who has missed at least 10 games in a row is listed separately. In the first game back every Q1 line is PASS, and the full-game total shows a warning.
+- **Today opens short.** Total lines and Q1 fit a 1280-pixel window. *Advanced stats* shows the full tables. Game detail lists the possible lineups.
+- **Summary lists the bets behind its numbers** on Tonight, Results and Strategies, with their cautious EV.
+- **Evaluation counts how often uncertain players played.** No share is shown below 50 players.
+- **Journal:** two append-only tables, `player_statuses` and `player_appearances`, are added with a backup when the first status is stored. The schema version stays 5, and v5.2.1 still reads the journal.
+- **New exports:** `q1_player_list.csv`, `q1_cases.csv`, `q1_player_statuses.csv`, `q1_player_evaluation.csv`.
+- Without an uncertain or returning player, every forecast, price, grade and journal row is unchanged. The full-game total, its price and the win probability do not use statuses.
+- **Handicaps** (Stage 16, `handicap_study`): research only. Neither a model that corrects the line, nor the winner's odds, nor a bookmaker that stands apart passes both development and confirmation, so no handicap estimator is built. The study measures how far to move towards a second bookmaker's line and what one point of line is worth.
+
 ## v5.2.1: One game does not stop the others
 
 - **A problem with one game no longer stops the forecasts of the others.** Daily Update leaves out or marks that game, names it, ends with Review and issues the rest. Data status lists the games under *Games To Check*, and those that were moved or called off under *Games Changed*. A game without an accepted result is never trained on: training stops before its date. On an ordinary day forecasts, prices and journal rows are the same as in v5.2.0. [Rule and table](docs/METHODOLOGY.md#one-game-does-not-stop-the-others)
