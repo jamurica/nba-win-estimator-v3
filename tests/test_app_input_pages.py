@@ -89,7 +89,8 @@ def test_demo_inputs_are_read_only_and_show_values_not_imported_yet(tmp_path, mo
     assert _button(app, f"save_{SLATE_DAY}").disabled and _button(app, f"import_{SLATE_DAY}").disabled
     shown = app.dataframe[0].value
     assert list(shown["Game"]) == ["DAL @ DEN", "MIA @ CHI"]
-    assert shown.loc[shown["Game"] == "MIA @ CHI", "Not imported yet"].item() == "away flag 1"
+    waiting = shown.set_index("Game")["Not imported yet"]
+    assert waiting["DAL @ DEN"] == "line 225.5, home flag 1" and waiting["MIA @ CHI"] == ""
 
 
 def test_inputs_save_a_valid_line_and_refuse_an_invalid_one(app_dir):
@@ -141,6 +142,11 @@ def _wizard(day: str, version: int, fixture: str, name: str) -> str:
     return f"wizard_{day}_{version}_{fixture}_{name}"
 
 
+def _status(app: AppTest, version: int, fixture: str, side: str, player: str):
+    """The status switch of one listed player; the Demo names him by team and place in the list."""
+    return app.button_group(key=_wizard(SLATE_DAY, version, fixture, f"{side}_status_demo-{player}"))
+
+
 def _progress(app: AppTest) -> list[str]:
     return [element.proto.text for element in app.get("progress")]
 
@@ -164,39 +170,45 @@ def test_the_wizard_is_the_default_and_an_untouched_save_stores_no_flag(app_dir)
     assert "Game 2 of 2" in _progress(app)
 
 
-def test_the_wizard_sets_flags_from_ticked_players_and_moves_back_and_skips(app_dir, started):
+def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app_dir, started):
     _clear_saved(app_dir)
     app = _open("inputs")
     _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "skip")).click().run()
     assert not (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").exists()  # Skip saves nothing.
 
     step = lambda name: _wizard(SLATE_DAY, 1, "SYNTH-04", name)  # noqa: E731
-    app.checkbox(key=step("home_out_1")).check().run()
-    assert app.checkbox(key=step("home_checked")).value  # Ticking a player checks the team's absences.
+    _status(app, 1, "SYNTH-04", "home", "CHI-2").set_value("Out").run()
+    assert app.checkbox(key=step("home_checked")).value  # An exception checks the team's absences.
     app.checkbox(key=step("away_checked")).check().run()  # Checked with nobody out: flag 0.
     app.number_input(key=step("line")).set_value(214.5).run()
-    assert "Flag: **1** (1 of 5 out)" in _texts(app) and "Flag: **0** (0 of 5 out)" in _texts(app)
+    assert "Flag: **1** (1 of 5 core players out)" in _texts(app)
+    assert "Flag: **0** (0 of 5 core players out)" in _texts(app)
     _button(app, step("save")).click().run()
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
     assert (saved["home_missing"], saved["home_out"], saved["home_checked"]) == ("1", ["Demo player CHI-2"], True)
     assert (saved["away_missing"], saved["away_out"], saved["line"]) == ("0", [], 214.5)
+    assert len(saved["home_players"]) == len(saved["away_players"]) == 8  # Everybody listed is stored.
+    assert [row["athlete_name"] for row in saved["home_players"] if row["clicked"]] == ["Demo player CHI-2"]
     assert "Summary of" in " ".join(_progress(app))
     summary = app.dataframe[0].value
     assert list(summary["Game"]) == ["DAL @ DEN", "MIA @ CHI"] and summary["Saved flags"].tolist()[1] == "1 / 0"
+    assert summary["Saved exceptions"].tolist()[1] == "Demo player CHI-2 Out"
 
     _button(app, f"wizard_import_{SLATE_DAY}").click().run()
     assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
 
     _button(app, f"wizard_summary_back_{SLATE_DAY}").click().run()
     again = lambda name: _wizard(SLATE_DAY, 3, "SYNTH-04", name)  # noqa: E731
-    assert app.checkbox(key=again("home_out_1")).value and app.number_input(key=again("line")).value == 214.5
-    app.checkbox(key=again("home_checked")).uncheck().run()  # Unchecking clears the ticks: the flag is blank.
-    assert not app.checkbox(key=again("home_out_1")).value
+    assert _status(app, 3, "SYNTH-04", "home", "CHI-2").value == "Out"
+    assert app.number_input(key=again("line")).value == 214.5
+    app.checkbox(key=again("home_checked")).uncheck().run()  # Unchecking clears the statuses: the flag is blank.
+    assert _status(app, 3, "SYNTH-04", "home", "CHI-2").value == "Available"
     _button(app, again("save")).click().run()
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
-    assert saved["home_missing"] is None and "home_out" not in saved and saved["away_missing"] == "0"
+    assert saved["home_missing"] is None and saved["away_missing"] == "0"
+    assert "home_out" not in saved and "home_players" not in saved
 
-    # The table shows the values the wizard saved, and a flag typed there replaces the ticks.
+    # The table shows the values the wizard saved, and a flag typed there replaces the statuses.
     app = _table(app)
     shown = app.dataframe[0].value
     assert shown.loc["SYNTH-04", "Total line"] == 214.5 and shown.loc["SYNTH-04", "Away missing"] == "0"
@@ -206,7 +218,8 @@ def test_the_wizard_sets_flags_from_ticked_players_and_moves_back_and_skips(app_
     app.run()
     _button(app, f"save_{SLATE_DAY}").click().run()
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-04"]
-    assert saved["away_missing"] == "1" and "away_out" not in saved and saved["line"] == 214.5
+    assert saved["away_missing"] == "1" and saved["line"] == 214.5
+    assert "away_out" not in saved and "away_players" not in saved
 
 
 def test_the_wizard_takes_closing_lines_from_tipoff_only(app_dir, monkeypatch):
@@ -236,12 +249,12 @@ def test_demo_wizard_moves_between_games_but_saves_nothing(tmp_path, monkeypatch
     monkeypatch.setenv(DEMO_ENV, "1")
     app = _open("inputs")
     assert _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "save")).disabled
-    assert app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_0")).disabled
+    assert _status(app, 0, "SYNTH-03", "home", "DEN-1").disabled
     assert "Flag: **1**, saved in the table" in _texts(app)
     _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "skip")).click().run()
     _button(app, _wizard(SLATE_DAY, 1, "SYNTH-04", "skip")).click().run()
     assert _button(app, f"wizard_import_{SLATE_DAY}").disabled
-    assert "2 of 2 games have saved values the journal does not hold yet" in _texts(app)
+    assert "1 of 2 games have saved values the journal does not hold yet" in _texts(app)
 
 
 def test_results_save_scores_and_reject_a_tie(app_dir):
@@ -514,13 +527,13 @@ def test_unsaved_archive_values_hold_the_date_until_saved_or_discarded(app_dir, 
     assert not held() and app.selectbox(key="inputs_archive_date").value == OLDER
 
 
-def test_ticked_players_count_as_unsaved_when_a_date_moves_to_the_archive(app_dir, monkeypatch):
+def test_player_statuses_count_as_unsaved_when_a_date_moves_to_the_archive(app_dir, monkeypatch):
     app = _open("inputs")
-    app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).check().run()
+    _status(app, 0, "SYNTH-03", "home", "DEN-2").set_value("Out").run()
     _clock(monkeypatch, "2026-01-18T18:00:00+00:00")  # The slate is over; its unsaved step is kept open.
     app.run()
     assert _tabs(app) == ["Archive"] and app.selectbox(key="inputs_archive_date").value == SLATE_DAY
-    assert app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).value
+    assert _status(app, 0, "SYNTH-03", "home", "DEN-2").value == "Out"
     assert f"{SLATE_DAY} has values you have not saved" in _texts(app)
 
 
@@ -831,8 +844,9 @@ def test_the_table_saves_the_other_games_when_the_saved_version_of_one_is_kept(a
 def test_the_ticked_names_of_both_versions_are_shown(app_dir):
     app = _open("inputs")
     _other_tab(app_dir, home_missing=None, home_checked=True, home_out=["Demo player DEN-1", "Demo player DEN-3"])
-    app.checkbox(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_out_1")).check().run()
-    assert _both_versions(app)["Home missing"] == ("2+ (Demo player DEN-1, Demo player DEN-3)", "1 (Demo player DEN-2)")
+    _status(app, 0, "SYNTH-03", "home", "DEN-2").set_value("Out").run()
+    assert _both_versions(app)["Home missing"] == ("2+ (Demo player DEN-1, Demo player DEN-3)",
+                                                   "1 (Demo player DEN-2 Out)")
 
 
 @pytest.mark.parametrize("choice", ["saved", "page"])
@@ -852,3 +866,80 @@ def test_a_score_saved_in_another_tab_is_refused_with_both_versions(app_dir, cho
     _button(app, f"versions_results_{choice}").click().run()
     assert not app.exception and not app.error
     assert app_inputs.load_results(app_dir)[key]["home_score"] == (131 if choice == "saved" else 128)
+
+
+def _click_statuses(app: AppTest, mode: str, statuses: dict[tuple[str, str], str]) -> None:
+    """Set the statuses of listed players of SYNTH-03 in one of the two entry modes."""
+    if mode == "Table":
+        frame = next(item.value for item in app.dataframe if "Minutes or absence" in item.value.columns)
+        places = {key: place for place, key in enumerate(frame.index)}
+        app.session_state[f"inputs_players_{SLATE_DAY}_0_SYNTH-03"] = {
+            "edited_rows": {places[f"SYNTH-03|{side}|demo-{player}"]: {"Status": status}
+                            for (side, player), status in statuses.items()}, "added_rows": [], "deleted_rows": []}
+        app.run()
+    else:
+        for (side, player), status in statuses.items():
+            _status(app, 0, "SYNTH-03", side, player).set_value(status).run()
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_both_modes_save_the_same_statuses_and_show_the_open_cases(app_dir, mode):
+    _clear_saved(app_dir)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    texts = _texts(app)
+    assert "GTD, Doubtful and Questionable all mean Uncertain" in texts and "Probable counts as Available" in texts
+    assert "Only the core five change the Q1 forecast" in texts and "open case" not in _titles(app)
+    _click_statuses(app, mode, {("home", "DEN-1"): "Out", ("home", "DEN-2"): "Uncertain", ("home", "DEN-7"): "Out"})
+    assert not app.exception
+    assert "2 open cases" in _titles(app)
+    assert "Demo player DEN-2 plays: flags 1 / – (main case, stored)" in _texts(app)
+    assert "Demo player DEN-2 out: flags 2+ / –" in _texts(app)
+    _press_save(app, mode, 0)
+    assert not app.exception and not app.error
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert (saved["home_missing"], saved["home_out"], saved["home_checked"]) == ("1", ["Demo player DEN-1"], True)
+    assert {row["athlete_name"]: row["status"] for row in saved["home_players"] if row["clicked"]} == {
+        "Demo player DEN-1": "Out", "Demo player DEN-2": "Uncertain", "Demo player DEN-7": "Out"}
+    assert len(saved["home_players"]) == 8 and "away_players" not in saved and saved.get("away_missing") is None
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_first_game_back_is_announced_and_never_moves_the_flag(app_dir, mode):
+    _clear_saved(app_dir)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    assert "24 games missed" in _texts(app) or mode == "Table"
+    _click_statuses(app, mode, {("away", "DAL-9"): "Available"})
+    assert "first game back" in _titles(app).lower()
+    assert "Demo player DAL-9 returns after 24 missed games" in _texts(app)
+    _press_save(app, mode, 0)
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert (saved["away_missing"], saved["away_out"]) == ("0", [])
+    back = saved["away_players"][-1]
+    assert (back["athlete_name"], back["status"], back["missed_games"]) == ("Demo player DAL-9", "Available", 24)
+
+
+def test_ticks_saved_before_player_statuses_open_as_out(app_dir):
+    _clear_saved(app_dir)
+    old = {**{key: value for key, value in _priced_game("SYNTH-03", SLATE_DAY).items()}, "away_team_id": "DAL",
+           "home_team_id": "DEN", "home_missing": "1", "home_checked": True, "home_out": ["Demo player DEN-3"]}
+    _save_file(app_dir, SLATE_DAY, old)
+    app = _open("inputs")
+    assert _status(app, 0, "SYNTH-03", "home", "DEN-3").value == "Out"
+    assert _status(app, 0, "SYNTH-03", "home", "DEN-1").value == "Available"
+    assert "Flag: **1** (1 of 5 core players out)" in _texts(app)
+    assert "home player statuses" not in _texts(app)  # Nothing new waits for an import.
+
+
+def test_without_the_longer_list_the_core_five_are_listed_and_saved_by_name(app_dir):
+    """Until the first Daily Update of this version there are only the core lists, without athlete IDs."""
+    _clear_saved(app_dir)
+    (app_inputs.exports_dir(app_dir) / "q1_player_list.csv").unlink()
+    app = _open("inputs")
+    app.button_group(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "home_status_Demo player DEN-2")).set_value("Out").run()
+    _press_save(app, "Game by game", 0)
+    saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
+    assert saved["home_missing"] == "1" and len(saved["home_players"]) == 5

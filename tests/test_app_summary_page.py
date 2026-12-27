@@ -94,10 +94,10 @@ def test_tonight_says_that_tests_do_not_support_real_money_and_names_games_with_
     assert {metric.label: metric.value.replace("\u00a0", " ") for metric in app.metric} == {
         "At stake": "200 PLN", "If all win": "+170 PLN", "If all lose": "\u2212200 PLN"}
     table = app.table[0].value
-    assert list(table["Your bet"]).count("not chosen") == 4 and "Check first" in table.columns
+    assert list(table["Your bet"]).count("not chosen") == 2 and "Check first" in table.columns
     saved = app.session_state["summary_choices"]
     app.session_state["summary_choices"] = {**saved, "strategy": summary.EVERY}
-    assert "More than one bet on the same game: DAL @ DEN, MIA @ CHI" in _texts(_fine(app.run()))
+    assert "More than one bet on the same game: MIA @ CHI" in _texts(_fine(app.run()))
     for grade in ("A", "B"):
         app.button(key=f"summary_set_{grade}_0").click().run()
     assert "## No bet tonight" in _texts(app) and "Every stake is 0" in _texts(_fine(app))
@@ -130,7 +130,7 @@ def test_every_bet_lists_all_finished_picks_and_marks_the_skipped_ones(demo):
     table = app.dataframe[0].value
     book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
     finished = [line for line in book.lines if line.settled]
-    assert len(table) == len(finished) and (table["Profit"] == "not bet").sum() == len(finished) - 180
+    assert len(table) == len(finished) and (table["Profit"] == "not bet").sum() == len(finished) - 179
     assert list(table["NBA date"]) == sorted(table["NBA date"], reverse=True)
     assert set(table["Result"]) == {"Won", "Lost", "Refunded"}
 

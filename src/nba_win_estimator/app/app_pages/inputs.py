@@ -10,8 +10,8 @@ values the journal holds come from the fixture exports and are shown beside each
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs
-from nba_win_estimator.app import input_rows, input_wizard, runs, ui
+from nba_win_estimator import app_inputs, player_status
+from nba_win_estimator.app import input_rows, input_wizard, player_rows, runs, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.app.input_rows import number, show, text
 from nba_win_estimator.q1_market import BUCKET_LABELS
@@ -19,6 +19,8 @@ from nba_win_estimator.q1_market import BUCKET_LABELS
 EDITABLE = input_rows.LABELS
 NUMBERS = ("line", "total_line", "home_line", "away_line", *app_inputs.CLOSING_FIELDS)
 FLAGS = ("home_missing", "away_missing")
+CHECKS = {"home_checked": "Home checked", "away_checked": "Away checked"}
+SIDES = input_rows.SIDES
 PRICED = tuple(name for name in EDITABLE if name not in app_inputs.CLOSING_FIELDS)
 READ_ONLY = ("Game", "Tipoff (Poland)", "Not imported yet", "Stored line", "Odds", "Model signal (unproven)", "Line status",
              "Stored flags", "Stored Q1 lines", "Q1 odds", "Q1 status", "Stored closing lines", "Issues",
@@ -47,6 +49,7 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
             "Game": game,
             "Tipoff (Poland)": (fixture.get("tipoff_pl") or "").replace("T", " ")[:16],
             **{label: saved.get(name) for name, label in EDITABLE.items()},
+            **{label: bool(saved.get(name)) for name, label in CHECKS.items()},
             "Not imported yet": ", ".join(standing.waiting),
             "Stored line": number((line or {}).get("stored_line")),
             "Odds": market_odds if market else None,
@@ -62,26 +65,80 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
             "Home core players": (q1 or {}).get("home_core_players"),
             "Away core players": (q1 or {}).get("away_core_players"),
         })
-    frame = pd.DataFrame(table, columns=["Game", "Tipoff (Poland)", *EDITABLE.values(), *READ_ONLY[2:]],
+    columns = list(EDITABLE.values())
+    columns[columns.index(EDITABLE["home_missing"]):columns.index(EDITABLE["away_missing"]) + 1] = [
+        EDITABLE["home_missing"], CHECKS["home_checked"], EDITABLE["away_missing"], CHECKS["away_checked"]]
+    frame = pd.DataFrame(table, columns=["Game", "Tipoff (Poland)", *columns, *READ_ONLY[2:]],
                          index=[row["fixture_id"] for row in identities])  # Typed values follow the games.
     for name in NUMBERS:
         frame[EDITABLE[name]] = pd.to_numeric(frame[EDITABLE[name]], errors="coerce")
     return identities, frame
 
 
-def _submitted(identities: list[dict], edited: pd.DataFrame) -> dict[str, dict]:
-    """The rows of the table as they would be saved, by fixture ID."""
+def _players(identities: list[dict], listed: dict) -> dict[tuple[str, str], list[dict]]:
+    """The listed players of each game open for Q1 inputs, by fixture and side, with their saved or default status."""
+    found = {(row["fixture_id"], side): player_rows.with_statuses(listed.get((row["fixture_id"], side), []),
+                                                                  row["_saved"], side)
+             for row in identities if row["fixture_id"] in fixtures.q1 for side in SIDES}
+    return {key: members for key, members in found.items() if members}
+
+
+def _player_table(day: str, version: int, identity: dict, players: dict) -> dict[tuple[str, str, str], str]:
+    """The status editor of one game. Returns the shown status by fixture, side and player."""
+    identifier = identity["fixture_id"]
+    keys, rows = [], []
+    for side in SIDES:
+        for player in players.get((identifier, side), []):
+            keys.append((identifier, side, player_status.player_key(player)))
+            rows.append({"Team": identity[f"{side}_team_id"], "Player": player["athlete_name"],
+                         "Status": player["status"], "Group": player_status.GROUP_LABELS[player["player_group"]],
+                         "Minutes or absence": player_rows.detail(player)})
+    if not rows:
+        return {}
+    game = identity["_standing"]["game"]
+    with st.expander(f"Players of {game}", icon=":material/groups:"):
+        frame = pd.DataFrame(rows, index=["|".join(key) for key in keys])
+        edited = st.data_editor(
+            frame, key=f"inputs_players_{day}_{version}_{identifier}", hide_index=True, num_rows="fixed",
+            width="stretch", height="content", alt=f"The status of each listed player of {game}",
+            column_config={"Status": st.column_config.SelectboxColumn(options=list(player_status.STATUSES),
+                                                                      required=True)},
+            disabled=True if not state.writable else [name for name in frame if name != "Status"])
+    return {key: status or frame["Status"].iloc[place]
+            for place, (key, status) in enumerate(zip(keys, edited["Status"], strict=True))}
+
+
+def _submitted(identities: list[dict], edited: pd.DataFrame, players: dict[tuple[str, str], list[dict]],
+               statuses: dict[tuple[str, str, str], str]) -> dict[str, dict]:
+    """The rows of the table as they would be saved, by fixture ID. ``statuses`` holds the shown player statuses.
+
+    A changed status or a new tick in a checked column sets the flag from the players. A flag typed as 0, 1 or 2+
+    replaces them, and an unticked column clears them.
+    """
     rows = {}
     for identity, (_, row) in zip(identities, edited.iterrows(), strict=True):
-        saved = identity["_saved"]
+        saved, identifier = identity["_saved"], identity["fixture_id"]
         values = {key: value for key, value in identity.items() if not key.startswith("_")}
         for name, label in EDITABLE.items():
             values[name] = number(row[label]) if name in NUMBERS else text(row[label])
-        for side in ("home", "away"):
-            # The players ticked in the wizard stay with an unchanged flag; a flag typed here replaces them.
-            if saved.get(f"{side}_checked") and values[f"{side}_missing"] == saved.get(f"{side}_missing"):
-                values[f"{side}_checked"], values[f"{side}_out"] = True, saved.get(f"{side}_out") or []
-        rows[identity["fixture_id"]] = values
+        for side in SIDES:
+            flag, held = f"{side}_missing", bool(saved.get(f"{side}_checked"))
+            members = players.get((identifier, side), [])
+            typed = [{**player, "status": statuses.get((identifier, side, player_status.player_key(player)),
+                                                       player["status"])} for player in members]
+            ticked = bool(row[CHECKS[f"{side}_checked"]])
+            changed = [player["status"] for player in typed] != [player["status"] for player in members]
+            if changed or ticked and not held:
+                values.update({f"{side}_checked": True, f"{side}_out": player_status.core_out(typed),
+                               f"{side}_players": player_status.clean_players(typed, side) or None})
+                if values[flag] == saved.get(flag):
+                    values[flag] = None  # The store sets it from the players. A flag typed as well has to agree.
+            elif held and ticked and values[flag] == saved.get(flag):
+                values.update({name: saved[name] for name in (f"{side}_checked", f"{side}_out", f"{side}_players")
+                               if saved.get(name) is not None})
+            elif held and not ticked and values[flag] == saved.get(flag):
+                values[flag] = None
+        rows[identifier] = values
     return rows
 
 
@@ -96,6 +153,9 @@ def _table(day: str, saved_rows: dict) -> None:
         **{EDITABLE[name]: st.column_config.SelectboxColumn(options=list(BUCKET_LABELS),
                                                             help="Missing core players: 0, 1 or 2+")
            for name in FLAGS},
+        **{label: st.column_config.CheckboxColumn(
+            help="Tick when you have read the injury report for this team, even when nobody is out. The flag then "
+                 "comes from the player statuses below.") for label in CHECKS.values()},
         **{EDITABLE[name]: st.column_config.NumberColumn(min_value=0.5, step=0.5, format="%.1f")
            for name in ("total_line", "home_line", "away_line")},
         EDITABLE["q1_notes"]: st.column_config.TextColumn(max_chars=app_inputs.NOTE_LIMIT),
@@ -111,26 +171,39 @@ def _table(day: str, saved_rows: dict) -> None:
     }
     listed = any(row["fixture_id"] in fixtures.market or row["fixture_id"] in fixtures.q1 for row in identities)
     # A past date is listed for closing lines only: its priced columns are view-only.
-    locked = list(READ_ONLY) if listed else [*READ_ONLY, *(EDITABLE[name] for name in PRICED)]
+    locked = list(READ_ONLY) if listed else [*READ_ONLY, *(EDITABLE[name] for name in PRICED), *CHECKS.values()]
     if not listed:
         st.caption("This date is listed for closing lines only: its lines and flags can no longer be changed.")
     edited = st.data_editor(frame, key=key, hide_index=True, num_rows="fixed", width="stretch",
                             column_config=config, disabled=True if not state.writable else locked)
+    players = _players(identities, player_rows.listed())
+    statuses: dict[tuple[str, str, str], str] = {}
+    if players:
+        st.markdown("**Player statuses**", help=player_rows.LONG_NOTE)
+        st.caption(f"{player_rows.STATUS_HELP} {player_rows.CORE_NOTE} A changed status ticks the team as checked.")
+        with st.container(gap="xsmall"):
+            for identity in identities:
+                statuses |= _player_table(day, version, identity, players)
     waiting = [f"{row['Game']}: {row['Not imported yet']}" for _, row in frame.iterrows() if row["Not imported yet"]]
     if waiting:
         st.warning("\n".join(f"- {item}" for item in waiting), title="Saved but not imported yet",
                    icon=":material/pending:")
     input_wizard.not_counted([row["_standing"] for row in identities])
-    shown = _submitted(identities, frame)
-    typed = {name: row for name, row in _submitted(identities, edited).items() if row != shown[name]}
+    shown = _submitted(identities, frame, players, {})
+    present_rows = _submitted(identities, edited, players, statuses)
+    typed = {name: row for name, row in present_rows.items() if row != shown[name]}
+    for identity in identities:
+        row = present_rows[identity["fixture_id"]]
+        held = {side: app_inputs.side_players(row, side) for side in SIDES}
+        player_rows.show_cases({side: app_inputs.flag_from_ticks(player_status.core_out(held[side])) if held[side]
+                                else row.get(f"{side}_missing") for side in SIDES}, held, identity["_standing"]["game"])
     present = {row["fixture_id"]: row["_saved"] for row in identities}
     opened = input_rows.opened_rows(f"inputs_opened_{day}", version, present, typed)
     conflict = input_rows.conflicts(typed, present, opened, input_rows.game_text)
     others = [row for name, row in typed.items() if name not in conflict]
     names = {row["fixture_id"]: row["_standing"]["game"] for row in identities}
     chosen = input_rows.choose(day, conflict, present, names, others=bool(others))
-    changes = st.session_state.get(key) or {}
-    unsaved = bool(changes.get("edited_rows"))
+    unsaved = _edited(day, version)
     with st.container(horizontal=True):
         save = st.button("Save", key=f"save_{day}", type="primary", icon=":material/save:",
                          disabled=not state.writable or not unsaved)
@@ -179,9 +252,14 @@ def _date(day: str) -> None:
         _table(day, saved_rows)
 
 
+def _edited(day: str, version: int) -> bool:
+    """Whether the table of a date or one of its player tables holds an edit."""
+    return any(bool((value or {}).get("edited_rows")) for name, value in st.session_state.items()
+               if name == f"inputs_{day}_{version}" or str(name).startswith(f"inputs_players_{day}_{version}_"))
+
+
 def _unsaved(day: str) -> bool:
-    table = st.session_state.get(f"inputs_{day}_{st.session_state.get(f'inputs_version_{day}', 0)}") or {}
-    return bool(table.get("edited_rows")) or input_wizard.unsaved(day)
+    return _edited(day, st.session_state.get(f"inputs_version_{day}", 0)) or input_wizard.unsaved(day)
 
 
 def _discard(day: str, wanted: str) -> None:
@@ -255,7 +333,7 @@ stored = input_rows.journal()
 issues = {key: [*market_issues.get(key, []), *q1_issues.get(key, [])] for key in {*market_issues, *q1_issues}}
 st.caption(f"Total lines are stored at the default odds {show(market_odds)} and Q1 lines at {show(q1_odds)}, set "
            "on the Settings page; no odds are entered per game. A blank line or flag keeps the value the journal "
-           "holds. Flags count the missing core players: 0, 1 or 2+.")
+           "holds. Flags count the missing core players: 0, 1 or 2+. An uncertain player counts as playing in the flag.")
 
 # The Archive label never changes: a changed label would close the open tab as well.
 tabs = st.tabs([*(date_label(day, moment) for day in dates), ARCHIVE])

@@ -164,7 +164,7 @@ def clean_players(rows: object, side: str) -> list[dict]:
             if missed is None or missed < RETURN_GAMES:
                 raise ValueError(f"{name} has no long absence")
             player.update(missed_games=missed, returned_on=str(row.get("returned_on") or "") or None)
-        players.append(player)
+        players.append({**player, "clicked": status != default_status(player)})
     if len({player_key(player) for player in players}) != len(players) or len(players) > MAX_LISTED:
         raise ValueError(f"{label} must name each player once")
     if sum(player["player_group"] == CORE for player in players) > CORE_SIZE:
@@ -324,9 +324,10 @@ BOX_SCORE = "player box score"
 MIN_PLAYERS = 50  # Below this the evaluation table gives counts only.
 RECORD_FILE = "q1_player_statuses.csv"
 RECORD_COLUMNS = (
-    "fixture_id", "game_date", "matchup", "side", "team_id", "athlete_id", "athlete_name", "player_group", "status",
-    "clicked", "missed_games", "returned_on", "source", "typed_at_utc", "recorded_at_utc", "late", "revisions",
-    "appeared", "minutes", "used_in_evaluation",
+    "fixture_id", "game_date", "away_team_id", "home_team_id", "matchup", "side", "team_id", "athlete_id",
+    "athlete_name", "player_group", "status", "clicked", "missed_games", "returned_on", "source", "typed_at_utc",
+    "recorded_at_utc", "late", "revisions", "newest_status", "newest_late", "appeared", "minutes",
+    "used_in_evaluation",
 )
 EVALUATION_FILE = "q1_player_evaluation.csv"
 EVALUATION_COLUMNS = (
@@ -367,7 +368,7 @@ def status_rows(snapshot: LedgerSnapshot, fixture: Mapping, players: Mapping[str
             row = {
                 **{key: fixture[key] for key in FIXTURE_KEYS}, "side": side, "team_id": fixture[f"{side}_team_id"],
                 **_person(player), "player_group": player["player_group"], "status": player["status"],
-                "clicked": player["status"] != default_status(player), "missed_games": player.get("missed_games"),
+                "clicked": bool(player.get("clicked")), "missed_games": player.get("missed_games"),
                 "returned_on": player.get("returned_on") or ("unknown" if over else None), "source": TYPED,
                 "typed_at_utc": typed_at, "recorded_at_utc": utc_text(recorded_at), "late": late,
             }
@@ -400,8 +401,8 @@ def appearance_rows(snapshot: LedgerSnapshot, index: CoreIndex | None, *, now: d
     return output
 
 
-def _last_before_tipoff(snapshot: LedgerSnapshot) -> list[tuple[dict, dict | None, int]]:
-    """The last status in time of each player and game, whether he appeared, and how many statuses were stored."""
+def _last_before_tipoff(snapshot: LedgerSnapshot) -> list[tuple[dict, dict | None, list[dict]]]:
+    """The last status in time of each player and game, whether he appeared, and every status stored for him."""
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     appeared = _latest(snapshot.player_appearances)
     slots: dict[tuple, list[dict]] = {}
@@ -412,18 +413,19 @@ def _last_before_tipoff(snapshot: LedgerSnapshot) -> list[tuple[dict, dict | Non
         fixture = fixtures.get(slot[0])
         timely = [row for row in rows if not row["late"] and (fixture is None or counts_for(row, fixture))]
         chosen = timely[-1] if timely else rows[-1]
-        output.append(({**chosen, "counts": bool(timely)}, appeared.get(slot), len(rows)))
+        output.append(({**chosen, "counts": bool(timely)}, appeared.get(slot), rows))
     return output
 
 
 def record_rows(snapshot: LedgerSnapshot) -> list[dict]:
     """The status that counts for each player and game, newest game first, with whether he appeared."""
     output = []
-    for status, box, count in _last_before_tipoff(snapshot):
+    for status, box, stored in _last_before_tipoff(snapshot):
         output.append({
             **status, "matchup": f"{status['away_team_id']} @ {status['home_team_id']}",
             "clicked": "Yes" if status["clicked"] else "", "late": "Yes" if status["late"] else "No",
-            "revisions": count, "appeared": "" if box is None else "Yes" if box["appeared"] else "No",
+            "revisions": len(stored), "newest_status": stored[-1]["status"],
+            "newest_late": "Yes" if stored[-1]["late"] else "No", "appeared": "" if box is None else "Yes" if box["appeared"] else "No",
             "minutes": box["minutes"] if box else None, "used_in_evaluation": "Yes" if status["counts"] else "No",
         })
     order = {group: place for place, group in enumerate(GROUPS)}

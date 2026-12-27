@@ -175,7 +175,9 @@ def test_only_earlier_dates_decide_the_list():
 
 
 def player(name, status=AVAILABLE, group=CORE, **values):
-    return {"athlete_id": name, "athlete_name": f"Player {name}", "player_group": group, "status": status, **values}
+    default = OUT if group == LONG_ABSENCE else AVAILABLE
+    return {"athlete_id": name, "athlete_name": f"Player {name}", "player_group": group, "status": status,
+            "clicked": status != default, **values}
 
 
 def away_star(status=AVAILABLE, missed=14, **values):

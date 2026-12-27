@@ -11,9 +11,10 @@ from datetime import datetime
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import ui
+from nba_win_estimator.app import player_rows, ui
 from nba_win_estimator.closing_lines import MARKET_LABELS
 from nba_win_estimator.current_data import utc_datetime
+from nba_win_estimator.player_status import player_key
 
 SIDES = ("home", "away")
 Q1_LINES = ("total", "home", "away")
@@ -59,6 +60,7 @@ class Stored:
     line_in_time: dict = field(default_factory=dict)
     q1: dict = field(default_factory=dict)
     q1_in_time: dict = field(default_factory=dict)
+    players: dict = field(default_factory=dict)  # The stored statuses by side and player.
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,8 @@ def journal() -> Callable[[Mapping], Stored]:
             for name in (part, *([] if row.get("late") == "Yes" else [f"{part}_in_time"])):
                 if (number(row.get("revision")) or 0) > (number(held.get(name, {}).get("revision")) or 0):
                     held[name] = row
+    for game, statuses in player_rows.stored_statuses().items():
+        found.setdefault(game, {})["players"] = statuses
     return lambda fixture: Stored(**found.get(_game(fixture), {}))
 
 
@@ -136,6 +140,7 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
     for side in SIDES:
         name = f"{side}_missing"
         place(f"{side} flag {saved.get(name)}", saved.get(name), name, newest, stored.q1_in_time, listed=bool(q1))
+        _place_players(saved, side, stored, result, listed=bool(q1))
     for market_name in Q1_LINES:
         name = f"{market_name}_line"
         place(f"Q1 {market_name} {show(saved.get(name))}", saved.get(name), name, newest, stored.q1_in_time,
@@ -145,6 +150,19 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
         place(f"closing {MARKET_LABELS[market_name]} {show(saved.get(name))}", saved.get(name), column, closing or {},
               {}, listed=still_open)
     return result
+
+
+def _place_players(saved: Mapping, side: str, stored: Stored, result: Standing, *, listed: bool) -> None:
+    """Whether the journal holds the saved player statuses of one side."""
+    typed = {player_key(row): row["status"] for row in app_inputs.side_players(saved, side)}
+    if not typed:
+        return
+    held = {name: stored.players.get((side, name)) or {} for name in typed}
+    if any(row.get("newest_status") != typed[name] for name, row in held.items()):
+        (result.waiting if listed else result.missed).append(f"{side} player statuses")
+    elif any(row.get("newest_late") == "Yes" and row.get("status") != typed[name] or row.get("late") == "Yes"
+             for name, row in held.items()):
+        result.late.append(f"{side} player statuses")
 
 
 # --- A row saved in another tab -----------------------------------------------------------------------------------
@@ -169,7 +187,9 @@ def game_text(row: Mapping) -> dict[str, str]:
             names = row.get(f"{side}_out") or []
             checked = bool(row.get(f"{side}_checked"))
             flag = app_inputs.flag_from_ticks(names) if checked else row.get(name)
-            values[label] = (flag or "–") + (f" ({', '.join(names) or 'nobody out'})" if checked else "")
+            players = app_inputs.side_players(row, side)
+            said = player_rows.exceptions(players) if players else ", ".join(names)
+            values[label] = (flag or "–") + (f" ({said or 'nobody out'})" if checked else "")
         elif name.endswith("notes"):
             values[label] = text(row.get(name)) or "–"
         else:

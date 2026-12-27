@@ -1,0 +1,161 @@
+"""The listed players of a game and their statuses, as both entry modes of the Inputs page show and save them."""
+
+from collections.abc import Iterable, Mapping
+
+import streamlit as st
+
+from nba_win_estimator import app_inputs, player_status
+from nba_win_estimator.app import ui
+from nba_win_estimator.player_status import CORE, LONG_ABSENCE, SIDES
+
+STATUS_HELP = (
+    "GTD, Doubtful and Questionable all mean Uncertain. Probable counts as Available. Everybody listed starts as "
+    "Available, and a long absence as Out: click only the exceptions."
+)
+CORE_NOTE = (
+    "Only the core five change the Q1 forecast and its price. The statuses of players six to eight are stored for "
+    "later research and change nothing."
+)
+LONG_NOTE = (
+    "Core players who missed at least 10 games in a row and may be back. They never count as missing. Marked Available "
+    "or Uncertain for their first game back, every Q1 line of the game is graded PASS."
+)
+
+
+def _number(value: object) -> float:
+    try:
+        return float(value or 0)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def listed() -> dict[tuple[str, str], list[dict]]:
+    """The listed players by fixture and side, in list order. Until the first run that writes the longer list, and
+    whenever the core lists are newer, these are the core five without IDs."""
+    found: dict[tuple[str, str], list[dict]] = {}
+    for key in ("q1_core_players", "q1_player_list"):
+        table = ui.table(key)
+        if not ui.available(table, quiet=True):
+            continue
+        rows: dict[tuple[str, str], list[dict]] = {}
+        for row in table.rows:
+            if row.get("fixture_id") and row.get("side") in SIDES and row.get("athlete_name"):
+                rows.setdefault((row["fixture_id"], row["side"]), []).append({"player_group": CORE, **row})
+        for name, players in rows.items():
+            held = found.get(name)
+            if held is None or (players[0].get("boxes_through") or "") >= (held[0].get("boxes_through") or ""):
+                found[name] = sorted(players, key=lambda row: _number(row.get("rank")))
+    return found
+
+
+def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str) -> list[dict]:
+    """The listed players with their saved status, or the default. A status nobody clicked follows the present list:
+    a long absence becomes Available once he has played."""
+    held = {player_status.player_key(row): row for row in app_inputs.side_players(saved, side)}
+    out = set(saved.get(f"{side}_out") or []) if not held else set()
+    output = []
+    for player in players:
+        old = held.get(player_status.player_key(player))
+        status = (old["status"] if old and old.get("clicked") else
+                  player_status.OUT if player["athlete_name"] in out and player["player_group"] == CORE else
+                  player_status.default_status(player))
+        output.append({**player, "status": status})
+    return output
+
+
+def gone(players: Iterable[Mapping], saved: Mapping, side: str) -> list[str]:
+    """Players with a clicked status in the saved row whom the present list no longer names."""
+    names = {player_status.player_key(player) for player in players}
+    return [f"{row['athlete_name']} ({row['status']})" for row in app_inputs.side_players(saved, side)
+            if row.get("clicked") and player_status.player_key(row) not in names]
+
+
+def detail(player: Mapping) -> str:
+    """The minutes of a listed player, or what is known about his absence."""
+    if player["player_group"] == LONG_ABSENCE:
+        missed = f"{_number(player.get('missed_games')):.0f} games missed"
+        return f"back since {player['returned_on']}, {missed} before" if player.get("returned_on") else missed
+    if not player.get("window_minutes"):
+        return ""
+    games = f" in {_number(player['window_games']):.0f} games" if player.get("window_games") else ""
+    return f"{_number(player['window_minutes']):.0f} min{games}"
+
+
+def exceptions(players: Iterable[Mapping]) -> str:
+    """The clicked statuses in words, for example "A Out, B Uncertain"."""
+    return ", ".join(f"{row['athlete_name']} {row['status']}" for row in players
+                     if row.get("status") != player_status.default_status(row))
+
+
+def _state(flags: Mapping[str, str | None], players: Mapping[str, Iterable[Mapping]]) -> tuple[dict, list]:
+    stored = {side: found for side in SIDES if (found := player_status.case_players(players.get(side) or ()))}
+    return stored, player_status.lineup_cases(flags.get("home"), flags.get("away"), stored)
+
+
+def cases_text(flags: Mapping[str, str | None], players: Mapping[str, Iterable[Mapping]]) -> list[str]:
+    """One line per open case, the main case first; empty when nobody is uncertain."""
+    stored, cases = _state(flags, players)
+    if not player_status.uncertain_names(stored):
+        return []
+    return [f"{case.who}: flags {case.home or '–'} / {case.away or '–'}" + (" (main case, stored)" if case.main else "")
+            for case in cases]
+
+
+def return_note(players: Mapping[str, Iterable[Mapping]]) -> str:
+    """Why every Q1 line of the game will be PASS, or an empty text."""
+    return player_status.return_text(_state({}, players)[0])
+
+
+def back_note(players: Mapping[str, Iterable[Mapping]]) -> str:
+    """The players who have played again but are not yet among the eight."""
+    return "; ".join(f"{row['athlete_name']} is back since {row['returned_on']} after "
+                     f"{_number(row.get('missed_games')):.0f} missed games"
+                     for side in SIDES for row in player_status.back_already(players.get(side) or ()))
+
+
+def show_cases(flags: Mapping[str, str | None], players: Mapping[str, Iterable[Mapping]], game: str = "") -> None:
+    """Say at once which lineups are open and whether somebody returns."""
+    prefix = f"{game}: " if game else ""
+    if cases := cases_text(flags, players):
+        st.info("\n".join(f"- {line}" for line in cases) + "\n\nThe Q1 grade uses the worst of these cases.",
+                title=f"{prefix}{len(cases)} open {'case' if len(cases) == 1 else 'cases'}",
+                icon=":material/alt_route:")
+    if text := return_note(players):
+        st.warning(f"{text}. Every Q1 line of this game will be graded PASS. The full-game total keeps its grade.",
+                   title=f"{prefix}first game back" if game else "First game back", icon=":material/personal_injury:")
+    if text := back_note(players):
+        st.caption(f"{prefix}{text}. This is only a note: no model knows about it.")
+
+
+# --- What the import still has to store -------------------------------------------------------------------------------
+
+
+def stored_statuses() -> dict[tuple[str, ...], dict[tuple[str, str], dict]]:
+    """The stored statuses by game (ID, date and teams), then by side and player."""
+    table = ui.table("q1_player_statuses")
+    found: dict[tuple[str, ...], dict[tuple[str, str], dict]] = {}
+    if ui.available(table, quiet=True):
+        for row in table.rows:
+            game = tuple(str(row.get(name) or "") for name in app_inputs.IDENTITY)
+            found.setdefault(game, {})[row.get("side") or "", player_status.player_key(row)] = row
+    return found
+
+
+def game_players(game: Mapping) -> list[dict]:
+    """The players of one game with the stored status that counts: the present list, and for an older game the
+    stored statuses alone."""
+    held = stored_statuses().get(tuple(str(game.get(name) or "") for name in app_inputs.IDENTITY), {})
+    lists, rows = listed(), []
+    for side in SIDES:
+        members = lists.get((game.get("fixture_id") or "", side)) or [row for (at, _), row in held.items() if at == side]
+        for player in members:
+            stored = held.get((side, player_status.player_key(player))) or {}
+            rows.append({
+                "team": game.get(f"{side}_team_id"), "player": player["athlete_name"],
+                "group": player_status.GROUP_LABELS.get(player["player_group"], ""),
+                "status": (stored.get("status") or "") + (" (entered late)" if stored.get("late") == "Yes" else ""),
+                "detail": detail(player), "played": stored.get("appeared") or "",
+                "through": player.get("boxes_through"),
+                "back": player["player_group"] == LONG_ABSENCE and bool(player.get("returned_on")),
+            })
+    return rows
