@@ -189,11 +189,33 @@ CREATE TABLE closing_lines (
 CREATE INDEX closing_lines_fixture ON closing_lines (fixture_id, market, recorded_at);
 """
 
+# Statuses typed per player, and whether he appeared. These two tables are created, after a backup, when the first
+# status is stored. The version stays 5: earlier code of version 5 accepts tables it does not know.
+_STATUS_SCHEMA = """
+CREATE TABLE player_statuses (
+    status_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    player TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX player_statuses_fixture ON player_statuses (fixture_id, recorded_at);
+CREATE TABLE player_appearances (
+    appearance_id TEXT PRIMARY KEY,
+    fixture_id TEXT NOT NULL,
+    player TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    payload TEXT NOT NULL
+);
+CREATE INDEX player_appearances_fixture ON player_appearances (fixture_id, recorded_at);
+"""
+
 _JOURNAL_TABLES = frozenset({"updates", "forecasts", "results", "fixture_observations", "result_resolutions"})
 _MARKET_TABLES = frozenset({"market_lines", "market_signals"})
 _Q1_TABLES = frozenset({"q1_forecasts", "q1_inputs", "q1_signals", "q1_results", "q1_result_resolutions"})
 _Q1_MODEL_TABLES = frozenset({"q1_model_forecasts"})
 _CLOSING_TABLES = frozenset({"closing_lines"})
+_STATUS_TABLES = frozenset({"player_statuses", "player_appearances"})
 _ALL_TABLES = _JOURNAL_TABLES | _MARKET_TABLES | _Q1_TABLES | _Q1_MODEL_TABLES | _CLOSING_TABLES
 Q1_SOURCES = ("balldontlie", "espn")
 _V31_COLUMNS = {
@@ -227,6 +249,8 @@ class LedgerSnapshot:
     # Q1 base or evaluation can read them; only the ensemble gate does.
     candidate_forecasts: list[dict] = field(default_factory=list)
     status_first_seen: dict[str, str] = field(default_factory=dict)  # By fixture, see _status_first_seen.
+    player_statuses: list[dict] = field(default_factory=list)  # Typed before (or, marked late, after) tipoff.
+    player_appearances: list[dict] = field(default_factory=list)  # From the player box scores of finished games.
 
 
 @dataclass(frozen=True, slots=True)
@@ -935,6 +959,12 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             "SELECT payload FROM closing_lines WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, market, revision",
             (now,),
         )]
+    players: dict[str, list[dict]] = {}
+    if _has_tables(connection, _STATUS_TABLES):
+        for table, key in (("player_statuses", "status_id"), ("player_appearances", "appearance_id")):
+            players[table] = [json.loads(payload) for (payload,) in connection.execute(
+                f"SELECT payload FROM {table} WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, {key}", (now,),
+            )]
     return LedgerSnapshot(
         forecasts,
         _one_result_per_meeting(results),
@@ -951,6 +981,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         closing_rows,
         [row for row in every if is_candidate(row)],
         _status_first_seen(connection, now, forecasts, stored, fixtures),
+        **players,
     )
 
 
@@ -1113,6 +1144,13 @@ class Q1Records:
     signals: list[dict] = field(default_factory=list)
     results: list[dict] = field(default_factory=list)
     model_forecasts: list[dict] = field(default_factory=list)
+    statuses: list[dict] = field(default_factory=list)
+    appearances: list[dict] = field(default_factory=list)
+
+
+def _has_tables(connection: sqlite3.Connection, tables: frozenset[str]) -> bool:
+    held = {name for (name,) in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return tables <= held
 
 
 def append_q1_records[T](
@@ -1130,6 +1168,9 @@ def append_q1_records[T](
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("BEGIN IMMEDIATE")
         records, outcome = plan(_snapshot(connection, stamp))
+        if (records.statuses or records.appearances) and not _has_tables(connection, _STATUS_TABLES):
+            _sqlite_backup(ledger, backup_dir or ledger.parent / "backups", label="pre_statuses", tables=_ALL_TABLES)
+            _create(connection, _STATUS_SCHEMA, _STATUS_TABLES)
         for row in records.forecasts:
             tipoff = utc_text(utc_datetime(row["tipoff_utc"]))
             if row["generated_at_utc"] != stamp or tipoff <= stamp or row.get("variant") not in ("b0", "b0_offsets"):
@@ -1173,6 +1214,14 @@ def append_q1_records[T](
                 (_content_id(row, "q1_result_id"), row["fixture_id"], row["source"], row["observed_at_utc"], stamp,
                  canonical_json(row)),
             )
+        for table, key, rows in (("player_statuses", "status_id", records.statuses),
+                                 ("player_appearances", "appearance_id", records.appearances)):
+            for row in rows:
+                if row["recorded_at_utc"] != stamp:
+                    raise ValueError("A player record must carry the time of this transaction")
+                connection.execute(f"INSERT INTO {table} VALUES (?, ?, ?, ?, ?)",
+                                   (_content_id(row, key), row["fixture_id"], row["athlete_id"] or row["athlete_name"],
+                                    stamp, canonical_json(row)))
         snapshot = _snapshot(connection, stamp)
     return snapshot, outcome
 

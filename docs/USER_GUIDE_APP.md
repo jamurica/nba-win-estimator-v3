@@ -66,24 +66,37 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
   - the data status of the forecast.
 
   In a Fallback row only the Champion issued a forecast.
-- **Total lines.** Two sections for each stored main total line:
-  - **Price (T2 shrink to line)**: P(over), P(under), the fair odds of each side (no bookmaker margin; a push returns the stake), the price status and the outcome (OVER, UNDER or PUSH) once the game is final. This is the price to read. It moves the forecast only w = 0.03 of the way from the line towards the ensemble total, so it stays close to one half and shows no measurable edge over the line. It has no side, label or EV: both sides are offered at the same default odds, so an EV would only reflect that assumption. It assumes the line you entered is the bookmaker's main line. When a line belongs to a later season than the weight was fitted for, the Note column says *Refit due*; the weight is still used.
-  - **Model signal (unproven, tracked for CLV)**: the side, P(over), EV and EV robust at the stored odds, the A, B or PASS label with its reason, and the result (WIN, LOSS or PUSH of that side), from the stored price (robust bias v1). The stored price stays fixed so that the closing-line-value test can measure it; against historical lines it found no edge.
-- **Q1.** The B0 + offsets forecast for the stored missing-core flags. For each Q1 line (total, home and away), it shows the line, the side (OVER or UNDER) that the EV and model signal refer to, P(over), the EV, the EV robust and the model signal (unproven). Q1 lines have no T2 price: there is no historical test of Q1 lines against the market. The Game column stays in view while you scroll the table sideways.
+- **Total lines.** A short table with one row per game: the predicted points of both teams, the line, the **pick** (Over or Under), the **cautious EV** and the **grade**. A game without a line shows its points and an empty pick. When a game is final, a small mark next to the grade gives the result of the pick: *✓ won*, *✗ lost* or *= refunded*.
+- **Q1.** The same for the first quarter. The points are the forecast for the stored missing-core flags. The pick is the best of the game's three Q1 lines, with its market, side and line: the highest grade, then the highest cautious EV, then total, home, away. The **Note** says when the missing players were not entered for a team, a player is uncertain or may play his first game back, the data are stale, or the line was priced on an earlier forecast than the points shown. Then it names the points of that forecast, because a stored price stays when a later update issues a new forecast. Total lines says the same under its table.
 
-  EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval, and it sets the model signal.
+  **Cautious EV** is the EV if the model's recent average error is at the less favourable end of its likely range. It is the *EV robust* of the full tables, and the grade A, B or PASS uses it. The grades come from the model signal, which has not been shown to beat the line.
+
+  **Advanced stats**, a switch above both tables, shows the full tables instead. It is off when you open the app and keeps your choice until you close or reload the browser tab. The full tables are:
+  - **Total lines, Price (T2 shrink to line)**: P(over), P(under), the fair odds of each side (no bookmaker margin; a push returns the stake), the price status and the outcome (OVER, UNDER or PUSH) once the game is final. This is the price to read. It moves the forecast only w = 0.03 of the way from the line towards the ensemble total, so it stays close to one half and shows no measurable edge over the line. It has no side, label or EV: both sides are offered at the same default odds, so an EV would only reflect that assumption. It assumes the line you entered is the bookmaker's main line. When a line belongs to a later season than the weight was fitted for, the Note column says *Refit due*; the weight is still used.
+  - **Total lines, Model signal (unproven, tracked for CLV)**: the side, P(over), EV and EV robust at the stored odds, the A, B or PASS label with its reason, and the result (WIN, LOSS or PUSH of that side), from the stored price (robust bias v1). The stored price stays fixed so that the closing-line-value test can measure it; against historical lines it found no edge.
+  - **Q1**: for each Q1 line (total, home and away) the line, the side that the EV and model signal refer to, P(over), the EV, the EV robust, the model signal (unproven) with its reason and the result, and the uncertain and returning players. Q1 lines have no T2 price: there is no historical test of Q1 lines against the market. The Game column stays in view while you scroll the table sideways.
+
+    EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval. When a player is uncertain it is the lowest of the possible lineups (see [Player statuses](#player-statuses)). It sets the model signal.
 - **Game detail.** For one game:
   - each model's projection, the range of the ensemble's members and the ensemble's 80% and 95% intervals. The members are M1–M4, and M5b when the Active ensemble has five members; the page names them;
   - the T2 price of the stored line and, below it, the model signal;
   - the line ladder: with a stored line, alternative lines priced with T2 around it; without one, the model ladder, marked unproven;
   - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
-  - the Q1 scenario grid for every flag combination, the Q1 ladder and the core players behind the flags.
+  - the three stored Q1 lines with their pick, cautious EV, grade and reason;
+  - with an uncertain player, the **possible lineups**: who plays, the Q1 points, and the cautious EV of each stored line, with the worst case marked (see [Player statuses](#player-statuses));
+  - the Q1 scenario grid for every flag combination, the Q1 ladder, and the listed players of both teams with their stored statuses.
+
+When a player may play his first game after a long absence, a box above Total lines and in Game detail names him. The full-game total keeps its grade, but no model knows about the return.
 
 ![Today page on the Demo data](user-guide-assets/app-today.png)
 
-![Total lines on the Demo data: the T2 price above the model signal](user-guide-assets/app-today-lines.png)
+![Total lines on the Demo data, the short view](user-guide-assets/app-today-lines.png)
 
-![Game detail on the Demo data: the T2 price, the T2 ladder and a lineup note](user-guide-assets/app-today-detail.png)
+![Q1 on the Demo data, the short view with uncertain and returning players](user-guide-assets/app-today-q1.png)
+
+![Total lines on the Demo data with Advanced stats on: the T2 price above the model signal](user-guide-assets/app-today-advanced.png)
+
+![Game detail on the Demo data: the possible lineups of a game with an uncertain player](user-guide-assets/app-today-detail.png)
 
 **Summary** shows in plain words what the model's picks would have earned if you had followed them. Nothing on it was really bet, and it changes nothing: the page only reads the exports. It counts the same lines, results and odds as the Evaluation page: the last valid line before tipoff, at its stored odds, without stale data. A refunded bet (a push) gives the stake back. There is no tax.
 
@@ -94,7 +107,7 @@ A game has up to four lines: the full-game total, the Q1 total, Q1 home and Q1 a
 - **Period**: the season of the newest line, or the last 30 or 7 NBA dates up to today. Tonight does not use it.
 - **How you bet**:
   - *Every pick*: each line with a stake is a separate bet.
-  - *Best per game*: one bet per game, the highest grade, then the highest robust EV, then a fixed order of markets (full-game total, Q1 total, Q1 home, Q1 away). A line stored before v4.4.0 has no robust EV and comes after those that have one.
+  - *Best per game*: one bet per game, the highest grade, then the highest cautious EV, then a fixed order of markets (full-game total, Q1 total, Q1 home, Q1 away). A line stored before v4.4.0 has no cautious EV and comes after those that have one.
   - *Best per day*: one bet per NBA date in the same order, only among lines stored before the first tipoff of that night. If you change a line after that tipoff, the version stored before it counts, with its own side, grade and odds.
 
   The choice is made among the lines that pass the filters and have a stake. It never looks at a result.
@@ -106,10 +119,12 @@ The **main rules** are *Best per game* with 100 PLN on A, 100 PLN on B and nothi
 
 The four tabs:
 
-- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and the graded lines that were not chosen. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together.
-- **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
-- **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation.
+- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and one list of the bets and of the graded lines that were not chosen (Profit says *not bet*). A bet that has no result yet says *waiting*. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, a player who may play his first game after a long absence, an uncertain player, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together.
+- **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. Below them is the list of exactly these bets, and then a chart. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
+- **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation. Under the table you choose which of the three strategies the list of bets shows; it starts with the one selected above.
 - **Every bet.** All finished picks, newest first. *not bet* marks those that your strategy or your stakes skipped. *Refunded, game postponed* marks a bet whose game was postponed or moved after the choice. It is not counted as a settled bet, because Evaluation has no result for it. With *Best per day*, the note *Earlier version of the line* marks a bet on a line that was changed after the first tipoff of the night: the bet uses the version stored before it, so it can differ from the line on Evaluation.
+
+**The lists of bets** on Tonight, Results and Strategies follow the team, market, period, strategy and stakes you chose, so their rows are exactly the bets behind the numbers above them, newest first: the NBA date, the game, the pick, the grade, the cautious EV, the result and the profit. Bets without a result are not part of the numbers on Results and Strategies; a line under the list says how many are waiting. The cautious EV is the one stored with the line. A line from before v4.4.0 has none: the column shows its stored plain EV, marked *EV, older method*. The two are not comparable, because the plain EV does not allow for an average error of the model. Every bet has the same column.
 
 **Can this be trusted yet?** Only one view gets a verdict: the main rules with all teams, all markets and the whole season. It is read at 100, 200, 300 and so on settled bets, and stays the same in between unless a result arrives late or is corrected. Before 100 it says *Too early to say*; then the result was better than luck usually gives, no sign of skill, or worse than luck usually gives. Every other view only describes. Even without any skill, *Better than luck usually gives* would appear at some reading in about 1 season in 80 with 300 settled bets, and in about 1 in 40 with 1,200.
 
@@ -123,9 +138,9 @@ The four tabs:
 
 ![Summary, the Every bet tab, on the Demo data](user-guide-assets/app-summary-bets.png)
 
-**Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions, the Q1 scores, the results and any result conflict, newest date first.
+**Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions with the uncertain and returning players and the pricing method, the Q1 scores, the results and any result conflict, newest date first.
 
-**Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
+**Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. A line with an uncertain or a returning player is stored with the pricing method *Robust bias v1 with player cases*; from the first such line on, that method has its own rows next to the two others, graded on the same lines. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
 
 - win-probability calibration with a reliability chart;
 - the Learning Monitor;
@@ -134,6 +149,10 @@ The four tabs:
 - the historical replay.
 
 Rows with fewer than 30 settled games are marked *Preliminary*.
+
+**Did the uncertain players play?**, on the Q1 lines tab, counts how often players marked *Uncertain* really played, with the core five, players six to eight and first games back after a long absence apart. A player counts once per game, with the last status stored before tipoff. Below 50 finished players a row shows counts only, and no conclusion. [Player statuses](#player-statuses)
+
+![The Q1 tab of the Evaluation page, Demo data, with the record of the uncertain players](user-guide-assets/app-evaluation-players.png)
 
 In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble, on games completed before it was trained; the ensemble gate uses only live forecasts after registration.
 
@@ -200,15 +219,15 @@ They are warnings only: nothing changes by itself, and the data status is not af
 - the matchup, the tipoff in Poland time, the forecast total (the ensemble, or the Champion in a Fallback row) and the Q1 total of the priced Q1 model;
 - what the journal holds: the line, its model signal and status, the flags, the Q1 lines, the closing lines, the issues of the last import, the saved values not imported yet, and those that do not count (see [Saved values and the journal](#saved-values-and-the-journal));
 - **NBA injury report**, a link to the official report (the address is a setting);
-- the five core players of each team, with their minutes over the team's last 10 games, as *out* checkboxes, and an **Absences checked** box per team;
+- the players of each team, each with a status *Available*, *Uncertain* or *Out*, and an **Absences checked** box per team (see [Player statuses](#player-statuses));
 - the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
 - the default odds the lines are stored at, read-only.
 
-The missing-core flag of a team comes from its boxes:
+The missing-core flag of a team comes from the statuses of its core five:
 
-- **Absences checked** not ticked: the flag stays blank (unconfirmed), as an empty cell did. A flag saved earlier in the table is kept and shown under the team.
-- **Absences checked** ticked: the flag is the number of players ticked *out*: 0, 1 or 2+ for two or more. Tick it with nobody out to confirm 0.
-- Ticking a player ticks **Absences checked** too. Unticking **Absences checked** clears the players.
+- **Absences checked** not ticked: the flag stays blank (unconfirmed), as an empty cell did. A flag saved earlier in the table is kept and shown under the team. If the journal already holds a flag, a blank one keeps it with the statuses behind it, and the page says so. To withdraw a status, set it back and save with **Absences checked** ticked.
+- **Absences checked** ticked: the flag is the number of core players marked *Out*: 0, 1 or 2+ for two or more. Tick it with everybody Available to confirm 0. It means that you looked, not that nobody is missing.
+- Changing a status ticks **Absences checked** too. Unticking it sets everybody back to the default status.
 
 The buttons:
 
@@ -216,11 +235,13 @@ The buttons:
 - **Skip** opens the next game without saving.
 - **Back** opens the previous game. Unsaved changes on a step are dropped when you leave it.
 
-Save checks only the game you save, and the table only the games you changed. Every other saved game of the date stays as it is, with its ticked players, also when it is no longer listed.
+Save checks only the game you save, and the table only the games you changed, together with those saved for an older player list (see [Player statuses](#player-statuses)). Every other saved game of the date stays as it is, with its player statuses, also when it is no longer listed.
 
 After the last game a summary lists every game of the date: the saved line, flags, Q1 lines and closing lines, and what is not imported yet. **Import now** there records them in the journal, as it does under the table.
 
 ![Inputs, one game of the date, on the Demo data](user-guide-assets/app-inputs-wizard.png)
+
+![Inputs, the open lineups under the statuses, on the Demo data](user-guide-assets/app-inputs-lineups.png)
 
 ![Inputs, the summary of the date, on the Demo data](user-guide-assets/app-inputs-summary.png)
 
@@ -230,19 +251,20 @@ After the last game a summary lists every game of the date: the saved line, flag
 |---|---|
 | Total line | The full-game total points line, a multiple of 0.5 |
 | Line notes | Optional, up to 500 characters |
-| Home missing, Away missing | Missing core players: 0, 1 or 2+ |
+| Home missing, Away missing | Missing core players: 0, 1 or 2+. The statuses fill it in for a checked team |
+| Home checked, Away checked | *Absences checked* of the team; tick it to use the statuses |
 | Q1 total, Q1 home, Q1 away | The first-quarter lines, multiples of 0.5 |
 | Q1 notes | Optional, up to 500 characters |
 | Closing total, Closing Q1 total, Closing Q1 home, Closing Q1 away | The closing lines, from tipoff (see [Closing lines](#closing-lines)) |
 
-A flag typed in the table replaces the players ticked for that team in the game-by-game mode.
+Under the table, one box per game, *Players of ...*, holds the statuses of both teams. A flag typed in the table replaces the statuses of that team: its players no longer open other lineups, and the record marks their statuses as *Withdrawn*. The other way round, a flag typed without names is never changed in silence: if you then set statuses that say something else, the table refuses to save until you mark who is out or clear the flag. Game by game names the change before you save.
 
 The read-only columns beside each row show:
 
 - what the journal holds: the stored line, its odds and model signal, the stored flags, Q1 lines and closing lines;
 - the line status and the Q1 status;
 - the issues the last import reported;
-- the core players behind the flags;
+- the players who are not Available, and the core players behind the flags;
 - *Not imported yet*: saved values that the next *Import now* records. An amber box under the table lists them too.
 
 Odds are not entered per game. A new line is stored at the default odds on the Settings page, shown in the Odds and Q1 odds columns.
@@ -250,6 +272,41 @@ Odds are not entered per game. A new line is stored at the default odds on the S
 A blank cell keeps the value the journal holds. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
+
+#### Player statuses
+
+Each team lists the **eight players with the most minutes over its last 10 games**. The first five are the **core five**, the same players that the missing-core flag has always counted. Everybody starts as *Available*, so you click only the exceptions. The words of the injury sources mean:
+
+| The source says | Mark |
+|---|---|
+| Out | **Out** |
+| GTD, Questionable, Doubtful | **Uncertain** |
+| Probable, or nothing | **Available** |
+
+**What counts.** Only the core five change the Q1 forecast and its price, because the Q1 correction was measured on the number of missing core players. The statuses of players six to eight are stored for later research and change nothing.
+
+**An uncertain core player.** The page shows at once which lineups are open. The app prices the case that he plays and the case that he does not:
+
+- The main case, which is stored as the forecast, is the one where he plays. This is a convention, not a measured rate. The Evaluation page will show how often it is right.
+- The points, the side, P(over) and the plain EV are those of the main case.
+- The **cautious EV** is the lowest one over all open lineups, and the grade follows it. If another lineup favours the other side, the grade is PASS. So an uncertain player can lower a grade but never raise it.
+- When the grade is lower than it would be in the main case, the reason says *depends on NAME*.
+- When you learn before tipoff whether he plays, change his status, save and import. That is an ordinary new revision.
+
+The full-game total, its price and the win probability do not use statuses.
+
+**When the list changes after you saved.** New games can change who the core five are. The import prices the players in the groups they were saved in. When this matters for a player you marked, a box *Saved for an older player list* names him: save the game again to use the present list. After tipoff the game keeps the list it was saved with, so saving a closing line changes no flag.
+
+**One team not checked.** While a team is unchecked, Q1 lines are priced without any flag, as before. All open lineups then have the same price, and the grade is PASS by the default setting.
+
+**Long absences.** Under the eight, a separate group lists the players whom the minutes rule misses: a player who was in the core five on the date of the first game he missed, has missed at least 10 games of this team in a row in this season, and last played for this team.
+
+- Until his first game back his default is *Out*. Change it when he may play. He never counts as a missing core player and never changes the flag.
+- Marked *Available* or *Uncertain* for his **first game back**, every Q1 line of that game is graded PASS with the reason *NAME returns after N missed games*. The points, probabilities and EVs stay as calculated. The full-game total keeps its grade and shows the same words as a warning.
+- From his second game on there is only a note, until the minutes rule puts him among the eight. If the return is cancelled, mark him *Out* again before tipoff.
+- No points are added for a return: past data showed no stable error of the ensemble in such games.
+
+**The record.** Import now stores every status of a checked team with the time, and never overwrites one: a change is a new row. After the game, Daily Update adds from the box scores whether the player appeared. Older saved inputs with only 0, 1 or 2+ work as before, and without an uncertain or returning player every price is the same as before.
 
 #### Saved values and the journal
 
@@ -314,14 +371,14 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
 3. **Enter the lines and flags.** Inputs opens on today's games, game by game:
-   1. Open the injury report with the link. For each team, tick the players who are out and tick **Absences checked**, also when nobody is out.
+   1. Open the injury report with the link. For each team, mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
    2. Enter the total line and the Q1 lines of the game.
    3. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
 
    The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
 4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
-5. **Read the forecasts.** On Today, the Total lines tab shows the T2 price of each line, and below it the unproven model signal; the Q1 tab shows the Q1 lines with their model signal.
-6. **Before tipoff, when something changes** (a new line or an injury), correct the game, save and press Import now again. Each import records a new revision.
+5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
+6. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
 7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
 8. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
 9. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
@@ -425,7 +482,7 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | "The listed games are not today's or tomorrow's" | No Daily Update has run today | Run Daily Update |
 | "Nothing was saved" with a list | A value failed a check, such as a line not on the 0.5 grid, or Q1 values for a game without Q1 inputs | Correct the listed rows and save again; nothing else changed |
 | Import now is disabled with "Save the changes first" | The table has unsaved edits | Press Save first |
-| A flag stays blank after Save and next | **Absences checked** was not ticked for that team | Tick it (with nobody out it confirms 0), then save again |
+| A flag stays blank after Save and next | **Absences checked** was not ticked for that team | Tick it (with everybody Available it confirms 0), then save again |
 | The closing fields are locked, "A closing line can be entered from tipoff" | The game has not started | Enter the closing line after tipoff |
 | "A closing line can be entered up to 7 days after tipoff" | The game tipped off more than 7 days ago | It can no longer be entered; CLV counts the line as having no closing line |
 | "… saved again since you opened it" | The game was saved in another tab or window after this page opened | [Choose a version](#the-same-game-in-two-tabs) |

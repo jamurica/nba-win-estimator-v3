@@ -15,9 +15,11 @@ from .. import (
     closing_lines,
     drift_warnings,
     ensemble_gate,
+    player_status,
     q1_comparison,
     q1_live,
     q1_market,
+    q1_operational,
     v40_daily_view,
     v40_live,
     v41_market,
@@ -28,6 +30,7 @@ from ..elo_history import ELO_DAILY_COLUMNS, ELO_GAME_COLUMNS
 from ..forecast_ledger import (
     FAIR_ODDS_NOTE,
     QUALITY_COLUMNS,
+    LedgerSnapshot,
     fair_odds,
     fixture_key,
     migrate_ledger,
@@ -54,7 +57,7 @@ from ..model_registry import (
 )
 from ..total_shrink import setting as shrink_setting
 from ..total_shrink import shrink_price
-from . import demo_season
+from . import demo_players, demo_season
 from .paths import AppPaths
 
 SLATE_DAY = "2026-01-17"
@@ -218,7 +221,7 @@ def _journal_rows(daily: list[dict]) -> list[dict]:
 
 def _q1_rows() -> dict[str, list]:
     forecasts = [{"row_type": "status", "game_date": SLATE_DAY, "message": "Demo Q1 slate"}]
-    scenarios, ladder, core, fixtures, revisions = [], [], [], [], []
+    scenarios, ladder, core, listed, statuses, fixtures, revisions = [], [], [], [], [], [], []
     for fixture, day, away, home, home_points, away_points, *_rest in FIXTURES:
         if day != SLATE_DAY:
             continue
@@ -238,10 +241,19 @@ def _q1_rows() -> dict[str, list]:
         forecast = {"total": game["offsets_total"], "home": game["offsets_home"], "away": base_away}
         markets = {market: demo_season.price(line, *Q1_PICKS[fixture][market], forecast=forecast[market])
                    for market, line in lines.items()}
-        for market, priced in markets.items():
+        identity = {"fixture_id": fixture, "game_date": day, "away_team_id": away, "home_team_id": home}
+        recorded = _utc(f"{day}T17:45:00")
+        typed = {side: demo_players.typed(fixture, side, team) for side, team in (("home", home), ("away", away))}
+        named = {side: found for side, rows in typed.items() if (found := player_status.case_players(rows))}
+        revision = demo_season.q1_lines(identity, datetime.fromisoformat(tip_utc), recorded, markets,
+                                        flags=_flags(fixture), base=ENSEMBLE, model=Q1_B0, players=named)
+        for market, priced in revision.signal["markets"].items():
             game.update({f"{market}_{name}": priced[name]
-                         for name in ("line", "side", "tier", "p_over", "ev", "ev_robust")})
+                         for name in ("line", "side", "tier", "p_over", "ev", "ev_robust", "tier_reason")})
+        game.update(uncertain_players=player_status.uncertain_names(named) or None,
+                    returning_players=player_status.return_text(named) or None)
         forecasts.append(game)
+        statuses += demo_players.stored({**identity, "tipoff_utc": tip_utc}, recorded)
         for model, shift in (("B0+offsets", 0.0), ("Challenger", 0.4)):
             for home_missing in ("0", "1", "2+"):
                 for away_missing in ("0", "1", "2+"):
@@ -259,22 +271,20 @@ def _q1_rows() -> dict[str, list]:
                            "min_odds_under": round(1 / (1 - p_over), 3), "entered_line": lines["total"],
                            "priced_variant": "b0_offsets"})
         for side, team in (("home", home), ("away", away)):
-            for rank in (1, 2, 3, 4, 5):
-                core.append({"fixture_id": fixture, "game_date": day, "side": side, "team_id": team, "rank": rank,
-                             "athlete_name": f"Demo player {team}-{rank}", "window_minutes": 340 - rank * 20,
-                             "window_games": 10, "core_source": "current", "boxes_through": "2026-01-16"})
+            rows = [{"fixture_id": fixture, "game_date": day, "side": side, "team_id": team, **player,
+                     "boxes_through": "2026-01-16"} for player in demo_players.players(team)]
+            listed += rows
+            core += [{name: row[name] for name in q1_live.CORE_COLUMNS if name in row}
+                     for row in rows if row["player_group"] == player_status.CORE]
         fixtures.append({"fixture_id": fixture, "game_date": day, "away_team_id": away, "home_team_id": home,
                          "tipoff_utc": tip_utc, "tipoff_pl": tip_pl, "fixture_state": "scheduled",
                          "stored_home_missing": _flags(fixture)[0], "stored_away_missing": _flags(fixture)[1],
                          "stored_total_line": lines["total"],
                          "revision": 1, "status": "Stored r1",
                          "home_core_players": f"Demo player {home}-1, Demo player {home}-2"})
-        revisions.append(demo_season.q1_lines(
-            {"fixture_id": fixture, "game_date": day, "away_team_id": away, "home_team_id": home},
-            datetime.fromisoformat(tip_utc), _utc(f"{day}T17:45:00"), markets, flags=_flags(fixture), base=ENSEMBLE,
-            model=Q1_B0))
-    return {"forecasts": forecasts, "scenarios": scenarios, "ladder": ladder, "core": core, "fixtures": fixtures,
-            "revisions": revisions}
+        revisions.append(revision)
+    return {"forecasts": forecasts, "scenarios": scenarios, "ladder": ladder, "core": core, "listed": listed,
+            "statuses": statuses, "fixtures": fixtures, "revisions": revisions}
 
 
 def _total_lines(games: list[dict], journal: list[dict]) -> list[v41_market.Settled]:
@@ -406,7 +416,18 @@ def write_demo(data_dir: Path) -> AppPaths:
     journal = _journal_rows(daily)
     q1 = _q1_rows()
     as_of = datetime.fromisoformat(AS_OF)
-    season_totals, season_q1 = demo_season.season(TEAMS, version=ENSEMBLE, model=Q1_B0)
+    statuses: list[dict] = []
+    appearances: list[dict] = []
+
+    def named(season_games: list[dict]) -> dict[str, dict]:
+        cases, typed, played = demo_players.season(season_games)
+        statuses.extend(typed)
+        appearances.extend(played)
+        return cases
+
+    season_totals, season_q1 = demo_season.season(TEAMS, version=ENSEMBLE, model=Q1_B0, players=named)
+    record = LedgerSnapshot([], [], [], [], player_statuses=[*statuses, *q1["statuses"]],
+                            player_appearances=appearances)
     totals = [*season_totals, *_total_lines(games, journal)]
     revisions = [*season_q1, *q1["revisions"]]
     current = [game for game in games if game["game_date"] == SLATE_DAY]
@@ -542,6 +563,11 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / q1_market.SCENARIO_FILE, q1_market.SCENARIO_COLUMNS, q1["scenarios"])
     write_csv(out / q1_market.LADDER_FILE, q1_market.LADDER_COLUMNS, q1["ladder"])
     write_csv(out / q1_live.CORE_FILE, q1_live.CORE_COLUMNS, q1["core"])
+    write_csv(out / q1_live.LIST_FILE, q1_live.LIST_COLUMNS, q1["listed"])
+    write_csv(out / q1_market.CASE_FILE, q1_market.CASE_COLUMNS, q1_market.case_rows(record, revisions))
+    write_csv(out / player_status.RECORD_FILE, player_status.RECORD_COLUMNS, player_status.record_rows(record))
+    write_csv(out / player_status.EVALUATION_FILE, player_status.EVALUATION_COLUMNS,
+              player_status.evaluation_rows(record, as_of=as_of))
     listing, clv_lines, clv_evaluation = _clv_rows(games)
     write_csv(out / closing_lines.FIXTURES_FILE, closing_lines.FIXTURE_COLUMNS, listing)
     write_csv(out / closing_lines.LINES_FILE, closing_lines.LINE_COLUMNS, clv_lines)
@@ -595,8 +621,14 @@ def _write_inputs(data_dir: Path, journal: list[dict], current: list[dict]) -> N
         row = {key: game[key] for key in app_inputs.IDENTITY}
         changed = game["fixture_id"] == "SYNTH-03"
         row.update(line=LINES[game["fixture_id"]] + (1.0 if changed else 0.0), notes="Demo line" if changed else None,
-                   home_missing="1", away_missing="1" if game["fixture_id"] == "SYNTH-04" else "0",
-                   total_line=None, home_line=None, away_line=None, q1_notes=None, saved_at_utc=AS_OF)
+                   home_missing="1", total_line=None, home_line=None, away_line=None, q1_notes=None,
+                   saved_at_utc=AS_OF)
+        # The home flag of the first game is typed in the table, as before player statuses; the rest are clicked.
+        for side in ("away",) if changed else ("home", "away"):
+            players = demo_players.typed(game["fixture_id"], side, game[f"{side}_team_id"])
+            out = player_status.core_out(players)
+            row.update({f"{side}_players": players, f"{side}_checked": True, f"{side}_out": out,
+                        f"{side}_missing": q1_operational.BUCKET_LABELS[min(len(out), 2)]})
         games.append(row)
     app_inputs.write_json(folder / app_inputs.GAMES / f"{SLATE_DAY}.json", {
         "format": app_inputs.FORMAT, "game_date": SLATE_DAY, "saved_at_utc": AS_OF, "games": games})

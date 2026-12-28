@@ -125,6 +125,10 @@ Caveats:
 - The `h2_*` columns are not used, because their meaning is unclear.
 - Play-in games are flagged neither regular season nor playoffs.
 
+## Market history: Kaggle dataset B
+
+The handicap study reads the Kaggle dataset `ehallmar/nba-historical-stats-and-betting-data` (archive SHA-256 `9f8546195539588c38c5bd71d2fb13de96db1da1359d6e8b311715853147b4dd`): handicaps, totals and winner's odds with prices from ten named bookmakers, 2006–07 to 2017–18. **The licence has not been verified**, so raw rows stay local. The lines have no time stamps. Side 1 is the visitor; `price1` of a total is the over. Sportsbetting repeats BetOnline line for line. October games have no lines. Some rows, mostly of 2006–07, have a reversed sign or the total of one half.
+
 ## v4.2 Q1 scores, player boxes and inputs
 
 From v4.2, the BALLDONTLIE Games allow-list also keeps the period scores `home_q1` to `home_q4`, `home_ot1` to `home_ot3` and the matching `visitor_*` fields. The names follow the provider's Games documentation and were confirmed on a cached live response (see the check below). The fields stay optional. A final contributes a Q1 score only when its periods are non-negative whole numbers that add up to each final score. New manifests record the allow-list under `allowed_game_fields`. Earlier snapshots lack the period fields and still load unchanged. [Games endpoint](https://docs.balldontlie.io/#get-all-games)

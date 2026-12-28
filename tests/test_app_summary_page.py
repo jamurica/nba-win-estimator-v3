@@ -1,11 +1,13 @@
 """The Summary page draws the calculations, keeps the reader's choices and says plainly when there is nothing to show."""
 
 from datetime import datetime, timedelta
+from itertools import product as product_of
 from pathlib import Path
 
 import pytest
 
 pytest.importorskip("streamlit")
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from nba_win_estimator.app import data, notes, summary, ui  # noqa: E402
@@ -94,10 +96,10 @@ def test_tonight_says_that_tests_do_not_support_real_money_and_names_games_with_
     assert {metric.label: metric.value.replace("\u00a0", " ") for metric in app.metric} == {
         "At stake": "200 PLN", "If all win": "+170 PLN", "If all lose": "\u2212200 PLN"}
     table = app.table[0].value
-    assert list(table["Your bet"]).count("not chosen") == 4 and "Check first" in table.columns
+    assert list(table["Your bet"]).count("not chosen") == 2 and "Check first" in table.columns
     saved = app.session_state["summary_choices"]
     app.session_state["summary_choices"] = {**saved, "strategy": summary.EVERY}
-    assert "More than one bet on the same game: DAL @ DEN, MIA @ CHI" in _texts(_fine(app.run()))
+    assert "More than one bet on the same game: MIA @ CHI" in _texts(_fine(app.run()))
     for grade in ("A", "B"):
         app.button(key=f"summary_set_{grade}_0").click().run()
     assert "## No bet tonight" in _texts(app) and "Every stake is 0" in _texts(_fine(app))
@@ -130,7 +132,7 @@ def test_every_bet_lists_all_finished_picks_and_marks_the_skipped_ones(demo):
     table = app.dataframe[0].value
     book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
     finished = [line for line in book.lines if line.settled]
-    assert len(table) == len(finished) and (table["Profit"] == "not bet").sum() == len(finished) - 180
+    assert len(table) == len(finished) and (table["Profit"] == "not bet").sum() == len(finished) - 179
     assert list(table["NBA date"]) == sorted(table["NBA date"], reverse=True)
     assert set(table["Result"]) == {"Won", "Lost", "Refunded"}
 
@@ -155,6 +157,10 @@ def test_a_bet_on_a_game_postponed_later_shows_as_refunded(demo):
     row, = table[table["Result"] == "Refunded, game postponed"].to_dict("records")
     assert row["Game"] == bet.game and row["Your bet"] == "100\u00a0PLN" and row["Profit"] == "0\u00a0PLN"
     assert "1 refunded because the game was postponed or moved" in _texts(_tab(app, "Results"))
+    _tab(app, "Strategies")
+    settled = app.table[0].value.set_index("Strategy")["Settled bets"].iloc[1]
+    assert len(_bet_rows(app)) == int(settled) + 1
+    assert "The list also holds 1 bet refunded because the game was postponed or moved" in _texts(app)
 
 
 def test_every_bet_notes_a_bet_on_an_earlier_version_of_a_line(demo):
@@ -213,3 +219,131 @@ def test_every_tab_survives_missing_lines_games_and_results(demo, monkeypatch):
     app = _open("Tonight")
     assert "No line is stored yet" in _texts(app) and "No graded line for tonight" in _texts(app)
     assert f"**{summary.VERDICTS[summary.TOO_EARLY]}**" in _texts(_tab(app, "Results"))
+
+
+# --- The bets behind the numbers -----------------------------------------------------------------------------------
+
+BET_COLUMNS = ["Date", "Game", "Pick", "Grade", "Cautious EV", "Result", "Profit"]
+STAKES = ({"A": 100, "B": 100, "PASS": 0}, {"A": 50, "B": 0, "PASS": 30}, {"A": 0, "B": 0, "PASS": 0})
+
+
+def _views(teams):
+    for number, (team, product, period, strategy) in enumerate(product_of(
+            [summary.ALL_TEAMS, *teams], summary.PRODUCTS, summary.PERIODS, summary.STRATEGIES)):
+        for stakes in STAKES:
+            yield number, summary.View(strategy, stakes, team, product, period)
+
+
+def _bet_rows(app: AppTest):
+    return next((item.value for item in app.dataframe if list(item.value.columns) == BET_COLUMNS), None)
+
+
+def _choose(app: AppTest, view: summary.View) -> AppTest:
+    app.session_state["summary_choices"] = {**app.session_state["summary_choices"], "strategy": view.strategy,
+                                            "team": view.team, "product": view.product, "period": view.period,
+                                            "stakes": dict(view.stakes)}
+    return _fine(app.run())
+
+
+def _numbers(text: str) -> float:
+    return float(text.replace("\u00a0", "").replace(summary.MINUS, "-").replace("PLN", ""))
+
+
+def test_the_listed_bets_give_the_same_numbers_for_every_combination_of_filters(demo):
+    book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
+    today, seen = datetime.fromisoformat("2026-01-17T18:00:00+00:00").date(), 0
+    for _, view in _views(book.teams):
+        placed = summary.bets(book, view, today)
+        result, listed = summary.track(placed, view.stakes), summary.finished(placed)
+        assert len(listed) == result.settled + result.void
+        assert sum(summary.outcome(line) == "Won" for line in listed) == result.won
+        assert sum(summary.profit(line, view.stakes) for line in listed) == pytest.approx(result.profit)
+        assert [line.game_date for line in listed] == sorted((line.game_date for line in listed), reverse=True)
+        seen += bool(listed)
+    assert seen > 300
+
+
+@pytest.mark.parametrize("part", range(3))
+def test_the_results_table_follows_the_choices_and_matches_the_numbers_above_it(demo, part):
+    app, checked = _open(), 0
+    for number, view in list(_views(["BOS"]))[part::10]:  # Ten is no multiple of a filter, so each part meets every choice.
+        _choose(app, view)
+        rows, texts = _bet_rows(app), _texts(app)
+        if rows is None:
+            assert "settled bet matches your choices" in texts or "Every stake is 0" in texts
+            continue
+        heading = next(item.value for item in app.markdown if item.value.startswith("# "))
+        profit = _numbers(heading.split("[")[-1].strip("]# "))
+        assert f"{len(rows)} settled bet{'' if len(rows) == 1 else 's'}" in texts, number
+        won, lost = (rows["Result"] == "Won").sum(), (rows["Result"] == "Lost").sum()
+        assert f"{won} of {won + lost} bet{'' if won + lost == 1 else 's'} won" in texts
+        assert rows["Profit"].sum() == pytest.approx(profit)
+        checked += 1
+    assert checked >= 5
+
+
+def test_the_strategies_tab_lists_the_bets_of_one_strategy_starting_with_the_chosen_one(demo):
+    app = _open("Strategies")
+
+    def check(name: str) -> None:
+        rows = _bet_rows(app)
+        board = app.table[0].value.set_index("Strategy")
+        numbers = board.loc[f"**{summary.STRATEGIES[name]}**".replace(" ", summary.SPACE)]
+        assert app.button_group(key="summary_listed").value == name
+        assert len(rows) == int(numbers["Settled bets"]) and rows["Profit"].sum() == pytest.approx(_numbers(numbers["Profit"]))
+        won, lost = (rows["Result"] == "Won").sum(), (rows["Result"] == "Lost").sum()
+        assert numbers["Win rate"] == summary.percent(won / (won + lost))
+
+    check(summary.BEST_GAME)
+    app.button_group(key="summary_listed").set_value(summary.BEST_DAY).run()
+    check(summary.BEST_DAY)
+    app.button_group(key="summary_period").set_value("d30").run()
+    check(summary.BEST_DAY)  # A filter keeps the listed strategy.
+    app.button_group(key="summary_strategy").set_value(summary.EVERY).run()
+    check(summary.EVERY)  # Another strategy above starts the list with it.
+
+
+def test_tonight_shows_the_same_columns_and_waits_for_the_results(demo):
+    app = _open("Tonight")
+    table = app.table[0].value
+    assert set(BET_COLUMNS) <= set(table.columns)
+    mine = table[table["Your bet"] != "not chosen"]
+    assert len(mine) == 2 and set(mine["Result"]) == {"waiting"} and set(mine["Profit"]) == {"–"}
+    assert list(mine["Cautious EV"]) == ["+0.182", "+0.090"]
+    assert set(table[table["Your bet"] == "not chosen"]["Profit"]) == {"not bet"}
+    checks = " ".join(table["Check first"])
+    assert "Demo player DAL-9 returns after 24 missed games: no model knows about it" in checks
+    assert "Uncertain: Demo player MIA-2. The grade uses the worst case" in checks
+
+
+def test_a_line_of_the_older_method_shows_its_stored_ev_marked(demo):
+    book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
+    old = [line for line in book.lines if line.older_method]
+    assert old and all(line.ev_robust is None and line.shown_ev == line.ev for line in old)
+    assert max(line.game_date for line in old) <= "2025-11-09"
+    app = _open()
+    shown = _display(app.dataframe[0])
+    assert shown["Cautious EV"].iloc[-1].endswith(" (EV, older method)")
+    assert shown["Cautious EV"].iloc[0] in {"+0.044", "+0.043"} and "EV, older method" in _texts(app)
+    every = _display(_tab(app, "Every bet").dataframe[0])
+    assert every["Cautious EV"].str.endswith("(EV, older method)").sum() == len(
+        [line for line in old if line.settled])
+
+
+def _display(element):
+    """The texts a styled table shows instead of its numbers."""
+    return convert_arrow_bytes_to_pandas_df(element.proto.arrow_data.styler.display_values)
+
+
+def test_a_postponed_bet_is_listed_with_its_note_and_no_profit(demo):
+    paths = AppPaths(demo, True)
+    book = summary.read_book(lambda key: data.read_table(paths, key).rows)
+    bet = next(line for line in choose_main(book) if line.game_date == "2026-01-14")
+    postponed = [summary.replace(line, result=None, points=None, off=True) if line.fixture_id == bet.fixture_id else line
+                 for line in choose_main(book)]
+    listed = summary.finished(postponed)
+    row = next(line for line in listed if line.fixture_id == bet.fixture_id)
+    assert summary.outcome(row) == "Refunded, game postponed" and summary.profit(row, summary.DEFAULT_STAKES) == 0
+    waiting = summary.replace(row, off=False)
+    assert summary.outcome(waiting) == "waiting" and summary.profit(waiting, summary.DEFAULT_STAKES) is None
+    assert waiting not in summary.finished([waiting])

@@ -11,9 +11,10 @@ from datetime import datetime
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import ui
+from nba_win_estimator.app import player_rows, ui
 from nba_win_estimator.closing_lines import MARKET_LABELS
 from nba_win_estimator.current_data import utc_datetime
+from nba_win_estimator.player_status import same_player
 
 SIDES = ("home", "away")
 Q1_LINES = ("total", "home", "away")
@@ -59,6 +60,7 @@ class Stored:
     line_in_time: dict = field(default_factory=dict)
     q1: dict = field(default_factory=dict)
     q1_in_time: dict = field(default_factory=dict)
+    players: dict = field(default_factory=dict)  # The stored statuses by side.
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,8 @@ def journal() -> Callable[[Mapping], Stored]:
             for name in (part, *([] if row.get("late") == "Yes" else [f"{part}_in_time"])):
                 if (number(row.get("revision")) or 0) > (number(held.get(name, {}).get("revision")) or 0):
                     held[name] = row
+    for game, statuses in player_rows.stored_statuses().items():
+        found.setdefault(game, {})["players"] = statuses
     return lambda fixture: Stored(**found.get(_game(fixture), {}))
 
 
@@ -108,16 +112,27 @@ def q1_row(listed: Mapping | None, stored: Stored) -> Mapping | None:
             "status": f"{'Late input stored' if row.get('late') == 'Yes' else 'Stored'} (r{row['revision']})"}
 
 
+def case_names(stored: Stored) -> list[str]:
+    """The uncertain and returning players the stored Q1 lines are priced with."""
+    row = stored.q1_in_time or stored.q1
+    return [f"{label}: {row[name]}" for name, label in (("uncertain_players", "Uncertain"),
+                                                         ("returning_players", "First game back")) if row.get(name)]
+
+
+def ahead(fixture: Mapping, now: datetime) -> bool:
+    """Whether the game has a known tipoff that is still to come."""
+    try:
+        return now < utc_datetime(str(fixture.get("tipoff_utc") or ""))
+    except ValueError:
+        return False
+
+
 def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, stored: Stored,
              now: datetime) -> Standing:
     """Compare a saved row with the journal, not with today's listing, which drops a game on the next day."""
     identifier = fixture["fixture_id"]
     market, q1, closing = (listing.get(identifier) for listing in (fixtures.market, fixtures.q1, fixtures.closing))
     result = Standing([], [], [])
-    try:
-        ahead = now < utc_datetime(str(fixture.get("tipoff_utc") or ""))
-    except ValueError:
-        ahead = False
 
     def place(label: str, value: object, name: str, newest: Mapping, in_time: Mapping, *, listed: bool) -> None:
         same = lambda row: value == row.get(name) or None is not number(value) == number(row.get(name))  # noqa: E731
@@ -127,7 +142,7 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
             (result.waiting if listed else result.missed).append(label)
         elif newest.get("late") == "Yes" and not same(in_time):
             # Called late by a tipoff that has moved back since: the next import records it in time.
-            (result.waiting if listed and ahead else result.late).append(label)
+            (result.waiting if listed and ahead(fixture, now) else result.late).append(label)
 
     # Without the journal export the listing says what is stored.
     place(f"line {show(saved.get('line'))}", saved.get("line"), "line",
@@ -136,6 +151,7 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
     for side in SIDES:
         name = f"{side}_missing"
         place(f"{side} flag {saved.get(name)}", saved.get(name), name, newest, stored.q1_in_time, listed=bool(q1))
+        _place_players(saved, side, stored, result, listed=bool(q1))
     for market_name in Q1_LINES:
         name = f"{market_name}_line"
         place(f"Q1 {market_name} {show(saved.get(name))}", saved.get(name), name, newest, stored.q1_in_time,
@@ -145,6 +161,17 @@ def standing(saved: Mapping, fixture: Mapping, fixtures: app_inputs.Fixtures, st
         place(f"closing {MARKET_LABELS[market_name]} {show(saved.get(name))}", saved.get(name), column, closing or {},
               {}, listed=still_open)
     return result
+
+
+def _place_players(saved: Mapping, side: str, stored: Stored, result: Standing, *, listed: bool) -> None:
+    """Whether the journal holds the saved player statuses of one side."""
+    held = [(row["status"], same_player(row, stored.players.get(side, [])) or {})
+            for row in app_inputs.side_players(saved, side)]
+    if any(row.get("newest_status") != status for status, row in held):
+        (result.waiting if listed else result.missed).append(f"{side} player statuses")
+    elif any(row.get("newest_late") == "Yes" and row.get("status") != status or row.get("late") == "Yes"
+             for status, row in held):
+        result.late.append(f"{side} player statuses")
 
 
 # --- A row saved in another tab -----------------------------------------------------------------------------------
@@ -169,7 +196,9 @@ def game_text(row: Mapping) -> dict[str, str]:
             names = row.get(f"{side}_out") or []
             checked = bool(row.get(f"{side}_checked"))
             flag = app_inputs.flag_from_ticks(names) if checked else row.get(name)
-            values[label] = (flag or "–") + (f" ({', '.join(names) or 'nobody out'})" if checked else "")
+            players = app_inputs.side_players(row, side)
+            said = player_rows.exceptions(players) if players else ", ".join(names)
+            values[label] = (flag or "–") + (f" ({said or 'nobody out'})" if checked else "")
         elif name.endswith("notes"):
             values[label] = text(row.get(name)) or "–"
         else:

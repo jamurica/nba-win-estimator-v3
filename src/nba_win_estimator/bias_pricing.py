@@ -33,7 +33,12 @@ from .v40_model import empirical_fair_line, empirical_line_probabilities
 
 METHOD = "robust-bias-v1"
 PREVIOUS_METHOD = "calibration-median"
-METHOD_LABELS = {METHOD: "Robust bias v1", PREVIOUS_METHOD: "Calibration median"}
+# The first method over every lineup an uncertain player leaves open. Only Q1 lines with an uncertain or a returning
+# player carry this name; without one both methods are the same, to the last digit. It is stored as "cases_method"
+# beside "method", which names the price of the main case, so that v5.2 can still read a journal with such lines.
+CASES_METHOD = "robust-bias-cases-v1"
+METHOD_LABELS = {METHOD: "Robust bias v1", PREVIOUS_METHOD: "Calibration median",
+                 CASES_METHOD: "Robust bias v1 with player cases"}
 GRID_POINTS = 21
 WINDOW_DATES = 30
 MIN_GAMES = 30
@@ -295,14 +300,20 @@ def robust_price(residuals, forecast: float, line: float, odds_over: float, odds
     """Price one line under the posterior of the bias. ``ev_robust`` is the worse end of the credible interval."""
     price = _price(mixture_probabilities(residuals, forecast, line, posterior),
                    mixture_fair_line(residuals, forecast, posterior), forecast, line, odds_over, odds_under)
+    odds = odds_over if price["side"] == "OVER" else odds_under
+    return {**price, "ev_robust": robust_value(residuals, forecast, line, odds, posterior, price["side"]),
+            "fair_edge": price["fair_line"] - line}
+
+
+def robust_value(residuals, forecast: float, line: float, odds: float, posterior: Posterior, side: str) -> float:
+    """The robust EV of one side: its lower expected value at the two ends of the credible interval."""
     shape = np.asarray(residuals, dtype=float)
     shape = shape - np.median(shape)
-    over = price["side"] == "OVER"
     bounds = []
     for shift in posterior.interval:
         p_over, p_under, p_push = empirical_line_probabilities(shape, forecast + shift, line)
-        bounds.append(expected_value(p_over if over else p_under, p_push, odds_over if over else odds_under))
-    return {**price, "ev_robust": min(bounds), "fair_edge": price["fair_line"] - line}
+        bounds.append(expected_value(p_over if side == "OVER" else p_under, p_push, odds))
+    return min(bounds)
 
 
 def unchanged_reason(status: str | None, method: str | None, priced: str) -> str | None:
@@ -313,8 +324,14 @@ def unchanged_reason(status: str | None, method: str | None, priced: str) -> str
 
 
 def by_method(priced: Mapping, method: str) -> dict:
-    """A stored price as one of the two methods it holds. The shadow has no robust EV."""
-    if priced.get("method") == method:
+    """A stored price as one of the methods it holds. The shadow has no robust EV.
+
+    A line priced over player cases also holds the grade of its main case, which is the plain method. A line without
+    an uncertain player has the same price under both.
+    """
+    if priced.get("cases_method") and method == METHOD:
+        return {**priced, **priced["main"], "cases_method": None}
+    if priced.get("method") == method or (priced.get("method"), method) == (METHOD, CASES_METHOD):
         return dict(priced)
     if priced["shadow"]["method"] != method:
         raise ValueError(f"No stored price for the method {method}")

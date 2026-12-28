@@ -12,7 +12,7 @@ The project began as a personal Excel workbook. Since v5.0.0 it no longer uses E
 
 - **Summary** shows in plain words what the model's picks would have earned, as a scoreboard and not as advice.
 - **Today** shows the slate with the Champion and ensemble forecasts, fair odds, priced total lines and Q1.
-- **Inputs, Results and Settings** take total lines, Q1 lines, flags for missing core players, closing lines, manual scores and settings.
+- **Inputs, Results and Settings** take total lines, Q1 lines, player statuses (out or uncertain), closing lines, manual scores and settings.
 - **Operations** starts every operation, from Daily Update to training, model changes and backups.
 - **Evaluation, Models, Journal and Data status** show how the forecasts did, which model is live and whether the data is complete.
 
@@ -28,7 +28,7 @@ The app listens on 127.0.0.1 only. It writes `data/inputs` and its run records i
 
 ## Q1 Points Estimator
 
-**B0** is the league's first-quarter (Q1) share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. **B0 + offsets** shifts it for missing core players (0, 1 or 2+ per team). Typed Q1 lines get probabilities, expected value and a provisional label from the active Q1 model.
+**B0** is the league's first-quarter (Q1) share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. **B0 + offsets** shifts it for missing core players (0, 1 or 2+ per team). When a core player is uncertain, a Q1 line is graded by the worst of the possible lineups. Typed Q1 lines get probabilities, expected value and a provisional label from the active Q1 model.
 
 A standalone Ridge **Challenger** runs in shadow beside B0. It keeps Q1 forecasts independent of the full-game ensemble; it was not more accurate in research. A non-inferiority gate on common prospective games decides whether it may become the active model, and only after you confirm it. Run **Fit Q1 Model** and **Train Q1 Challenger** once before the first Daily Update and again after each new ensemble version or Champion change. [Q1 methodology](docs/METHODOLOGY.md#q1-points-estimator-v10)
 
@@ -72,6 +72,7 @@ Five more pre-registered studies are finished (Stages 8b, 11, 4, 12 and 5). None
 - **Uncertainty per game: stopped.** Neither variant could usefully tell certain from uncertain games before tipoff. The best gain was 0.30% CRPS against the required 0.5%, and one constant spread did as well. All games keep the same spread.
 - **Team points lines and betting strategies: no edge (Stage 12).** On 3,679 games of 2022–23 to 2024–25, home and away lines implied by the market total and spread miss by 8.84 points on average, the ensemble by 9.21. The best weight on the ensemble is 0.00 (95% interval −0.07 to 0.05). A and B grades on these lines won 49.6%, below the 54.1% needed at 1.85. Betting every pick, the best pick per game, the best per night or a random one all lost about 8 per 100 staked. These are implied lines of unknown timing, not real team lines.
 - **Starters versus bench in Q1: stopped.** Teams whose starters are much stronger than their bench score about a quarter of a point more in Q1 than forecast. That is too little to improve the forecast: its average error of 4.67 points does not change measurably.
+- **Handicaps: no estimator (Stage 16).** A model with rest, travel, altitude, Elo and recent form does not beat a coin against the handicap (11,863 games of 2012–13 to 2021–22), and the winner's odds add nothing proven. When one bookmaker's line stands at least 1 point apart from the median of the others, the side it favours won 55.3% of handicaps and 53.2% of totals in 2008–09 to 2017–18, but the confirmation test failed and the lines have no time stamps. No handicap grades are built. [Handicap protocol](docs/HANDICAP_PROTOCOL.md)
 
 [Player props protocol](docs/PLAYER_PROPS_PROTOCOL.md) · [P(over) shape protocol](docs/PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Team-strength protocol](docs/TEAM_STRENGTH_PROTOCOL.md) · [Game-uncertainty protocol](docs/GAME_UNCERTAINTY_PROTOCOL.md) · [Team-lines protocol](docs/TEAM_LINES_PROTOCOL.md) · [Q1 starters protocol](docs/Q1_STARTERS_PROTOCOL.md) · [Methodology](docs/METHODOLOGY.md#player-props-team-strength-game-uncertainty-team-lines-and-q1-starters-research)
 

@@ -6,18 +6,21 @@ depend on the grade: the Demo shows neither skill nor its absence.
 """
 
 import random
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 
-from ..bias_pricing import METHOD, PREVIOUS_METHOD
+from ..bias_pricing import CASES_METHOD, METHOD, PREVIOUS_METHOD
 from ..freshness import STALE
-from ..q1_market import CONFIRMED, Q1Revision
+from ..player_status import deciding_names, lineup_cases, return_text
+from ..q1_market import CONFIRMED, MARKETS, Q1Revision
 from ..v41_market import PRICED, Settled
 
 ODDS = 1.85
 FIRST_DAY, LAST_DAY = date(2025, 10, 28), date(2026, 1, 14)
 TIPS = (timedelta(hours=24, minutes=30), timedelta(hours=25), timedelta(hours=27, minutes=30))  # From 00:00 UTC.
 SEED = 13
+OLDER_METHOD_UNTIL = date(2025, 11, 9)  # Lines up to this date were stored with the previous pricing method.
+CASE_POINTS, CASE_EV = 0.6, 0.034  # What one more missing core player takes from his team, fictional.
 
 
 def tier(robust: float) -> str:
@@ -35,6 +38,38 @@ def price(line: float, side: str, robust: float, *, forecast: float) -> dict:
             "tier_reason": "Demo reason", "fair_line": round(forecast, 1), "min_odds": round(1 / chance, 3),
             "method": METHOD, "status": PRICED, "bias": None,
             "shadow": {"method": PREVIOUS_METHOD, "side": side, "ev": round(ev + 0.02, 4), "tier": tier(ev + 0.02)}}
+
+
+def older(priced: Mapping) -> dict:
+    """The same price as the previous method stored it: a plain EV, no robust EV and no comparison price."""
+    return {**priced, "ev_robust": None, "tier": tier(priced["ev"]), "method": None, "shadow": None}
+
+
+def over_cases(markets: Mapping[str, dict], stored: Mapping, flags: tuple[str, str]) -> tuple[dict, list[dict]]:
+    """Fictional prices over the lineups an uncertain player leaves open, or before a first game back."""
+    cases = lineup_cases(*flags, stored)
+    steps = [[("0", "1", "2+").index(getattr(case, side)) - ("0", "1", "2+").index(flags[place])
+              for place, side in enumerate(("home", "away"))] for case in cases]
+    output = {}
+    for market, priced in markets.items():
+        sign = -1 if priced["side"] == "OVER" else 1
+        lost = [sum(step) if market == "total" else step[("home", "away").index(market)] for step in steps]
+        values = [round(priced["ev_robust"] + sign * CASE_EV * count, 4) for count in lost]
+        worst = values.index(min(values))
+        main = {name: priced[name] for name in ("ev_robust", "tier", "tier_reason")}
+        grade, reason = tier(values[worst]), main["tier_reason"]
+        if grade != main["tier"]:
+            reason = f"depends on {deciding_names(stored, cases[0], cases[worst])}"
+        if returns := return_text(stored):
+            grade, reason = "PASS", returns
+        output[market] = {**priced, "cases_method": CASES_METHOD, "ev_robust": values[worst], "tier": grade,
+                          "tier_reason": reason, "main": main, "worst_case": worst,
+                          "cases": [{"side": priced["side"], "ev_robust": value} for value in values]}
+    points = [{"home": round(markets["home"]["forecast"] - CASE_POINTS * home, 2),
+               "away": round(markets["away"]["forecast"] - CASE_POINTS * away, 2)} for home, away in steps]
+    return output, [{"home_missing": case.home, "away_missing": case.away, "main": case.main, "who_plays": case.who,
+                     "points": {**point, "total": round(point["home"] + point["away"], 2)}}
+                    for case, point in zip(cases, points, strict=True)]
 
 
 def outcome(actual: float, priced: Mapping) -> dict:
@@ -64,25 +99,32 @@ def total_line(game: Mapping, tipoff: datetime, recorded: datetime, signal: Mapp
 
 def q1_lines(game: Mapping, tipoff: datetime, recorded: datetime, markets: Mapping[str, dict], *,
              actual: Mapping[str, int] | None = None, flags: tuple[str, str] = ("0", "0"),
-             base: str = "", model: str = "") -> Q1Revision:
-    """One stored Q1 input with its three priced lines, settled when ``actual`` is given."""
+             base: str = "", model: str = "", players: Mapping | None = None) -> Q1Revision:
+    """One stored Q1 input with its three priced lines, settled when ``actual`` is given. ``players`` holds the
+    uncertain and the returning players of both teams."""
+    cases: list[dict] = []
+    if players:
+        markets, cases = over_cases(markets, players, flags)
     entry = {**game, "tipoff_utc": tipoff.isoformat(), "revision": 1, "recorded_at_utc": recorded.isoformat(),
              "reason": "new", "late": False, "home_missing": flags[0], "away_missing": flags[1],
              "flag_status": CONFIRMED, "odds": ODDS, "notes": "", "input_id": f"{game['fixture_id']}:q1:r1",
-             **{f"{market}_line": priced["line"] for market, priced in markets.items()}}
+             **{f"{market}_line": priced["line"] for market, priced in markets.items()},
+             **({"case_players": dict(players)} if players else {})}
     signal = {"status": PRICED, "priced_variant": "b0_offsets", "source": "ensemble", "base_model_version": base,
               "q1_model_version": model, "forecast_generated_at_utc": (recorded - timedelta(minutes=30)).isoformat(),
               "markets": dict(markets), "b0": {"total": markets["total"]["forecast"]},
-              "b0_offsets": {"total": markets["total"]["forecast"]}}
+              "b0_offsets": {"total": markets["total"]["forecast"]}, **({"cases": cases} if cases else {})}
     graded = {market: outcome(actual[market], priced) if actual else {"kind": "pending"}
               for market, priced in markets.items()}
     return Q1Revision(entry, signal, "evaluated" if actual else "pending", graded, dict(actual) if actual else None)
 
 
-def season(teams: tuple[str, ...], *, version: str, model: str) -> tuple[list[Settled], list[Q1Revision]]:
-    """Three fictional games on six of every seven dates, each with a total line and three Q1 lines."""
+def season(teams: tuple[str, ...], *, version: str, model: str,
+           players: Callable[[list[dict]], dict[str, dict]] | None = None) -> tuple[list[Settled], list[Q1Revision]]:
+    """Three fictional games on six of every seven dates, each with a total line and three Q1 lines. ``players``
+    names the uncertain and the returning players by fixture."""
     draw = random.Random(SEED)
-    totals, q1 = [], []
+    totals, q1, waiting = [], [], []
 
     def priced(line: float, spread: float) -> dict:
         share, step = draw.random(), draw.random()
@@ -109,6 +151,8 @@ def season(teams: tuple[str, ...], *, version: str, model: str) -> tuple[list[Se
             line = 212 + draw.randrange(45) / 2
             home, away = 26 + draw.randrange(11) / 2, 25.5 + draw.randrange(11) / 2
             signal = priced(line, 18)
+            if day <= OLDER_METHOD_UNTIL:
+                signal = older(signal)
             stale = number % 41 == 0
             if stale:
                 signal.update(status=STALE, tier="PASS", tier_reason=STALE, ev_robust=None, ev=None, p_over=None,
@@ -118,6 +162,13 @@ def season(teams: tuple[str, ...], *, version: str, model: str) -> tuple[list[Se
             actual = {"home": round(draw.gauss(home, 6)), "away": round(draw.gauss(away, 6))}
             actual["total"] = actual["home"] + actual["away"]
             markets = {"total": priced(home + away, 8), "home": priced(home, 6), "away": priced(away, 6)}
-            q1.append(q1_lines(game, tipoff, recorded + timedelta(minutes=5), markets, actual=actual,
-                               flags=("1" if number % 5 == 0 else "0", "0"), base=version, model=model))
+            if day <= OLDER_METHOD_UNTIL:
+                markets = {market: older(markets[market]) for market in MARKETS}
+            waiting.append((game, tipoff, recorded + timedelta(minutes=5), markets, actual,
+                            ("1" if number % 5 == 0 else "0", "0")))
+    named = players([{**game, "tipoff_utc": tipoff.isoformat(), "recorded": recorded.isoformat()}
+                     for game, tipoff, recorded, *_ in waiting]) if players else {}
+    for game, tipoff, recorded, markets, actual, flags in waiting:
+        q1.append(q1_lines(game, tipoff, recorded, markets, actual=actual, flags=flags, base=version, model=model,
+                           players=None if recorded >= tipoff else named.get(game["fixture_id"])))
     return totals, q1

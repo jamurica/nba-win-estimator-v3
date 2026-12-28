@@ -3,13 +3,14 @@
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator.app import notes, ui
+from nba_win_estimator.app import notes, player_rows, today_rows, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, span
 from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
 
 RANGE_LABELS = {"home": "home", "away": "away", "total": "total", "margin": "margin", "home_win": "home win"}
 MODELS = ("Champion", *COMPONENTS, "ensemble")
+ADVANCED = "today_advanced"  # One choice for both tabs, kept as long as the browser session.
 INTERVALS = {"home_points": "Home points", "away_points": "Away points", "margin": "Home margin", "total": "Total"}
 
 ui.page_header("Today", "Forecasts issued before tipoff, one row per game. NBA dates are US Eastern; tipoff is "
@@ -46,6 +47,39 @@ for row in slate:
     row["wide_ranges"] = ", ".join(label for metric, label in RANGE_LABELS.items()
                                    if row.get(f"range_wide_{metric}") == "1")
 
+q1 = ui.table("q1_forecasts")
+q1_rows = [row for row in q1.rows if row.get("row_type") == "game" and row.get("game_date") == day] \
+    if ui.available(q1, quiet=True) else []
+q1_of = {row.get("fixture_id"): row for row in q1_rows}
+
+
+def _keep(key: str) -> None:
+    st.session_state[ADVANCED] = bool(st.session_state[key])
+
+
+def _advanced(tab: str) -> bool:
+    """The switch between the short view and the full tables, the same in both tabs."""
+    key = f"today_advanced_{tab}"
+    st.session_state[key] = st.session_state.get(ADVANCED, False)
+    return st.toggle("Advanced stats", key=key, on_change=_keep, args=(key,),
+                     help="The full tables of Total lines and Q1: every price, probability, EV, reason, result and time.")
+
+
+def _returns(rows: list[dict]) -> None:
+    """Warn about players who may play their first game after a long absence."""
+    found = [f"- {row['matchup']}: {text}" for row in rows
+             if (text := (q1_of.get(row.get("fixture_id")) or {}).get("returning_players"))]
+    if found:
+        st.warning("\n".join(found) + f"\n\n{notes.RETURN_TOTAL_TEXT}", title="First game back",
+                   icon=":material/personal_injury:")
+
+
+def _short(rows: list[dict], alt: str) -> None:
+    st.markdown(notes.SIGNAL_LINE)
+    st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt=alt)
+    st.caption(f"{notes.CAUTIOUS_EV_TEXT} The grade uses it.")
+
+
 forecasts, lines, q1_tab, detail = st.tabs(["Forecasts", "Total lines", "Q1", "Game detail"])
 
 with forecasts:
@@ -68,8 +102,19 @@ with forecasts:
     ui.fair_odds_note()
 
 with lines:
+    advanced = _advanced("lines")
     priced = [row for row in slate if row.get("market_line")]
-    if priced:
+    _returns(priced)
+    if not advanced:
+        if not priced:
+            st.info("No total line is stored for this date. Enter lines on the Inputs page.")
+        _short(today_rows.total_rows(slate), "Each game with its points, its total line, the pick and the grade")
+        if champion := today_rows.champion_only(slate):
+            st.caption(f"Champion points, because no ensemble forecast was issued: {', '.join(champion)}.")
+        if moved := today_rows.earlier_priced(slate):
+            st.caption(f"Priced on an earlier forecast, with this total: {', '.join(moved)}. The pick and the EV stay as "
+                       "they were stored; the points are the newest ones.")
+    elif priced:
         prices = ui.t2_prices()
         st.subheader("Price (T2 shrink to line)")
         ui.show([{**row, **{f"t2_{key}": value for key, value in prices.get(row.get("fixture_id"), {}).items()}}
@@ -94,10 +139,12 @@ with lines:
         ui.tier_note()
 
 with q1_tab:
-    q1 = ui.table("q1_forecasts")
-    q1_rows = [row for row in q1.rows if row.get("row_type") == "game" and row.get("game_date") == day] \
-        if ui.available(q1, quiet=True) else []
-    if q1_rows:
+    advanced = _advanced("q1")
+    if q1_rows and not advanced:
+        _short(today_rows.q1_rows(q1_rows), "Each game with its Q1 points and the best of its Q1 lines")
+        st.caption("The pick is the best of the game's three Q1 lines: the highest grade, then the highest cautious EV, "
+                   "then total, home, away. Game detail shows all three.")
+    elif q1_rows:
         ui.show(q1_rows, {
             "matchup": "Game", "tipoff_pl": "Tipoff", "source": "Base", "home_missing": "Home missing",
             "away_missing": "Away missing", "flag_status": "Flags", "offsets_home": "Home Q1",
@@ -107,8 +154,10 @@ with q1_tab:
                 (f"{market}_line", f"{market.capitalize()} line"), (f"{market}_side", f"{market.capitalize()} side"),
                 (f"{market}_p_over", f"{market.capitalize()} P(over)"), (f"{market}_ev", f"{market.capitalize()} EV"),
                 (f"{market}_ev_robust", f"{market.capitalize()} EV robust"),
-                (f"{market}_tier", f"{market.capitalize()} {notes.TIER_LABEL.lower()}"))},
-            "signal_status": "Status",
+                (f"{market}_tier", f"{market.capitalize()} {notes.TIER_LABEL.lower()}"),
+                (f"{market}_tier_reason", f"{market.capitalize()} reason"),
+                (f"{market}_result", f"{market.capitalize()} result"))},
+            "signal_status": "Status", "uncertain_players": "Uncertain players", "returning_players": "First game back",
         }, formats={"offsets_home": ui.POINTS, "offsets_away": ui.POINTS, "offsets_total": ui.POINTS,
                     **{f"{market}_line": ui.POINTS for market in ("total", "home", "away")},
                     **{f"{market}_p_over": ui.PROBABILITY for market in ("total", "home", "away")},
@@ -195,14 +244,25 @@ with detail:
         st.caption("No line and no ladder for this game.")
     else:
         st.caption("No T2 ladder: the stored line has no T2 price (see its status above), or the game has started.")
-    q1_flags = ui.table("q1_forecasts")
-    flags = next((row for row in q1_flags.rows if row.get("fixture_id") == fixture and row.get("row_type") == "game"),
-                 None) if ui.available(q1_flags, quiet=True) else None
+    flags = q1_of.get(fixture)
     depleted = notes.lineup_side(flags)
     if depleted:
         st.warning(notes.LINEUP_NOTE.format(side=depleted), icon=":material/groups:")
+    _returns([game])
 
     st.subheader("Q1")
+    for text in today_rows.q1_lines(flags):
+        st.markdown(f"- {text}")
+    case_table = ui.table("q1_cases")
+    cases = [row for row in case_table.rows if row.get("fixture_id") == fixture and row.get("game_date") == day] \
+        if ui.available(case_table, quiet=True) else []
+    if len(cases) > 1:
+        shown, other_side = today_rows.case_rows(cases)
+        st.markdown("**Possible lineups**")
+        st.table(pd.DataFrame(shown), hide_index=True, border="horizontal",
+                 alt="Each possible lineup with its Q1 points and the cautious EV of each stored line")
+        st.caption(notes.CASES_TEXT + (f" Another case favours the other side here: {', '.join(other_side)}."
+                                       if other_side else ""))
     scenarios = ui.table("q1_scenarios")
     grid = [row for row in scenarios.rows if row.get("fixture_id") == fixture] \
         if ui.available(scenarios, quiet=True) else []
@@ -225,12 +285,14 @@ with detail:
                 formats={"offset": "%+.0f", "line": ui.POINTS, "p_over": ui.PROBABILITY, "p_under": ui.PROBABILITY,
                          "min_odds_over": ui.ODDS, "min_odds_under": ui.ODDS, "entered_line": ui.POINTS},
                 key="detail_q1_ladder")
-    core = ui.table("q1_core_players")
-    players = [row for row in core.rows if row.get("fixture_id") == fixture] if ui.available(core, quiet=True) else []
+    players = player_rows.game_players(game)
     if players:
-        st.caption("Core players behind the missing-core flags")
-        ui.show(players, {"side": "Side", "team_id": "Team", "rank": "Rank", "athlete_name": "Player",
-                          "window_minutes": "Minutes", "window_games": "Games", "boxes_through": "Box scores through"},
-                formats={"rank": ui.COUNT, "window_minutes": "%.0f", "window_games": ui.COUNT}, key="detail_core")
+        st.caption(f"Players of both teams with the status stored in the journal. {player_rows.CORE_NOTE}")
+        ui.show(players, {"team": "Team", "player": "Player", "group": "Group", "status": "Stored status",
+                          "detail": "Minutes or absence", "played": "Played", "through": "Box scores through"},
+                key="detail_players", alt="The listed players of both teams with their stored status")
+        for player in players:
+            if player["back"]:
+                st.caption(f"{player['player']} is {player['detail']}. This is only a note: no model knows about it.")
     if not (grid or q1_steps or players):
         st.caption("No Q1 forecast for this game.")

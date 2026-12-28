@@ -38,6 +38,14 @@ def _render(page: str) -> AppTest:
     return app
 
 
+def _full_today() -> AppTest:
+    """The Today page with the switch to its full tables on."""
+    app = _render("today")
+    app.toggle(key="today_advanced_lines").set_value(True).run()
+    assert not app.exception
+    return app
+
+
 @pytest.fixture
 def demo(tmp_path, monkeypatch):
     folder = tmp_path / "demo"
@@ -56,7 +64,7 @@ def test_every_page_renders_on_demo_data_and_writes_nothing(demo, page):
 
 
 def test_today_shows_the_honesty_notes_tier_label_and_stale_flag(demo):
-    app = _render("today")
+    app = _full_today()
     texts = _texts(app)
     assert notes.TIER_NOTE in texts and notes.FAIR_ODDS_TEXT in texts
     # The slate is fresh; the stale saved forecast is on an earlier date.
@@ -73,7 +81,7 @@ def test_today_separates_the_t2_price_from_the_unproven_model_signal(demo):
     from nba_win_estimator.app.paths import AppPaths
     from nba_win_estimator.total_shrink import setting
 
-    app = _render("today")
+    app = _full_today()
     headers = [element.value for element in app.subheader]
     assert "Price (T2 shrink to line)" in headers and "Model signal (unproven, tracked for CLV)" in headers
     texts = _texts(app)
@@ -120,13 +128,18 @@ def test_models_shows_drift_warnings_and_evaluation_compares_t2(demo):
     table = next(frame.value for frame in evaluation.dataframe if "Log loss, T2" in frame.value.columns)
     assert {"Log loss, stored price", "Log loss, 0.5", "Brier, T2"} <= set(table.columns)
     assert "Pricing method" in [box.label for box in evaluation.selectbox]
+    method = evaluation.selectbox(key="q1m_method")
+    assert set(method.options) == {"As recorded", "Robust bias v1", "Calibration median", "Robust bias v1 with player cases"}
+    players = next(frame.value for frame in evaluation.dataframe if "Marked before tipoff" in frame.value.columns)
+    assert players["Player games"].tolist() == [24, 17, 5] and players["Share played"].isna().all()
+    assert "No conclusion below 50 players (23 so far)" in players["Note"].tolist()
 
 
 def test_today_q1_tab_shows_the_exported_ev_and_robust_ev_of_every_q1_line(demo):
     from nba_win_estimator.app import data
     from nba_win_estimator.app.paths import AppPaths
 
-    app = _render("today")
+    app = _full_today()
     shown = next(frame.value for frame in app.dataframe if "Total EV robust" in frame.value.columns)
     day = app.radio(key="today_date").value
     exported = {row["matchup"]: row for row in data.read_table(AppPaths(demo, True), "q1_forecasts").rows
