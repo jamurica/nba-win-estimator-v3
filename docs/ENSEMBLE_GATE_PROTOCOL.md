@@ -144,3 +144,23 @@ The maintainer decided these points after the independent review of the gate cod
 **Statuses.** Add *No longer valid* to the ensemble statuses. *Rejected* marks an ensemble removed by the earlier rollback rule; *Retired* an ensemble that was Active under this protocol and was replaced. Operation 8 offers an ensemble only while it is *Eligible*.
 
 **Edge cases found by the review of these changes.** After the first decision, if no ensemble is Active (a rollback with nothing to restore), no Q1 B0 is in force: Q1 is not priced until an ensemble is Active again and 16 has fitted it. A pass that does not record the Active it was measured against is not valid, and an activation built on one is refused.
+
+## Amendment 2026-12-28: what counts, one verdict per season, corrected results
+
+Written before the first Candidate under this protocol was trained, so no live forecast of a Candidate and no gate sample existed. No limit, sample size, interval or statistic changed. The code of v5.4.0 counted differently from this protocol in the three cases of the first section; the code now follows it.
+
+**What the count does in three cases.**
+
+- *The real start of a game.* "Before tip-off" means before the game really began. When the accepted result shows a start earlier than the scheduled one, a forecast issued between the two does not count, and the newest one before the real start is used. A game without any forecast of both ensembles before its real start is dropped.
+- *A result after 72 hours.* A game without an accepted result 72 hours after its forecast tip-off is dropped for good. A result that arrives later is stored and used everywhere else, but it does not bring the game back into the count. A pause of more than 72 hours in the Daily Updates therefore drops the games of the last slate before the pause.
+- *The day of the start.* The journal stores a forecast only when it differs from the previous one. On the day a Candidate is registered, or the Active changes, the first update repeats the Active's earlier forecast of the day, and nothing new is stored for it. That repeated forecast counts as issued at that update when the Candidate's row of the same update was built on the same inputs and the same schedule. Without this reading the first slate would be lost although both ensembles had forecast it.
+
+**A loss that is not a finite number.** A NaN or an infinite number in any of the five series of losses is a technical fault, not a measurement. It never passes a condition. The update reports the number of such games and gives no verdict, and the registry refuses a verdict whose numbers are not finite. The Candidate keeps its state until the fault is repaired.
+
+**One verdict per season.** One Candidate per season gets a verdict. Another one can be trained in the same season only when the first one failed for a technical reason before its verdict. A second training in a season therefore needs the technical reason as a text, which the registry keeps, and a confirmation: it replaces the Candidate that is counting for good, and the count starts again at zero. After a verdict, Pass or Fail, operation 12 refuses another ensemble until the next season. The reason is multiple testing: an equal Candidate passes about three times in four, and a slightly worse one would pass sooner or later if it could try often enough. The season is that of the NBA date on which operation 12 runs.
+
+**A rollback is final for the ensemble it removes.** An ensemble that was Active and was rolled back cannot be activated again: its pass was measured against an Active that has changed since. Together with the rule above, no other ensemble can be activated in that season after a rollback.
+
+**Results corrected after a training.** Operation 16 replays an ensemble on the results it was trained on and compares its stored residuals. Those results are read from the journal as they were at the training. A result corrected since then therefore no longer stops operation 16, and the ensemble itself stays as it was trained. Up to five corrected games are allowed. They are named with their effect and need a confirmation. More than five, or a game that is missing or was added, still stops the operation. This is the rule the training of M5b already has. The Q1 model is fitted on the results of today.
+
+**Pricing after a change.** After an activation or a rollback only the newest forecast of the Active ensemble prices a new total line, and only the Q1 forecast on that ensemble prices a new Q1 line, including every possible lineup. When there is none for the game yet, the entry is not stored and says "Run Daily Update first". Prices stored before the change stay as they are.
