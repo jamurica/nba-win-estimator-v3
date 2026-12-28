@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from season_world import ACTIVE, CANDIDATE, SeasonWorld
 
 from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
 from nba_win_estimator.app_inputs import request_errors
@@ -28,6 +29,7 @@ from nba_win_estimator.ensemble_gate import (
 )
 from nba_win_estimator.forecast_ledger import (
     LedgerSnapshot,
+    accepted_in_time,
     read_snapshot,
     utc_text,
     write_csv,
@@ -248,6 +250,35 @@ def test_verdict_passes_an_equal_candidate_and_fails_each_condition():
     assert not elo_only["passed"] and elo_only["reasons"] == [elo_only["reasons"][0]] and "Elo" in elo_only["reasons"][0]
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("place", range(5))
+def test_a_loss_that_is_not_a_finite_number_never_passes(value, place):
+    days = _days([10] * 30)
+    series = [np.full(300, 0.6), np.full(300, 0.55), np.full(300, 0.7), np.full(300, 14.0), np.full(300, 13.0)]
+    assert gate_verdict(days, *series)["passed"]
+    series[place] = np.where(np.arange(300) == 7, value, series[place])
+    with np.errstate(invalid="ignore"):
+        verdict = gate_verdict(days, *series)
+    assert not verdict["passed"] and verdict["reasons"] != ["passed"]
+
+
+@pytest.mark.parametrize(("rows", "field"), [
+    ("forecasts", "p_selected_home"), ("forecasts", "p_elo"), ("forecasts", "projected_total"),
+    ("candidate_forecasts", "p_selected_home"), ("candidate_forecasts", "projected_total")])
+def test_a_missing_number_gives_no_verdict_and_names_the_game(registry, tmp_path, rows, field):
+    registry.add(FIRST, NOW)
+    start = date(2026, 12, 20)
+    snapshot = _snapshot([(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)])
+    getattr(snapshot, rows)[7][field] = float("nan")
+    moment = datetime(2027, 1, 25, tzinfo=UTC)
+    with pytest.raises(ValueError, match=r"No verdict: the loss of 1 of 300 games is not a finite number "
+                                         r"\(NYK @ BOS \(2026-12-20\)\)"):
+        gate_step(registry.path, tmp_path, snapshot, DAY, now=moment)
+    assert ensemble_roles(registry.path, DAY, as_of=moment).state == "Counting"  # The Candidate has no verdict.
+    with pytest.raises(ValueError, match="not finite"):
+        record_gate_verdict(registry.path, DAY, FIRST, {**PASSED, "log_loss_interval": [0.0, float("nan")]}, as_of=moment)
+
+
 def _row(fixture, day, tipoff, issued, *, version, role="ensemble", p=0.6, total=220.0, fresh=True):
     return {"fixture_id": fixture, "game_date": day.isoformat(), "home_team_id": "BOS", "away_team_id": "NYK",
             "tipoff_utc": tipoff.isoformat(), "generated_at_utc": issued.isoformat(), "forecast_id": f"{fixture}{role}",
@@ -285,10 +316,97 @@ def test_postponed_moved_and_late_games_are_dropped_and_counted():
     assert not gate_games(snapshot, LEGACY, FIRST, datetime(2027, 1, 7, tzinfo=UTC), now=tip)
 
 
+def test_a_game_that_begins_early_counts_with_the_forecasts_made_before_it():
+    day, tip = date(2027, 1, 5), datetime(2027, 1, 5, 23, tzinfo=UTC)
+    snapshot = _snapshot([(day, "final", True)])
+    for rows, version, role in ((snapshot.forecasts, LEGACY, "ensemble"), (snapshot.candidate_forecasts, FIRST, "candidate")):
+        rows.append({**_row("g0", day, tip, tip - timedelta(minutes=10), version=version, role=role, p=0.9),
+                     "forecast_id": f"late-{role}"})
+    after = tip + timedelta(hours=5)
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)
+    assert game.status == "common" and game.active["p_selected_home"] == game.candidate["p_selected_home"] == 0.9
+    snapshot.results[0]["tipoff_utc"] = (tip - timedelta(minutes=30)).isoformat()
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)  # The last forecasts came 20 minutes after the start.
+    assert game.status == "common" and (game.active["p_selected_home"], game.candidate["p_selected_home"]) == (0.6, 0.62)
+    snapshot.results[0]["tipoff_utc"] = (tip - timedelta(hours=4)).isoformat()
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)
+    assert game.status == "dropped"  # No forecast was made before it began.
+
+
+def test_a_forecast_repeated_by_the_first_update_after_the_start_counts():
+    day, tip = date(2027, 1, 5), datetime(2027, 1, 5, 23, tzinfo=UTC)
+    start = tip - timedelta(hours=2)
+    snapshot = _snapshot([(day, "final", True)])
+    active, candidate = snapshot.forecasts[0], snapshot.candidate_forecasts[0]
+    candidate["generated_at_utc"] = (start + timedelta(minutes=30)).isoformat()
+    same = {"input_sha256": "a" * 64, "schedule_revision_sha256": "b" * 64}
+    active.update(same)
+    candidate.update(same)
+    game, = gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+    assert game.status == "common" and game.active is active
+    for key in same:  # Another input or schedule entry: the Active's forecast is from before the start only.
+        candidate[key] = "c" * 64
+        assert not gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+        candidate[key] = same[key]
+    candidate["generated_at_utc"] = active["generated_at_utc"]
+    assert not gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+
+
 def replace_fixture(snapshot, fixture_id, **changes):
     fixtures = [{**row, **changes} if row["fixture_id"] == fixture_id else row for row in snapshot.fixtures]
     return LedgerSnapshot(snapshot.forecasts, snapshot.results, fixtures, [],
                           candidate_forecasts=snapshot.candidate_forecasts)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return SeasonWorld(tmp_path, monkeypatch)
+
+
+def _statuses(world):
+    now = datetime.fromisoformat(world.clock.moment.isoformat())
+    return {game.fixture_id: game.status for game in gate_games(
+        world.journal, ACTIVE, CANDIDATE, datetime(2027, 1, 5, 12, tzinfo=UTC), now=now,
+        ledger=world.exports / "forecast_ledger.sqlite3")}
+
+
+@pytest.mark.parametrize(("arrives", "status"), [("2027-01-08", "common"), ("2027-01-09", "dropped")])
+def test_a_result_that_comes_after_72_hours_does_not_bring_a_game_back(world, arrives, status):
+    """The updates run at 17:00, 65 to 67 hours after the tip-off on the third day and 89 to 91 on the fourth."""
+    game, *others = world.slate("2027-01-05")
+    world.daily("2027-01-05")
+    game.fields = {"status_state": "in_progress", "home_team_score": 90, "visitor_team_score": 88}
+    for day in ("2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"):
+        game.fields = {} if day >= arrives else game.fields
+        world.daily(day)
+        found = _statuses(world)
+        assert found[f"bdl:{game.number}"] == ("pending" if day < arrives and day < "2027-01-09" else status)
+        assert all(found[f"bdl:{other.number}"] == "common" for other in others)
+    assert world.table("ensemble_gate.csv")[0]["dropped_games"] == str(int(status == "dropped"))
+
+
+def test_a_result_in_dispute_at_72_hours_is_no_accepted_result(world):
+    disputed, corrected, *_ = world.slate("2027-01-05")
+    for day in ("2027-01-05", "2027-01-06"):
+        world.daily(day)
+    ledger, key = world.exports / "forecast_ledger.sqlite3", f"bdl:{disputed.number}"
+    deadline = disputed.tip + DROP_AFTER
+    # A corrected score was accepted all along; a final that was taken back at 72 hours was not.
+    row = world.row(corrected)
+    corrected.fields = {"home_team_score": row["home_team_score"] + 1, "home_q4": row["home_q4"] + 1}
+    disputed.fields = {"status_state": "in_progress"}
+    for day in ("2027-01-07", "2027-01-08", "2027-01-09"):
+        disputed.fields = {} if day == "2027-01-09" else disputed.fields
+        world.daily(day)
+    assert key in {row["fixture_id"] for row in world.journal.results}
+    now = datetime(2027, 1, 10, tzinfo=UTC)
+    games = {f"bdl:{game.number}": game.tip + DROP_AFTER for game in world.slate("2027-01-05")}
+    results = world.journal.results
+    assert set(games) - accepted_in_time(ledger, results, games, now=now) == {key}
+    for moment in (deadline, deadline - timedelta(days=2, hours=12), deadline + timedelta(days=1)):
+        assert (key in accepted_in_time(ledger, results, {key: moment}, now=now)) == (
+            key in {row["fixture_id"] for row in read_snapshot(ledger, now=moment).results})
+    assert _statuses(world)[key] == "dropped" and _statuses(world)[f"bdl:{corrected.number}"] == "common"
 
 
 def test_the_verdict_waits_for_pending_games_up_to_the_sample_date():

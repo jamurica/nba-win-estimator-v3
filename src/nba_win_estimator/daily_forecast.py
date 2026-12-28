@@ -720,7 +720,7 @@ def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: da
     try:
         status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
                                 problem=problem if problem or forecasting else None))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         status["ensemble_gate_error"] = f"The ensemble gate was not evaluated, so Models shows the earlier count. {error}"
     if "ensemble_gate_verdict" in status:
         # This update exported the registry before the verdict, and activation reads the Candidate's status from it.

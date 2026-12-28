@@ -14,8 +14,9 @@ from pathlib import Path
 import numpy as np
 
 from .current_data import INACTIVE_STATES, utc_datetime
-from .forecast_ledger import LedgerSnapshot, utc_text, write_csv
+from .forecast_ledger import LedgerSnapshot, accepted_in_time, utc_text, write_csv
 from .freshness import FreshnessIndex
+from .game_problems import game_name
 
 GATE_FILE = "ensemble_gate.csv"
 SAMPLE_GAMES = 300
@@ -80,12 +81,14 @@ def date_bootstrap(days: Sequence[date], *values: np.ndarray, resamples: int = R
 def gate_verdict(days: Sequence[date], active_ll: np.ndarray, candidate_ll: np.ndarray, elo_ll: np.ndarray,
                  active_ae: np.ndarray, candidate_ae: np.ndarray, *, resamples: int = RESAMPLES,
                  seed: int = SEED) -> dict:
-    """Pass when both upper 95% bounds are within the limits and the Candidate is not worse than Elo."""
+    """Pass when every loss is a finite number, both upper 95% bounds are within the limits and the Candidate is not
+    worse than Elo."""
+    finite = all(np.isfinite(values).all() for values in (active_ll, candidate_ll, elo_ll, active_ae, candidate_ae))
     d_ll = np.asarray(candidate_ll) - np.asarray(active_ll)
     d_ae = np.asarray(candidate_ae) - np.asarray(active_ae)
     (ll_low, ll_high), (ae_low, ae_high) = date_bootstrap(days, d_ll, d_ae, resamples=resamples, seed=seed)
     candidate, elo = float(np.mean(candidate_ll)), float(np.mean(elo_ll))
-    reasons = []
+    reasons = [] if finite else ["a loss is not a finite number"]
     if ll_high > LOG_LOSS_LIMIT:
         reasons.append(f"log-loss difference upper bound {ll_high:+.4f} above +{LOG_LOSS_LIMIT:.3f}")
     if ae_high > TOTAL_MAE_LIMIT:
@@ -115,17 +118,42 @@ class GateGame:
     result: dict | None
 
 
-def _newest(rows, start: datetime) -> dict[str, dict]:
-    newest: dict[str, dict] = {}
+def _issued(row: Mapping) -> datetime:
+    return utc_datetime(row["generated_at_utc"])
+
+
+def _same_update(active: Mapping, candidate: Mapping) -> bool:
+    """Whether one update issued both: the same inputs for the same schedule entry."""
+    return bool(active.get("input_sha256")) and all(
+        active.get(key) == candidate.get(key) for key in ("input_sha256", "schedule_revision_sha256"))
+
+
+def _by_fixture(rows) -> dict[str, list[dict]]:
+    """The prospective forecasts made before the tip-off they name, oldest first."""
+    found: dict[str, list[dict]] = {}
     for row in rows:
-        issued, tipoff = utc_datetime(row["generated_at_utc"]), utc_datetime(row["tipoff_utc"])
-        if row.get("forecast_kind", "prospective") != "prospective" or not start <= issued < tipoff:
-            continue
-        older = newest.get(row["fixture_id"])
-        if older is None or (row["generated_at_utc"], row["forecast_id"]) > (older["generated_at_utc"],
-                                                                             older["forecast_id"]):
-            newest[row["fixture_id"]] = row
-    return newest
+        if row.get("forecast_kind", "prospective") == "prospective" and _issued(row) < utc_datetime(row["tipoff_utc"]):
+            found.setdefault(row["fixture_id"], []).append(row)
+    return {key: sorted(rows, key=lambda row: (row["generated_at_utc"], row["forecast_id"]))
+            for key, rows in found.items()}
+
+
+def _newest(actives: Sequence[dict], candidates: Sequence[dict], start: datetime,
+            played: datetime | None) -> tuple[dict, dict] | None:
+    """The newest forecast of each ensemble issued from ``start`` and before the game began, or None without a pair.
+
+    The journal keeps a forecast that a later update repeats unchanged under its first time. So a forecast of the
+    Active from before ``start`` was issued again from ``start`` on when the Candidate has one of the same update.
+    A game that began before its scheduled time ends the forecasts there; without a pair before it, the last pair
+    before the scheduled time is returned, which ``gate_games`` drops.
+    """
+    def pair(limit: datetime | None) -> tuple[dict, dict] | None:
+        later = [row for row in candidates if _issued(row) >= start and (limit is None or _issued(row) < limit)]
+        earlier = [row for row in actives if (limit is None or _issued(row) < limit) and (
+            _issued(row) >= start or any(_same_update(row, other) for other in later))]
+        return (earlier[-1], later[-1]) if earlier and later else None
+
+    return pair(played) or pair(None)
 
 
 def _same_game(forecast: Mapping, other: Mapping) -> bool:
@@ -133,21 +161,31 @@ def _same_game(forecast: Mapping, other: Mapping) -> bool:
 
 
 def gate_games(snapshot: LedgerSnapshot, active: str, candidate: str, start: datetime, *,
-               now: datetime) -> list[GateGame]:
+               now: datetime, ledger: Path | None = None) -> list[GateGame]:
     """Every regular-season home-venue game with forecasts of both versions issued from ``start``, classified.
 
-    The newest forecast of each before tip-off is used. A postponed, cancelled, moved or still unsettled game 72
-    hours after its forecast tip-off is dropped; it never holds the verdict back beyond that.
+    The newest forecast of each before tip-off is used. A postponed, cancelled or moved game, and one without an
+    accepted result 72 hours after its forecast tip-off, is dropped; it never holds the verdict back beyond that, and
+    a result that comes later does not bring it back. ``ledger`` is the journal that tells when a result was accepted.
     """
-    actives = _newest((row for row in snapshot.forecasts
-                       if row.get("variant") == "ensemble" and row["model_version"] == active), start)
-    candidates = _newest((row for row in snapshot.candidate_forecasts if row["model_version"] == candidate), start)
+    actives = _by_fixture(row for row in snapshot.forecasts
+                          if row.get("variant") == "ensemble" and row["model_version"] == active)
+    candidates = _by_fixture(row for row in snapshot.candidate_forecasts if row["model_version"] == candidate)
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     results = {row["fixture_id"]: row for row in snapshot.results}
     freshness = FreshnessIndex(snapshot)
-    games = []
+    pairs = {}
     for fixture_id in sorted(set(actives) & set(candidates)):
-        first, second = actives[fixture_id], candidates[fixture_id]
+        played = (results.get(fixture_id) or {}).get("tipoff_utc")
+        pair = _newest(actives[fixture_id], candidates[fixture_id], start, utc_datetime(played) if played else None)
+        if pair is not None:
+            pairs[fixture_id] = pair
+    deadlines = {key: utc_datetime(first["tipoff_utc"]) + DROP_AFTER for key, (first, _) in pairs.items()
+                 if key in results}
+    overdue = {key: deadline for key, deadline in deadlines.items() if deadline <= now}
+    late = set(overdue) - accepted_in_time(ledger, snapshot.results, overdue, now=now) if ledger is not None and overdue else set()
+    games = []
+    for fixture_id, (first, second) in pairs.items():
         fixture, result = fixtures.get(fixture_id, {}), results.get(fixture_id)
         if (result or fixture).get("stage", "regular") != "regular" or (result or fixture).get("neutral_site"):
             continue
@@ -157,7 +195,7 @@ def gate_games(snapshot: LedgerSnapshot, active: str, candidate: str, start: dat
         if result is not None and not moved and result.get("tipoff_utc"):
             moved = not max(utc_datetime(first["generated_at_utc"]), utc_datetime(second["generated_at_utc"])) \
                 < utc_datetime(result["tipoff_utc"])
-        if moved or fixture.get("fixture_state") in INACTIVE_STATES:
+        if moved or fixture_id in late or fixture.get("fixture_state") in INACTIVE_STATES:
             status = "dropped"
         elif result is not None:
             stale = freshness.is_stale(first) or freshness.is_stale({**second, "variant": "ensemble"})
@@ -191,14 +229,21 @@ def evaluate(games: Sequence[GateGame]) -> tuple[dict, dict | None]:
     chosen = [game for game in common if game.game_date <= end]
     won = [game.result["home_score"] > game.result["away_score"] for game in chosen]
     actual = np.asarray([game.result["home_score"] + game.result["away_score"] for game in chosen], dtype=float)
-    evidence = gate_verdict(
-        [game.game_date for game in chosen],
+    losses = (
         log_losses([game.active["p_selected_home"] for game in chosen], won),
         log_losses([game.candidate["p_selected_home"] for game in chosen], won),
         log_losses([game.active["p_elo"] for game in chosen], won),
-        np.abs(actual - [game.active["projected_total"] for game in chosen]),
-        np.abs(actual - [game.candidate["projected_total"] for game in chosen]),
+        np.abs(actual - np.asarray([game.active["projected_total"] for game in chosen], dtype=float)),
+        np.abs(actual - np.asarray([game.candidate["projected_total"] for game in chosen], dtype=float)),
     )
+    broken = [game for game, *values in zip(chosen, *losses, strict=True) if not np.isfinite(values).all()]
+    if broken:
+        # A technical fault, not a verdict on the Candidate: nothing is recorded, and another one may be trained.
+        names = "; ".join(game_name(game.active["home_team_id"], game.active["away_team_id"], game.game_date)
+                          for game in broken[:5])
+        raise ValueError(f"No verdict: the loss of {len(broken)} of {len(chosen)} games is not a finite number "
+                         f"({names}{' and more' if len(broken) > 5 else ''})")
+    evidence = gate_verdict([game.game_date for game in chosen], *losses)
     evidence.update(sample_end_date=end.isoformat(), dropped_games=counts["dropped_games"],
                     stale_games=counts["stale_games"], fixture_ids=[game.fixture_id for game in chosen])
     return {**counts, "sample_end_date": end.isoformat()}, evidence
@@ -242,7 +287,9 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
                    q1_ready=int(has_q1_for_base(data_dir, roles.candidate)))
         verdict = roles.verdict
         if verdict is None and roles.active is not None:
-            counts, evidence = evaluate(gate_games(snapshot, roles.active, roles.candidate, roles.gate_start, now=now))
+            ledger = output / "forecast_ledger.sqlite3"
+            counts, evidence = evaluate(gate_games(snapshot, roles.active, roles.candidate, roles.gate_start, now=now,
+                                                   ledger=ledger if ledger.is_file() else None))
             row.update(counts)
             if evidence is not None:
                 verdict = record_gate_verdict(data_dir, day, roles.candidate,

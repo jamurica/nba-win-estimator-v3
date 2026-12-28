@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -570,6 +571,10 @@ def record_gate_verdict(data_dir: Path, slate_date: date, version: str, evidence
             raise ValueError("Only the counting Candidate gets one gate verdict")
         if evidence.get("active_model_version", roles.active) != roles.active:
             raise ValueError("The gate evidence was measured against another Active ensemble")
+        numbers = [value for value in evidence.values() for value in (value if isinstance(value, list) else [value])
+                   if isinstance(value, float)]
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("The gate evidence holds a number that is not finite, so no verdict is recorded")
         row = {**dict(evidence), "passed": bool(evidence["passed"]), "active_model_version": roles.active,
                "evaluated_at_utc": utc_text(moment)}
         verdicts[version] = row
