@@ -1,5 +1,16 @@
 # Changelog
 
+## v5.4.0: My bets
+
+- **New page: My bets.** It says what is worth betting tonight, which is usually nothing, and keeps the coupons you really placed, their results and your balance. It changes no forecast, price, grade, journal row or existing export.
+- **Tonight.** The chance of a bet starts at 50% and rises only with the closing line value of earlier lines, read at every hundredth line, or with the line of a second bookmaker typed within ten minutes. The model's own EV is never used for a stake. A stake is a quarter of Kelly at the real odds, at most 2% of the capital per coupon, inside a weekly limit. In simulated seasons without any edge the closing-line rule proposes a stake in at most 1.3%, and in 4.5% in the hardest case. [Method](docs/METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
+- **Coupons.** Singles, and doubles from two games. Real odds are the payout divided by the stake, so tax is already counted. Odds above the usual ones lower the chance shown for a coupon, so high odds alone never make it look profitable. Coupons settle from the scores the app already has. A result can be set by hand, and a forgotten coupon can be added later.
+- **Portfolio.** Balance, open stakes, profit and the biggest drop, today or as of a past date. The balance is confirmed every Sunday, and money paid in never looks like a win. The program's picks, your own choices and the skipped picks are compared, with no verdict below 100 settled coupons.
+- **Fun plan,** off by default: one small coupon when nothing has an edge, shown with what it costs on average.
+- **New private file:** `data/bets/bets.sqlite3`, append-only. Backup Database includes it, and the restore steps cover it. Older versions leave it alone.
+- **Settings** has the weekly limit, 5% of the capital by default.
+- **New command:** `python -m nba_win_estimator.line_value` measures what one point of line is worth, once a year.
+
 ## v5.3.0: Player statuses and a simpler Today page
 
 - **A status for each player instead of a count.** Inputs lists eight players per team and marks the core five. Each is Available, Uncertain or Out. The flag 0, 1 or 2+ comes from the core five marked Out. Old inputs and typed flags keep working.

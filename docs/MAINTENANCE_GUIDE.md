@@ -534,9 +534,9 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
-### Going back to a version without My bets
+### Going back from v5.4.0 to a version without My bets
 
-Nothing has to be restored. Versions 4.9.1 and 5.0.0 to 5.3.0 do not read `data/bets`, leave it as it is and do not copy it in **9 Backup Database**. Before you go back, copy the folder `data/bets` yourself. After you return, the page goes on with the same file, and coupons for the days in between can be added with *Add a coupon*.
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.3.0 (`8f449e7`), and start the app again. Versions 4.9.1 and 5.0.0 to 5.3.0 do not read `data/bets`, leave it as it is and do not copy it in **9 Backup Database**. Before you go back, copy the folder `data/bets` yourself. After you return to v5.4.0, the page goes on with the same file, and coupons for the days in between can be added with *Add a coupon*.
 
 ### Going back to older code
 
@@ -724,6 +724,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
 | Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576) |
 | My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
+| My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
 | My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage) and at 100, 200, 300… pairs; two-sided 99% intervals, 2,000 resamples, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
