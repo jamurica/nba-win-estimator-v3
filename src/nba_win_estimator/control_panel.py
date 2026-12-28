@@ -183,8 +183,8 @@ def _q1_context(data_dir: Path, day: date, moment: datetime):
 
     context = Q1Context()
     try:
+        context.base = pricing_base(data_dir, day, as_of=moment)  # First: it holds also when the model file is damaged.
         context.model = load_q1_model(data_dir, day, as_of=moment)
-        context.base = pricing_base(data_dir, day, as_of=moment)
         context.unfitted = unfitted(context.model, context.base)
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")

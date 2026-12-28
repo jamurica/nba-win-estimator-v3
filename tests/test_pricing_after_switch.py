@@ -232,6 +232,21 @@ def test_both_import_steps_follow_the_registry(tmp_path, monkeypatch, journal):
     assert control_panel._q1_context(tmp_path, DAY, moment).base == "v40-ensemble-20260301-cccccccccccccccc"
 
 
+def test_a_damaged_q1_model_does_not_let_another_ensemble_price(tmp_path, monkeypatch, q1_journal):
+    from nba_win_estimator import control_panel
+
+    def damaged(*args, **kwargs):
+        raise ValueError("checksum")
+
+    third, moment = "v40-ensemble-20261120-ffffffffffffffff", q1.ISSUE + 60 * MINUTE
+    monkeypatch.setattr(model_registry, "pricing_base", lambda *args, **kwargs: third)
+    monkeypatch.setattr(model_registry, "load_q1_model", damaged)
+    for context in (control_panel._q1_context(tmp_path, DAY, moment),
+                    q1_live.open_q1(tmp_path, DAY, (), None, as_of=moment, online=False)):
+        assert context.base == third and context.model is None and not context.unfitted
+        assert "could not be verified" in context.message
+
+
 def test_the_import_and_the_update_both_know_that_a_q1_fit_is_missing(tmp_path, monkeypatch, q1_journal):
     from nba_win_estimator import control_panel
 
