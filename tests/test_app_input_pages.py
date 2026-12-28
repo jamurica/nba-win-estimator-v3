@@ -7,7 +7,8 @@ the validators of app_inputs, and starting an operation goes through runs.start_
 import csv
 import json
 import os
-from datetime import datetime
+from dataclasses import replace
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -19,8 +20,11 @@ from nba_win_estimator import app_inputs  # noqa: E402
 from nba_win_estimator.app import demo_players, notes, runs, ui  # noqa: E402
 from nba_win_estimator.app.demo import AS_OF, CLOSED_FIXTURE, SLATE_DAY, write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
+from nba_win_estimator.daily_forecast import LearningGames  # noqa: E402
+from nba_win_estimator.data import Game  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
 from nba_win_estimator.player_status import clean_players  # noqa: E402
+from nba_win_estimator.training_games import SEASON_RULE, TrainingCheck, training_span  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
 EDITOR = f"inputs_{SLATE_DAY}_0"
@@ -323,6 +327,74 @@ def test_full_data_refresh_starts_only_after_full_is_typed(app_dir, started):
     _button(app, "dialog_start_full").click().run()
     step = started[-1]["steps"][0]
     assert step.operation == "full" and step.request == {"operation": "full", "values": {}, "confirmation": "FULL"}
+
+
+def _preview(monkeypatch, found, **options):
+    """What the step of 12 reads: a check without the model registry."""
+    check = TrainingCheck(training_span(found), **options)
+    monkeypatch.setattr(ui, "training_preview", lambda current: (check, ""))
+    return check
+
+
+GAME = Game("g1", 2027, date(2026, 12, 1), "BOS", "PHI", 110, 100)
+
+
+def test_the_step_of_a_training_shows_the_last_date_and_asks_to_confirm_what_is_left_out(app_dir, started, monkeypatch):
+    _preview(monkeypatch, LearningGames([GAME], [], [], {}))
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert "Training data through 2026-12-01" in _texts(app) and SEASON_RULE in _texts(app)
+    assert not _button(app, "dialog_start_train-ensemble").disabled
+
+    late = replace(GAME, game_id="late", game_date=date(2026, 12, 3))
+    check = _preview(monkeypatch, LearningGames(
+        [GAME], [late], [(date(2026, 12, 2), "NYK @ BOS (2026-12-02): no accepted final score")], {}))
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    for text in ("NYK @ BOS (2026-12-02): no accepted final score", "PHI @ BOS (2026-12-03)"):
+        assert text in _texts(app)
+    assert _button(app, "dialog_start_train-ensemble").disabled
+    app.checkbox(key=f"dialog_accept_{check.code}").check().run()
+    _button(app, "dialog_start_train-ensemble").click().run()
+    step = started[-1]["steps"][0]
+    assert step.request["values"] == {"recipe": "five", "accept": check.code}
+    assert app_inputs.request_errors(app_dir, {"format": 1, **step.request}) == []
+
+
+def test_the_step_of_a_training_refuses_a_second_verdict_and_needs_a_reason_to_replace(app_dir, started, monkeypatch):
+    _preview(monkeypatch, LearningGames([GAME], [], [], {}), refused="It already has the verdict of this season")
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert "already has the verdict" in _texts(app) and _button(app, "dialog_start_train-ensemble").disabled
+
+    check = _preview(monkeypatch, LearningGames([GAME], [], [], {}), replaces="It has no verdict yet")
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert "It has no verdict yet" in _texts(app) and _button(app, "dialog_start_train-ensemble").disabled
+    app.text_area(key="dialog_reason_train-ensemble").set_value("Its file was damaged").run()
+    assert _button(app, "dialog_start_train-ensemble").disabled
+    app.checkbox(key=f"dialog_accept_{check.code}").check().run()
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request["values"] == {
+        "recipe": "five", "accept": check.code, "reason": "Its file was damaged"}
+
+
+def test_the_step_of_the_q1_fit_shows_the_corrected_games_it_stopped_with(app_dir, started):
+    app = _open("operations")
+    _button(app, "open_fit-q1").click().run()
+    assert "Results were corrected" not in _texts(app)
+    _button(app, "dialog_start_fit-q1").click().run()
+    assert started[-1]["steps"][0].request is None
+
+    path = app_dir / "exports" / "current" / app_inputs.CONFIRMATION_FILE
+    path.write_text(json.dumps({"format": 1, "operation": "fit-q1", "code": "0123abcd",
+                                "lines": ["PHI @ BOS (2026-12-01), 100-110 at the training, 100-112 now"]}), "utf-8")
+    app = _open("operations")
+    _button(app, "open_fit-q1").click().run()
+    assert "100-110 at the training, 100-112 now" in _texts(app)
+    app.checkbox(key="dialog_accept_0123abcd").check().run()
+    _button(app, "dialog_start_fit-q1").click().run()
+    assert started[-1]["steps"][0].request == {"operation": "fit-q1", "values": {"accept": "0123abcd"}}
 
 
 def test_a_new_ensemble_has_five_members_unless_four_are_chosen(app_dir, started):

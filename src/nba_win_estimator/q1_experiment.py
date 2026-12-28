@@ -251,27 +251,35 @@ def replay_check(ensemble: V40Ensemble, rows: Sequence[FeatureRow], history: Seq
 
 
 def recorded_replay(data_dir: Path, ensemble: V40Ensemble, history: Sequence[Game],
-                    rows: Sequence[FeatureRow]) -> dict:
+                    rows: Sequence[FeatureRow], current: Sequence[Game] | None = None) -> dict:
     """Replay the calibration block on the box-score snapshots recorded in the artifact.
 
     The box-score release revises old games, so a replay on the current files differs slightly from the stored
     residuals. With the recorded snapshots any difference is a real one. ``revision`` reports how far the current
     files, given as ``rows``, move the ensemble total of the same games. An artifact without recorded snapshots is
     checked on the current files.
+
+    ``history`` holds the results of the training (``training_games.results_of_training``). When some were corrected
+    since, ``current`` holds today's, those behind ``rows``, and ``revision`` covers both kinds of change.
     """
     snapshots = (ensemble.metadata.get("provenance") or {}).get("team_boxscores")
     if not snapshots:
+        if current is not None:
+            raise ValueError("The ensemble records no box scores, so it cannot be replayed on the results of its training")
         return {**replay_check(ensemble, rows, history), "box_scores": "current"}
     games = [game for game in history if game.game_date <= ensemble.training_cutoff]
     advanced = load_advanced(data_dir, games, recorded=snapshots)
     original = build_matrix(games, advanced.games, ensemble.elo_config)
     return {**replay_check(ensemble, original, games), "box_scores": "recorded",
-            "revision": box_score_revision(ensemble, original, rows, games)}
+            "revision": box_score_revision(ensemble, original, rows, games, current)}
 
 
 def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], current: Sequence[FeatureRow],
-                       history: Sequence[Game] | None = None) -> dict:
-    """Change of the ensemble total on the calibration block between two box-score versions."""
+                       history: Sequence[Game] | None = None, later: Sequence[Game] | None = None) -> dict:
+    """Change of the ensemble total on the calibration block between two versions of the box scores.
+
+    ``history`` holds the finished games behind ``original``; ``later`` those behind ``current`` when they differ.
+    """
     start = v4_out_of_sample_start(ensemble)
 
     def block(rows: Sequence[FeatureRow]) -> dict[str, FeatureRow]:
@@ -280,7 +288,8 @@ def box_score_revision(ensemble: V40Ensemble, original: Sequence[FeatureRow], cu
 
     before, after = block(original), block(current)
     common = [key for key in before if key in after]
-    change = np.abs(ensemble_points(ensemble, [after[key] for key in common], history).sum(axis=1)
+    later = history if later is None else later
+    change = np.abs(ensemble_points(ensemble, [after[key] for key in common], later).sum(axis=1)
                     - ensemble_points(ensemble, [before[key] for key in common], history).sum(axis=1))
     return {"games": len(common), "changed_games": int((change >= REPLAY_TOLERANCE).sum()),
             "added_games": len(after.keys() - before.keys()), "removed_games": len(before.keys() - after.keys()),

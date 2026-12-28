@@ -481,6 +481,20 @@ def gate_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "tup
     return model, roles
 
 
+def season_candidates(data_dir: Path, season: int, *, as_of: datetime) -> list[dict]:
+    """The ensembles registered under the gate protocol in one season, oldest first, each with its verdict or None."""
+    from .total_shrink import season_of
+
+    manifest = _read_manifest(data_dir / REGISTRY_DIR)
+    entries = _ensemble_entries(manifest)
+    verdicts = _gate_verdicts(manifest, entries)
+    rows = [{"model_version": version, "registered_at_utc": entry["registered_at_utc"],
+             "verdict": verdicts.get(version)} for version, entry in entries.items() if _gated(entry)]
+    return sorted((row for row in rows if (moment := utc_datetime(row["registered_at_utc"])) <= as_of
+                   and season_of(moment.astimezone(LEAGUE_ZONE).date()) == season),
+                  key=lambda row: (row["registered_at_utc"], row["model_version"]))
+
+
 def ensemble_versions(data_dir: Path) -> tuple[str, ...]:
     """List every registered ensemble version, including rolled-back ones, without loading artifacts."""
     return tuple(sorted(_ensemble_entries(_read_manifest(data_dir / REGISTRY_DIR))))

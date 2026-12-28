@@ -319,8 +319,12 @@ def _champion_points(champion, rows: Sequence[FeatureRow], cutoff: date) -> np.n
 
 
 def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool = True,
-                  reason: str = "Operational Q1 fit", now: datetime | None = None) -> dict:
-    """Fit on every eligible labelled game through the latest completed date and register the artifact."""
+                  reason: str = "Operational Q1 fit", now: datetime | None = None, accepted: str = "") -> dict:
+    """Fit on every eligible labelled game through the latest completed date and register the artifact.
+
+    Every ensemble is first replayed on the results it was trained on. Results corrected since then need ``accepted``,
+    the code of the list this shows (``training_games``). Nothing is registered before every check passed.
+    """
     from .model_registry import (
         V3_TRAINING_END,
         active_ensemble,
@@ -337,6 +341,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
         v3_points,
         v4_points,
     )
+    from .training_games import check_changes, confirm_changes, results_of_training
     from .v40_model import advanced_ready, eligible
 
     moment = now or datetime.now(UTC)
@@ -352,17 +357,35 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     active = active_ensemble(data_dir, today, as_of=moment)
     candidate, roles = gate_candidate(data_dir, today, as_of=moment)
 
+    def check(ensemble) -> tuple[dict, object]:
+        """Replay on the results and box scores of the ensemble's own training; the fit uses those of today."""
+        if ensemble.elo_config != inputs.frozen.elo_config:
+            raise ValueError("The registered ensemble uses a different Elo configuration")
+        trained = results_of_training(data_dir, ensemble, inputs.history)
+        check_changes(ensemble.model_version, trained.changes)
+        changed = [game for game in inputs.history if game.game_date <= ensemble.training_cutoff] \
+            if trained.changes else None
+        replay = recorded_replay(data_dir, ensemble, trained.games, inputs.rows, changed)
+        if not replay["identical"]:
+            rebuilt = f" The results of its training could not be rebuilt: {trained.problem}." if trained.problem else ""
+            raise ValueError(f"The replay of {ensemble.model_version} does not reproduce its stored residuals. Q1 fit "
+                             f"stopped.{rebuilt}")
+        if trained.changes:
+            replay["corrected_games"] = list(trained.changes.corrected)
+        return replay, trained.changes
+
+    # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before.
+    waiting = candidate if candidate is not None and roles.state == "Eligible" else None
+    checked = {ensemble.model_version: check(ensemble) for ensemble in (active, waiting) if ensemble is not None}
+    confirmed = confirm_changes([(version, changes, replay.get("revision") or {})
+                                 for version, (replay, changes) in checked.items()], accepted)
+
     def fit(ensemble, reason: str, trained_at: datetime) -> dict:
         frozen = inputs.frozen
         sources = []
         replay = None
         if ensemble is not None:
-            if ensemble.elo_config != frozen.elo_config:
-                raise ValueError("The registered ensemble uses a different Elo configuration")
-            # The check uses the box scores of the artifact's own training; the fit below uses the current ones.
-            replay = recorded_replay(data_dir, ensemble, inputs.history, inputs.rows)
-            if not replay["identical"]:
-                raise ValueError("The ensemble replay does not reproduce its stored residuals. Q1 fit stopped.")
+            replay = checked[ensemble.model_version][0]
             points = v4_points(ensemble, rows, inputs.history)
             points[[not advanced_ready(row) for row in rows]] = np.nan
             sources.append(BasePoints("ensemble", ensemble.model_version, ensemble.parameters_sha256, points,
@@ -406,12 +429,10 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
                 "residual_sources": {name: entry["games"] for name, entry in artifact["residuals"].items()},
                 "skipped_sources": artifact["skipped_sources"], "share_at_cutoff": reference, "replay": replay}
 
-
-    result = fit(active, reason, moment)
-    if candidate is not None and roles.state == "Eligible":
-        # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before. Its
-        # time is one second earlier, so the Active base's B0 is unambiguously the newest of the run.
-        result["candidate_fit"] = fit(candidate, f"{reason} (Eligible Candidate {candidate.model_version})",
+    result = {**fit(active, reason, moment), "confirmed": confirmed}
+    if waiting is not None:
+        # One second earlier, so the Active base's B0 is unambiguously the newest of the run.
+        result["candidate_fit"] = fit(waiting, f"{reason} (Eligible Candidate {waiting.model_version})",
                                       moment - timedelta(seconds=1))
     return result
 
@@ -423,8 +444,10 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--through", type=date.fromisoformat, help="Last NBA date to fit (default: latest labelled)")
     parser.add_argument("--offline", action="store_true", help="Use only player box snapshots already in data/q1")
     parser.add_argument("--reason", default="Operational Q1 fit")
+    parser.add_argument("--accept", default="", help="The code of the corrected games this shows, to confirm them")
     args = parser.parse_args(argv)
-    result = fit_from_data(args.data_dir, through=args.through, download=not args.offline, reason=args.reason)
+    result = fit_from_data(args.data_dir, through=args.through, download=not args.offline, reason=args.reason,
+                           accepted=args.accept)
     print(json.dumps(result, indent=2, default=str))
 
 

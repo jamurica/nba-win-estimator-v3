@@ -86,6 +86,11 @@ def read_catalogue(data_dir: Path, output: Path) -> list[GameSnapshot]:
         ).get("source_manifests", [])
     else:
         return []
+    return load_references(data_dir, references)
+
+
+def load_references(data_dir: Path, references: Iterable[dict]) -> list[GameSnapshot]:
+    """The downloads behind a list of ``manifest_references``, each checked against its checksum."""
     cache = data_dir / SOURCE_CACHE
     snapshots = []
     for row in references:

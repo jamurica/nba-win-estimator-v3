@@ -28,6 +28,7 @@ from nba_win_estimator import (
 )
 from nba_win_estimator import team_strength as ts
 from nba_win_estimator.bias_pricing import Posterior
+from nba_win_estimator.daily_forecast import LearningGames
 from nba_win_estimator.data import Game
 from nba_win_estimator.features import FeatureRow, Fixture
 from nba_win_estimator.forecast_ledger import (
@@ -219,7 +220,7 @@ def test_a_missing_or_added_finished_game_stops_a_five_member_training_before_it
     def reached(*args, **kwargs):
         raise Reached
 
-    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (changed, None, {}))
+    monkeypatch.setattr(v40_workflow, "learning_games", lambda data_dir: LearningGames(changed, [], [], {}))
     monkeypatch.setattr(v40_data, "download_releases", reached)
     day = date(2027, 2, 20)
     with pytest.raises(ValueError, match="Missing now \\(1\\)" if change == "missing" else "Added since the fit \\(1\\)"):
@@ -235,7 +236,7 @@ def test_the_recipe_and_the_way_to_four_members_are_printed_before_anything_else
     def stop(data_dir):
         raise RuntimeError("the history")
 
-    monkeypatch.setattr(v40_workflow, "history_for_learning", stop)
+    monkeypatch.setattr(v40_workflow, "learning_games", stop)
     with pytest.raises(RuntimeError, match="the history"):
         v40_workflow.train_ensemble(tmp_path, DAY, **({} if recipe == "five" else {"recipe": recipe}))
     first, second = capsys.readouterr().out.splitlines()

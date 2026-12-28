@@ -93,6 +93,13 @@ def test_the_recipe_of_a_new_ensemble_is_passed_only_when_it_was_chosen(data, pa
     assert [call["arguments"][3:] for call in panel.seen] == [[], ["--recipe", "four"]]
 
 
+def test_the_reason_and_the_code_of_a_confirmed_list_are_passed_on(data, panel):
+    for operation, options in (("train", ["--reason", "A new season"]), ("fit-q1", ["--accept", "0123abcd"]),
+                               ("train-ensemble", ["--reason", "Files were damaged", "--accept", "0123abcd"])):
+        assert launcher.main(["--operation", operation, "--data-dir", str(data), *options]) == 0
+        assert panel.seen[-1]["arguments"][3:] == options
+
+
 @pytest.mark.parametrize(("arguments", "message"), [
     (["--operation", "dayly"], "Unknown operation 'dayly'"),
     (["--operation"], "expected one argument"),
@@ -104,6 +111,9 @@ def test_the_recipe_of_a_new_ensemble_is_passed_only_when_it_was_chosen(data, pa
     (["--operation", "train-ensemble", "--recipe", "six"], "invalid choice: 'six'"),
     (["--operation", "daily", "--recipe", "four"], "--recipe applies only to train-ensemble"),
     (["--operation", "train-ensemble", "--recipe", "four", "--request", __file__], "--recipe applies only"),
+    (["--operation", "daily", "--reason", "x"], "--reason applies only to train and train-ensemble"),
+    (["--operation", "train", "--accept", "0123abcd"], "--accept applies only to train-ensemble and fit-q1"),
+    (["--operation", "fit-q1", "--accept", "0123abcd", "--request", __file__], "--accept applies only"),
 ])
 def test_wrong_arguments_stop_before_the_lock(data, panel, capsys, arguments, message):
     assert launcher.main(["--data-dir", str(data), *arguments]) == 1

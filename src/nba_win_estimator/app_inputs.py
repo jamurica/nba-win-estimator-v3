@@ -40,10 +40,10 @@ SOURCES = (WORKBOOK, APP)
 # The settings of each block, and the values an operation takes from its per-run request.
 TRAINING_KEYS = ("start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family",
                  "review_after", "train_after", "auto_train")
-OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflict_id", "conflict_preference")
+OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflict_id", "conflict_preference", "accept")
 MARKET_KEYS = ("odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level")
 Q1_KEYS = ("odds", "a_ev", "b_ev", "require_confirmed", "bias_min_games", "credible_level", "min_games", "margin")
-Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference")
+Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference", "accept")
 APP_KEYS = ("injury_report_url",)
 SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS, "app": APP_KEYS}
 # The NBA's injury report page; the season pages of official.nba.com redirect to it. A setting can replace it.
@@ -77,11 +77,14 @@ REQUEST_FIELDS = {
     "resolve": ("target", "conflict_id", "conflict_preference", "reason"),
     "full": (),
     "train": ("reason",),
-    "train-ensemble": ("reason", "recipe"),
-    "fit-q1": ("reason",),
+    "train-ensemble": ("reason", "recipe", "accept"),
+    "fit-q1": ("reason", "accept"),
     "train-q1": ("reason",),
 }
 CONFIRMATION_WORDS = {"full": "FULL", "model": "CONFIRM", "model-q1": "CONFIRM"}
+# ``accept`` is the code of a list the operation showed (training_games), so it confirms that list and no other.
+ACCEPT_CODE = re.compile(r"[0-9a-f]{8}")
+CONFIRMATION_FILE = "confirmation.json"  # The list the last operation stopped with, for its step in the app.
 ENSEMBLE_ID = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
 FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
@@ -689,6 +692,17 @@ def read_request(path: Path) -> dict:
     return value
 
 
+def open_confirmation(data_dir: Path, operation: str) -> dict:
+    """What the last run of ``operation`` asked to confirm: ``code`` and ``lines``. Empty when nothing is open."""
+    try:
+        record = _read_json(exports_dir(data_dir) / CONFIRMATION_FILE) or {}
+    except ValueError:
+        return {}
+    good = record.get("operation") == operation and ACCEPT_CODE.fullmatch(str(record.get("code") or "")) \
+        and isinstance(record.get("lines"), list)
+    return record if good else {}
+
+
 def _registered(data_dir: Path, file: str) -> list[dict]:
     return _csv_rows(exports_dir(data_dir) / file)
 
@@ -719,6 +733,8 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
         errors.append("Enter a reason")
     if "recipe" in values and operation == "train-ensemble" and values["recipe"] not in RECIPES:
         errors.append("Select the five-member or the four-member recipe")
+    if "accept" in values and operation in ("train-ensemble", "fit-q1") and not ACCEPT_CODE.fullmatch(values["accept"]):
+        errors.append("The code of the confirmed list has eight characters, 0 to 9 and a to f")
     today = today or datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
     if operation == "force":
         try:

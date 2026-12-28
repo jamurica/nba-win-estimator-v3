@@ -175,10 +175,10 @@ def test_results_reuse_the_manual_score_checks(data_dir):
 # returned, written out, so that a change of the app's store cannot change them unnoticed.
 CONTROL_FIELDS = {"start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family", "review_after",
                   "train_after", "auto_train", "model_id", "reason", "refresh_start", "refresh_end", "conflict_id",
-                  "conflict_preference"}
+                  "conflict_preference", "accept"}
 MARKET_CONTROLS = {"odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level"}
 Q1_CONTROLS = {"odds", "a_ev", "b_ev", "require_confirmed", "conflict_id", "conflict_preference", "min_games", "margin",
-               "model_id", "reason", "bias_min_games", "credible_level"}
+               "model_id", "reason", "bias_min_games", "credible_level", "accept"}
 MARKET_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "line", "notes", "row"}
 Q1_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "home_missing", "away_missing", "total_line",
             "home_line", "away_line", "notes", "row"}

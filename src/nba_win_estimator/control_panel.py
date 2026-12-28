@@ -61,6 +61,7 @@ from .model_registry import (
 from .q1_comparison import gate_settings
 from .q1_market import q1_settings
 from .source_state import estimate_full_requests, read_catalogue
+from .training_games import ConfirmationNeeded
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
 from .v41_market import market_settings, market_step
@@ -237,7 +238,8 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
         from .q1_operational import fit_from_data
 
         fitted = fit_from_data(data_dir, reason=_q1_reason(q1_controls, controls, "Operational Q1 fit"),
-                               download=not controls.get("_offline"))
+                               download=not controls.get("_offline"),
+                               accepted=str(q1_controls.get("accept") or controls.get("accept") or ""))
         _write_q1_registry(data_dir)
         sources = ", ".join(f"{name} {games}" for name, games in fitted["residual_sources"].items())
         message = (f'{fitted["model_version"]} registered with {fitted["games"]} games through '
@@ -245,7 +247,9 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
         if fitted["skipped_sources"]:
             message += ". Not priced: " + ", ".join(fitted["skipped_sources"])
         revision = (fitted.get("replay") or {}).get("revision")
-        if revision and revision["changed_games"]:
+        if fitted.get("confirmed"):
+            message += f'. Confirmed: {". ".join(fitted["confirmed"])}'
+        elif revision and revision["changed_games"]:
             message += (f'. Later box-score revisions move {revision["changed_games"]} of {revision["games"]} ensemble '
                         f'totals, by at most {revision["max_abs_total"]:.4f} points')
         return message + ". Run Daily Update to issue Q1 forecasts with it.", {"q1_model": fitted["model_version"]}
@@ -611,7 +615,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         champion = next(row["model_version"] for row in current if row["is_active"])
         if operation == "train-ensemble":
             notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"],
-                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE))
+                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE),
+                                    reason=_scrub(str(controls.get("reason") or "")).strip(),
+                                    accepted=str(controls.get("accept") or ""))
             evaluate_ensemble(data_dir, champion=champion)
         else:
             notice = evaluate_ensemble(data_dir, champion=champion)
@@ -644,7 +650,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             candidate = train_challenger(
                 data_dir, games, training_cutoff=cutoff, start_season=settings["start_season"],
                 end_season=settings["end_season"], window_seasons=settings["window_seasons"],
-                elo_variant=settings["elo_variant"], reason="Manual candidate training", provenance=provenance,
+                elo_variant=settings["elo_variant"], provenance=provenance,
+                reason=_scrub(str(controls.get("reason") or "")).strip() or "Manual candidate training",
             )
             samples = candidate["training"]["observations"]
             notice = f'{candidate["model_version"]} registered with {samples} training games'
@@ -718,12 +725,18 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
                 OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
             ) else None
             message = str(error) if expected else f"Unexpected error, {type(error).__name__}: {error}"
+            if isinstance(error, ConfirmationNeeded):
+                _write_json(output / app_inputs.CONFIRMATION_FILE, {
+                    "format": app_inputs.FORMAT, "operation": operation, "code": error.code, "lines": error.lines,
+                    "asked_at_utc": utc_text(datetime.now(UTC))})
             _record(output, OPERATIONS[operation], "Error", message, usage, started, details, held)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
                   "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", *FAILED_STEPS)
         status = "Review" if any(details.get(key) for key in review) else "Success"
+        if app_inputs.open_confirmation(data_dir, operation):  # Answered: this operation has ended without it.
+            _write_json(output / app_inputs.CONFIRMATION_FILE, {"format": app_inputs.FORMAT, "operation": ""})
         _record(output, OPERATIONS[operation], status, message, usage, started, details, held)
     return 0
 
@@ -756,6 +769,8 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
     parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
     parser.add_argument("--recipe", choices=tuple(RECIPES),
                         help="Members of a new ensemble: five (M1-M4 and M5b, the default) or four (M1-M4)")
+    parser.add_argument("--reason", help="Why a model is trained, for the model registry")
+    parser.add_argument("--accept", help="The code of the list the last run showed, to confirm it")
     args = parser.parse_args(argv)
     try:
         if app_inputs.input_source(args.data_dir) != app_inputs.APP:
@@ -772,6 +787,7 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
         controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
         controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
+        controls.update({key: value for key, value in (("reason", args.reason), ("accept", args.accept)) if value})
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

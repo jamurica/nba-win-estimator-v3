@@ -12,7 +12,7 @@ import pytest
 
 from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
 from nba_win_estimator.app_inputs import request_errors
-from nba_win_estimator.daily_forecast import CURRENT_OUTPUT
+from nba_win_estimator.daily_forecast import CURRENT_OUTPUT, LearningGames
 from nba_win_estimator.ensemble_gate import (
     DROP_AFTER,
     GATE_FILE,
@@ -501,7 +501,12 @@ def test_a_rollback_under_the_protocol_switches_q1_to_the_base_rule(registry, mo
 
 
 def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch):
-    from nba_win_estimator import q1_experiment, q1_operational, v40_model
+    from nba_win_estimator import (
+        q1_experiment,
+        q1_operational,
+        training_games,
+        v40_model,
+    )
 
     frozen = SimpleNamespace(elo_config="E0", parameters_sha256="f" * 64)
     row = SimpleNamespace(game=SimpleNamespace(game_id="g1", game_date=date(2026, 12, 10), season_end_year=2027))
@@ -512,6 +517,7 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     fits = []
     monkeypatch.setattr(q1_experiment, "prepare", lambda *args, **kwargs: inputs)
     monkeypatch.setattr(q1_experiment, "recorded_replay", lambda *args: {"identical": True})
+    monkeypatch.setattr(training_games, "results_of_training", lambda *args: training_games.TrainedResults([]))
     monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history: np.zeros((len(rows), 2)))
     monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: np.zeros((len(rows), 2)))
     monkeypatch.setattr(v40_model, "eligible", lambda row: True)
@@ -615,7 +621,7 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
              SimpleNamespace(game_date=day, season_end_year=2027),
              SimpleNamespace(game_date=day + timedelta(days=1), season_end_year=2027)]
     seen, written = {}, []
-    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (games, day, {}))
+    monkeypatch.setattr(v40_workflow, "learning_games", lambda data_dir: LearningGames(games, [], [], {}))
     monkeypatch.setattr(v40_workflow, "load_frozen_model", lambda data_dir: SimpleNamespace(elo_config="E0"))
     monkeypatch.setattr(v40_workflow, "ensemble_protocol", lambda data_dir: "v40-fixed")
     monkeypatch.setattr(v40_data, "download_releases", lambda *args, **kwargs: None)
@@ -624,14 +630,15 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
     monkeypatch.setattr(v40_features, "build_matrix", lambda history, labels, config: seen.setdefault("history", history))
     monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: seen.update(kwargs))
     monkeypatch.setattr(v40_workflow, "check_closed_games", lambda history: ["a corrected game"])
-    monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(run) or
+    monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(reason) or
                         SimpleNamespace(model_version=FIRST, members=seen["members"]))
     monkeypatch.setattr(v40_workflow, "write_total_calibration_view", lambda *args: None)
     assert "(5 members: M1–M4 and M5b)" in v40_workflow.train_ensemble(tmp_path, day)
     assert seen["provenance"]["corrected_closed_games"] == ["a corrected game"]
     assert [game.game_date for game in seen["history"]] == [day - timedelta(days=1)]
     assert len(written) == 1
-    assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four")
+    assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four", reason="A new season")
+    assert written == ["v40-fixed shadow candidate", "A new season"]  # A typed reason reaches the registry.
     assert "corrected_closed_games" not in seen["provenance"]
     with pytest.raises(ValueError, match="recipe"):
         v40_workflow.train_ensemble(tmp_path, day, recipe="six")
