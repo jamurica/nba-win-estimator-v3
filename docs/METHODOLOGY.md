@@ -751,11 +751,22 @@ The page My bets says what is worth betting tonight and keeps the coupons that w
 
 ### Real chance
 
-The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A bet starts at 50%:
+The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides:
 
 `chance = 0.5 + d × move`
 
 *d* is the gain in the chance to win for one point of line. The *move* is the number of points by which the line is better than the fair one. It comes from the CLV of earlier lines or from a second bookmaker, whichever is larger. The two are not added, because both may measure the same thing.
+
+**A coupon typed by hand** has odds of its own, and they carry information. When my side pays 1.95 and the other 1.76, the bookmaker gives my side about 47%. On the tab *Add a coupon* 0.5 is therefore replaced by a start:
+
+`start = 0.5 × min(1, usual odds / odds before tax)`
+
+- The usual odds are those stored with my line for that market, or the default odds in Settings when there is no line. Usual odds above 2.00 count as 2.00, because two equal sides never pay more.
+- The odds before tax are the payout divided by the stake, divided by what the chosen tax leaves (1 or 0.88).
+- For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
+- Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
+
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 

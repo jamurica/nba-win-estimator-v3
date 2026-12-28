@@ -653,6 +653,96 @@ def test_the_chance_of_a_typed_bet_follows_tonights_pick_and_a_worse_line_lowers
     assert chance(side="UNDER") == chance(market="q1_total", line=56.5) == 0.5 == proposal.leg_chance(leg, None, VALUES)
 
 
+DEFAULTS = {"full": 1.85, "q1": 1.80}
+
+
+def typed_chance(desk, legs, odds, *, shown=None, lines=(), defaults=DEFAULTS, choices=None):
+    return proposal.coupon_chance(legs, shown or desk.tonight(choices=choices), VALUES, lines, defaults, odds)
+
+
+def test_odds_above_the_usual_ones_lower_the_start_of_a_typed_bet():
+    desk = Desk()
+    leg, q1 = desk.world.leg(0, NIGHT), replace(desk.world.leg(1, NIGHT), market="q1_home")
+    for odds in (None, 1.40, 1.85):
+        assert typed_chance(desk, [leg], odds) == 0.5
+    assert typed_chance(desk, [leg], 1.95) == pytest.approx(0.5 * 1.85 / 1.95)  # The 47% of a bookmaker with 1.95 and 1.76.
+    assert typed_chance(desk, [leg], 2.40) == pytest.approx(0.5 * 1.85 / 2.40)
+    assert typed_chance(desk, [q1], 1.85) == pytest.approx(0.5 * 1.80 / 1.85)
+    # My stored line has its own usual odds, whatever its grade and side.
+    stored = [line(odds=1.95, grade="PASS", side="UNDER"), line(1, "q1_home", value=28.5, odds=1.90)]
+    assert typed_chance(desk, [leg], 1.95, lines=stored) == 0.5 == typed_chance(desk, [q1], 1.90, lines=stored)
+    # With 12% tax real odds of 1.628 are 1.85 before tax.
+    assert typed_chance(desk, [leg], 1.628, choices=TAX) == pytest.approx(0.5)
+    assert typed_chance(desk, [leg], 1.95 * 0.88, choices=TAX) == pytest.approx(0.5 * 1.85 / 1.95)
+    # A double compares the products, and each bet takes the same part of the difference.
+    assert typed_chance(desk, [leg, q1], 1.85 * 1.80) == pytest.approx(0.25)
+    assert typed_chance(desk, [leg, q1], 4.0) == pytest.approx(0.25 * 1.85 * 1.80 / 4.0)
+    assert proposal.start_chance([1.85, 1.80], 4.0) == pytest.approx(0.5 * math.sqrt(1.85 * 1.80 / 4.0))
+
+
+def test_the_line_is_added_to_the_lowered_start():
+    desk = Desk()
+    mine = desk.edge(line(odds=1.85), 2)
+    shown, leg, other = desk.tonight(mine), desk.world.leg(0, NIGHT), desk.world.leg(1, NIGHT)
+    start = 0.5 * 1.85 / 1.95
+    assert typed_chance(desk, [leg], 1.95, shown=shown, lines=[mine]) == pytest.approx(start + 0.044)
+    assert typed_chance(desk, [replace(leg, line=250.5)], 1.95, shown=shown, lines=[mine]) == pytest.approx(start - 0.11)
+    each = proposal.start_chance([1.85, 1.85], 3.8)
+    assert typed_chance(desk, [leg, other], 3.8, shown=shown, lines=[mine]) == pytest.approx((each + 0.044) * each)
+    assert typed_chance(desk, [replace(leg, line=250.5)], 40, shown=shown, lines=[mine]) == 0  # Never below 0.
+
+
+@pytest.mark.parametrize("choices", (Choices(), TAX))
+@pytest.mark.parametrize("bets", (1, 2))
+def test_a_coupon_without_an_edge_never_looks_profitable_because_of_its_odds(choices, bets):
+    desk, rng = Desk(), random.Random(54)
+    markets = ("full", "q1_total", "q1_home", "q1_away")
+    for _ in range(400):
+        legs = [replace(desk.world.leg(number, NIGHT), market=rng.choice(markets), side=rng.choice(("OVER", "UNDER")),
+                        line=rng.choice((None, 20.5, 220.5, 300.5))) for number in range(bets)]
+        # Settings and Inputs accept odds from 1.01 to 10, so also usual odds that no equal sides can have.
+        stored = [line(number, leg.market, odds=round(rng.uniform(1.01, rng.choice((2, 10))), 2), grade=rng.choice(("A", "B", "PASS")))
+                  for number, leg in enumerate(legs) if rng.random() < 0.5]
+        defaults = {name: round(rng.uniform(1.01, rng.choice((2, 10))), 2) for name in DEFAULTS}
+        shown = desk.tonight(*stored, choices=choices)
+        assert all(pick.chance.p == 0.5 for pick in shown.picks)
+        last = 1.0
+        for odds in sorted(rng.choice((rng.uniform(1.01, 4), rng.uniform(1.01, 100))) for _ in range(12)):
+            chance = typed_chance(desk, legs, odds, shown=shown, lines=stored, defaults=defaults)
+            assert 0 <= chance <= last <= 1 and chance * odds <= 1 + 1e-9
+            last = chance
+
+
+def test_tonights_proposals_keep_the_numbers_of_the_stored_odds():
+    """Literal values from before the form looked at the odds: chance, real odds, stake and payout."""
+    expected = {
+        (1.85, 0, "none"): (0.5, 1.85),
+        (1.85, 2, "none"): (0.544, 1.85, 100, 185),
+        (1.85, 4, "none"): (0.588, 1.85, 2000, 3700),
+        (1.95, 0, "none"): (0.5, 1.95),
+        (1.95, 2, "none"): (0.544, 1.95, 1600, 3120),
+        (1.95, 4, "none"): (0.588, 1.95, 2000, 3900),
+        (2.1, 0, "none"): (0.5, 2.1),
+        (2.1, 2, "none"): (0.544, 2.1, 2000, 4200),
+        (2.1, 4, "none"): (0.588, 2.1, 2000, 4200),
+        (1.85, 0, "12"): (0.5, 1.628),
+        (1.85, 2, "12"): (0.544, 1.628),
+        (1.85, 4, "12"): (0.588, 1.628),
+        (1.95, 0, "12"): (0.5, 1.716),
+        (1.95, 2, "12"): (0.544, 1.716),
+        (1.95, 4, "12"): (0.588, 1.716, 300, 515),
+        (2.1, 0, "12"): (0.5, 1.848),
+        (2.1, 2, "12"): (0.544, 1.848, 100, 185),
+        (2.1, 4, "12"): (0.588, 1.848, 2000, 3696),
+    }
+    for (odds, points, tax), numbers in expected.items():
+        desk = Desk()
+        shown = desk.tonight(desk.edge(line(odds=odds), points), choices=Choices(tax=tax))
+        pick, = shown.picks
+        assert (round(pick.chance.p, 6), round(pick.odds, 6), *((shown.bets[0].stake, shown.bets[0].payout) if shown.bets else ())
+                ) == numbers
+
+
 def test_the_distance_to_an_edge_is_shown_for_each_group():
     desk = Desk()
     shown = desk.tonight(line(odds=1.85), choices=TAX)

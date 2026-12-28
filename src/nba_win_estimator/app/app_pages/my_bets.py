@@ -6,7 +6,7 @@ and proposal of nba_win_estimator.app; what I save goes to data/bets/bets.sqlite
 
 from collections.abc import Sequence
 from datetime import date, datetime, time
-from math import ceil, floor, prod
+from math import ceil, floor
 from uuid import uuid4
 
 import altair as alt
@@ -579,19 +579,22 @@ def _placed_fields(day: date, legs: Sequence[Leg], saved: Coupon | None) -> tupl
     return datetime.combine(placed_day, clock, WARSAW), False
 
 
-def _before_you_save(legs: list[Leg], stake: float | None, payout: float | None, shown: proposal.Evening,
+def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout: float | None, shown: proposal.Evening,
                      editing: Settled | None) -> None:
     with st.container(border=True):
         st.markdown("**Before you save**")
         paid, pays = coupons.grosz(stake), coupons.grosz(payout)
         ready = bool(paid and pays and pays > paid > 0)
-        chance = prod(proposal.leg_chance(leg, shown, values) for leg in legs) if legs else real_chance.EVEN
+        chance = proposal.coupon_chance(legs, shown, values, book.lines, default_odds, pays / paid if ready else None)\
+            if legs and not missing else None
         st.metric("Real odds", f"{pays / paid:.2f}" if ready else "–", help="The payout divided by the stake.")
         st.metric("It must win at least", summary.percent(paid / pays) if ready else "–",
                   help="Below this share of wins such coupons lose money.")
-        st.metric("Real chance now", summary.percent(chance), help="From tonight's table: half for every bet until your closing lines or a second "
-                                                                       "bookmaker show an edge. A worse line lowers it.")
-        if ready:
+        st.metric("Real chance now", "–" if chance is None else summary.percent(chance),
+                  help="A bet starts at half when the coupon pays the usual odds of its market or less. Higher odds mean that the "
+                       "bookmaker gives your side less than half, so it starts lower. Your closing lines or a second bookmaker "
+                       "can raise it; a worse line lowers it.")
+        if ready and chance is not None:
             average = chance * pays - paid
             st.markdown(f"At this chance such a coupon {'costs' if average < 0 else 'gives'} **{_plain(abs(round(average)))}** on "
                         "average.")
@@ -650,7 +653,7 @@ if add_tab.open:
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
             evening = proposal.evening(book, clv_rows, entries, scores, now, values)
             with aside:
-                _before_you_save(legs, stake, payout, evening, editing)
+                _before_you_save(legs, missing, stake, payout, evening, editing)
             with fields:
                 made, errors = None, []
                 try:

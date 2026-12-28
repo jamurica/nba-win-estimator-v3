@@ -563,19 +563,44 @@ def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> tuple[Coupon, str]:
                                       for leg in coupon.legs), proposal={"night": found.key, "revision": found.revision}), why
 
 
-def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue]) -> float:
-    """The chance of a bet I am typing: that of tonight's pick, else one half.
+def usual_odds(leg: Leg, lines: Iterable[Line], default_odds: Mapping[str, float]) -> float:
+    """The odds of my stored line for the market of a bet, else the default odds of Settings."""
+    stored = next((line for line in lines if line.key == (leg.fixture_id, leg.game_date, leg.market)), None)
+    return stored.odds if stored else default_odds["full" if leg.market == "full" else "q1"]
+
+
+def start_chance(usual: Sequence[float], odds: float) -> float:
+    """Where each bet of a coupon I am typing starts, from its usual odds and the real odds before tax.
+
+    The usual odds stand for two equal sides. Higher ones say that the bookmaker gives my side less than one half; a
+    double shares this equally between its bets. Equal sides never pay more than 2.00, so usual odds above it count as it.
+    """
+    equal = math.prod(min(one, 1 / EVEN) for one in usual)
+    return EVEN * min(1.0, equal / odds) ** (1 / len(usual))
+
+
+def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue], start: float = EVEN) -> float:
+    """The chance of a bet I am typing: its start, with what the line of tonight's pick gains or loses.
 
     A line on the coupon that is worse than the one of the pick lowers it. A better one is not trusted to raise it.
     """
     pick = next((pick for pick in shown.picks if pick.line.key == (leg.fixture_id, leg.game_date, leg.market)
                  and pick.line.side == leg.side), None) if shown else None
     if pick is None or leg.line is None:
-        return EVEN
+        return start
     value = values[GROUP[leg.market]]
     worse = leg.line - pick.chance.line if leg.side == "OVER" else pick.chance.line - leg.line
     points = pick.chance.move - max(0.0, worse)
-    return EVEN + value.d * max(-value.reach, min(points, value.reach))
+    return max(0.0, start + value.d * max(-value.reach, min(points, value.reach)))
+
+
+def coupon_chance(legs: Sequence[Leg], shown: Evening, values: Mapping[str, LineValue], lines: Iterable[Line],
+                  default_odds: Mapping[str, float], odds: float | None) -> float:
+    """The chance of the coupon I am typing at its real odds, payout divided by stake; None while they are not typed."""
+    lines = list(lines)
+    start = EVEN if odds is None else start_chance([usual_odds(leg, lines, default_odds) for leg in legs],
+                                                   odds / shown.choices.keeps)
+    return math.prod(leg_chance(leg, shown, values, start) for leg in legs)
 
 
 def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores, now: datetime) -> list[Settled]:
