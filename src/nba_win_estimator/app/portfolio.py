@@ -162,18 +162,25 @@ def in_the_way(account: Account, now: datetime) -> list[Settled]:
 
 
 def changed_confirmations(before: Account, after: Account) -> list[tuple[Confirmation, Confirmation]]:
-    """The confirmations whose difference a new entry changes, as they are and as they would be."""
+    """The confirmations whose difference a new entry changes, as they are and as they would be.
+
+    One that waits for me because of a changed score is not among them unless this entry changes it as well.
+    """
     old = {one.key: one for one in before.confirmations}
     return [(old[one.key], one) for one in after.confirmations
             if one.key in old and one.difference != old[one.key].difference]
 
 
-def confirmation_changes(account: Account, treatments: Mapping[str, str] | None = None) -> list[Change]:
-    """New revisions that save the present differences of the confirmations whose saved one is no longer right."""
+def confirmation_changes(account: Account, treatments: Mapping[str, str] | None = None,
+                         only: Iterable[str] | None = None) -> list[Change]:
+    """New revisions that save the present differences of the confirmations whose saved one is no longer right.
+
+    ``only`` names those that I was shown. The others stay as they are and wait on the tab Portfolio.
+    """
     treatments = treatments or {}
     return [Change(bets_store.BALANCE, one.key, confirmation_body(one.at, one.seen, one.difference,
                                                                  treatments.get(one.key, one.treatment)), one.revision)
-            for one in account.confirmations if one.outdated]
+            for one in account.confirmations if one.outdated and (only is None or one.key in only)]
 
 
 def confirmation_body(at: datetime, seen: int, difference: int, treatment: str) -> dict:

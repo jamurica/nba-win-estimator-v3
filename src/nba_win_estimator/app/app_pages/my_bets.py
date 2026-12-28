@@ -56,6 +56,7 @@ SIDES = {"OVER": "Over", "UNDER": "Under"}
 AUTOMATIC = "Automatic"
 RESULTS = (AUTOMATIC, WON, LOST, REFUNDED, coupons.OTHER)
 TAX_TEXT = "Copy the amount from the coupon, stake included. Tax is then already counted, whichever bookmaker you use."
+UNSEEN = "This changes a balance that you confirmed, in a way you have not seen yet. Look at the change on the page, then save again."
 
 
 def _money(value: int) -> str:
@@ -91,8 +92,11 @@ def _exported(key: str) -> list[dict]:
     return table.rows if ui.available(table, quiet=True) else []
 
 
-def _save(changes: Sequence[Change], notice: str, *, seen: int | None = None, form_done: bool = False) -> None:
-    """Save all of it or nothing, and say which."""
+def _save(changes: Sequence[Change], notice: str, *, seen: int | None = None, unseen: bool = False, form_done: bool = False) -> None:
+    """Save all of it or nothing, and say which. ``unseen``: it would change a confirmed balance in a new way."""
+    if unseen:
+        st.error(UNSEEN, title="Nothing was saved")
+        return
     try:
         bets_store.save(path, changes, now=ui.now(), seen=seen)
     except BetsError as error:
@@ -149,22 +153,35 @@ def _set_legs(legs: Sequence[Leg], stake: int, payout: int) -> None:
 # --- What a new entry changes in the past ----------------------------------------------------------------------
 
 
-def _changes_box(changes: list[Change], name: str) -> tuple[list[Change], int | None]:
-    """Show which confirmed balances the entry touches, and add their new differences to what will be saved."""
+def _unseen(name: str, shown: tuple) -> bool:
+    """Whether the page did not show exactly this the last time it was drawn, for example because another tab has saved
+    something since. Then a click on Save was not about it."""
+    before = st.session_state.get(f"bets_drawn_{name}", ())
+    st.session_state[f"bets_drawn_{name}"] = shown
+    return bool(shown) and shown != before
+
+
+def _changes_box(changes: list[Change], name: str) -> tuple[list[Change], dict]:
+    """Show which confirmed balances the entry touches, and add their new differences to what will be saved.
+
+    The second part of the answer goes to ``_save`` as it is.
+    """
     preview = portfolio.preview(entries, changes, scores, now)
     treatments = {}
-    if preview.changes:
+    if touched := [(old, new) for old, new in preview.changes if new.outdated]:
         with st.container(border=True):
             st.markdown("**This is from before a balance you confirmed.** The money you saw then stays true, so only the "
                         "difference saved with it changes:")
-            for old, new in preview.changes:
-                st.markdown(f"- {summary.day_text(coupons.nba_date(new.at))}: the difference was {_money(old.difference)} and "
-                            f"becomes **{_money(new.difference)}** ({_treatment_text(new.difference, new.treatment)})")
-                if not old.difference:
-                    treatments[new.key] = _treatment(f"{name}_{new.key}", new.difference)
+            for old, new in touched:
+                also = ", also because a result has changed since" if old.outdated else ""
+                st.markdown(f"- {summary.day_text(coupons.nba_date(new.at))}: the difference was {_money(old.saved_difference)} and "
+                            f"becomes **{_money(new.difference)}** ({_treatment_text(new.difference, new.treatment)}{also})")
+                if new.difference and (old.outdated or not old.saved_difference):
+                    treatments[new.key] = _treatment(f"{name}_{new.key}", new.difference, new.treatment)
             st.caption(f"Your balance now: {_plain(preview.balance_before)} before, {_plain(preview.balance_after)} after.")
-    extra = portfolio.confirmation_changes(preview.after, treatments)
-    return [*changes, *extra], account.seen if extra else None
+    extra = portfolio.confirmation_changes(preview.after, treatments, [new.key for _, new in touched])
+    unseen = _unseen(name, tuple((new.key, old.saved_difference, new.difference) for old, new in touched))
+    return [*changes, *extra], {"seen": account.seen if extra else None, "unseen": unseen}
 
 
 def _treatment_text(difference: int, treatment: str) -> str:
@@ -175,10 +192,10 @@ def _treatment_text(difference: int, treatment: str) -> str:
     return "money paid in" if difference > 0 else "money paid out"
 
 
-def _treatment(key: str, difference: int) -> str:
+def _treatment(key: str, difference: int, saved: str = portfolio.PAYMENT) -> str:
     names = {portfolio.PAYMENT: "Money I paid in" if difference > 0 else "Money I paid out",
              portfolio.CORRECTION: "A correction, I cannot explain it"}
-    return st.radio(f"What is the difference of {_money(difference)}?", list(names), format_func=names.get,
+    return st.radio(f"What is the difference of {_money(difference)}?", list(names), index=list(names).index(saved), format_func=names.get,
                     key=f"bets_treatment_{key}", horizontal=True, disabled=bool(blocked))
 
 
@@ -224,29 +241,36 @@ st.session_state[KEPT_TAB] = st.session_state[OPEN_TAB]
 # --- Tonight ---------------------------------------------------------------------------------------------------
 
 
+def _setting_revision(name: str) -> int:
+    """How often a setting was saved. A widget named after it starts anew with the stored value after every change, also
+    one from another tab. Named after the value, it would find its old self again when I switch back."""
+    entry = bets_store.latest(entries, bets_store.SETTING).get(name)
+    return entry.revision if entry else 0
+
+
 def _choices_box() -> proposal.Choices:
-    """My choices. Each widget is named after the stored value, so it always shows what is in the file."""
     stored = proposal.read_choices(entries, today)
     with st.container(border=True):
         left, middle, right = st.columns(3, gap="medium")
         with left:
             tax = st.segmented_control("Bookmaker", list(proposal.TAXES), format_func=proposal.TAXES.get, default=stored.tax,
-                                       key=f"bets_tax_{stored.tax}", **KEEP) or stored.tax
+                                       key=f"bets_tax_{_setting_revision(proposal.TAX)}", **KEEP) or stored.tax
             real = default_odds["full"] * proposal.KEEPS[tax]
             st.caption(f"10 {CURRENCY} at {default_odds['full']:.2f} pays {10 * real:.2f} {CURRENCY}, so the real odds are {real:.2f}.")
         with middle:
             mode = st.segmented_control("Choice for this evening", list(proposal.MODES), format_func=proposal.MODES.get,
-                                        default=stored.mode, key=f"bets_mode_{today}_{stored.mode}", **KEEP) or stored.mode
+                                        default=stored.mode, key=f"bets_mode_{today}_{_setting_revision(proposal.MODE)}",
+                                        **KEEP) or stored.mode
             st.caption("At most one bet from each game." if mode == proposal.PER_GAME
                        else "Only the first bet of the order, and no double. Tomorrow it is Best per game again.")
         with right:
-            fun = st.toggle("Fun plan", value=stored.fun, key=f"bets_fun_{stored.fun}", **KEEP)
+            fun = st.toggle("Fun plan", value=stored.fun, key=f"bets_fun_{_setting_revision(proposal.FUN_PLAN)}", **KEEP)
             st.caption("One small coupon when nothing has an edge: 1% of capital, at most one a night and three a week. It costs "
                        "money on average, and the page shows how much.")
     chosen = proposal.Choices(tax, mode, fun)
     if chosen != stored and not blocked:
-        changes = [proposal.choice_change(entries, name, value, today) for name, value in (
-            (proposal.TAX, tax), (proposal.MODE, mode), (proposal.FUN_PLAN, fun))]
+        changes = [proposal.choice_change(entries, name, value, today) for name, value, before in (
+            (proposal.TAX, tax, stored.tax), (proposal.MODE, mode, stored.mode), (proposal.FUN_PLAN, fun, stored.fun)) if value != before]
         _save([change for change in changes if change], "")
     return chosen
 
@@ -315,11 +339,12 @@ def _second_box(shown: proposal.Evening) -> None:
     st.caption("Check another bookmaker only for these picks, and only if you want to. The page names the better line. An empty "
                "field changes nothing. A gap counts only when both lines were typed at most 10 minutes apart.")
     known = bets_store.setting(entries, proposal.BOOKMAKER, "")
-    name = st.text_input("Name of the other bookmaker", value=known, max_chars=40, key=f"bets_book_{known}", width=320,
+    name = st.text_input("Name of the other bookmaker", value=known, max_chars=40, width=320,
+                         key=f"bets_book_{_setting_revision(proposal.BOOKMAKER)}",
                          placeholder="For example Betbook", disabled=bool(blocked), help=blocked or None).strip()
     if name != known and name and not blocked:
         _save([bets_store.setting_change(entries, proposal.BOOKMAKER, name)], "")
-    seconds = {one.key: one for one in real_chance.read_seconds(entries, now)}
+    seconds, saved = {one.key: one for one in real_chance.read_seconds(entries, now)}, bets_store.latest(entries, bets_store.LINE)
     for pick in picks:
         line = pick.line
         key = real_chance.second_key(*line.key, name)
@@ -330,7 +355,7 @@ def _second_box(shown: proposal.Evening) -> None:
                 st.markdown(f"**{_whole(line.game)}**  \n{_whole(line.market_pick)}")
                 st.caption(f"Your line from {_when(_looked_at(line))}")
             with middle:
-                field = f"bets_second_{key}_{typed.revision if typed else 0}"
+                field = f"bets_second_{key}_{saved[key].revision if key in saved else 0}"
                 if typed is not None:
                     st.session_state.setdefault(field, typed.line)  # A field with a default value cannot be emptied.
                 value = st.number_input(f"Line at {name or 'the other bookmaker'}", value=None, step=0.5, format="%.1f", key=field,
@@ -463,9 +488,7 @@ def _tonight() -> None:
         st.subheader("Proposed coupons" if len(shown.bets) > 1 else "Proposed coupon")
         _cards(shown.bets)
     elif shown.fun:
-        placed = sum(one.coupon.origin == coupons.FUN and shown.money.week[0] <= one.coupon.night <= shown.money.week[1]
-                     for one in account.coupons)
-        st.subheader(f"Fun plan, {placed + 1} of {proposal.FUN_PER_WEEK} this week")
+        st.subheader(f"Fun plan, {shown.fun_placed + 1} of {proposal.FUN_PER_WEEK} this week")
         _cards([shown.fun])
     elif shown.fun_block:
         st.caption(f"The fun plan offers nothing: {shown.fun_block}.")
@@ -483,16 +506,17 @@ if tonight_tab.open:
 # --- Add a coupon ----------------------------------------------------------------------------------------------
 
 
-def _leg_fields(number: int, double: bool, first_day: date) -> Leg | None:
-    """The fields of one bet; None until a game is chosen."""
+def _leg_fields(number: int, double: bool, first_day: date, dates: Sequence[date], saved: Sequence[Leg]) -> Leg | None:
+    """The fields of one bet; None until a game is chosen. The games of the ``saved`` bets can always be chosen."""
     with st.container(border=True):
         if double:
             st.markdown(f"**Bet {number}**")
         day = first_day
         if number > 1:
-            day = st.date_input("NBA date of this bet", value=first_day, min_value=scores.dates[0], max_value=scores.dates[-1],
+            day = st.date_input("NBA date of this bet", value=first_day, min_value=dates[0], max_value=dates[-1],
                                 key=_key(f"date_{number}"), format="YYYY-MM-DD", **KEEP)
-        games = {game.fixture_id: game for game in scores.games(day)}
+        games = {leg.fixture_id: leg for leg in saved if leg.game_date == day.isoformat()}
+        games |= {game.fixture_id: game for game in scores.games(day)}
         if not games:
             st.info(f"The exports have no game on {summary.day_text(day)}. Daily Update reads the schedule.",
                     icon=":material/event_busy:")
@@ -501,7 +525,8 @@ def _leg_fields(number: int, double: bool, first_day: date) -> Leg | None:
         def label(identifier: str) -> str:
             game = games[identifier]
             clock = f", {game.tipoff.astimezone(WARSAW):%H:%M}" if game.tipoff else ""
-            off = ", postponed or moved" if scores.fixtures[identifier].off(day.isoformat()) else ""
+            fixture = scores.fixtures.get(identifier)
+            off = ", postponed or moved" if fixture is None or fixture.off(day.isoformat()) else ""
             return f"{game.away} @ {game.home}{clock}{off}"
 
         left, right = st.columns(2)
@@ -532,9 +557,12 @@ def _leg_fields(number: int, double: bool, first_day: date) -> Leg | None:
         return Leg(chosen, day.isoformat(), game.away, game.home, market, side or "", line, game.tipoff)
 
 
-def _placed_fields(day: date, saved: Coupon | None) -> tuple[datetime | None, bool]:
-    """When the coupon was placed: the offered time, or one I type."""
-    moment, estimated = ((saved.placed_at, saved.estimated) if saved else coupons.default_placed(day, scores, now))
+def _placed_fields(day: date, legs: Sequence[Leg], saved: Coupon | None) -> tuple[datetime | None, bool]:
+    """When the coupon was placed: the offered time, or one I type. An estimate moves with the night of the coupon."""
+    if saved and not (saved.estimated and legs and min(leg.game_date for leg in legs) != saved.night.isoformat()):
+        moment, estimated = saved.placed_at, saved.estimated
+    else:
+        moment, estimated = coupons.default_placed(day, legs, scores, now)
     text = ("just before that night's first tipoff, marked as estimated" if estimated else "now" if moment == now
             else "as you saved it")
     if not st.checkbox("I know another time when I placed it", key=_key("typed_time"), **KEEP):
@@ -587,13 +615,15 @@ if add_tab.open:
                 st.info(f"You are correcting the coupon of {summary.day_text(editing.coupon.night)}. The earlier version stays "
                         "in the file.", icon=":material/edit:")
                 st.button("Stop correcting", on_click=_new_form)
-        if not scores.dates:
+        kept = editing.coupon.legs if editing else ()
+        dates = sorted({*scores.dates, *(date.fromisoformat(leg.game_date) for leg in kept)})
+        if not dates:
             st.info("No games yet. Daily Update reads the schedule; then you can add a coupon.", icon=":material/event_busy:")
         else:
             st.subheader("Copy it from the coupon")
             fields, aside = st.columns([5, 3], gap="large")
             with fields:
-                first, last = scores.dates[0], scores.dates[-1]
+                first, last = dates[0], dates[-1]
                 with st.container(horizontal=True, vertical_alignment="bottom"):
                     day = st.date_input("NBA date", value=min(max(today, first), last), min_value=first, max_value=last,
                                         key=_key("date_1"), format="YYYY-MM-DD", width=170,
@@ -604,7 +634,8 @@ if add_tab.open:
                     st.stop()
                 if day < today:
                     st.caption("A past night: the coupon is settled at once and marked “added later”.")
-                legs = [_leg_fields(number, shape == DOUBLE, day) for number in range(1, 3 if shape == DOUBLE else 2)]
+                legs = [_leg_fields(number, shape == DOUBLE, day, dates, kept) for number in range(1, 3 if shape == DOUBLE else 2)]
+                chosen = [leg for leg in legs if leg is not None]
                 left, right = st.columns(2)
                 with left:
                     stake = st.number_input(f"Stake, {CURRENCY}", value=None, min_value=0.0, step=1.0, format="%.2f",
@@ -613,8 +644,8 @@ if add_tab.open:
                     payout = st.number_input(f"Coupon pays if it wins, {CURRENCY}", value=None, min_value=0.0, step=0.01,
                                              format="%.2f", key=_key("payout"), placeholder="For example 16.28", **KEEP)
                 st.caption(TAX_TEXT)
-                placed_at, estimated = _placed_fields(day, editing.coupon if editing else None)
-            legs = [leg for leg in legs if leg is not None]
+                placed_at, estimated = _placed_fields(day, chosen, editing.coupon if editing else None)
+            legs = chosen
             missing = (2 if shape == DOUBLE else 1) - len(legs)
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
             evening = proposal.evening(book, clv_rows, entries, scores, now, values)
@@ -624,18 +655,18 @@ if add_tab.open:
                 made, errors = None, []
                 try:
                     made = coupons.make_coupon(form["coupon"] or form["token"], legs, stake, payout, placed_at,
-                                               estimated=estimated, scores=scores, now=now)
+                                               estimated=estimated, scores=scores, now=now, saved=kept)
                 except CouponError as error:
                     errors = error.errors
                 if missing:
                     made, errors = None, ["Choose a game for every bet", *(text for text in errors if "one bet, or two" not in text)]
-                to_save, seen, sure = [], None, True
+                to_save, guard, sure = [], {}, True
                 if made:
                     # The Demo stores nothing, so there the proposal on the tab Tonight counts as stored.
                     made, why = proposal.with_origin(made, [*entries, *proposal.as_stored(evening, now)] if current.demo else entries)
                     st.caption(why)
                     change = Change(bets_store.COUPON, made.key, made.body(), editing.coupon.revision if editing else 0)
-                    to_save, seen = _changes_box([change], form["token"])
+                    to_save, guard = _changes_box([change], form["token"])
                     if coupons.twins(made, [one.coupon for one in account.coupons]):
                         st.warning("You already saved a coupon with the same bets, stake and payout.", icon=":material/content_copy:")
                         sure = st.checkbox("This is another coupon", key=_key("sure"))
@@ -650,7 +681,7 @@ if add_tab.open:
                         text = "Correction saved." if editing else "Coupon saved."
                         profit = f" {result.state}, {_money((result.paid or 0) - made.stake)}." if result.done else ""
                         _save(to_save, f"{text}{profit}" if result.done else f"{text} The next Daily Update after the game "
-                              "settles it.", seen=seen, form_done=True)
+                              "settles it.", form_done=True, **guard)
                 if blocked:
                     st.caption(blocked)
 
@@ -739,10 +770,10 @@ def _payment_box() -> None:
         at = min(datetime.combine(day, clock, WARSAW).astimezone(now.tzinfo), now) if day == local.date() else \
             datetime.combine(day, clock, WARSAW)
         body = portfolio.payment_body(amount, out=way == "Paid out", at=at, now=now)
-        to_save, seen = _changes_box([Change(bets_store.MONEY, uuid4().hex, body)], token)
+        to_save, guard = _changes_box([Change(bets_store.MONEY, uuid4().hex, body)], token)
         if st.button(f"Save: {way.lower()} {_plain(abs(body['amount']))}", disabled=bool(blocked), help=blocked or None):
             _save(to_save, f"Saved: {way.lower()} {_plain(abs(body['amount']))}. It counts for the size of stakes "
-                  + ("from your next confirmed balance." if way == "Paid in" else "at once."), seen=seen)
+                  + ("from your next confirmed balance." if way == "Paid in" else "at once."), **guard)
     else:
         st.caption("A top-up raises the balance and the line of money paid in. It never counts as a win.")
 
@@ -765,9 +796,9 @@ def _money_entries() -> None:
                               placeholder="Choose an entry")
         if chosen:
             row = next(row for row in rows if row[5] == chosen)
-            to_save, seen = _changes_box([Change(row[4], chosen, {"removed": True}, row[6])], f"remove_{chosen}")
+            to_save, guard = _changes_box([Change(row[4], chosen, {"removed": True}, row[6])], f"remove_{chosen}")
             if st.button("Remove this entry", disabled=bool(blocked), help=blocked or None):
-                _save(to_save, f"Removed: {names[chosen]}. It stays in the file as removed.", seen=seen)
+                _save(to_save, f"Removed: {names[chosen]}. It stays in the file as removed.", **guard)
 
 
 def _outdated_box() -> None:
@@ -782,9 +813,10 @@ def _outdated_box() -> None:
             st.markdown(f"- {summary.day_text(coupons.nba_date(one.at))}: {_money(one.saved_difference)} when saved, "
                         f"**{_money(one.difference)}** now")
             if one.difference:
-                treatments[one.key] = _treatment(f"outdated_{one.key}", one.difference)
+                treatments[one.key] = _treatment(f"outdated_{one.key}", one.difference, one.treatment)
+        unseen = _unseen("outdated", tuple((one.key, one.saved_difference, one.difference) for one in changed))
         if st.button("Save the new difference", disabled=bool(blocked), help=blocked or None):
-            _save(portfolio.confirmation_changes(account, treatments), "The new difference is saved.", seen=account.seen)
+            _save(portfolio.confirmation_changes(account, treatments), "The new difference is saved.", seen=account.seen, unseen=unseen)
 
 
 def _portfolio() -> None:
@@ -917,40 +949,42 @@ def _change_coupon(one: Settled) -> None:
         if one.result.by_hand:
             st.caption(f"Set by hand. From the scores it would be: {one.result.automatic.state}.")
         token = f"bets_result_{coupon.key}_{one.manual_revision}"
-        st.session_state.setdefault(token, one.result.state if one.result.by_hand else AUTOMATIC)
+        st.session_state.setdefault(token, one.result.chosen or AUTOMATIC)
         chosen = st.segmented_control("Result", RESULTS, key=token, help="Automatic follows the scores. A result by hand wins "
                                       "until you choose Automatic again.") or AUTOMATIC
         amount = None
         if chosen != AUTOMATIC:
             left, right = st.columns(2)
-            last = min(today, max(date.fromisoformat(leg.game_date) for leg in coupon.legs))
+            offered = coupons.result_day(one, today)
             with left:
-                on = st.date_input("NBA date of the result", value=one.result.on or last, max_value=today, key=f"{token}_on",
-                                   format="YYYY-MM-DD") or last
+                on = st.date_input("NBA date of the result", value=offered, max_value=today, key=f"{token}_on",
+                                   format="YYYY-MM-DD") or offered
             if chosen == coupons.OTHER:
+                if one.result.chosen == coupons.OTHER:
+                    st.session_state.setdefault(f"{token}_paid", one.result.paid / 100)
                 with right:
                     amount = st.number_input(f"The bookmaker paid, {CURRENCY}", value=None, min_value=0.0, step=0.01, format="%.2f",
                                              key=f"{token}_paid", help="Everything that came back, stake included. 0 for nothing.")
         body, errors = {"withdrawn": True}, []
         if chosen != AUTOMATIC:
             try:
-                body = coupons.result_body(coupon, chosen, on, now, amount)
+                body = coupons.result_body(coupon, chosen, on, now, amount, one.manual)
             except CouponError as error:
                 body, errors = None, error.errors
-        changed = body is not None and (chosen != AUTOMATIC or one.result.by_hand)
-        to_save, seen = _changes_box([Change(bets_store.RESULT, coupon.key, body, one.manual_revision)], token) if changed else ([], None)
+        changed = body is not None and body != one.manual and (chosen != AUTOMATIC or one.result.by_hand)
+        to_save, guard = _changes_box([Change(bets_store.RESULT, coupon.key, body, one.manual_revision)], token) if changed else ([], {})
         with st.container(horizontal=True):
             if st.button("Save the result", type="primary", disabled=bool(blocked) or not (changed or errors), help=blocked or None):
                 if errors:
                     ui.errors_box("The result is not saved yet", errors)
                 else:
-                    _save(to_save, "The result follows the scores again." if chosen == AUTOMATIC else "Result saved by hand.", seen=seen)
+                    _save(to_save, "The result follows the scores again." if chosen == AUTOMATIC else "Result saved by hand.", **guard)
             st.button("Correct the coupon", on_click=_fill, args=(coupon,), icon=":material/edit:", disabled=bool(blocked),
                       help=blocked or None)
         if st.checkbox("I want to remove this coupon: it was never placed", key=f"{token}_remove", disabled=bool(blocked)):
-            to_save, seen = _changes_box([Change(bets_store.COUPON, coupon.key, {"removed": True}, coupon.revision)], f"{token}_gone")
+            to_save, guard = _changes_box([Change(bets_store.COUPON, coupon.key, {"removed": True}, coupon.revision)], f"{token}_gone")
             if st.button("Remove the coupon"):
-                _save(to_save, "Coupon removed. It stays in the file as removed.", seen=seen)
+                _save(to_save, "Coupon removed. It stays in the file as removed.", **guard)
 
 
 if coupons_tab.open:

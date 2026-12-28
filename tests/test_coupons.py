@@ -1,5 +1,6 @@
 """Real coupons: what may be typed, their marks and their settlement from the accepted scores or by hand."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -89,10 +90,29 @@ def test_the_same_coupon_typed_twice_is_noticed(world):
 
 
 def test_the_placing_time_is_now_before_the_first_tipoff_and_an_estimate_after_it(world):
-    assert coupons.default_placed(date(2027, 1, 10), world.scores, NOON) == (NOON, False)
+    night, first = date(2027, 1, 10), [world.leg(0, DAY)]
+    assert coupons.default_placed(night, first, world.scores, NOON) == (NOON, False)
     estimate = (at(DAY, "18:59"), True)
-    assert coupons.default_placed(date(2027, 1, 10), world.scores, at(DAY, "19:00")) == estimate
-    assert coupons.default_placed(date(2027, 1, 10), world.scores, at("2027-01-20")) == estimate
+    assert coupons.default_placed(night, first, world.scores, at(DAY, "19:00")) == estimate
+    assert coupons.default_placed(night, first, world.scores, at("2027-01-20")) == estimate
+    # Until a game is chosen a past night has an estimate, and tonight has none.
+    assert coupons.default_placed(night, [], world.scores, at("2027-01-20")) == estimate
+    assert coupons.default_placed(night, [], world.scores, at(DAY, "20:00")) == (at(DAY, "20:00"), False)
+
+
+def test_a_coupon_on_a_later_game_is_placed_now_although_the_night_has_begun(world):
+    evening = at(DAY, "20:30")  # Game 0 began at 19:00, game 2 begins at 22:00.
+    leg = replace(world.leg(2, DAY), tipoff=at(DAY, "22:00"))
+    assert coupons.default_placed(date(2027, 1, 10), [leg], world.scores, evening) == (evening, False)
+    both = [leg, replace(world.leg(0, DAY), tipoff=at(DAY, "19:00"))]
+    assert coupons.default_placed(date(2027, 1, 10), both, world.scores, evening) == (at(DAY, "18:59"), True)
+
+
+def test_a_double_over_two_nights_is_placed_before_its_first_game(world):
+    """Also when the bet typed first is on the later night."""
+    world.game(8, "2027-01-08", "20:00", final=(100, 90))
+    legs = [replace(world.leg(0, DAY), tipoff=at(DAY, "19:00")), replace(world.leg(8, "2027-01-08"), tipoff=at("2027-01-08", "20:00"))]
+    assert coupons.default_placed(date(2027, 1, 10), legs, world.scores, at("2027-01-20")) == (at("2027-01-08", "19:59"), True)
 
 
 def test_the_marks_of_a_late_a_forgotten_and_a_corrected_coupon(world):
@@ -270,3 +290,58 @@ def test_a_result_for_equal_lines_is_the_one_of_the_summary_page(world):
 
 def test_the_game_time_is_short_enough_for_a_result_known_the_same_night():
     assert coupons.GAME_TIME <= timedelta(hours=2)
+
+
+# --- After the independent review ------------------------------------------------------------------------------
+
+
+def test_a_result_by_hand_keeps_its_choice_its_amount_and_its_moment(world):
+    bets = Bets(world)
+    bets.coupon("c", [world.leg(0, DAY)], placed=NOON)
+    bets.result("c", coupons.OTHER, "2027-01-12", at("2027-01-12", "10:00"), 14.5)
+    one = settled(bets)
+    assert (one.result.chosen, one.result.paid, one.result.at) == (coupons.OTHER, 1450, at("2027-01-12", "10:00"))
+    later = at("2027-01-12", "18:00")
+    again = coupons.result_body(one.coupon, coupons.OTHER, one.result.on, later, 14.5, one.manual)
+    assert again == one.manual  # Nothing to save.
+    more = coupons.result_body(one.coupon, coupons.OTHER, one.result.on, later, 15, one.manual)
+    assert (more["paid"], more["at_utc"]) == (1500, one.manual["at_utc"])
+    moved = coupons.result_body(one.coupon, coupons.OTHER, date(2027, 1, 11), later, 15, one.manual)
+    assert moved["at_utc"] != one.manual["at_utc"]
+    bets.withdraw("c", later)
+    assert settled(bets).result.chosen == ""
+    fresh = coupons.result_body(one.coupon, "Won", date(2027, 1, 12), later, None, settled(bets).manual)
+    assert fresh["at_utc"] == coupons.bets_store.text(later)
+
+
+def test_the_date_offered_for_a_result_by_hand(world):
+    bets, today = Bets(world), date(2027, 1, 14)
+    bets.coupon("open", [world.leg(0, DAY)], placed=NOON)
+    assert coupons.result_day(settled(bets, "open"), today) == date(2027, 1, 10)
+    world.game(0, DAY, state="postponed")
+    assert coupons.result_day(settled(bets, "open"), today) == today  # The bookmaker settles it now, not back then.
+    bets.result("open", "Refunded", "2027-01-12", at("2027-01-12"))
+    assert coupons.result_day(settled(bets, "open"), today) == date(2027, 1, 12)
+
+
+def test_no_result_counts_from_before_the_coupon_was_placed(world):
+    world.game(0, DAY, final=(120, 110))
+    bets, late = Bets(world), at("2027-01-11", "01:30")
+    bets.coupon("c", [world.leg(0, DAY)], placed=late)
+    one = settled(bets).result
+    assert (one.state, one.at, one.on) == ("Won", late, date(2027, 1, 11))
+    assert coupons.result_moment(settled(bets).coupon, date(2027, 1, 10), at("2027-01-12")) == late
+
+
+def test_the_game_of_a_saved_coupon_is_accepted_when_the_exports_have_moved_it(world):
+    bets = Bets(world)
+    made = bets.coupon("c", [world.leg(0, DAY)], placed=NOON)
+    world.game(0, "2027-01-15")
+    now = at("2027-01-11")
+    with pytest.raises(coupons.CouponError, match="choose a game"):
+        make_coupon("c", made.legs, 12, 20, NOON, estimated=False, scores=world.scores, now=now)
+    again = make_coupon("c", made.legs, 12, 20, NOON, estimated=False, scores=world.scores, now=now, saved=made.legs)
+    assert again.stake == 1200 and again.legs == made.legs
+    other = [replace(made.legs[0], fixture_id="bdl:77")]
+    with pytest.raises(coupons.CouponError, match="choose a game"):
+        make_coupon("c", other, 12, 20, NOON, estimated=False, scores=world.scores, now=now, saved=made.legs)

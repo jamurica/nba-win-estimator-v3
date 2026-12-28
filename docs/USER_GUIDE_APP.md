@@ -225,7 +225,7 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **Capital** is your last confirmed balance with the results since then. **Left this week** is what remains of the weekly limit; every coupon you placed counts. Without a confirmed balance nothing is proposed.
 - **Bookmaker**: *No tax* or *12% tax*. The tax takes 12% of the stake, so odds of 1.85 are really 1.63. The page remembers your choice.
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
-- **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, his name is there. **I placed this coupon** opens the filled form of the next tab.
+- **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
 - **Why this answer** lists tonight's A and B picks: the real chance, the chance needed at your odds, the second line and the decision. The **real chance** is 50% for every bet until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. The model's own EV is not used, because past tests found no edge in it.
 - **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
@@ -236,13 +236,13 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 
 - *My line is still 224.5* stores the present time for your own line. Press it after you have looked at your bookmaker again.
 - *Both are still right* does the same for both lines.
-- From a difference of 3 points (1.5 in Q1) the page asks you to look at both lines again before it counts them. Usually one of them is a typing error or an old line.
+- From a difference of 3 points (1.5 in Q1) the page asks you to look at both lines again before it counts them. Usually one of them is a typing error or an old line. After you enter a new line of your own it asks again.
 
 **Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. On the right you see the real odds, how often such a coupon must win, the real chance now and what the coupon costs or gives on average. The page refuses two bets from one game and a payout that is not above the stake.
 
 ![My bets, the Add a coupon tab, on the Demo data](user-guide-assets/app-bets-add.png)
 
-- **A coupon you forgot.** Choose the past NBA date: the games of that night appear, and the coupon is settled at once. It is marked *added later*. Its time is set just before that night's first tipoff and marked as estimated, unless you type another one.
+- **A coupon you forgot.** Choose the past NBA date: the games of that night appear, and the coupon is settled at once. It is marked *added later*. Its time is set just before that night's first tipoff and marked as estimated, unless you type another one. A coupon whose games are still ahead is placed now, also when other games of the night have begun.
 - If the coupon is from before a balance you confirmed, the page first shows how the difference saved with that balance changes. The money you saw then stays true, so the coupon is not counted twice.
 - A coupon typed after tipoff is accepted and marked.
 - The page says whether the coupon follows the program's proposal, follows the fun plan or is your own choice, and why. The proposal counts as it was shown that evening.
@@ -253,10 +253,11 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 
 - **As of the end of NBA date** shows the portfolio as it was then, from everything you have entered by now. A line says how many coupons were added later.
 - **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
+- **A result changed after you confirmed a balance** appears after a corrected score or a new result by hand. Look at the new difference and press *Save the new difference*. Another entry never accepts it along the way, and if that entry changes the same balance, the page shows both together and asks.
 - **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons, and the last profit column leaves out the coupons added later, because one remembers winners more easily.
 - **Where this may end** simulates the rest of the season at your recent pace, stakes and odds with a 50% chance per bet. It is not a forecast.
 
-**My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
+**My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. It counts from the date you give; the page offers the date of the last game, or today when a game was postponed. An amount you typed is there again when you open the coupon. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
 
 ![My bets, the My coupons tab, on the Demo data](user-guide-assets/app-bets-coupons.png)
 
@@ -532,6 +533,7 @@ The app shows whatever the last run wrote. If an export is older than the curren
 |---|---|---|
 | My bets says *No lines for tonight yet* | No total or Q1 line of tonight is stored | Enter the lines on Inputs and press Import now |
 | My bets proposes nothing although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How close is a confirmed edge?* shows how far it is |
+| My bets: *This changes a balance that you confirmed, in a way you have not seen yet* | A balance was confirmed or a result changed after the page was drawn. Nothing was saved | Look at the change that the page shows now, then save again |
 | My bets: *… changed in another tab* | A coupon or a payment was saved in another tab after this page opened. Nothing was saved from this one | Reload the page, look at the new values, then save again if you still want to |
 | Inputs, Results, Settings and Operations are greyed out with "The app is not the input source yet" | `input_source.json` names the workbooks or is missing | [Switch once](#switching-from-the-workbooks) on Data status |
 | "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Press *Use the app as the input source* on Data status; no operation runs until then |

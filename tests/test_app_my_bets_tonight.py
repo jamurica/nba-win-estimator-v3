@@ -103,22 +103,81 @@ def test_my_choices_are_saved_and_remembered(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"))
     app = show(page)
-    app.button_group(key="bets_tax_none").set_value("12")
+    app.button_group(key="bets_tax_0").set_value("12")
     fine(app.run())
     assert "pays 16.28 PLN, so the real odds are 1.63" in texts(app)
-    app.button_group(key=f"bets_mode_{SUN}_game").set_value("day")
+    app.button_group(key=f"bets_mode_{SUN}_0").set_value("day")
     fine(app.run())
     app = show(page)
-    assert app.button_group(key="bets_tax_12").value == "12" and app.button_group(key=f"bets_mode_{SUN}_day").value == "day"
+    assert app.button_group(key="bets_tax_1").value == "12" and app.button_group(key=f"bets_mode_{SUN}_1").value == "day"
     page.moment = at("2027-01-11")
-    assert show(page).button_group(key="bets_mode_2027-01-11_game").value == "game"  # Best per day only for its evening.
+    assert show(page).button_group(key="bets_mode_2027-01-11_1").value == "game"  # Best per day only for its evening.
+
+
+def test_my_choices_can_be_switched_back_and_forth_in_one_visit(page):
+    """Each click is one entry: a widget that finds its old self again would save for ever."""
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    app = show(page)
+    for number, value in enumerate(("12", "none", "12", "none")):
+        app.button_group(key=f"bets_tax_{number}").set_value(value)
+        fine(app.run())
+        app.toggle(key=f"bets_fun_{number}").set_value(value == "12")
+        fine(app.run())
+        app.button_group(key=f"bets_mode_{SUN}_{number}").set_value("day" if value == "12" else "game")
+        fine(app.run())
+        assert app.button_group(key=f"bets_tax_{number + 1}").value == value
+        assert len(kinds(page, bets_store.SETTING)) == 3 * (number + 1)
+    fine(app.run())
+    assert len(kinds(page, bets_store.SETTING)) == 12
+
+
+def test_a_choice_made_in_another_tab_is_shown_and_not_undone(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    first, other = show(page), show(page)
+    other.button_group(key="bets_tax_0").set_value("12")
+    fine(other.run())
+    fine(first.run())
+    assert first.button_group(key="bets_tax_1").value == "12"
+    first.button_group(key="bets_tax_1").set_value("none")
+    fine(first.run())
+    fine(other.run())
+    assert other.button_group(key="bets_tax_2").value == "none" and len(kinds(page, bets_store.SETTING)) == 2
+
+
+def test_the_name_of_the_other_bookmaker_can_be_changed_back(page):
+    lines(page, (2, "OVER", 224.5, "A"))
+    app = show(page)
+    for number, name in enumerate(("Betbook", "Otherbook", "Betbook")):
+        app.text_input(key=f"bets_book_{number}").set_value(name)
+        fine(app.run())
+    assert app.text_input(key="bets_book_3").value == "Betbook" and len(kinds(page, bets_store.SETTING)) == 3
+
+
+def test_a_coupon_on_the_later_game_after_the_first_tipoff_follows_the_proposal(page):
+    """The night has begun at 15:30; the coupon on the game of 19:00 is placed now, and is not offered again."""
+    capital(page, 1000)
+    lines(page, (3, "UNDER", 215.5, "A"))
+    page.moment = at(SUN, "16:30")
+    app = show(page)
+    app.toggle(key="bets_fun_0").set_value(True)
+    fine(app.run())
+    button(app, "I placed this coupon").click()
+    fine(app.run())
+    assert "This is the coupon of the fun plan." in texts(app) and "marked as estimated" not in texts(app)
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    one, = coupons.read_coupons(page.bets.entries)
+    assert (one.placed_at, one.estimated, one.origin) == (page.moment, False, coupons.FUN)
+    assert "The fun plan offers nothing" in texts(page.tab(app, "Tonight"))
 
 
 def test_the_fun_plan_offers_one_coupon_with_its_cost(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "B"), (3, "UNDER", 215.5, "A"))
     app = show(page)
-    app.toggle(key="bets_fun_False").set_value(True)
+    app.toggle(key="bets_fun_0").set_value(True)
     fine(app.run())
     assert headline(app) == "Bet nothing tonight" and "Fun plan, 1 of 3 this week" in texts(app)
     assert "Average cost: **0.75 PLN** at a 50% chance" in texts(app) and "Skip it below" not in texts(app)
@@ -140,7 +199,7 @@ def test_a_second_line_counts_only_when_both_were_looked_at_together(page):
     lines(page, (2, "OVER", 224.5, "A"))  # Stored an hour ago.
     app = show(page)
     assert second(app).disabled  # A bookmaker needs a name.
-    app.text_input(key="bets_book_").set_value("Betbook")
+    app.text_input(key="bets_book_0").set_value("Betbook")
     fine(app.run())
     second(app).set_value(226.5)
     fine(app.run())
@@ -162,7 +221,7 @@ def test_my_line_is_confirmed_first_and_a_large_gap_asks_for_a_second_look(page)
     button(app, "My line is still 224.5").click()
     fine(app.run())
     assert len(kinds(page, bets_store.CHECK)) == 1
-    app.text_input(key="bets_book_").set_value("Betbook")
+    app.text_input(key="bets_book_0").set_value("Betbook")
     fine(app.run())
     second(app).set_value(220.5)
     fine(app.run())
@@ -179,7 +238,7 @@ def test_my_line_is_confirmed_first_and_a_large_gap_asks_for_a_second_look(page)
 def test_a_second_line_that_cannot_be_right_is_refused(page):
     lines(page, (2, "OVER", 224.5, "A"))
     app = show(page)
-    app.text_input(key="bets_book_").set_value("Betbook")
+    app.text_input(key="bets_book_0").set_value("Betbook")
     fine(app.run())
     second(app).set_value(226.3)
     fine(app.run())
@@ -229,9 +288,9 @@ def test_the_demo_shows_both_examples_on_every_tab_and_saves_nothing(demo):
     assert "This is the program's proposal." in texts(fine(app.run()))
     app.session_state["bets_tab"] = "Tonight"
     fine(app.run())
-    app.button_group(key="bets_tax_none").set_value("12")
+    app.button_group(key="bets_tax_0").set_value("12")
     assert headline(fine(app.run())) == "One double tonight"
-    app.toggle(key="bets_fun_False").set_value(True)
+    app.toggle(key="bets_fun_0").set_value(True)
     app.button_group(key="bets_example").set_value("none")
     fine(app.run())
     assert headline(app) == "Bet nothing tonight" and "Fun plan, 1 of 3 this week" in texts(app)

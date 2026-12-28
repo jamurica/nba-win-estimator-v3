@@ -5,8 +5,8 @@ chance comes from real_chance.py, never from the model's P(over) or EV. At most 
 chance first, then the grade, the cautious EV and a fixed order.
 
 A stake is a quarter of Kelly at the real odds, at most 2% of the capital per coupon, whole PLN, and inside the weekly
-limit. A double is only proposed when no single pays at the real odds: in practice at a bookmaker who keeps 12% tax,
-charged once per coupon.
+limit. A double is only proposed when no single of the evening pays at the real odds and none was placed: in practice
+at a bookmaker who keeps 12% tax, charged once per coupon.
 
 Every proposal is stored as it was shown. It is never computed again with later knowledge.
 """
@@ -180,6 +180,11 @@ class Bet:
                 "odds": round(self.odds, 6), "chance": round(self.chance, 6), "lowest_odds": self.lowest_odds}
 
 
+def double_pays(picks: Sequence[Pick], keeps: float) -> bool:
+    """Whether these picks together earn money on average after the tax, with high odds counted as HIGHEST_ODDS."""
+    return math.prod(pick.chance.p * min(pick.line.odds, HIGHEST_ODDS) for pick in picks) * keeps > 1 + 1e-9
+
+
 def make_bet(picks: Sequence[Pick], stake: int, keeps: float, *, fun: bool = False) -> Bet:
     odds, chance = keeps, 1.0
     for pick in picks:
@@ -228,6 +233,7 @@ class Evening:
     bets: tuple[Bet, ...] = ()
     fun: Bet | None = None
     placed: int = 0  # Coupons of the program that I placed for tonight.
+    fun_placed: int = 0  # Coupons of the fun plan that I placed this NBA week.
     money: Picture | None = None
     states: Mapping[str, GroupState] | None = None
     shares: Mapping[str, Share] | None = None
@@ -273,9 +279,20 @@ class Evening:
         if decisions <= {*NOT_NOW.values(), HAVE}:
             return "No line of tonight can be bet any more, or not yet: see the reasons below."
         if TAXED in decisions:
-            return "A pick has an edge before the tax, but not after it, and there is no second one for a double."
+            return self._taxed
         return "No pick has a confirmed edge, " + ("so the right stake is 0 PLN." if self.choices.keeps == 1 else
                                                    "and the tax makes the bar even higher.")
+
+    @property
+    def _taxed(self) -> str:
+        """Why picks that pay only before the tax give no double."""
+        if self.placed or any(pick.pays for pick in self.picks):
+            return "The picks that are left have an edge before the tax, but not after it."
+        if self.choices.mode == PER_DAY:
+            return "A pick has an edge before the tax, but not after it, and Best per day allows no double."
+        if len({pick.line.fixture_id for pick in self.picks if pick.decision == TAXED}) > 1:
+            return "Some picks have an edge before the tax, but not after it, not even two together in a double."
+        return "A pick has an edge before the tax, but not after it, and there is no second one for a double."
 
 
 def _players(line: Line, book: Book) -> str:
@@ -347,9 +364,10 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     tonight = [one for one in account.coupons if any(leg.game_date == day for leg in one.coupon.legs)]
     picks, bets = _choose(picks, tonight, choices, money)
     placed = sum(one.coupon.origin == PROGRAM for one in tonight)
+    fun = fun_nights(account, entries)
     shown = Evening(night, choices, len(games), entered, tuple(sorted(picks, key=lambda pick: pick.order)), tuple(bets), None,
-                    placed, money, states, shares)
-    return _with_fun(shown, account) if choices.fun and shown.state == NOTHING and not placed else shown
+                    placed, sum(money.week[0] <= one <= money.week[1] for one in fun), money, states, shares)
+    return _with_fun(shown, fun) if choices.fun and shown.state == NOTHING and not placed else shown
 
 
 def _choose(picks: list[Pick], tonight: Sequence[Settled], choices: Choices, money: Picture) -> tuple[list[Pick], list[Bet]]:
@@ -396,7 +414,8 @@ def _choose(picks: list[Pick], tonight: Sequence[Settled], choices: Choices, mon
         room -= stake
         say(pick, BET)
         bets.append(make_bet([decided[pick.line.key]], stake, choices.keeps))
-    if not singles and choices.mode == PER_GAME and not any(one.coupon.double for one in placed):
+    # Only when tonight has no single that pays, also not one that I have placed or whose game has begun.
+    if not placed and choices.mode == PER_GAME and not any(pick.pays for pick in picks):
         bets = _double([pick for pick in free if pick.pays_before_tax], choices, money, say, decided)
     return list(decided.values()), bets
 
@@ -410,9 +429,9 @@ def _double(free: Sequence[Pick], choices: Choices, money: Picture, say, decided
     legs = legs[:2]
     if len(legs) < 2:
         return []
-    trial = make_bet(legs, PLN, choices.keeps)
-    if trial.chance * trial.odds <= 1 + 1e-9:
+    if not double_pays(legs, choices.keeps):
         return []
+    trial = make_bet(legs, PLN, choices.keeps)
     if money.capital is None:
         for pick in legs:
             say(pick, NO_CAPITAL)
@@ -428,17 +447,33 @@ def _double(free: Sequence[Pick], choices: Choices, money: Picture, say, decided
     return [make_bet([decided[pick.line.key] for pick in legs], stake, choices.keeps)] if stake >= PLN else []
 
 
-def _with_fun(shown: Evening, account: Account) -> Evening:
+def _bet_key(leg: Leg) -> tuple[str, str, str, str]:
+    """The same bet at any line."""
+    return leg.fixture_id, leg.game_date, leg.market, leg.side
+
+
+def fun_nights(account: Account, entries: Iterable[Entry]) -> list[date]:
+    """The night of every coupon of the fun plan that I placed.
+
+    A bet that the fun plan had offered counts too when it was saved as my own choice, for example at another line:
+    otherwise the fun plan would offer a second coupon for that night.
+    """
+    offered = {_bet_key(leg_of(leg)) for entry in entries if entry.kind == bets_store.PROPOSAL and entry.body.get("fun")
+               for leg in entry.body["fun"]["legs"]}
+    return [one.coupon.night for one in account.coupons if one.coupon.origin == FUN or (
+        one.coupon.origin == OWN and any(_bet_key(leg) in offered for leg in one.coupon.legs))]
+
+
+def _with_fun(shown: Evening, nights: Sequence[date]) -> Evening:
     """The fun plan: one single for the strongest pick, 1% of the capital, at most one a night and three a week."""
     money = shown.money
-    nights = [one.coupon.night for one in account.coupons if one.coupon.origin == FUN]
     free = [pick for pick in shown.picks if pick.decision not in (*NOT_NOW.values(), HAVE)]
     edge = {USED_UP, TOO_SMALL, NO_CAPITAL, ONE_A_DAY} & {pick.decision for pick in shown.picks}
     if money.capital is None:
         block = "it needs a confirmed balance"
     elif shown.night in nights:
         block = "you have placed tonight's coupon"
-    elif sum(money.week[0] <= night <= money.week[1] for night in nights) >= FUN_PER_WEEK:
+    elif shown.fun_placed >= FUN_PER_WEEK:
         block = f"you have placed {FUN_PER_WEEK} coupons this NBA week"
     elif not free or edge:
         block = "there is no pick for it"
@@ -466,10 +501,14 @@ def proposal_body(shown: Evening) -> dict:
 
 
 def store_changes(shown: Evening, entries: Iterable[Entry]) -> list[Change]:
-    """What to save after showing the evening: new readings, and the proposal when it is not the one shown last."""
+    """What to save after showing the evening: new readings, and the proposal when it is not the one shown last.
+
+    An evening without picks is stored only when it takes back an earlier proposal.
+    """
     changes = reading_changes(shown.states, shown.shares)
-    if shown.picks:
-        body, last = proposal_body(shown), bets_store.latest(entries, bets_store.PROPOSAL).get(shown.night.isoformat())
+    last = bets_store.latest(entries, bets_store.PROPOSAL).get(shown.night.isoformat())
+    if shown.picks or (last and last.body["picks"]):
+        body = proposal_body(shown)
         if last is None or bets_store._json(last.body) != bets_store._json(body):
             changes.append(Change(bets_store.PROPOSAL, shown.night.isoformat(), body, last.revision if last else 0))
     return changes
@@ -542,21 +581,22 @@ def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue])
 def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores, now: datetime) -> list[Settled]:
     """The program's bets that I did not place, settled on paper at the stored odds and the tax chosen then.
 
-    For every game the last proposal shown before its tipoff counts. A bet is mine when a coupon of the program has it.
+    For every game the last proposal shown before its tipoff counts, also one that no longer has the game. A bet is
+    mine when any coupon has it, also at another line and as my own choice.
     """
     versions: dict[str, list[Entry]] = {}
     for entry in entries:
         if entry.kind == bets_store.PROPOSAL and entry.recorded_at <= now:
             versions.setdefault(entry.key, []).append(entry)
-    mine = {(leg.fixture_id, leg.game_date, leg.market, leg.side) for one in coupons if one.coupon.origin == PROGRAM
-            for leg in one.coupon.legs}
+    mine = {_bet_key(leg) for one in coupons for leg in one.coupon.legs}
     found = []
     for night, shown in versions.items():
         shown.sort(key=lambda entry: entry.revision)
         last: dict[str, tuple[Entry, Mapping | None]] = {}
+        tipoffs: dict[str, datetime | None] = {}  # Of every game so far, as the newest proposal that has it says.
         for entry in shown:
-            listed = {leg["fixture_id"]: leg_of(leg).tipoff for leg in entry.body["picks"]}
-            for fixture_id, tipoff in listed.items():
+            tipoffs |= {leg["fixture_id"]: leg_of(leg).tipoff for leg in entry.body["picks"]}
+            for fixture_id, tipoff in tipoffs.items():
                 if tipoff is None or entry.recorded_at < tipoff:
                     bet = next((bet for bet in entry.body["bets"]
                                 if any(leg["fixture_id"] == fixture_id for leg in bet["legs"])), None)
@@ -564,7 +604,7 @@ def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores
         unique = {id(bet): (entry, bet) for entry, bet in last.values() if bet is not None}
         for number, (entry, bet) in enumerate(unique.values()):
             legs = tuple(leg_of(leg) for leg in bet["legs"])
-            if any((leg.fixture_id, leg.game_date, leg.market, leg.side) in mine for leg in legs):
+            if any(_bet_key(leg) in mine for leg in legs):
                 continue
             first = min((leg.tipoff for leg in legs if leg.tipoff), default=entry.recorded_at)
             if first > now:
@@ -601,7 +641,7 @@ def distances(shown: Evening, values: Mapping[str, LineValue], default_odds: Map
         prices = sorted(pick.line.odds for pick in shown.picks if GROUP[pick.line.market] == group)
         odds = prices[len(prices) // 2] if prices else default_odds["full" if group == "full" else "q1"]
         value = values[group]
-        both = None if keeps == 1 else needed_move(odds * math.sqrt(keeps), value)
+        both = None if keeps == 1 else needed_move(min(odds, HIGHEST_ODDS) * math.sqrt(keeps), value)
         rows.append(Distance(state, odds, needed_move(min(odds * keeps, HIGHEST_ODDS), value), both, value.reach))
     return rows
 

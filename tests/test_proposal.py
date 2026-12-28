@@ -435,7 +435,7 @@ def test_a_forgotten_coupon_follows_the_proposal_of_its_evening_never_a_new_one(
     desk = Desk()
     desk.show(desk.edge(line(), 3))
     later = at("2027-02-12", "10:00")
-    placed, estimated = coupons.default_placed(DAY, desk.world.scores, later)
+    placed, estimated = coupons.default_placed(DAY, [replace(desk.world.leg(0, NIGHT), tipoff=TIP)], desk.world.scores, later)
     made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, 39, placed, estimated=estimated, scores=desk.world.scores, now=later)
     marked, _ = proposal.with_origin(made, desk.entries)
     assert marked.origin == PROGRAM and marked.proposal["revision"] == 1
@@ -583,7 +583,8 @@ def expected(rows, capital, used, limit, keeps, per_day):
     legs = [row for row in ordered if row["p"] > 1 / min(1.95, row["odds"]) + 1e-9 and not (row["game"] in seen or seen.add(row["game"]))][:2]
     if len(legs) == 2:
         chance, odds = legs[0]["p"] * legs[1]["p"], legs[0]["odds"] * legs[1]["odds"] * keeps
-        if chance * odds > 1 + 1e-9:
+        counted = min(1.95, legs[0]["odds"]) * min(1.95, legs[1]["odds"]) * keeps
+        if chance * counted > 1 + 1e-9:
             stake = min(money(chance, odds, room))
             if stake >= 1:
                 return [((legs[0]["key"], legs[1]["key"]), stake * 100)]
@@ -662,3 +663,95 @@ def test_the_distance_to_an_edge_is_shown_for_each_group():
     assert chance ** 2 * 1.85 ** 2 * 0.88 == pytest.approx(1)
     free = proposal.distances(desk.tonight(line(odds=1.85)), VALUES, {"full": 1.95, "q1": 1.85})
     assert free[0].double is None and free[0].possible
+
+
+# --- After the independent review ------------------------------------------------------------------------------
+
+
+def test_no_double_after_the_single_of_the_evening_or_beside_one_that_has_begun():
+    desk = Desk()
+    single = desk.edge(line(0, "q1_home", value=28.5, odds=1.95), 2)  # 63.4%: pays also after the tax.
+    pair = [desk.edge(line(number, odds=1.92), 3) for number in (1, 2)]
+    shown = desk.show(single, *pair, choices=TAX)
+    assert shown.headline == "One single tonight"
+    place(desk, shown.bets[0])
+    after = desk.show(single, *pair, choices=TAX, now=NOW + timedelta(minutes=5))
+    assert (after.bets, after.headline) == ((), "Bet nothing more tonight")
+    assert after.reason == "The picks that are left have an edge before the tax, but not after it."
+    other = Desk()
+    early = replace(other.edge(line(0, "q1_home", value=28.5, odds=1.95), 2), tipoff=NOW - timedelta(minutes=1))
+    pair = [other.edge(line(number, odds=1.92), 3) for number in (1, 2)]
+    assert other.tonight(early, *pair, choices=TAX).bets == ()
+
+
+def test_a_double_does_not_live_on_high_odds():
+    """Two bets of 54.4% at 2.05 would earn after the tax; counted at 1.95 they do not."""
+    desk = Desk()
+    pair = [desk.edge(line(number, odds=2.05), 2) for number in range(2)]
+    shown = desk.tonight(*pair, choices=TAX)
+    assert proposal.make_bet(shown.picks, 1000, 0.88).gain > 0 and shown.bets == ()
+    assert "not even two together in a double" in shown.reason
+    rows = {row.state.group: row for row in proposal.distances(shown, VALUES, {"full": 1.95, "q1": 1.85})}
+    assert (0.5 + 0.022 * rows["full"].double) ** 2 * 1.95 ** 2 * 0.88 == pytest.approx(1)
+    enough = [desk.edge(line(number, odds=2.05), 2.25) for number in (2, 3)]  # 55.0%.
+    bet, = desk.tonight(*enough, choices=TAX).bets
+    assert bet.odds == pytest.approx(2.05 ** 2 * 0.88)  # The stake and the payout follow the real odds.
+
+
+def test_the_reason_names_what_really_stops_a_double():
+    desk = Desk()
+    pair = [desk.edge(line(number, odds=1.92), 3) for number in range(2)]
+    assert "Best per day allows no double" in desk.tonight(*pair, choices=replace(TAX, mode=PER_DAY)).reason
+    assert "no second one for a double" in desk.tonight(pair[0], choices=TAX).reason
+    weak = [desk.edge(line(number, odds=1.92), 2) for number in range(2, 4)]
+    assert "not even two together in a double" in desk.tonight(*weak, choices=TAX).reason
+
+
+def test_a_proposal_that_was_taken_back_is_in_force_no_more():
+    desk = Desk()
+    mine = desk.edge(line(), 3)
+    desk.show(mine)
+    desk.show(replace(mine, grade="C"), now=NOW + timedelta(minutes=10))
+    desk.show(replace(mine, grade="C"), now=NOW + timedelta(minutes=11))
+    kept = [one for one in desk.entries if one.kind == bets_store.PROPOSAL]
+    assert [len(one.body["picks"]) for one in kept] == [1, 0]  # Stored once.
+    now = NOW + timedelta(minutes=20)
+    made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, 39, now, estimated=False, scores=desk.world.scores, now=now)
+    assert proposal.with_origin(made, desk.entries)[0].origin == OWN
+    assert paper(desk, at("2027-02-11")) == []
+
+
+def test_a_proposal_taken_back_after_the_tipoff_still_counts_as_skipped():
+    desk = Desk()
+    mine = desk.edge(line(), 3)
+    desk.show(mine)
+    desk.show(replace(mine, grade="C"), now=TIP + timedelta(minutes=10))
+    assert len(paper(desk, at("2027-02-11"))) == 1
+
+
+def test_a_pick_i_bet_in_my_own_way_is_not_skipped():
+    desk = Desk()
+    lines = [desk.edge(line(number), 3) for number in range(2)]
+    desk.show(*lines)
+    desk.coupon("own", [desk.world.leg(0, NIGHT, line=221.5)], 20, 39, placed=NOW + timedelta(minutes=5))  # A worse line.
+    assert coupons.read_coupons(desk.entries)[0].origin == OWN
+    assert [one.coupon.legs[0].fixture_id for one in paper(desk, at("2027-02-11"))] == ["bdl:1"]
+
+
+def test_the_fun_coupon_counts_also_when_it_was_saved_as_my_own_choice():
+    desk, fun = Desk(), Choices(fun=True)
+    desk.show(line(1), choices=fun)
+    desk.coupon("own", [desk.world.leg(1, NIGHT, line=222.5)], 10, 19, placed=NOW + timedelta(minutes=5))
+    after = desk.tonight(line(1), line(2), choices=fun, now=NOW + timedelta(minutes=9))
+    assert coupons.read_coupons(desk.entries)[0].origin == OWN
+    assert after.fun is None and "tonight's coupon" in after.fun_block and after.fun_placed == 1
+
+
+def test_checking_both_lines_holds_only_for_the_line_of_mine_that_i_checked():
+    desk = Desk()
+    mine = line()
+    desk.second(mine, 226.5, checked=True)
+    assert desk.tonight(mine).picks[0].chance.p > 0.5
+    moved = replace(mine, line=214.5, entered=mine.entered + timedelta(minutes=3))  # Now 12 points apart, still in 10 minutes.
+    assert desk.tonight(moved).picks[0].chance.verdict == real_chance.CHECK_BOTH
+    assert desk.tonight(moved).picks[0].chance.p == 0.5

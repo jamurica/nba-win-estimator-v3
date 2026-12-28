@@ -222,13 +222,18 @@ def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
     return sorted(found, key=lambda coupon: (coupon.placed_at, coupon.entered_at, coupon.key))
 
 
-def default_placed(day: date, scores: Scores, now: datetime) -> tuple[datetime, bool]:
-    """The placing time offered for a coupon of an NBA date, and whether it is an estimate.
+def default_placed(day: date, legs: Sequence[Leg], scores: Scores, now: datetime) -> tuple[datetime, bool]:
+    """The placing time offered for a coupon, and whether it is an estimate. ``day`` counts until a game is chosen.
 
-    Before that night's first tipoff it is now. Later it is just before that tipoff, marked as estimated.
+    While all its games are still ahead it is now, also when another game of that night has begun. Later it is just
+    before the first tipoff of the night of its first game, marked as estimated.
     """
-    first = scores.first_tipoff(day)
-    if first is None or now < first:
+    own = min((leg.tipoff for leg in legs if leg.tipoff), default=None)
+    if own is not None and now < own:
+        return now, False
+    night = min((date.fromisoformat(leg.game_date) for leg in legs), default=day)
+    first = min(filter(None, (scores.first_tipoff(night), own)), default=None)
+    if first is None or now < first or (not legs and night >= nba_date(now)):
         return now, False
     return first - ESTIMATE, True
 
@@ -242,14 +247,19 @@ def line_error(line: object, market: str) -> str | None:
 
 
 def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, placed_at: datetime | None, *,
-                estimated: bool, scores: Scores, now: datetime) -> Coupon:
-    """A checked coupon; ``CouponError`` lists everything that is wrong with it."""
+                estimated: bool, scores: Scores, now: datetime, saved: Sequence[Leg] = ()) -> Coupon:
+    """A checked coupon; ``CouponError`` lists everything that is wrong with it.
+
+    ``saved`` are the bets of the coupon that is being corrected: their games are accepted even when the exports no
+    longer have them on that date.
+    """
+    known = {(leg.fixture_id, leg.game_date): leg for leg in saved}
     errors, complete = [], []
     if not 1 <= len(legs) <= MAX_BETS:
         errors.append("A coupon has one bet, or two bets on different games")
     for number, leg in enumerate(legs, 1):
         name = f"Bet {number}: " if len(legs) > 1 else ""
-        game = scores.planned.get(leg.game_date, {}).get(leg.fixture_id)
+        game = scores.planned.get(leg.game_date, {}).get(leg.fixture_id) or known.get((leg.fixture_id, leg.game_date))
         if game is None or (game.away, game.home) != (leg.away, leg.home):
             errors.append(f"{name}choose a game from the list")
             continue
@@ -310,6 +320,7 @@ class Result:
     legs: tuple[LegResult, ...] = ()
     note: str = ""
     automatic: "Result | None" = None  # Under a result by hand: what the scores say.
+    chosen: str = ""  # Under a result by hand: which one I chose, for example the amount that was paid.
 
     @property
     def done(self) -> bool:
@@ -344,14 +355,16 @@ def automatic(coupon: Coupon, scores: Scores) -> Result:
     """The result from the scores alone.
 
     One lost bet loses a double at once. A push or a cancelled game gives a single back its stake. In a double beside
-    a won bet it changes the odds in a way only the bookmaker knows, so the paid amount is asked for.
+    a won bet it changes the odds in a way only the bookmaker knows, so the paid amount is asked for. A result never
+    counts from before the coupon was placed.
     """
     legs = tuple(leg_result(leg, scores) for leg in coupon.legs)
     rows = list(zip(coupon.legs, legs, strict=True))
 
     def ended(chosen: list, state: str, paid: int | None, pick: Callable) -> Result:
         leg, result = pick(chosen, key=lambda row: row[1].over_at)
-        return Result(state, paid, date.fromisoformat(leg.game_date), result.over_at, legs=legs)
+        return Result(state, paid, max(date.fromisoformat(leg.game_date), nba_date(coupon.placed_at)),
+                      max(result.over_at, coupon.placed_at), legs=legs)
 
     if lost := [row for row in rows if row[1].state == LOST]:
         return ended(lost, LOST, 0, min)
@@ -370,13 +383,10 @@ def automatic(coupon: Coupon, scores: Scores) -> Result:
 
 def result_moment(coupon: Coupon, on: date, now: datetime) -> datetime:
     """The moment a result by hand counts from. On the date of a game it is that game's end, today it is now, and on
-    another date the end of the NBA date."""
-    if ends := [leg.tipoff + GAME_TIME for leg in coupon.legs if leg.tipoff and leg.game_date == on.isoformat()
-                and leg.tipoff + GAME_TIME <= now]:
-        return max(ends)
-    if on == nba_date(now):
-        return now
-    return end_of(on)
+    another date the end of the NBA date. It is never before the coupon was placed."""
+    ends = [leg.tipoff + GAME_TIME for leg in coupon.legs if leg.tipoff and leg.game_date == on.isoformat()
+            and leg.tipoff + GAME_TIME <= now]
+    return max(coupon.placed_at, max(ends) if ends else now if on == nba_date(now) else end_of(on))
 
 
 def end_of(day: date) -> datetime:
@@ -384,8 +394,18 @@ def end_of(day: date) -> datetime:
     return datetime.combine(day + timedelta(days=1), datetime.min.time(), LEAGUE_ZONE).astimezone(UTC) - timedelta(seconds=1)
 
 
-def result_body(coupon: Coupon, result: str, on: date, now: datetime, paid: object = None) -> dict:
-    """A result set by hand, checked."""
+def result_day(one: "Settled", today: date) -> date:
+    """The date offered for a result by hand: that of the present result, today for a game that was postponed or moved,
+    else that of the last game."""
+    if one.result.on is not None:
+        return min(today, one.result.on)
+    last = today if one.result.state == POSTPONED else max(date.fromisoformat(leg.game_date) for leg in one.coupon.legs)
+    return min(today, max(last, nba_date(one.coupon.placed_at)))
+
+
+def result_body(coupon: Coupon, result: str, on: date, now: datetime, paid: object = None,
+                saved: Mapping | None = None) -> dict:
+    """A result set by hand, checked. While its date stays that of the ``saved`` one, it counts from the same moment."""
     amount = grosz(paid)
     errors = []
     if result not in BY_HAND:
@@ -398,7 +418,9 @@ def result_body(coupon: Coupon, result: str, on: date, now: datetime, paid: obje
         errors.append("The date of the result is before the coupon was placed")
     if errors:
         raise CouponError(errors)
-    return {"result": result, "on": on.isoformat(), "at_utc": bets_store.text(result_moment(coupon, on, now)),
+    same = saved and not saved.get("withdrawn") and saved["on"] == on.isoformat()
+    return {"result": result, "on": on.isoformat(),
+            "at_utc": saved["at_utc"] if same else bets_store.text(result_moment(coupon, on, now)),
             **({"paid": amount} if result == OTHER else {})}
 
 
@@ -410,7 +432,7 @@ def result_of(coupon: Coupon, manual: Mapping | None, scores: Scores) -> Result:
     paid = {WON: coupon.payout, LOST: 0, REFUNDED: coupon.stake}.get(manual["result"], manual.get("paid"))
     state = WON if paid > coupon.stake else REFUNDED if paid == coupon.stake else LOST
     return Result(state, paid, date.fromisoformat(manual["on"]), utc_datetime(manual["at_utc"]), True, found.legs,
-                  automatic=found)
+                  automatic=found, chosen=manual["result"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,6 +442,7 @@ class Settled:
     coupon: Coupon
     result: Result
     manual_revision: int = 0  # The newest revision of its result by hand, for the next one to replace.
+    manual: Mapping | None = None  # That revision as it is stored.
 
     @property
     def done(self) -> bool:
@@ -446,4 +469,4 @@ def settle_all(entries: Iterable[Entry], scores: Scores) -> list[Settled]:
     entries = list(entries)
     manual = bets_store.latest(entries, bets_store.RESULT)
     return [Settled(coupon, result_of(coupon, entry.body if (entry := manual.get(coupon.key)) else None, scores),
-                    entry.revision if entry else 0) for coupon in read_coupons(entries)]
+                    entry.revision if entry else 0, entry.body if entry else None) for coupon in read_coupons(entries)]

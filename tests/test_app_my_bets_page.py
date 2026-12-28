@@ -135,10 +135,10 @@ def test_a_forgotten_coupon_is_settled_at_once_and_marked(page):
     assert one.marks == ("added later", "placing time estimated") and one.placed_at == at(SAT, "18:59")
 
 
-def confirm(page: Page, amount: float, day: str) -> None:
+def confirm(page: Page, amount: float, day: str, clock: str = "12:00") -> None:
     from nba_win_estimator.app import portfolio
 
-    moment = at(day)
+    moment = at(day, clock)
     account = portfolio.read_account(page.bets.entries, page.world.scores)
     difference = round(amount * 100) - portfolio.expected(account, moment)[0]
     page.bets.save([bets_store.Change(bets_store.BALANCE, day, portfolio.confirmation_body(
@@ -339,3 +339,134 @@ def test_the_weekly_limit_is_set_on_the_settings_page_and_kept_in_the_bets_file(
     assert "The weekly limit is 3% of the capital." in texts(app)
     assert bets_store.setting(page.bets.entries, "weekly_limit", None) == 0.03
     assert not (page.folder / "inputs" / "settings.json").exists()
+
+
+def balances(page: Page) -> dict:
+    return {key: (entry.revision, entry.body["difference"]) for key, entry in bets_store.latest(
+        page.bets.entries, bets_store.BALANCE).items()}
+
+
+def look_at(app: AppTest, key: str) -> AppTest:
+    app.selectbox(key="bets_chosen").set_value(key)
+    return fine(app.run())
+
+
+def test_an_amount_set_by_hand_is_there_again_and_keeps_its_moment(page):
+    page.bets.path.parent.mkdir(parents=True)
+    confirm(page, 500, "2027-01-08")
+    page.bets.coupon("c", [page.world.leg(0, SAT), page.world.leg(2, SUN)], 10, 34, placed=at(SAT, "18:00"))
+    page.world.game(2, SUN, state="canceled")
+    page.moment = at("2027-01-12", "10:00")
+    page.bets.result("c", coupons.OTHER, "2027-01-12", page.moment, 18)
+    confirm(page, 508, "2027-01-12", "12:00")
+    page.moment = at("2027-01-12", "18:00")
+    app = look_at(page.open("My coupons"), "c")
+    assert widget(app, "button_group", "bets_result_c_1").value == coupons.OTHER
+    assert widget(app, "number_input", "bets_result_c_1_paid").value == 18.0
+    assert button(app, "Save the result").disabled  # Nothing has changed.
+    assert "before a balance you confirmed" not in texts(app)
+    widget(app, "number_input", "bets_result_c_1_paid").set_value(18.5)
+    fine(app.run())
+    assert "12 Jan 2027: the difference was 0 PLN and becomes **−0.50 PLN**" in texts(app)
+    button(app, "Save the result").click()
+    fine(app.run())
+    body = bets_store.latest(page.bets.entries, bets_store.RESULT)["c"].body
+    assert body["paid"] == 1850 and body["at_utc"] == bets_store.text(at("2027-01-12", "10:00"))
+
+
+def test_a_postponed_game_offers_today_for_its_result(page):
+    page.bets.coupon("c", [page.world.leg(2, SUN)], placed=at(SUN))
+    page.world.game(2, SUN, state="postponed")
+    page.moment = at("2027-01-14")
+    app = look_at(page.open("My coupons"), "c")
+    widget(app, "button_group", "bets_result_c_0").set_value("Refunded")
+    fine(app.run())
+    assert widget(app, "date_input", "bets_result_c_0_on").value == date(2027, 1, 14)
+
+
+def test_another_confirmation_that_waits_is_not_accepted_with_an_entry(page):
+    page.bets.path.parent.mkdir(parents=True)
+    confirm(page, 500, "2027-01-08")
+    page.bets.coupon("c", [page.world.leg(0, SAT)], 10, 18.5, placed=at(SAT, "18:00"))
+    confirm(page, 508.5, SUN)
+    page.world.game(0, SAT, final=(100, 90), q1=(30, 25))  # A corrected score: now the coupon has lost.
+    page.moment = at("2027-01-12")
+    app = page.open("Portfolio")
+    assert "A result changed after you confirmed a balance." in texts(app)
+    next(one for one in app.number_input if one.label == "Amount, PLN").set_value(100.0)
+    fine(app.run())
+    next(one for one in app.button if one.label.startswith("Save: paid in")).click()
+    fine(app.run())
+    assert balances(page) == {"2027-01-08": (1, 50000), SUN: (1, 0)}
+    assert "A result changed after you confirmed a balance." in texts(app)
+    button(app, "Save the new difference").click()
+    fine(app.run())
+    assert balances(page)[SUN] == (2, 1850) and "A result changed after" not in texts(app)
+
+
+def test_an_entry_that_changes_a_waiting_confirmation_shows_both_and_asks(page):
+    page.bets.path.parent.mkdir(parents=True)
+    confirm(page, 500, "2027-01-08")
+    page.bets.coupon("c", [page.world.leg(0, SAT)], 10, 18.5, placed=at(SAT, "18:00"))
+    confirm(page, 508.5, SUN)
+    page.world.game(0, SAT, final=(100, 90), q1=(30, 25))
+    page.moment = at("2027-01-12")
+    app = page.open("Add a coupon")
+    fill(app, [(1, "OVER", 220.5)], 5, 9, day=SAT)
+    assert "the difference was 0 PLN and becomes **+23.50 PLN** (money paid in, also because a result has changed since)" in texts(app)
+    next(one for one in app.radio if "+23.50" in one.label.replace("\u00a0", " ")).set_value("correction")
+    fine(app.run())
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    held = bets_store.latest(page.bets.entries, bets_store.BALANCE)[SUN].body
+    assert (held["difference"], held["treatment"]) == (2350, "correction")
+
+
+def test_a_change_of_a_confirmed_balance_that_was_not_shown_is_not_saved(page):
+    """Another tab confirms a balance while a forgotten coupon waits for the click on Save."""
+    page.bets.path.parent.mkdir(parents=True)
+    confirm(page, 500, "2027-01-08")
+    page.moment = at("2027-01-12")
+    app = page.open("Add a coupon")
+    fill(app, [(0, "UNDER", 224.5)], 10, 18.5, day=SAT)
+    assert "before a balance you confirmed" not in texts(app)
+    confirm(page, 490, "2027-01-11")  # The other tab.
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    assert "in a way you have not seen yet" in texts(app) and not coupons.read_coupons(page.bets.entries)
+    assert "11 Jan 2027: the difference was −10 PLN" in texts(app)
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    assert len(coupons.read_coupons(page.bets.entries)) == 1 and balances(page)["2027-01-11"] == (2, 0)
+
+
+def test_a_coupon_on_a_game_that_was_moved_away_can_still_be_corrected(page):
+    page.bets.coupon("c", [page.world.leg(3, SUN)], placed=at(SUN))
+    page.world.game(3, "2027-01-15")
+    for number in (0, 1, 2):
+        page.world.game(number, "2027-01-13")
+    page.moment = at("2027-01-12")
+    app = look_at(page.open("My coupons"), "c")
+    button(app, "Correct the coupon").click()
+    fine(app.run())
+    game = widget(app, "selectbox", "_game_1")
+    assert game.value == "bdl:3" and "postponed or moved" in game.options[0]
+    widget(app, "number_input", "_stake").set_value(12.0)
+    fine(app.run())
+    button(app, "Save the correction").click()
+    fine(app.run())
+    one, = coupons.read_coupons(page.bets.entries)
+    assert (one.stake, one.revision, one.legs[0].game_date) == (1200, 2, SUN)
+
+
+def test_an_estimated_time_moves_with_the_night_when_a_coupon_is_corrected(page):
+    page.moment = at("2027-01-12")
+    page.bets.coupon("c", [page.world.leg(3, SUN)], placed=at(SUN, "15:29"), now=page.moment, estimated=True)
+    app = look_at(page.open("My coupons"), "c")
+    button(app, "Correct the coupon").click()
+    fine(app.run())
+    fill(app, [(0, "OVER", 224.5)], 10, 18.5, day=SAT)
+    button(app, "Save the correction").click()
+    fine(app.run())
+    one, = coupons.read_coupons(page.bets.entries)
+    assert (one.night, one.placed_at, one.estimated) == (date(2027, 1, 9), at(SAT, "18:59"), True)

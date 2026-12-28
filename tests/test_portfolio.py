@@ -42,7 +42,7 @@ class Money(Bets):
         made = coupons.make_coupon(key, tuple(legs), stake, payout, placed, estimated=True, scores=self.world.scores, now=now)
         change = Change(bets_store.COUPON, key, made.body())
         shown = portfolio.preview(self.entries, [change], self.world.scores, now)
-        self.save([change, *portfolio.confirmation_changes(shown.after, treatments)], now)
+        self.save([change, *portfolio.confirmation_changes(shown.after, treatments, [new.key for _, new in shown.changes])], now)
         return shown
 
 
@@ -467,3 +467,18 @@ def test_random_histories_agree_with_a_plain_recount(world):
             assert shown.capital == max(0, holds + staked + since + sum(value for value in moved if value < 0))
         assert shown.balance == shown.paid_in - shown.paid_out + shown.corrections + shown.profit
         assert REFUNDED not in {one.result.state for one in shown.coupons if one.decided}
+
+
+def test_an_entry_saves_only_the_confirmations_it_changes(money, world):
+    """A confirmation that waits for me because of a corrected score is not accepted along the way."""
+    money.confirm("b1", 500, at("2027-01-08"))
+    won(money, "c", 0, SAT, 10, 18.5, placed=at(SAT, "18:00"))
+    money.confirm("b2", 508.5, at(SUN))
+    money.confirm("b3", 508.5, at(MON))
+    world.game(0, SAT, final=(100, 110))
+    assert [one.outdated for one in money.account().confirmations] == [False, True, False]
+    money.add_late("d", [world.leg(3, SUN)], 5, 9, placed=at(SUN, "18:00"), now=at(MON, "13:00"))
+    states = {one.key: (one.revision, one.saved_difference, one.outdated) for one in money.account().confirmations}
+    assert states == {"b1": (1, 50000, False), "b2": (1, 0, True), "b3": (2, 500, False)}
+    money.save(portfolio.confirmation_changes(money.account(), {"b2": CORRECTION}), at(MON, "14:00"))
+    assert not any(one.outdated for one in money.account().confirmations)

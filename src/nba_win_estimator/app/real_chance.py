@@ -438,7 +438,7 @@ def chance_of(line: Line, state: GroupState, seconds: Iterable[SecondLine], shar
             continue
         gap = second.line - line.line
         verdict = (SAME if not gap else APART if not second.matches(line.line, line.entered)
-                   else CHECK_BOTH if needs_check(line.market, gap) and not second.checked
+                   else CHECK_BOTH if needs_check(line.market, gap) and not (second.checked and second.my_line == line.line)
                    else MINE if (gap > 0) == (line.side == "OVER") else OTHER)
         points = share.mine_better(gap) if verdict == MINE else share.other_better(gap) if verdict == OTHER else 0.0
         move = min(max(state.move, points), value.reach)
