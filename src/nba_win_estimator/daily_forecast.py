@@ -82,6 +82,7 @@ from .model_registry import (
     PROMOTION_GATE_COLUMNS,
     PROMOTION_GATE_FILE,
     REGISTRY_COLUMNS,
+    ensemble_names,
     load_models,
     model_input_audit,
     promotion_gate_rows,
@@ -680,6 +681,7 @@ def run_pipeline(
             # Warnings only: a failed check leaves its file empty and never stops the update.
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
+        status.update(ensemble_names(registry))
         status.update(_gate_status(data_dir, output, snapshot, day, ensemble_slate,
                                    forecasting=fresh is not None and not reason, frozen=frozen))
         write_comparison_view(output, snapshot, champion=model.model_version,
@@ -690,7 +692,7 @@ def run_pipeline(
             new_games = sum(cutoff < game.game_date < day and game.stage == "regular"
                             and not game.neutral_site for game in eligible_history)
             status.update(
-                ensemble_candidate=ensemble_slate.candidate.model_version, ensemble_training_cutoff=cutoff.isoformat(),
+                ensemble_training_cutoff=cutoff.isoformat(),
                 ensemble_new_eligible_games=new_games,
                 ensemble_training_readiness=(
                     "Candidate training threshold reached" if new_games >= settings.get("train_after", 400) else
@@ -724,7 +726,9 @@ def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: da
         status["ensemble_gate_error"] = f"The ensemble gate was not evaluated, so Models shows the earlier count. {error}"
     if "ensemble_gate_verdict" in status:
         # This update exported the registry before the verdict, and activation reads the Candidate's status from it.
-        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
+        registry = registry_rows(data_dir, frozen_v3=frozen)
+        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+        status.update(ensemble_names(registry))
     if problem:
         status["ensemble_candidate_problem"] = problem
     return status

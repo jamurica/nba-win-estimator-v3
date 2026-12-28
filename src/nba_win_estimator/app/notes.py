@@ -104,7 +104,8 @@ def source_label(cohort: object) -> str:
 ENSEMBLE_ROLLBACK_NOTE = (
     "ROLLBACK SHADOW restores the previous Active ensemble and the Q1 model fitted on its base. It is refused when no "
     "such Q1 model exists; ROLLBACK SHADOW WITHOUT Q1 rolls back anyway, and Q1 then has no forecasts and no prices "
-    "until 16 Fit Q1 Model fits one."
+    "until 16 Fit Q1 Model fits one. **A rollback cannot be undone:** the ensemble it removes can never be activated "
+    "again. New lines wait for the next Daily Update, which forecasts the games with the restored ensemble."
 )
 
 FAIR_ODDS_TEXT = (

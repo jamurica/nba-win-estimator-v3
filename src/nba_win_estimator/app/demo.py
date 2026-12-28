@@ -456,7 +456,7 @@ def write_demo(data_dir: Path) -> AppPaths:
         "Message": "2 upcoming, 2 settled, 0 conflicts, 0 input issues. Demo data.", "Active Model": "v3",
         "Last Verified API Update UTC": AS_OF, "Data Completeness": f"Verified through {SLATE_DAY}",
         "Team Box Scores Through NBA Date": "2026-01-16", "Team Box Score Freshness": "Fresh", "Result Conflicts": "0",
-        "Ensemble Candidate": ENSEMBLE, "Market Lines Recorded": str(len(totals)),
+        "Active Ensemble": ENSEMBLE, "Ensemble Candidate": "None", "Market Lines Recorded": str(len(totals)),
         "Stale Market Lines": str(sum(item.stale for item in totals)),
     }
     write_csv(out / "control_status.csv", CONTROL_COLUMNS, [{"item": k, "value": v} for k, v in control.items()])

@@ -749,11 +749,17 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
     if operation == "model":
         model = values.get("model_id", "")
         # An ensemble can be chosen only while its gate passed (Eligible); a Ridge candidate while it is not active.
-        known = {row["model_version"] for row in _registered(data_dir, "model_registry.csv")
-                 if row.get("model_version") and str(row.get("is_active")) not in ("1", "True", "true")
+        registered = [row for row in _registered(data_dir, "model_registry.csv") if row.get("model_version")]
+        known = {row["model_version"] for row in registered
+                 if str(row.get("is_active")) not in ("1", "True", "true")
                  and (row.get("status") == "Eligible" if ENSEMBLE_ID.fullmatch(row["model_version"])
                       else row.get("status") != "Active ensemble")}
-        if model not in known and model not in FULL_ROLLBACK:
+        status = next((row.get("status") for row in registered if row["model_version"] == model), None)
+        if ENSEMBLE_ID.fullmatch(model) and status is not None and status != "Eligible":
+            errors.append("This ensemble is Active already" if status == "Active ensemble" else
+                          f"{model} cannot be activated: its status is {status}. Only a Candidate whose gate passed "
+                          "can be activated, and only once: after a rollback a new Candidate is needed")
+        elif model not in known and model not in FULL_ROLLBACK:
             errors.append("Select a registered model that is not active, ROLLBACK, ROLLBACK SHADOW or "
                           "ROLLBACK SHADOW WITHOUT Q1")
     if operation == "model-q1":

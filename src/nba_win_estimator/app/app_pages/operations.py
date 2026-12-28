@@ -102,6 +102,10 @@ def _training_step(current, values: dict[str, str]) -> bool:
                    "says why when it stops.")
         return True
     st.markdown(f"**Training data through {check.span.through}**")
+    window = app_inputs.load_settings(current.data_dir)["training"]
+    if window.get("window") == "Rolling":
+        st.warning(f"The Settings page says Rolling, {window.get('rolling_seasons') or 4} seasons. This training follows it "
+                   "too. An Expanding window uses every season since 2018–19.", title="Rolling window")
     if check.span.waiting:
         st.warning(f"{check.span.reason}\n\n{_bullets(check.span.waiting)}\n\nSettle these games first when you can: "
                    "on the Results page, or with Resolve Result Conflict.", title="The training stops early")

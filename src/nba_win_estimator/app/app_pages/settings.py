@@ -154,7 +154,9 @@ for block, fields in FIELDS.items():
                                                    "next operation.")
             st.rerun()
 st.caption("New total and Q1 line revisions store the default odds and model-signal thresholds in force when they are "
-           "imported; earlier revisions keep theirs. Training settings apply to Train New Model and Daily Update.")
+           "imported; earlier revisions keep theirs. Training settings apply to Train New Model and Daily Update. The "
+           "training window, Expanding or Rolling with its number of seasons, also shapes **12 Train Ensemble "
+           "Candidate**; the start and end season do not.")
 
 with st.form("settings_form_bets", border=True):
     st.subheader("My bets")

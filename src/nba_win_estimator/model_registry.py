@@ -769,6 +769,16 @@ def active_q1_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str 
     return _q1_rule(data_dir, slate_date, as_of)[1]
 
 
+def pricing_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str | None:
+    """The ensemble whose forecasts may price a new line, for the total and for Q1.
+
+    None until the first activation or rollback under the protocol: the newest forecast prices, as before. From then
+    on only the Active ensemble prices, whatever another version issued later; empty when none is Active.
+    """
+    by_base, base, _ = _q1_rule(data_dir, slate_date, as_of)
+    return (base or "") if by_base else None
+
+
 def any_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime) -> bool:
     """Whether any B0 of any base is registered for the slate date (to explain a missing Q1 model)."""
     return _latest_q1(data_dir, Q1_VERSION, slate_date, as_of) is not None
@@ -1189,6 +1199,14 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
             )
         rows.append(row)
     return rows
+
+
+def ensemble_names(registry: Iterable[Mapping]) -> dict[str, str]:
+    """The Active ensemble and the Candidate with its status in the registry rows, for Data status."""
+    versions = {row["status"]: row["model_version"] for row in registry if ENSEMBLE_VERSION.fullmatch(row["model_version"])}
+    candidate = next((f"{versions[status]} ({status})" for status in ("Candidate", "Eligible", "Failed", NO_LONGER_VALID)
+                      if status in versions), "None")
+    return {"active_ensemble": versions.get("Active ensemble", ""), "gate_candidate": candidate}
 
 
 def promotion_gate_rows(

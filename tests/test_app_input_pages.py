@@ -339,6 +339,17 @@ def _preview(monkeypatch, found, **options):
 GAME = Game("g1", 2027, date(2026, 12, 1), "BOS", "PHI", 110, 100)
 
 
+def test_the_step_of_a_training_names_a_rolling_window_and_settings_says_whom_it_shapes(app_dir, started, monkeypatch):
+    _preview(monkeypatch, LearningGames([GAME], [], [], {}))
+    for window, shown in ((None, False), ("Expanding", False), ("Rolling", True)):
+        settings = app_inputs.load_settings(app_dir)
+        app_inputs.save_settings(app_dir, {**settings, "training": {"window": window, "rolling_seasons": 3}})
+        app = _open("operations")
+        _button(app, "open_train-ensemble").click().run()
+        assert ("Rolling, 3 seasons. This training follows it too" in _texts(app)) == shown
+    assert "also shapes **12 Train Ensemble Candidate**" in _texts(_open("settings"))
+
+
 def test_the_step_of_a_training_shows_the_last_date_and_asks_to_confirm_what_is_left_out(app_dir, started, monkeypatch):
     _preview(monkeypatch, LearningGames([GAME], [], [], {}))
     app = _open("operations")

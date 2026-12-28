@@ -61,6 +61,7 @@ class Q1Context:
     model: Q1Model | None = None
     challenger: "Q1Challenger | None" = None
     active: str = ACTIVE_B0
+    base: str | None = None  # The ensemble whose Q1 forecasts may price a new line (model_registry.pricing_base).
     advanced: Any = None
     messages: list[str] = field(default_factory=list)
     labels: dict = field(default_factory=dict)
@@ -86,6 +87,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
         any_q1_model,
         load_q1_challenger,
         load_q1_model,
+        pricing_base,
     )
     from .q1_absence import CoreIndex
     from .q1_data import download_player_boxes, load_player_boxes, q1_labels
@@ -94,6 +96,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     context = Q1Context()
     try:
         base = active_q1_base(data_dir, day, as_of=as_of)
+        context.base = pricing_base(data_dir, day, as_of=as_of)
         context.model = load_q1_model(data_dir, day, as_of=as_of)
         missing = None
         if context.model is None:
@@ -453,7 +456,7 @@ def q1_step(
         report.issues.append({"fixture_id": "", "row": "", "message": q1["error"]})
     elif q1 is not None:
         _, report = import_q1_inputs(ledger, q1.get("entries", ()), q1["settings"], load=load, now=now,
-                                     backup_dir=backup_dir, active=context.active, listed=listed)
+                                     backup_dir=backup_dir, active=context.active, listed=listed, base=context.base)
     skipped = list((issued or {}).get("q1_skipped", ()))
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS, [
         {**row, "as_of_utc": utc_text(now)} for row in [*report.issues, *skipped]])
@@ -467,7 +470,7 @@ def q1_step(
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
-                            active=context.active, settings=payload_settings(q1))
+                            active=context.active, settings=payload_settings(q1), base=context.base)
     counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
                                    gate_error=(q1 or {}).get("gate_error", "")))
     status = {

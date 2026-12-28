@@ -494,6 +494,7 @@ def test_the_app_can_activate_the_candidate_right_after_the_update_that_gave_the
     assert request_errors(tmp_path, ask)
     status = daily_forecast._gate_status(tmp_path, output, games, DAY, SimpleNamespace(gate_message=""), forecasting=True)
     assert status["ensemble_gate_verdict"] == "Pass"
+    assert (status["active_ensemble"], status["gate_candidate"]) == (LEGACY, f"{FIRST} (Eligible)")
     assert request_errors(tmp_path, ask) == []
 
 

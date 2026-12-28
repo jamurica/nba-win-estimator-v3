@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from nba_win_estimator import app_inputs, control_panel
+from nba_win_estimator import app_inputs, control_panel, model_registry
 
 
 def test_full_refresh_requires_explicit_confirmation(tmp_path, monkeypatch, capsys):
@@ -61,6 +61,50 @@ def test_a_candidate_that_was_not_journaled_is_named_and_marks_the_update_for_re
         logged = list(csv.DictReader(handle))[-1]
     assert logged["status"] == ("Review" if problem else "Success")
     assert (f"Candidate: {problem}" in logged["message"]) == bool(problem) and ("Candidate" in logged["message"]) == bool(problem)
+
+
+def _status(folder, name="control_status.csv"):
+    with (folder / control_panel.CURRENT_OUTPUT / name).open(encoding="utf-8-sig", newline="") as handle:
+        return {row["item"]: row["value"] for row in csv.DictReader(handle)}
+
+
+def _operations(tmp_path, monkeypatch, *results):
+    """Run one Daily Update per result and return the status files after each."""
+    (tmp_path / control_panel.CURRENT_OUTPUT).mkdir(parents=True)
+    common = {"upcoming_forecasts": 3, "settled_forecasts": 1, "conflicts": 0, "manual_issues": 0}
+    for result in results:
+        monkeypatch.setattr(control_panel, "run_pipeline", lambda *args, _result=result, **kwargs: {**common, **_result})
+        assert control_panel.run_operation(tmp_path, "daily", day=date(2026, 12, 1), controls={}, entries=[]) == 0
+        yield _status(tmp_path), _status(tmp_path, "q1_control_status.csv")
+
+
+def test_a_q1_error_leaves_data_status_with_the_next_finished_q1_step(tmp_path, monkeypatch):
+    clean = {"q1_inputs_recorded": 0, "q1_message": "", "q1_input_issues": 0}
+    failed = {"q1_input_issues": 1, "q1_error": "The Q1 step failed. A damaged file"}
+    seen = [q1["Q1 Status"] for _, q1 in _operations(tmp_path, monkeypatch, clean, failed, clean, failed)]
+    assert seen == ["Ready", failed["q1_error"], "Ready", failed["q1_error"]]
+    # A Q1 operation that is no Q1 step, such as a fit, does not say that the step works again.
+    monkeypatch.setattr(control_panel, "_dispatch", lambda *args, **kwargs: ("Fitted", {"q1_model": "q1-b0"}))
+    control_panel.run_operation(tmp_path, "fit-q1", day=date(2026, 12, 1), controls={}, entries=[])
+    assert _status(tmp_path, "q1_control_status.csv")["Q1 Status"] == failed["q1_error"]
+
+
+def test_data_status_names_the_active_ensemble_and_the_candidate(tmp_path, monkeypatch):
+    first, second = "v40-ensemble-20261214-0000000000000001", "v40-ensemble-20270215-0000000000000002"
+
+    def rows(*pairs):
+        # A Ridge candidate has the status Candidate too; it is not the ensemble Candidate.
+        return [{"model_version": "v3-ridge-1", "status": "Candidate"},
+                *({"model_version": version, "status": status} for version, status in pairs)]
+
+    results = [{"ensemble_status": "3 forecasts", **model_registry.ensemble_names(rows(*pairs))} for pairs in (
+        [(first, "Active ensemble")], [(first, "Active ensemble"), (second, "Candidate")],
+        [(first, "Retired"), (second, "Active ensemble")], [(first, "Retired")])]
+    # The control file of a version before v5.5.0 kept the Active ensemble under this key.
+    results.insert(0, {"ensemble_status": "3 forecasts", "ensemble_candidate": first})
+    seen = [(status["Active Ensemble"], status["Ensemble Candidate"]) for status, _ in _operations(
+        tmp_path, monkeypatch, *({**result, "q1_message": ""} for result in results))]
+    assert seen == [(first, ""), (first, "None"), (first, f"{second} (Candidate)"), (second, "None"), ("None", "None")]
 
 
 def test_provider_failure_preserves_last_good_and_survives_offline_status(tmp_path, monkeypatch):
