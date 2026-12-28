@@ -7,7 +7,9 @@ without it the result is compared with the committed one.
 
 The ensemble refits use M2 and M3 with the settings and the total weights of the fixed-protocol ensemble, which gives
 M1 and M4 no weight in the total. The same weights serve both teams' points. The frozen v3 model is out of sample from
-2022-23, so its family has fewer seasons. Absence buckets come from target-game minutes, as in the Q1 fits.
+2022-23, so its family has fewer seasons. Absence buckets come from target-game minutes, as in the Q1 fits. The
+absence offsets come from the registered Q1 model for every season, so for the b0_offsets families they are not older
+than the games they are used on.
 """
 
 import argparse
@@ -89,7 +91,8 @@ def season_table(data_dir: Path) -> dict:
         if season >= FIRST_V3_OUT_OF_SAMPLE_YEAR:
             add_b0("fallback_v3", season, quarters, v3_points(inputs.frozen, quarters))
     return {
-        "definition": "median of actual minus forecast, season-ahead refits on strictly earlier NBA dates",
+        "definition": "median of actual minus forecast, season-ahead refits on strictly earlier NBA dates; "
+                      "the absence offsets of the b0_offsets families are those of one Q1 model for every season",
         "se": "larger of 1.2533 x sd / sqrt(n) and a bootstrap of the median on independent games",
         "ensemble": {"version": ENSEMBLE_VERSION, "settings": ENSEMBLE_SETTINGS,
                      "total_weights": {name: round(float(weights[name]), 7) for name in ENSEMBLE_SETTINGS}},

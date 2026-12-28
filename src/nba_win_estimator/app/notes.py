@@ -89,7 +89,8 @@ TRAINING_BACKTEST = "Training backtest, not gate evidence"
 TRAINING_BACKTEST_TEXT = (
     f"{TRAINING_BACKTEST}: rows of a retrospective cohort come from the training run, on games played before the "
     "ensemble was registered. They are written once at training and are never the evidence of the ensemble gate, "
-    "which is measured on later live forecasts only."
+    "which is measured on later live forecasts only. An ensemble trained with 12 Train Ensemble Candidate has no such rows: "
+    "it is fitted on every completed game."
 )
 
 

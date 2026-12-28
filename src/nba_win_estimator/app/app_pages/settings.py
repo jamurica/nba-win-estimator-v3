@@ -46,7 +46,7 @@ FIELDS = {
         ("a_ev", "Q1 model signal A minimum EV", DECIMAL, Q1.a_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
         ("b_ev", "Q1 model signal B minimum EV", DECIMAL, Q1.b_ev, (0.005, "%.3f"), "0 ≤ B ≤ A < 1."),
         ("require_confirmed", "Price only confirmed flags", CHOICE, "On" if Q1.require_confirmed else "Off",
-         ("On", "Off"), "On: a game with a blank flag is not priced."),
+         ("On", "Off"), "On: a line of a game with a blank flag still gets probabilities, but never more than PASS."),
         ("bias_min_games", "Q1 minimum games for the current bias", INTEGER, MIN_GAMES, (1, "%d"), ""),
         ("credible_level", "Q1 credible level", DECIMAL, CREDIBLE_LEVEL, (0.01, "%.2f"), ""),
         ("min_games", "Q1 promotion minimum games", INTEGER, GATE.min_games, (1, "%d"),

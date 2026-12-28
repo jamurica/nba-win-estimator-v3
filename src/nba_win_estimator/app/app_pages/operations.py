@@ -37,7 +37,8 @@ DESCRIPTIONS = {
     "manual": "Records the scores saved on the Results page.",
     "market": "Records the total lines saved on the Inputs page.",
     "q1": "Records the flags and Q1 lines saved on the Inputs page.",
-    "evaluate": "Compares the active model with the candidates on settled games.",
+    "evaluate": "Runs the offline study of rating variants and refit rules on past seasons. No page shows it, and no model "
+                "changes.",
     "evaluate-ensemble": "Compares the ensemble with its member models on settled games.",
     "evaluate-q1": "Runs the Q1 promotion gate with the gate settings.",
     "rebuild": "Rebuilds the team ratings from the verified results.",

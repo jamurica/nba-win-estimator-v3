@@ -129,7 +129,7 @@ def _summary_priority(row: dict) -> int:
 
 
 def journal_summary(records: list[dict]) -> list[dict]:
-    """One Champion forecast per fixture, as the V40 Forecast Journal sheet chose it.
+    """One Champion forecast per fixture.
 
     A settled forecast comes first, then one whose fixture was not revised, then the earliest issued, then the
     lowest forecast ID. The rows are ordered by NBA date, newest first, then by fixture ID.

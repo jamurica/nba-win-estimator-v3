@@ -15,7 +15,7 @@ For the weekly checks, the model lifecycle, the season calendar, backups and wha
 The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install them once into the project environment, and again after an upgrade that raises the version:
 
 ```powershell
-.venv\Scripts\python -m pip install -e ".[app]"
+.venv\Scripts\python -m pip install -e ".[app,ensemble]"
 ```
 
 ## Start and stop
@@ -157,7 +157,7 @@ Rows with fewer than 30 settled games are marked *Preliminary*.
 
 ![The Q1 tab of the Evaluation page, Demo data, with the record of the uncertain players](user-guide-assets/app-evaluation-players.png)
 
-In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble, on games completed before it was trained; the ensemble gate uses only live forecasts after registration.
+In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble that kept a period apart, as the first one of December 2026 did. An ensemble trained with 12 Train Ensemble Candidate is fitted on every completed game, so it has no such rows. The ensemble gate uses only live forecasts after registration.
 
 ![Total lines on the Evaluation page, Demo data, with the T2 comparison under the main table](user-guide-assets/app-evaluation-lines.png)
 
@@ -412,7 +412,7 @@ The closing line is **the last pregame line, the one offered just before tipoff,
 
 The Evaluation page turns them into [closing line value](#view).
 
-**Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
+**Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 1 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
 **Settings** has five blocks:
 
@@ -535,7 +535,7 @@ Every file is written whole, through a temporary file, so an interrupted save le
 
 ## Older exports
 
-The app shows whatever the last run wrote. If an export is older than the current code, a page says it lacks some newer columns; they appear after the next Daily Update. If a file does not exist yet, the page says which operation writes it.
+The app shows whatever the last run wrote. If an export is older than the current code, a page says it lacks some newer columns; they appear after the next Daily Update. If a file does not exist yet, the page says so and names the file. Daily Update writes every export.
 
 ## Troubleshooting
 
@@ -562,4 +562,4 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | Console says "start it from the app" | The operation needs values from the app | Start it on Operations |
 | A run shows *Ended unexpectedly* | Its process disappeared, for example after a restart | Read its log under `data/app/runs`, then start the operation again |
 | *Left by an interrupted run* | A crash, a restart or a closed console cut an operation off | Read what the box says about each file, then run the operation again. Never delete `forecast_ledger.sqlite3-journal` |
-| A page says an export "is not there yet" | The operation that writes it has not run yet | Run the operation it names |
+| A page says an export "is not there yet" | No operation has written it yet | Run Daily Update |

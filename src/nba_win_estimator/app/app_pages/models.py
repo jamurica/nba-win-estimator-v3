@@ -51,7 +51,7 @@ with full:
             st.warning(f"**Gate failed.** {row.get('reasons') or ''} The Active ensemble stays.",
                        icon=":material/block:")
         elif state == "No Candidate":
-            st.info("No Candidate. 12 Train Ensemble registers one.", icon=":material/info:")
+            st.info("No Candidate. 12 Train Ensemble Candidate registers one.", icon=":material/info:")
         else:
             st.info(f"**{state}.** {verdict}: the Candidate is journaled beside the Active and judged once its "
                     "sample is complete.", icon=":material/hourglass_top:")
@@ -72,6 +72,8 @@ with full:
         }, formats={"log_loss_difference": "%+.4f", "log_loss_upper": "%+.4f", "log_loss_limit": "%.3f",
                     "total_mae_difference": "%+.2f", "total_mae_upper": "%+.2f", "total_mae_limit": "%.2f",
                     "candidate_log_loss": "%.4f", "elo_log_loss": "%.4f"}, key="models_ensemble_gate")
+        st.caption("Written by Daily Update: after 8 Change Active Model or 16 Fit Q1 Model this box shows the new state "
+                   "from the next one on.")
         st.caption(notes.ENSEMBLE_GATE_TEXT)
     elif ensemble.state == data.MISSING:
         st.caption("The ensemble gate appears after the next Daily Update.")
