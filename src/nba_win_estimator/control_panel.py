@@ -179,12 +179,13 @@ def _q1_context(data_dir: Path, day: date, moment: datetime):
         load_q1_model,
         pricing_base,
     )
-    from .q1_live import Q1Context
+    from .q1_live import Q1Context, unfitted
 
     context = Q1Context()
     try:
         context.model = load_q1_model(data_dir, day, as_of=moment)
         context.base = pricing_base(data_dir, day, as_of=moment)
+        context.unfitted = unfitted(context.model, context.base)
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     try:

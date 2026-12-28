@@ -272,7 +272,8 @@ def update_first(active: str | None) -> str:
     if not active:
         return "No ensemble is Active, so no forecast can price this game. The entry is not stored"
     return (f"Run Daily Update first: the Active ensemble {active} has no forecast for this game yet. The entry stays on "
-            "the Inputs page, and the update stores and prices it")
+            "the Inputs page, and the update stores and prices it. If you still see this after an update, that update could "
+            "not forecast the game with this ensemble: its status says why")
 
 
 def _priced_model(load: ModelLoader, ensemble: Mapping) -> tuple[Any, str]:

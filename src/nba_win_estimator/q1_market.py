@@ -725,6 +725,7 @@ def _case_players(typed: Mapping, players: Mapping[str, Sequence[Mapping]], kept
 def plan_q1_import(
     snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: Q1Settings, *, recorded_at: datetime,
     load: ModelLoader, active: str = ACTIVE_B0, listed: PlayerLists | None = None, base: str | None = None,
+    unfitted: str = "",
 ) -> tuple[Q1Records, Q1Import]:
     """Validate typed flags and lines and return new revisions, their B0+offsets and Challenger forecasts and
     signals.
@@ -793,7 +794,7 @@ def plan_q1_import(
             b0 = None if late else pricing_b0(forecasts, fixture, moment, base=base, load=load)
             if b0 is None and not late and not (same and (reason is None or previous["late"])) \
                     and latest_forecast(forecasts, fixture, "b0", moment) is not None:
-                raise ValueError(update_first(base))
+                raise ValueError(unfitted or update_first(base))
             offsets = None
             if b0 is not None:
                 try:
@@ -833,13 +834,13 @@ def plan_q1_import(
 def import_q1_inputs(
     ledger: Path, entries: Iterable[Mapping], settings: Q1Settings, *, load: ModelLoader,
     now: datetime | None = None, backup_dir: Path | None = None, active: str = ACTIVE_B0,
-    listed: PlayerLists | None = None, base: str | None = None,
+    listed: PlayerLists | None = None, base: str | None = None, unfitted: str = "",
 ) -> tuple[LedgerSnapshot, Q1Import]:
     recorded_at = now or datetime.now(UTC)
     entries = list(entries)
     return append_q1_records(
         ledger, lambda snapshot: plan_q1_import(snapshot, entries, settings, recorded_at=recorded_at, load=load,
-                                                active=active, listed=listed, base=base),
+                                                active=active, listed=listed, base=base, unfitted=unfitted),
         now=recorded_at, backup_dir=backup_dir,
     )
 

@@ -203,6 +203,16 @@ def test_nothing_of_a_q1_entry_is_stored_before_the_active_ensemble_has_a_foreca
     assert (snapshot.q1_inputs, snapshot.q1_signals) == stored and report.unchanged == 1 and not report.issues
 
 
+def test_a_q1_entry_names_the_fit_when_the_active_ensemble_has_no_q1_model(q1_journal):
+    third = "v40-ensemble-20261120-ffffffffffffffff"
+    assert q1_live.unfitted(None, third).startswith("Run 16 Fit Q1 Model and then Daily Update first")
+    assert q1_live.unfitted(FIRST_Q1, third) == q1_live.unfitted(None, None) == q1_live.unfitted(None, "") == ""
+    _, report = q1_market.import_q1_inputs(
+        q1_journal, [q1.entry(q1.MAIN, home_missing="0", away_missing="0", total_line=54.5)], q1_market.Q1Settings(), load=_load,
+        now=q1.ISSUE + 60 * MINUTE, base=third, unfitted=q1_live.unfitted(None, third))
+    assert report.recorded == 0 and report.issues[0]["message"] == q1_live.unfitted(None, third)
+
+
 # --- The operations ask the registry --------------------------------------------------------------------------------
 
 
@@ -220,3 +230,23 @@ def test_both_import_steps_follow_the_registry(tmp_path, monkeypatch, journal):
     from nba_win_estimator import control_panel
 
     assert control_panel._q1_context(tmp_path, DAY, moment).base == "v40-ensemble-20260301-cccccccccccccccc"
+
+
+def test_the_import_and_the_update_both_know_that_a_q1_fit_is_missing(tmp_path, monkeypatch, q1_journal):
+    from nba_win_estimator import control_panel
+
+    third = "v40-ensemble-20261120-ffffffffffffffff"
+    monkeypatch.setattr(model_registry, "pricing_base", lambda *args, **kwargs: third)
+    output = tmp_path / "exports" / "current"
+    output.mkdir(parents=True)
+    (output / "forecast_ledger.sqlite3").write_bytes(q1_journal.read_bytes())
+    moment = q1.ISSUE + 60 * MINUTE
+    context = control_panel._q1_context(tmp_path, DAY, moment)  # This folder has no Q1 model at all.
+    assert context.unfitted == q1_live.unfitted(None, third)
+    assert q1_live.open_q1(tmp_path, DAY, (), None, as_of=moment, online=False).unfitted == context.unfitted
+    entry = q1.entry(q1.MAIN, home_missing="0", away_missing="0", total_line=54.5)
+    result = q1_live.q1_step(tmp_path, output, context, q1={"settings": q1_market.Q1Settings(), "entries": [entry]},
+                             observations=(), games=(), issued=None, now=moment)
+    assert result["q1_inputs_recorded"] == 0
+    with (output / q1_market.ISSUES_FILE).open(encoding="utf-8", newline="") as stream:
+        assert [row["message"] for row in csv.DictReader(stream)] == [context.unfitted]
