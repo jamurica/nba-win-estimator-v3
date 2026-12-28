@@ -98,7 +98,8 @@ class TrainingCheck:
 
     span: TrainingSpan
     refused: str = ""  # Why no Candidate can be trained in this season any more.
-    replaces: str = ""  # The Candidate of this season that is still counting, and what is lost with it.
+    replaces: str = ""  # The Candidate that is lost with this training, and what is lost with it.
+    technical: bool = False  # It is of this season, so only a technical reason allows another one.
 
     @property
     def code(self) -> str:
@@ -112,10 +113,11 @@ class TrainingCheck:
 
 def training_check(data_dir: Path, found: LearningGames, *, now: datetime | None = None) -> TrainingCheck:
     """What a training started now would use, leave out and replace, and whether this season allows it."""
-    from .model_registry import season_candidates
+    from .model_registry import ensemble_roles, season_candidates
 
     moment = now or datetime.now(UTC)
-    earlier = season_candidates(data_dir, season_of(moment.astimezone(LEAGUE_ZONE).date()), as_of=moment)
+    today = moment.astimezone(LEAGUE_ZONE).date()
+    earlier = season_candidates(data_dir, season_of(today), as_of=moment)
     judged = next((row for row in earlier if row["verdict"]), None)
     span = training_span(found)
     if judged is not None:
@@ -127,7 +129,13 @@ def training_check(data_dir: Path, found: LearningGames, *, now: datetime | None
         counting = earlier[-1]
         return TrainingCheck(span, replaces=(
             f"{counting['model_version']}, registered on {counting['registered_at_utc'][:10]}, has no verdict yet. A new "
-            "training replaces it for good and the count starts again at zero"))
+            "training replaces it for good and the count starts again at zero"), technical=True)
+    roles = ensemble_roles(data_dir, today, as_of=moment)
+    if roles.journals_candidate:
+        kept = "is still counting" if roles.state == "Counting" else "passed its gate and can still be activated"
+        return TrainingCheck(span, replaces=(
+            f"{roles.candidate}, the Candidate of an earlier season, {kept}. A new training replaces it for good and the "
+            "count starts at zero"))
     return TrainingCheck(span)
 
 
@@ -136,11 +144,12 @@ def check_training(check: TrainingCheck, *, accepted: str, reason: str) -> None:
     print(*check.lines(), SEASON_RULE, sep="\n", flush=True)
     if check.refused:
         raise ValueError(f"Training not started. {check.refused}")
-    if check.replaces and not reason:
+    if check.technical and not reason:
         raise ValueError(f"Training not started. {check.replaces}. {SEASON_RULE} Enter that technical reason: in the app "
                          "under 12 Train Ensemble Candidate, in the console with --reason")
     if check.code and accepted != check.code:
-        settle = (" Settle these games first (Results page, or Resolve Result Conflict), or confirm the list"
+        settle = (" Run Daily Update first and settle what is left (Results page, or Resolve Result Conflict), or confirm "
+                  "the list"
                   if check.span.waiting else " Confirm this")
         raise ConfirmationNeeded(
             f"Training not started: it needs your confirmation. {'. '.join(check.lines(SHOWN))}.{settle}: in the app "

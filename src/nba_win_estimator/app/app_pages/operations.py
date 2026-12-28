@@ -108,16 +108,17 @@ def _training_step(current, values: dict[str, str]) -> bool:
         st.warning(f"The Settings page says Rolling, {window.get('rolling_seasons') or 4} seasons. This training follows it "
                    "too. An Expanding window uses every season since 2018–19.", title="Rolling window")
     if check.span.waiting:
-        st.warning(f"{check.span.reason}\n\n{_bullets(check.span.waiting)}\n\nSettle these games first when you can: "
-                   "on the Results page, or with Resolve Result Conflict.", title="The training stops early")
+        st.warning(f"{check.span.reason}\n\n{_bullets(check.span.waiting)}\n\nRun Daily Update first. Settle what is "
+                   "left on the Results page, or with Resolve Result Conflict.", title="The training stops early")
         with st.expander(f"Finished games left out: {len(check.span.left_out)}", expanded=len(check.span.left_out) <= 10):
             st.markdown(_bullets(check.span.left_out) or "None.")
     if check.refused:
         st.error(check.refused, title="No other Candidate in this season")
         return False
     if check.replaces:
-        st.warning(f"{check.replaces}. Enter the technical reason below.", title="This replaces a Candidate")
-        if not values.get("reason"):
+        ask = " Enter the technical reason below." if check.technical else ""
+        st.warning(f"{check.replaces}.{ask}", title="This replaces a Candidate")
+        if check.technical and not values.get("reason"):
             return False
     if check.code:
         if not st.checkbox("I have read this and want to train now", key=f"dialog_accept_{check.code}"):

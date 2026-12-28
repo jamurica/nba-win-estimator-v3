@@ -95,10 +95,28 @@ def test_one_candidate_per_season_gets_a_verdict(registry):  # noqa: F811
         with pytest.raises(ValueError, match="One Candidate per season gets a verdict") as stopped:
             check_training(judged, accepted=judged.code, reason="another try")
         assert not isinstance(stopped.value, ConfirmationNeeded)  # Nothing can confirm this away.
-    # The next season starts with the calendar of the NBA, on 1 July.
+    # The season turns on 1 August.
     assert [row["model_version"] for row in season_candidates(registry.path, 2027, as_of=moment)] == [FIRST, SECOND]
+    # A pass of last season is not lost without a word, but a new season needs no technical reason.
     after = training_check(registry.path, _found(), now=datetime(2027, 10, 1, tzinfo=UTC))
-    assert not after.refused and not after.replaces
+    assert not after.refused and not after.technical and f"{SECOND}, the Candidate of an earlier season, passed" in after.replaces
+    with pytest.raises(ConfirmationNeeded, match="earlier season"):
+        check_training(after, accepted="", reason="")
+    check_training(after, accepted=after.code, reason="")
+
+
+def test_a_candidate_that_counts_into_the_next_season_gets_the_verdict_of_that_season(registry):  # noqa: F811
+    registry.add(FIRST, NOW)
+    autumn = datetime(2027, 11, 20, tzinfo=UTC)
+    counting = training_check(registry.path, _found(), now=autumn)
+    assert f"{FIRST}, the Candidate of an earlier season, is still counting" in counting.replaces and counting.code
+    assert not counting.technical and not counting.refused
+    record_gate_verdict(registry.path, date(2027, 11, 20), FIRST, {**PASSED, "passed": False}, as_of=autumn)
+    judged = training_check(registry.path, _found(), now=autumn + timedelta(days=1))
+    assert FIRST in judged.refused and "Fail" in judged.refused
+    spring, later = datetime(2027, 6, 1, tzinfo=UTC), datetime(2028, 9, 1, tzinfo=UTC)
+    assert not training_check(registry.path, _found(), now=later).refused
+    assert season_candidates(registry.path, 2027, as_of=spring)[0]["model_version"] == FIRST
 
 
 def test_the_reason_and_the_confirmation_reach_the_operation_and_an_open_question_is_kept(world, monkeypatch):

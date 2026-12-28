@@ -378,16 +378,25 @@ def test_the_step_of_a_training_refuses_a_second_verdict_and_needs_a_reason_to_r
     _button(app, "open_train-ensemble").click().run()
     assert "already has the verdict" in _texts(app) and _button(app, "dialog_start_train-ensemble").disabled
 
-    check = _preview(monkeypatch, LearningGames([GAME], [], [], {}), replaces="It has no verdict yet")
+    check = _preview(monkeypatch, LearningGames([GAME], [], [], {}), replaces="It has no verdict yet", technical=True)
     app = _open("operations")
     _button(app, "open_train-ensemble").click().run()
     assert "It has no verdict yet" in _texts(app) and _button(app, "dialog_start_train-ensemble").disabled
+    assert "technical reason below" in _texts(app) and not app.checkbox  # Nothing to tick before the reason.
     app.text_area(key="dialog_reason_train-ensemble").set_value("Its file was damaged").run()
     assert _button(app, "dialog_start_train-ensemble").disabled
     app.checkbox(key=f"dialog_accept_{check.code}").check().run()
     _button(app, "dialog_start_train-ensemble").click().run()
     assert started[-1]["steps"][0].request["values"] == {
         "recipe": "five", "accept": check.code, "reason": "Its file was damaged"}
+
+    check = _preview(monkeypatch, LearningGames([GAME], [], [], {}), replaces="The one of last season is still counting")
+    app = _open("operations")
+    _button(app, "open_train-ensemble").click().run()
+    assert "technical reason below" not in _texts(app) and _button(app, "dialog_start_train-ensemble").disabled
+    app.checkbox(key=f"dialog_accept_{check.code}").check().run()
+    _button(app, "dialog_start_train-ensemble").click().run()
+    assert started[-1]["steps"][0].request["values"] == {"recipe": "five", "accept": check.code}
 
 
 def test_the_step_of_the_q1_fit_shows_the_corrected_games_it_stopped_with(app_dir, started):
