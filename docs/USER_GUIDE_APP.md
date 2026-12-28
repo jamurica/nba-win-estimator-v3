@@ -2,9 +2,10 @@
 
 The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. You also enter lines, flags, scores and settings there and start every operation from it.
 
-Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only two folders:
+Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only three folders:
 
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
+- `data/bets`: your coupons, payments and confirmed balances from [My bets](#my-bets);
 - `data/app/runs`: one folder per run started from the app, with its log.
 
 For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
@@ -138,6 +139,8 @@ The four tabs:
 
 ![Summary, the Every bet tab, on the Demo data](user-guide-assets/app-summary-bets.png)
 
+**My bets** says what is worth betting tonight and keeps the coupons you really placed. It has a section of its own: [My bets](#my-bets).
+
 **Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions with the uncertain and returning players and the pricing method, the Q1 scores, the results and any result conflict, newest date first.
 
 **Evaluation** shows the settled total lines and Q1 lines by pricing method and window, one row per model signal (A, B, A+B, PASS), with point accuracy against the line. A line with an uncertain or a returning player is stored with the pricing method *Robust bias v1 with player cases*; from the first such line on, that method has its own rows next to the two others, graded on the same lines. Under it, a table compares the log loss and Brier score of P(over) from the stored price, from T2 and from a coin flip (0.5) on the same fresh settled lines, pushes left out; lower is better. It describes; no decision follows from it. The page also covers:
@@ -209,6 +212,55 @@ They are warnings only: nothing changes by itself, and the data status is not af
 - the journal's schema version and size;
 - every export with its age;
 - the backups.
+
+#### My bets
+
+The page has four tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
+
+**Tonight** answers one question: what is worth betting on this NBA date? Usually the answer is **Bet nothing tonight**, because the program has no proven edge over the bookmaker.
+
+![My bets, the Tonight tab without an edge, on the Demo data](user-guide-assets/app-bets-tonight.png)
+
+- **The headline** is *Bet nothing tonight*, *One single tonight* (or more), or *One double tonight*, with one sentence why. *No lines for tonight yet* and *No games tonight* say that there is nothing to judge.
+- **Capital** is your last confirmed balance with the results since then. **Left this week** is what remains of the weekly limit; every coupon you placed counts. Without a confirmed balance nothing is proposed.
+- **Bookmaker**: *No tax* or *12% tax*. The tax takes 12% of the stake, so odds of 1.85 are really 1.63. The page remembers your choice.
+- **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
+- **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, his name is there. **I placed this coupon** opens the filled form of the next tab.
+- **Why this answer** lists tonight's A and B picks: the real chance, the chance needed at your odds, the second line and the decision. The **real chance** is 50% for every bet until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. The model's own EV is not used, because past tests found no edge in it.
+- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed.
+- **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
+
+![My bets with a confirmed edge, a fictional example of the Demo](user-guide-assets/app-bets-edge.png)
+
+**A second bookmaker (optional).** Type the bookmaker's name once, then its line beside a pick. The page names the better line and saves it at once with the time; empty the field to remove it. The difference counts for the chance and the stake only when **both lines were typed at most 10 minutes apart**:
+
+- *My line is still 224.5* stores the present time for your own line. Press it after you have looked at your bookmaker again.
+- *Both are still right* does the same for both lines.
+- From a difference of 3 points (1.5 in Q1) the page asks you to look at both lines again before it counts them. Usually one of them is a typing error or an old line.
+
+**Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. On the right you see the real odds, how often such a coupon must win, the real chance now and what the coupon costs or gives on average. The page refuses two bets from one game and a payout that is not above the stake.
+
+![My bets, the Add a coupon tab, on the Demo data](user-guide-assets/app-bets-add.png)
+
+- **A coupon you forgot.** Choose the past NBA date: the games of that night appear, and the coupon is settled at once. It is marked *added later*. Its time is set just before that night's first tipoff and marked as estimated, unless you type another one.
+- If the coupon is from before a balance you confirmed, the page first shows how the difference saved with that balance changes. The money you saw then stays true, so the coupon is not counted twice.
+- A coupon typed after tipoff is accepted and marked.
+- The page says whether the coupon follows the program's proposal, follows the fun plan or is your own choice, and why. The proposal counts as it was shown that evening.
+
+**Portfolio** shows the balance (paid in, less paid out, plus the profit), the open stakes, the profit, the coupons won against the rate you need, the biggest drop of the profit, and the balance beside the money you paid in. A top-up raises both lines, so it never looks like a win.
+
+![My bets, the Portfolio tab, on the Demo data](user-guide-assets/app-bets-portfolio.png)
+
+- **As of the end of NBA date** shows the portfolio as it was then, from everything you have entered by now. A line says how many coupons were added later.
+- **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
+- **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons, and the last profit column leaves out the coupons added later, because one remembers winners more easily.
+- **Where this may end** simulates the rest of the season at your recent pace, stakes and odds with a 50% chance per bet. It is not a forecast.
+
+**My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
+
+![My bets, the My coupons tab, on the Demo data](user-guide-assets/app-bets-coupons.png)
+
+On the Demo a switch above the tabs shows the page without and with a confirmed edge. Both are fictional.
 
 ### Enter
 
@@ -351,12 +403,13 @@ The Evaluation page turns them into [closing line value](#view).
 
 **Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** has four blocks:
+**Settings** has five blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
 - **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
+- **My bets:** the weekly limit, 5% of the capital unless you change it (1 to 10%). It is kept with your coupons and applies at once.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
@@ -380,8 +433,9 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
 6. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
 7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
-8. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
-9. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
+8. **If you bet**, open [My bets](#my-bets) before tipoff, and enter every coupon you place there. On Sunday confirm the balance.
+9. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
+10. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 
 ## Operations and confirmations
 
@@ -396,7 +450,7 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 
 Two of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models and your inputs in `data/inputs`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs` and your coupons in `data/bets`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
 
 The steps ask for:
@@ -476,6 +530,9 @@ The app shows whatever the last run wrote. If an export is older than the curren
 
 | What you see | Why | What to do |
 |---|---|---|
+| My bets says *No lines for tonight yet* | No total or Q1 line of tonight is stored | Enter the lines on Inputs and press Import now |
+| My bets proposes nothing although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How close is a confirmed edge?* shows how far it is |
+| My bets: *… changed in another tab* | A coupon or a payment was saved in another tab after this page opened. Nothing was saved from this one | Reload the page, look at the new values, then save again if you still want to |
 | Inputs, Results, Settings and Operations are greyed out with "The app is not the input source yet" | `input_source.json` names the workbooks or is missing | [Switch once](#switching-from-the-workbooks) on Data status |
 | "Input source file is not valid" | `data/inputs/input_source.json` was edited or damaged | Press *Use the app as the input source* on Data status; no operation runs until then |
 | Buttons are disabled with "… is running" | An operation is running, from the app or from `update_forecasts.cmd` | Wait for it; the sidebar shows its progress |

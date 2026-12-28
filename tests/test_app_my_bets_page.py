@@ -199,6 +199,21 @@ def test_a_coupon_can_be_corrected_settled_by_hand_and_removed(page):
     assert coupons.read_coupons(page.bets.entries) == [] and "No coupons yet" in texts(app)
 
 
+def test_the_weekly_warning_does_not_count_a_corrected_coupon_twice(page):
+    page.bets.save([bets_store.Change(bets_store.BALANCE, "start", {
+        "at_utc": bets_store.text(at(SUN, "08:00")), "seen": 100_000, "difference": 100_000, "treatment": "payment"})], at(SUN, "08:00"))
+    page.bets.coupon("c", [page.world.leg(2, SUN)], 30, 55.5, placed=at(SUN))
+    app = page.open("My coupons")
+    app.selectbox(key="bets_chosen").set_value("c")
+    fine(app.run())
+    button(app, "Correct the coupon").click()
+    fine(app.run())
+    assert "above your limit" not in texts(app)
+    widget(app, "number_input", "_stake").set_value(51.0)
+    fine(app.run())
+    assert "With it this NBA week has 51 PLN staked, above your limit of 50 PLN." in texts(app)
+
+
 def test_the_first_balance_and_a_sunday_confirmation(page):
     app = page.open("Portfolio")
     assert "No capital yet" in texts(app)

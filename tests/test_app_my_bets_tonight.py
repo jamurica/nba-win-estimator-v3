@@ -68,6 +68,7 @@ def test_without_an_edge_the_answer_is_nothing_and_is_stored_once(page):
     lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "C"))
     app = show(page)
     assert headline(app) == "Bet nothing tonight" and "so the right stake is 0 PLN" in texts(app)
+    assert [one.proto.text for one in app.get("progress")] == [f"0.0 of {points} points" for points in ("1.9", "0.9", "0.7")]
     assert {one.label: one.value.replace("\u00a0", " ") for one in app.metric} == {"Capital": "1 000 PLN", "Left this week": "50 PLN"}
     shown = app.table[0].value
     assert list(shown["Real chance"]) == ["**50.0%**"] and list(shown["Needed"]) == ["54.1%"] and list(shown["Decision"]) == ["No edge"]
@@ -224,6 +225,10 @@ def test_the_demo_shows_both_examples_on_every_tab_and_saves_nothing(demo):
     assert headline(fine(app)) == "Bet nothing tonight"
     app.button_group(key="bets_example").set_value("edge")
     assert headline(fine(app.run())) == "2 singles tonight"
+    app.button(key="bets_place_0").click()
+    assert "This is the program's proposal." in texts(fine(app.run()))
+    app.session_state["bets_tab"] = "Tonight"
+    fine(app.run())
     app.button_group(key="bets_tax_none").set_value("12")
     assert headline(fine(app.run())) == "One double tonight"
     app.toggle(key="bets_fun_False").set_value(True)

@@ -6,7 +6,7 @@ and proposal of nba_win_estimator.app; what I save goes to data/bets/bets.sqlite
 
 from collections.abc import Sequence
 from datetime import date, datetime, time
-from math import prod
+from math import ceil, floor, prod
 from uuid import uuid4
 
 import altair as alt
@@ -405,6 +405,11 @@ def _learned(shown: proposal.Evening) -> None:
             st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt="Pairs of lines by bookmaker")
 
 
+def _need(points: float) -> str:
+    """Rounded up, and the move below it down, so that a full bar is never promised too early."""
+    return f"{ceil(10 * points - 1e-6) / 10:.1f}"
+
+
 def _distance_box(shown: proposal.Evening) -> None:
     st.subheader("How close is a confirmed edge?")
     st.caption("How far the lines moved your way between your entry and tipoff, on average, at the cautious end of the 99% range. "
@@ -414,11 +419,12 @@ def _distance_box(shown: proposal.Evening) -> None:
         with column:
             st.markdown(f"**{real_chance.GROUP_NAMES[state.group]}**")
             needed = row.single if row.possible or row.double is None else row.double
-            st.progress(1.0 if not needed else min(1.0, state.move / needed), text=f"{state.move:.1f} of {needed:.1f} points")
+            st.progress(1.0 if not needed else min(1.0, state.move / needed), 
+                        text=f"{floor(10 * state.move + 1e-6) / 10:.1f} of {_need(needed)} points")
             text = f"At real odds of {row.odds * shown.choices.keeps:.2f}."
             if row.double is not None:
-                text = (f"A single needs {row.single:.1f}" + ("" if row.possible else ", more than the page ever counts")
-                        + f"; each bet of a double needs {row.double:.1f}.")
+                text = (f"A single needs {_need(row.single)}" + ("" if row.possible else ", more than the page ever counts")
+                        + f"; each bet of a double needs {_need(row.double)}.")
             st.caption(f"{text} {summary.plural(state.closed, 'line')} with a closing line, " + (
                 f"last read at {state.reading.lines}, next at {state.next_at}." if state.reading else f"first read at {state.next_at}."))
             if state.refused and (state.reading is None or state.reading.lines < max(state.refused)):
@@ -545,12 +551,12 @@ def _placed_fields(day: date, saved: Coupon | None) -> tuple[datetime | None, bo
     return datetime.combine(placed_day, clock, WARSAW), False
 
 
-def _before_you_save(legs: list[Leg], stake: float | None, payout: float | None) -> None:
+def _before_you_save(legs: list[Leg], stake: float | None, payout: float | None, shown: proposal.Evening,
+                     editing: Settled | None) -> None:
     with st.container(border=True):
         st.markdown("**Before you save**")
         paid, pays = coupons.grosz(stake), coupons.grosz(payout)
         ready = bool(paid and pays and pays > paid > 0)
-        shown = proposal.evening(book, clv_rows, entries, scores, now, values)
         chance = prod(proposal.leg_chance(leg, shown, values) for leg in legs) if legs else real_chance.EVEN
         st.metric("Real odds", f"{pays / paid:.2f}" if ready else "–", help="The payout divided by the stake.")
         st.metric("It must win at least", summary.percent(paid / pays) if ready else "–",
@@ -562,7 +568,8 @@ def _before_you_save(legs: list[Leg], stake: float | None, payout: float | None)
             st.markdown(f"At this chance such a coupon {'costs' if average < 0 else 'gives'} **{_plain(abs(round(average)))}** on "
                         "average.")
         if paid and shown_week:
-            used = shown_week.week_used + paid
+            before = editing.coupon.stake if editing and shown_week.week[0] <= editing.coupon.night <= shown_week.week[1] else 0
+            used = shown_week.week_used - before + paid
             limit = shown_week.week_limit
             if shown_week.capital is not None and used > limit:
                 st.warning(f"With it this NBA week has {_plain(used)} staked, above your limit of {_plain(limit)}.",
@@ -610,8 +617,9 @@ if add_tab.open:
             legs = [leg for leg in legs if leg is not None]
             missing = (2 if shape == DOUBLE else 1) - len(legs)
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
+            evening = proposal.evening(book, clv_rows, entries, scores, now, values)
             with aside:
-                _before_you_save(legs, stake, payout)
+                _before_you_save(legs, stake, payout, evening, editing)
             with fields:
                 made, errors = None, []
                 try:
@@ -623,7 +631,8 @@ if add_tab.open:
                     made, errors = None, ["Choose a game for every bet", *(text for text in errors if "one bet, or two" not in text)]
                 to_save, seen, sure = [], None, True
                 if made:
-                    made, why = proposal.with_origin(made, entries)
+                    # The Demo stores nothing, so there the proposal on the tab Tonight counts as stored.
+                    made, why = proposal.with_origin(made, [*entries, *proposal.as_stored(evening, now)] if current.demo else entries)
                     st.caption(why)
                     change = Change(bets_store.COUPON, made.key, made.body(), editing.coupon.revision if editing else 0)
                     to_save, seen = _changes_box([change], form["token"])

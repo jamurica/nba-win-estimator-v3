@@ -475,6 +475,11 @@ def store_changes(shown: Evening, entries: Iterable[Entry]) -> list[Change]:
     return changes
 
 
+def as_stored(shown: Evening, now: datetime) -> list[Entry]:
+    """The evening as an entry that was not saved, for the Demo."""
+    return [Entry(0, bets_store.PROPOSAL, shown.night.isoformat(), 10**6, now, proposal_body(shown))]
+
+
 def in_force(entries: Iterable[Entry], night: date, moment: datetime) -> Entry | None:
     """The proposal of a night that was shown last at a moment."""
     return max((entry for entry in entries if entry.kind == bets_store.PROPOSAL and entry.key == night.isoformat()
