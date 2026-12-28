@@ -194,10 +194,10 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 - *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason. Those games do not count, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
-- *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.
+- *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one can be trained next season.
 - *No Candidate*: none is registered. 12 Train Ensemble Candidate registers one.
 
-After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. Before it, no metric from the Candidate's live forecasts is shown anywhere. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
+After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. Before it, no metric from the Candidate's live forecasts is shown anywhere. Daily Update writes this box, so after 8 Change Active Model or 16 Fit Q1 Model it shows the new state from the next update on. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
 
 **Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
 
@@ -466,15 +466,21 @@ Two of the one-click operations, as their help says:
 
 The steps ask for:
 
-- **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
+- **Train New Model, Train Ensemble Candidate:** an optional reason, which the model registry keeps. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate.
+  - Before Train Ensemble Candidate starts, the step shows **Training data through** with the last date it would use. A training stops before the first game without an accepted result. When there is such a game, the step names it with its reason, lists the finished games that would be left out, and starts only after you tick *I have read this and want to train now*. It is better to settle those games first, on Results or with Resolve Result Conflict.
+  - **One Candidate per season gets a verdict.** Another one can be trained in the same season only when the first one failed for a technical reason before its verdict. The step then says which Candidate is replaced for good, asks for the technical reason and needs the tick. After a verdict it refuses, and says so.
+  - When Settings have a Rolling window, the step says so: that setting shapes this training too.
   - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training. The run log starts with the recipe that is trained. With five members it also names up to 5 finished games whose score was corrected since M5b was fitted. If there are more, or a finished game is missing or was added, training stops before it begins and names them. [What to do then](MAINTENANCE_GUIDE.md#6-if--then-)
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
+  - When final scores were corrected after the ensemble was trained, Fit Q1 Model stops and names them with their effect. Open the step again: it shows the same list, and with *I confirm these corrected games* the operation goes on. More than five corrected games, or a missing or added one, stop it for good until the data is checked.
 - **Force API Refresh:** a start and an end date, the end no later than today. If the start is after the last date already read, the dates between are read too.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
 - **Full Data Refresh:** shows the estimated number of API requests and minutes, then asks you to type FULL.
 - **Change Active Model, Change Active Q1 Model:** a model from the registry that is not active, or a rollback, and a reason. The step shows the promotion gate evidence of the last evaluation and asks you to type CONFIRM. The operation applies the gate again and refuses a model that does not pass.
   - For an ensemble, Change Active Model shows the ensemble gate instead. Only a Candidate whose gate passed (*Eligible*) is offered, and it can be activated only after 16 Fit Q1 Model has fitted Q1 on its base. The step lists the other ensembles it does not offer, with their state.
   - `ROLLBACK SHADOW` restores the previous Active ensemble and the Q1 model of its base. If that Q1 model does not exist, the operation stops with a notice. `ROLLBACK SHADOW WITHOUT Q1` rolls back anyway, and Q1 then has no forecasts and no prices until 16 Fit Q1 Model fits one.
+  - A rollback is final for the ensemble it removes: that ensemble cannot be activated again.
+  - After an activation or a rollback run **Daily Update** before you type new lines. Until then a new line of a game that the new Active has not forecast yet is not priced and not stored: the import says *Run Daily Update first*. What you typed stays in the saved inputs, and Daily Update imports it. Prices already stored stay as they are.
 
 Every value is checked before anything starts:
 
