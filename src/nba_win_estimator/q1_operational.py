@@ -341,7 +341,12 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
         v3_points,
         v4_points,
     )
-    from .training_games import check_changes, confirm_changes, results_of_training
+    from .training_games import (
+        check_changes,
+        confirm_changes,
+        games_to_settle,
+        results_of_training,
+    )
     from .v40_model import advanced_ready, eligible
 
     moment = now or datetime.now(UTC)
@@ -362,7 +367,8 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
         if ensemble.elo_config != inputs.frozen.elo_config:
             raise ValueError("The registered ensemble uses a different Elo configuration")
         trained = results_of_training(data_dir, ensemble, inputs.history)
-        check_changes(ensemble.model_version, trained.changes)
+        check_changes(ensemble.model_version, trained.changes,
+                      lambda: games_to_settle(data_dir, ensemble.training_cutoff))
         changed = [game for game in inputs.history if game.game_date <= ensemble.training_cutoff] \
             if trained.changes else None
         replay = recorded_replay(data_dir, ensemble, trained.games, inputs.rows, changed)

@@ -10,14 +10,19 @@ confirmation, the same limit as for the training of M5b. More, or a game that is
 A confirmation is a short code of the list that was shown, so another list always asks again.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .current_data import LEAGUE_ZONE, SUPPORTED_SEASON, utc_datetime
-from .daily_forecast import CURRENT_OUTPUT, LearningGames, finished_games
+from .daily_forecast import (
+    CURRENT_OUTPUT,
+    LearningGames,
+    finished_games,
+    learning_games,
+)
 from .data import Game
 from .forecast_ledger import fingerprint, read_snapshot
 from .game_problems import game_name
@@ -238,8 +243,24 @@ def results_of_training(data_dir: Path, ensemble: "V40Ensemble", history: Iterab
     return TrainedResults(games if changes else now, changes)
 
 
-def check_changes(version: str, changes: ResultChanges) -> None:
-    """Stop when more was changed since the training than a few corrected scores."""
+def games_to_settle(data_dir: Path, through: date) -> list[str]:
+    """The games up to ``through`` without an accepted result now, each with its reason. They cut today's history."""
+    return [text for day, text in learning_games(data_dir).waiting if day <= through]
+
+
+def check_changes(version: str, changes: ResultChanges, to_settle: Callable[[], Sequence[str]] = tuple) -> None:
+    """Stop when more was changed since the training than a few corrected scores.
+
+    ``to_settle`` gives the games without an accepted result now. One such game hides every later one, so it is named
+    instead of all the games that seem to be missing.
+    """
+    waiting = to_settle() if changes.missing else ()
+    if waiting:
+        raise ValueError(
+            f"Q1 fit not started: {len(waiting)} {'game' if len(waiting) == 1 else 'games'} from before the training of "
+            f"{version} {'has' if len(waiting) == 1 else 'have'} no accepted result now: {_some(waiting, SHOWN)}. Settle "
+            "this first, on the Results page or with 10 Resolve Result Conflict, run Daily Update and then start 16 Fit "
+            "Q1 Model again")
     if not changes.allowed:
         print(f"Results changed since {version} was trained:", *changes.lines(), sep="\n", flush=True)
         raise ValueError(

@@ -287,6 +287,20 @@ def test_an_ordinary_fit_asks_nothing(fit):
     assert fit.run()["confirmed"] == [] and fit.registered == ["active", "candidate"]
 
 
+def test_a_game_that_lost_its_result_is_named_instead_of_every_later_one(fit, monkeypatch):
+    waiting = [(GAMES[0].game_date, "PHI @ BOS (2026-11-01): open result conflict"),
+               (GAMES[-1].game_date + timedelta(days=1), "MIA @ CHI: no accepted final score")]
+    monkeypatch.setattr(training_games, "learning_games", lambda data_dir: SimpleNamespace(waiting=waiting))
+    fit.changes["candidate"] = ResultChanges(missing=tuple("abcdefgh"))
+    with pytest.raises(ValueError, match=r"1 game from before the training of candidate has no accepted result now: PHI "
+                                         r"@ BOS \(2026-11-01\): open result conflict\. Settle this first"):
+        fit.run()
+    waiting.pop(0)  # Nothing to settle before the training: the games are really missing.
+    with pytest.raises(ValueError, match="differ too much"):
+        fit.run()
+    assert fit.registered == []
+
+
 def test_too_many_changes_or_a_real_difference_stop_before_anything_is_registered(fit):
     fit.changes["candidate"] = ResultChanges(corrected=tuple("abcdef"))
     with pytest.raises(ValueError, match="differ too much"):

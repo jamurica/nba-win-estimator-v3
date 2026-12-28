@@ -100,7 +100,7 @@ def test_data_status_names_the_active_ensemble_and_the_candidate(tmp_path, monke
     results = [{"ensemble_status": "3 forecasts", **model_registry.ensemble_names(rows(*pairs))} for pairs in (
         [(first, "Active ensemble")], [(first, "Active ensemble"), (second, "Candidate")],
         [(first, "Retired"), (second, "Active ensemble")], [(first, "Retired")])]
-    # The control file of a version before v5.5.0 kept the Active ensemble under this key.
+    # The control file of v5.4.0 and earlier kept the Active ensemble under this key.
     results.insert(0, {"ensemble_status": "3 forecasts", "ensemble_candidate": first})
     seen = [(status["Active Ensemble"], status["Ensemble Candidate"]) for status, _ in _operations(
         tmp_path, monkeypatch, *({**result, "q1_message": ""} for result in results))]

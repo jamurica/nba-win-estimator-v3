@@ -456,7 +456,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         summary["Games To Check"] = "; ".join(values["game_warnings"])
     if values.get("game_notes"):
         summary["Games Changed"] = "; ".join(values["game_notes"])
-    # Before v5.5.0 the name of the Active ensemble was kept under "ensemble_candidate".
+    # Up to v5.4.0 the name of the Active ensemble was kept under "ensemble_candidate".
     active_ensemble = values.get("active_ensemble", values.get("ensemble_candidate"))
     if values.get("ensemble_status") or active_ensemble:
         summary.update({
