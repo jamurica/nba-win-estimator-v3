@@ -7,15 +7,16 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 
-from nba_win_estimator import control_panel
+from nba_win_estimator import bets_store, control_panel
 from nba_win_estimator.forecast_ledger import migrate_ledger, read_only_connection
 
 LEDGER = Path("exports/current/forecast_ledger.sqlite3")
+NOW = datetime(2027, 1, 10, 18, tzinfo=UTC)
 INPUTS = {
     "inputs/input_source.json": {"format": 1, "input_source": "app"},
     "inputs/settings.json": {"format": 1, "market": {"odds": 1.85}},
@@ -179,3 +180,74 @@ def test_a_leftover_journal_beside_a_restored_file_undoes_the_restore(tmp_path):
     shutil.copy2(journal, data / LEDGER)  # The -journal file is left where it was.
     with closing(sqlite3.connect(data / LEDGER)) as connection:
         assert connection.execute("SELECT COUNT(*) FROM updates").fetchone() != (1,)
+
+
+# --- My bets ---------------------------------------------------------------------------------------------------
+
+
+def _bets(data: Path, *keys: str) -> Path:
+    path = bets_store.bets_path(data)
+    bets_store.save(path, [bets_store.Change(bets_store.COUPON, key, {"stake": 1000}) for key in keys], now=NOW)
+    return path
+
+
+def test_the_backup_holds_my_bets_and_lists_them_in_the_receipt(tmp_path):
+    data = _data_dir(tmp_path)
+    without = control_panel.backup_bundle(data)
+    assert "bets/bets.sqlite3" not in _receipt(without) and not (without / "bets").exists()
+    path = _bets(data, "c1", "c2")
+    before = path.read_bytes()
+    with closing(sqlite3.connect(path)) as page:  # The app may be open.
+        page.execute("BEGIN")
+        page.execute("SELECT * FROM entries").fetchone()
+        backup = control_panel.backup_bundle(data)
+    assert _receipt(backup)["bets/bets.sqlite3"] == _sha(backup / "bets/bets.sqlite3")
+    assert json.loads((backup / "receipt.json").read_bytes())["problems"] == _problems(without)
+    assert bets_store.read(backup / "bets/bets.sqlite3") == bets_store.read(path)
+    assert path.read_bytes() == before
+
+
+def _problems(backup: Path) -> list[str]:
+    return json.loads((backup / "receipt.json").read_bytes())["problems"]
+
+
+def test_a_damaged_bets_file_is_named_and_the_journal_is_saved_all_the_same(tmp_path):
+    data = _data_dir(tmp_path)
+    path = bets_store.bets_path(data)
+    path.parent.mkdir()
+    path.write_bytes(b"no database " * 200)
+    text, extra = control_panel._backup(data)
+    backup = next((data / "backups").iterdir())
+    assert "bets/bets.sqlite3: not saved" in text and extra["backup_problems"] == _problems(backup)
+    assert not (backup / "bets").exists() and any(name.startswith("forecast_ledger") for name in _receipt(backup))
+
+
+def test_the_guides_restore_returns_my_bets_or_leaves_them_alone(tmp_path):
+    data = _data_dir(tmp_path)
+    path = _bets(data, "c1")
+    backup = control_panel.backup_bundle(data)
+    _bets(data, "c2")
+
+    # A restore of the journal alone does not touch the newer coupons.
+    _move_aside(data, tmp_path / "first")
+    _restore(data, backup)
+    assert len(bets_store.read(path)) == 2
+
+    # The bets file itself: moved aside with a leftover -journal file, then copied back.
+    aside = tmp_path / "second"
+    aside.mkdir()
+    for file in path.parent.glob("bets.sqlite3*"):
+        shutil.move(file, aside / file.name)
+    shutil.copy2(backup / "bets/bets.sqlite3", path)
+    assert _sha(path) == _receipt(backup)["bets/bets.sqlite3"]
+    assert [entry.key for entry in bets_store.read(path)] == ["c1"]
+    _bets(data, "c3")
+    assert [entry.key for entry in bets_store.read(path)] == ["c1", "c3"]
+
+
+def test_a_backup_never_changes_the_forecast_journal_or_the_exports(tmp_path):
+    data = _data_dir(tmp_path)
+    before = {file: _sha(file) for file in data.rglob("*") if file.is_file()}
+    _bets(data, "c1")
+    control_panel.backup_bundle(data)
+    assert {file: _sha(file) for file in before} == before

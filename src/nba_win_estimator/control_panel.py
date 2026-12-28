@@ -17,7 +17,7 @@ from pathlib import Path
 from shutil import copy2, rmtree
 from zipfile import BadZipFile
 
-from . import app_inputs
+from . import app_inputs, bets_store
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -309,12 +309,13 @@ def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: di
 
 
 def backup_bundle(data_dir: Path) -> Path:
-    """Copy the journal, the models and the app's inputs to a new folder under data/backups, with checksums.
+    """Copy the journal, the models, the app's inputs and my bets to a new folder under data/backups, with checksums.
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
-    NBA date and the manual scores. A data directory without data/inputs is backed up without them. Every registered
-    model file is compared with its registered checksum; the receipt lists what is missing or damaged under
-    ``problems``, and everything else is saved all the same. If a step fails, the new folder is removed again, so
+    NBA date and the manual scores. A data directory without data/inputs is backed up without them, and one without
+    data/bets/bets.sqlite3 without my coupons and payments. Every registered model file is compared with its
+    registered checksum; the receipt lists what is missing or damaged under ``problems``, a bets file that could not
+    be copied too, and everything else is saved all the same. If a step fails, the new folder is removed again, so
     every folder this writes has a receipt.
     """
     ledger = data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3"
@@ -333,11 +334,20 @@ def backup_bundle(data_dir: Path) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)
             copied.append(target)
+        bets, problems = bets_store.bets_path(data_dir), []
+        if bets.is_file():
+            target = backup / bets.relative_to(data_dir)
+            try:
+                bets_store.backup(bets, target)
+                copied.append(target)
+            except bets_store.BetsError as error:  # A damaged bets file must not cost the backup of the journal.
+                rmtree(target.parent, ignore_errors=True)
+                problems.append(f"{bets.relative_to(data_dir).as_posix()}: not saved. {error}")
         checksums = {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
                      for file in copied}
         _write_json(backup / "receipt.json", {
             "created_at_utc": utc_text(datetime.now(UTC)), "sha256": checksums,
-            "problems": _model_problems(data_dir, checksums),
+            "problems": [*_model_problems(data_dir, checksums), *problems],
         })
     except BaseException:
         # A failed backup leaves no folder that could be mistaken for a backup; the folder was created above.
