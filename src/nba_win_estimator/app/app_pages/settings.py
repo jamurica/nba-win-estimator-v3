@@ -165,13 +165,14 @@ with st.form("settings_form_bets", border=True):
     except bets_store.BetsError as error:
         bets, problem = (), str(error)
         st.error(problem)
+    locked = bool(problem) or not state.writable
     low, high = portfolio.WEEKLY_RANGE
     share = bets_store.setting(bets, portfolio.WEEKLY_LIMIT, portfolio.WEEKLY_DEFAULT)
     percent = st.number_input("Weekly limit, % of capital", min_value=100 * low, max_value=100 * high, value=round(100 * share, 1),
-                              step=0.5, format="%.1f", key="setting_bets_weekly_limit", disabled=bool(problem), width=260,
+                              step=0.5, format="%.1f", key="setting_bets_weekly_limit", disabled=locked, width=260,
                               help=f"All stakes of one NBA week, Sunday to Saturday. {100 * low:.0f} to {100 * high:.0f}, "
                                    f"default {100 * portfolio.WEEKLY_DEFAULT:.0f}. It applies at once to the page My bets.")
-    if st.form_submit_button("Save the weekly limit", type="primary", icon=":material/save:", disabled=bool(problem)):
+    if st.form_submit_button("Save the weekly limit", type="primary", icon=":material/save:", disabled=locked):
         change = bets_store.setting_change(bets, portfolio.WEEKLY_LIMIT, round(percent / 100, 4))
         try:
             bets_store.save(bets_path, [change] if change else [], now=ui.now())

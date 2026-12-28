@@ -1,0 +1,144 @@
+{
+  "method": "line-value-v1",
+  "rule": "d = share of games that end within the reach of the line, divided by twice the reach; a game exactly at the reach counts half. Rounded down to three decimals.",
+  "fitted_at": "2026-12-28",
+  "agrees_with_stage_16": true,
+  "groups": {
+    "full": {
+      "d": 0.022,
+      "reach": 5.0,
+      "source": "cviaxmiwnptr/nba-betting-data-october-2007-to-june-2024, market totals, regular season 2022-23 to 2025-26",
+      "snapshot_sha256": "729eb2ead85c14affbb81ae9a4c611fee9790b8dd3d1d7824e1ddba14410a8c4",
+      "measured": {
+        "d": 0.02208,
+        "interval_95": [
+          0.02091,
+          0.0232
+        ],
+        "games": 4901,
+        "sd": 17.98001,
+        "real_gains": [
+          {
+            "points": 1.0,
+            "gain": 0.02255
+          },
+          {
+            "points": 2.0,
+            "gain": 0.04397
+          },
+          {
+            "points": 3.0,
+            "gain": 0.06693
+          },
+          {
+            "points": 4.0,
+            "gain": 0.08973
+          },
+          {
+            "points": 5.0,
+            "gain": 0.11039
+          }
+        ]
+      }
+    },
+    "q1_total": {
+      "d": 0.048,
+      "reach": 3.0,
+      "source": "errors of the registered Q1 B0 model with the most games, 2022-10-18 to 2026-12-13",
+      "measured": {
+        "d": 0.04803,
+        "interval_95": [
+          0.04599,
+          0.05007
+        ],
+        "games": 5271,
+        "sd": 8.27292,
+        "real_gains": [
+          {
+            "points": 1.0,
+            "gain": 0.05227
+          },
+          {
+            "points": 2.0,
+            "gain": 0.09685
+          },
+          {
+            "points": 3.0,
+            "gain": 0.14409
+          }
+        ]
+      }
+    },
+    "q1_team": {
+      "d": 0.067,
+      "reach": 2.0,
+      "source": "errors of the same Q1 model, home and away pooled",
+      "measured": {
+        "d": 0.06747,
+        "games": 5271,
+        "sd": 5.89803,
+        "interval_95": [
+          0.06447,
+          0.07046
+        ],
+        "real_gains": [
+          {
+            "points": 1.0,
+            "gain": 0.06868
+          },
+          {
+            "points": 2.0,
+            "gain": 0.13494
+          }
+        ]
+      }
+    }
+  },
+  "check_q1": {
+    "text": "Real first quarters around lines made from the market's full-game total and handicap times the share of points in the first quarter of the seasons before",
+    "share": 0.25299,
+    "seasons": "2022-23 to 2025-26",
+    "q1_total": {
+      "d": 0.04904,
+      "interval_95": [
+        0.0471,
+        0.05113
+      ],
+      "games": 4901,
+      "sd": 8.11661,
+      "real_gains": [
+        {
+          "points": 1.0,
+          "gain": 0.05121
+        },
+        {
+          "points": 2.0,
+          "gain": 0.10029
+        },
+        {
+          "points": 3.0,
+          "gain": 0.14711
+        }
+      ]
+    },
+    "q1_team": {
+      "d": 0.068,
+      "interval_95": [
+        0.06619,
+        0.06991
+      ],
+      "games": 9802,
+      "sd": 5.80133,
+      "real_gains": [
+        {
+          "points": 1.0,
+          "gain": 0.06958
+        },
+        {
+          "points": 2.0,
+          "gain": 0.13599
+        }
+      ]
+    }
+  }
+}
