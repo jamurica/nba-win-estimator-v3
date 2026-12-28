@@ -1577,6 +1577,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
                    active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings(), base: str | None = None) -> dict:
     """Write every Q1 export, with the closing-line views, and return the counts shown on the Control Panel."""
     from .closing_lines import write_clv_views
+    from .promised import write_promised
 
     accepted, conflicts = q1_outcomes(snapshot)
     settled = settle_q1(snapshot, accepted)
@@ -1596,6 +1597,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load,
                                                                 active=active, settings=settings, base=base))
     write_clv_views(output, snapshot, now=now)
+    write_promised(output, snapshot, now=now)
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),
         "q1_challenger_forecasts_stored": len(snapshot.q1_model_forecasts),

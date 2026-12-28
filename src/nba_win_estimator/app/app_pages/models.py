@@ -114,6 +114,8 @@ with full:
                 st.warning(text, icon=":material/warning:")
             else:
                 st.info(text, icon=":material/monitoring:")
+            if row.get("note"):
+                st.info(f"**{row.get('check')}: note.** {row['note']}", icon=":material/info:")
         ui.show(drift.rows, {
             "check": "Check", "state": "State", "value": "Value", "limit": "Limit", "games": "Games",
             "needed": "Needed", "first_game": "From", "last_game": "To", "model_version": "Ensemble version",

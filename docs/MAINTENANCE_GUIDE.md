@@ -119,6 +119,7 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
 | Tab | Normal | Worth a closer look |
 |---|---|---|
 | Total lines, Q1 | Hit rates near 50% with wide intervals; ensemble MAE above the line's MAE; log loss of T2 and of the stored price near the coin flip's 0.693 | Many `late` or `identity` counts: lines typed after tipoff, or fixtures that moved |
+| Promised and real | *No conclusion* below 100 lines per market; after that a real rate near 50% and a promise above it, as in past tests | A promise far above the whole 95% range of the real rate: do not bet on the model signal |
 | Closing line value | *Too early*, then a mean near zero | Many priced lines without a closing line |
 | Win probability | Reliability points near the diagonal, over-confident at the extremes | A large gap in the middle bins once there are hundreds of games |
 | Model comparison | Small differences between versions | A large unexplained jump between versions: report it before acting |
@@ -129,7 +130,7 @@ Models → **Drift warnings** has two checks. They are warnings only: nothing ch
 
 | Check | Normal | Warning | What to do |
 |---|---|---|---|
-| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of an Active ensemble, then *Within limits* | The Active ensemble's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the Active version issued while it was Active count; the count starts again after each activation or rollback. Candidate forecasts never count |
+| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of an Active ensemble, then *Within limits* | The Active ensemble's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the Active version issued while it was Active count; the count starts again after each activation or rollback. Candidate forecasts never count. An information note appears earlier, while the mean is worse than a coin flip (0.693) and not above the limit. One note is no alarm: a good model shows it in 3 or 4 of 100 windows. If it stays for weeks, look at the inputs first |
 | **Total bias (last 30 NBA dates)** | *Within limits* | The median total error is further from zero than 2.576 × √(v0 + SE²), where v0 is the season-to-season variance of earlier seasons in `season_bias.json` | The line prices already allow for bias. Note it; check the bias prior in the offseason (section 5) |
 
 The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 to 2025–26) is committed in `src/nba_win_estimator/drift_reference.json` with its provenance. A total MAE alarm is not used: in the Stage 10 study it never fired, so it is too insensitive to be useful.
@@ -722,7 +723,8 @@ New line revisions store the odds and thresholds in force when they are imported
 | API request spacing | At least 15 s; up to 3 attempts; Retry-After up to 120 s |
 | Update lock wait | 20 minutes |
 | T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
-| Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576) |
+| Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576); an information note above 0.693 |
+| Promised and real | No conclusion below 100 lines with a win or a loss per market |
 | My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
 | My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage) and at 100, 200, 300… pairs; two-sided 99% intervals, 2,000 resamples, seed 2027 |

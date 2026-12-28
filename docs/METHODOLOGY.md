@@ -276,6 +276,8 @@ Every Daily Update writes `drift_warnings.csv` (study question A5). Both checks 
 - **Log loss.** The mean log loss of the Active ensemble version's home-win probability over its last 100 settled games, each game with the version's newest fresh forecast before tipoff. Only forecasts of the Active version issued while it was Active count, so the count restarts after each activation or rollback; Candidate forecasts never count. It warns above `R + 2.576 · sd / √100`, where `R = 0.626` and `sd = 0.370` are the mean and per-game standard deviation of the issued log loss over 7,214 games of the season-ahead refits for 2020–21 to 2025–26 (`drift_reference.json`).
 - **Total bias.** The median total error over the last 30 NBA dates with at least 30 games, as in [line pricing](#line-pricing-under-an-uncertain-bias), against zero. It warns when `|b| > 2.576 · √(v0 + SE²)`, where `v0` is the variance of the season prior from the season-bias rows before the current season and `SE` the median's standard error.
 
+The log-loss limit, about 0.721, lies above ln 2 ≈ 0.693, the log loss of saying 50% before every game. Since 2026-12-28 the row also carries a note while the mean over the same 100 games is above 0.693 and not above the limit. The note is information only. The pre-registered limit, its window and its states are unchanged. In a stretch of ordinary games a model as good as in the study seasons shows the note now and then: its 100-game mean has a standard error of 0.037, so it passes 0.693 by chance in about 3 or 4 of 100 windows.
+
 A total MAE alarm was dropped: it never fired in the study.
 
 ### Lineup note
@@ -695,6 +697,16 @@ No points are added for a return. The Stage 8a study, run by the [availability p
 - The full-game total, its price and the win probability do not use statuses.
 - A player who comes back for one game and is lost again counts as returned. His next comeback is an ordinary game unless he misses 10 more games in a row.
 - Early in a season the core five come from the season before. The group then also holds players who left the league or were released: they last played for this team.
+
+## Promised against real
+
+A price says how often its side should win. `promised_results.csv` sets that beside what happened, for the lines graded A or B, one row per market (Total, Q1 total, Q1 home, Q1 away):
+
+- **Lines.** Those the market evaluations count: the latest valid revision before tipoff, priced from a fresh forecast, with the side and grade as recorded, and with a win or a loss. Pushes are counted apart and are in no rate.
+- **Promised.** The mean chance of the side without a push, `P(side) / (P(over) + P(under))`.
+- **Real.** Wins divided by wins and losses, with a Wilson 95% interval.
+
+Below 100 lines the row says *No conclusion*. The table is computed after every import and describes. It is not a pre-registered reading, and no price, grade or model follows from it.
 
 ## Closing line value
 

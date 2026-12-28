@@ -161,6 +161,8 @@ In **Model comparison** and the ensemble total PIT table, a *Source* column tell
 
 ![Total lines on the Evaluation page, Demo data, with the T2 comparison under the main table](user-guide-assets/app-evaluation-lines.png)
 
+The **Promised and real** tab shows, for the lines graded A or B that won or lost, the average win rate their prices promised, the real win rate and the number of lines, by market. Pushes are counted apart. Below 100 lines the row says *No conclusion*. Later, a promise above the whole 95% range of the real rate means that the prices promise too much. The table describes: no price or grade follows from it. [Promised against real](METHODOLOGY.md#promised-against-real)
+
 The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the pricing method and the market; the table has one row per model-signal segment (A, B, A+B, PASS) with:
 
 - the lines, those with a closing line and those without;
@@ -199,7 +201,7 @@ After the verdict the table shows its evidence: the Candidate-minus-Active diffe
 
 **Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
 
-- **Log loss (last 100 games):** the mean log loss of the Active ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the Active version's own forecasts issued while it was Active count, so the count starts again after each activation or rollback.
+- **Log loss (last 100 games):** the mean log loss of the Active ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the Active version's own forecasts issued while it was Active count, so the count starts again after each activation or rollback. That limit lies above a coin flip, whose log loss is 0.693. An information note therefore appears earlier, when the mean of the same 100 games is worse than 0.693. A good model shows it by chance about 3 or 4 times in 100.
 - **Total bias (last 30 NBA dates):** the median of actual minus forecast total, against zero, allowing for ordinary season-to-season drift and the median's own uncertainty. It needs 30 games.
 
 They are warnings only: nothing changes by itself, and the data status is not affected.

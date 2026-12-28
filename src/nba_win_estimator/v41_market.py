@@ -1047,6 +1047,7 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
                        settings: MarketSettings = MarketSettings(), active: str | None = None) -> dict:
     """Write the market exports, with the closing-line views, and return the counts shown on the Control Panel."""
     from .closing_lines import write_clv_views
+    from .promised import write_promised
 
     settled = settle(snapshot)
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
@@ -1056,6 +1057,7 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings,
                                                                 active=active))
     clv = write_clv_views(output, snapshot, now=now)
+    write_promised(output, snapshot, now=now)
     try:
         write_t2_views(output, snapshot, settled, now=now, load=load)
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:

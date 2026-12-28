@@ -17,6 +17,7 @@ from .. import (
     drift_warnings,
     ensemble_gate,
     player_status,
+    promised,
     q1_comparison,
     q1_live,
     q1_market,
@@ -574,6 +575,7 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / closing_lines.FIXTURES_FILE, closing_lines.FIXTURE_COLUMNS, listing)
     write_csv(out / closing_lines.LINES_FILE, closing_lines.LINE_COLUMNS, clv_lines)
     write_csv(out / closing_lines.EVALUATION_FILE, closing_lines.EVALUATION_COLUMNS, clv_evaluation)
+    write_csv(out / promised.PROMISED_FILE, promised.PROMISED_COLUMNS, promised.promised_rows(totals, revisions, as_of=as_of))
     write_csv(out / q1_market.POINT_FILE, q1_market.POINT_COLUMNS, [
         {"data_status": "Fresh", "window": "all", "flag_group": "All", "target": target, "games": len(season_q1), "b0_mae": 3.1,
          "offsets_mae": 3.0, "sample_note": "Fictional demo games", "as_of_utc": AS_OF}

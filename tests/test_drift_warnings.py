@@ -82,6 +82,19 @@ def test_log_loss_states():
     assert wrong["state"] == WARNING and wrong["value"] == pytest.approx(-math.log(0.3))
 
 
+def test_a_note_comes_before_the_warning_when_the_model_is_worse_than_a_coin_flip():
+    def check(p, games=WINDOW):
+        return log_loss_check(_snapshot(games, p=p), LIVE, as_of=AS_OF)
+
+    limit = check(0.5)["limit"]
+    assert check(0.5)["note"] == "" == check(0.52)["note"]  # Exactly a coin flip, and better.
+    worse = check(math.exp(-0.700))
+    assert worse["state"] == WITHIN and "0.7000" in worse["note"] and "0.6931" in worse["note"] and "0.721" in worse["note"]
+    assert check(math.exp(-(limit - 1e-6)))["note"] and check(math.exp(-(limit - 1e-6)))["state"] == WITHIN
+    assert check(math.exp(-(limit + 1e-6)))["state"] == WARNING and check(math.exp(-(limit + 1e-6)))["note"] == ""
+    assert not check(0.3, WINDOW - 1).get("note")  # Never from a window that is not full.
+
+
 def test_the_count_starts_again_when_the_version_changed():
     snapshot = _snapshot(WINDOW)
     since = datetime.fromisoformat(snapshot.forecasts[50]["generated_at_utc"])

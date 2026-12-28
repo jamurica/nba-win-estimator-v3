@@ -5,7 +5,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, closing_lines, line_value
+from nba_win_estimator import app_inputs, closing_lines, line_value, promised
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.input_wizard import number
 from nba_win_estimator.app.real_chance import needed_move
@@ -13,8 +13,8 @@ from nba_win_estimator.bias_pricing import CASES_METHOD, METHOD_LABELS
 from nba_win_estimator.player_status import MIN_PLAYERS
 
 current = ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, clv, win, comparison, history = st.tabs(
-    ["Total lines", "Q1", "Closing line value", "Win probability", "Model comparison", "History"])
+market, q1, kept, clv, win, comparison, history = st.tabs(
+    ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -153,6 +153,22 @@ with q1:
         st.caption(f"A player counts once per game, with the last status stored before tipoff. Shares appear from "
                    f"{MIN_PLAYERS} settled players; until then there is no conclusion. The main case of a Q1 price "
                    "assumes that an uncertain player plays. This record will show whether that is right.")
+
+with kept:
+    table = ui.table("promised_results")
+    if ui.available(table):
+        st.markdown("**Did A and B lines win as often as their prices promised?**")
+        ui.show(table.rows, {
+            "market": "Market", "lines": "Won or lost", "pushes": "Pushes", "promised_rate": "Promised win rate",
+            "real_rate": "Real win rate", "real_low95": "Real, 95% low", "real_high95": "Real, 95% high",
+            "difference": "Real less promised", "note": "Note",
+        }, formats={"lines": ui.COUNT, "pushes": ui.COUNT, "promised_rate": ui.PROBABILITY, "real_rate": ui.PROBABILITY,
+                    "real_low95": ui.PROBABILITY, "real_high95": ui.PROBABILITY, "difference": ui.PROBABILITY},
+            key="promised_results", alt="The win rate that A and B lines promised, and the real one, by market")
+        st.caption(f"Settled A and B lines from fresh forecasts, as recorded, without pushes. The promised rate is the mean "
+                   f"chance the stored prices gave to their side. Below {promised.MIN_LINES} lines there is no conclusion. "
+                   "Later, a promise above the whole 95% range means that the prices promise too much. The table only "
+                   "describes: no price or grade follows from it.")
 
 CLV_COLUMNS = {
     "segment": "Segment", "lines": "Lines", "with_close": "With closing line", "without_close": "No closing line",

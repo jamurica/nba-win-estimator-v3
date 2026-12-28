@@ -222,6 +222,32 @@ def test_the_evaluation_page_shows_the_last_reading_and_when_the_next_one_is_due
             "is at 200 lines, there are 131 now.") in info
 
 
+def test_the_evaluation_page_sets_the_promise_beside_the_result(demo):
+    app = _render("evaluation")
+    shown = next(frame.value for frame in app.dataframe if "Promised win rate" in frame.value.columns)
+    assert list(shown["Market"]) == ["Total", "Q1 total", "Q1 home", "Q1 away"]
+    assert all(note.startswith("No conclusion: ") for note in shown["Note"])
+    assert "no price or grade follows from it" in _texts(app)
+
+
+def test_the_models_page_shows_the_note_of_the_log_loss_row(demo, monkeypatch):
+    from nba_win_estimator.app import data
+
+    real = data.read_csv
+
+    def changed(path, *args, **kwargs):
+        table = real(path, *args, **kwargs)
+        for row in table.rows:
+            if row.get("check") == "Log loss (last 100 games)":
+                row.update(state="Within limits", note="Worse than a coin flip.")
+        return table
+
+    monkeypatch.setattr(data, "read_csv", changed)
+    app = _render("models")
+    assert "**Log loss (last 100 games): note.** Worse than a coin flip." in [str(element.value) for element in app.info]
+    assert not any("log loss" in str(element.value).lower() for element in app.warning)
+
+
 def test_an_export_of_an_earlier_version_shows_no_reading(demo, monkeypatch):
     def older(row):
         row.update(reading="Edge indicated", with_close="131")
