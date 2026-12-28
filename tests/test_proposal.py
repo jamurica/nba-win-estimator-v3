@@ -481,7 +481,8 @@ def test_a_skipped_pick_is_settled_on_paper_at_the_stored_odds():
     desk.world.game(0, NIGHT, final=(120, 110))
     settled = paper(desk, at("2027-02-11"))[0]
     assert settled.result.state == WON and settled.coupon.odds == pytest.approx(1.95, abs=0.01)
-    groups = {(row.name, row.double): row for row in portfolio.compare([], [settled])}
+    groups = {(row.name, row.double): row for row in
+              portfolio.compare([], [settled], proposal.starts([settled], desk.entries, lines, DEFAULTS))}
     assert groups[portfolio.SKIPPED, False].all.settled == 1
 
 
@@ -690,6 +691,42 @@ def test_the_line_is_added_to_the_lowered_start():
     each = proposal.start_chance([1.85, 1.85], 3.8)
     assert typed_chance(desk, [leg, other], 3.8, shown=shown, lines=[mine]) == pytest.approx((each + 0.044) * each)
     assert typed_chance(desk, [replace(leg, line=250.5)], 40, shown=shown, lines=[mine]) == 0  # Never below 0.
+
+
+def test_the_portfolio_uses_the_start_of_the_form_with_the_tax_chosen_when_the_coupon_was_typed():
+    desk = Desk()
+    leg, q1 = desk.world.leg(0, NIGHT), desk.world.leg(1, NIGHT, "q1_home", line=28.5)
+    stored = [line(odds=1.95, grade="PASS", side="UNDER")]
+    odds, night = {"even": 1.85, "low": 1.40, "high": 2.40, "double": 4.0}, NOW - timedelta(hours=1)
+
+    def starts(lines=()):
+        account = portfolio.read_account(desk.entries, desk.world.scores)
+        return proposal.starts(account.coupons, desk.entries, lines, DEFAULTS)
+
+    for key, value in odds.items():
+        desk.coupon(key, [leg, q1] if key == "double" else [leg], 10, 10 * value, placed=night)
+    first = starts()
+    for key, value in odds.items():
+        legs = [leg, q1] if key == "double" else [leg]
+        assert first[key] ** len(legs) == pytest.approx(typed_chance(desk, legs, value))  # What the form showed.
+    assert first["even"] == first["low"] == 0.5 and first["high"] == pytest.approx(0.5 * 1.85 / 2.40)
+    assert starts(stored)["high"] == pytest.approx(0.5 * 1.95 / 2.40)  # The odds of my own line for the game.
+
+    desk.save([proposal.choice_change(desk.entries, proposal.TAX, proposal.TAX_12, date.fromisoformat(NIGHT))], NOW)
+    assert starts() == first  # A tax chosen later does not change the coupons typed before.
+    desk.coupon("taxed", [leg], 10, 24, placed=night, now=NOW + timedelta(minutes=5))
+    assert starts()["taxed"] == pytest.approx(0.5 * 1.85 / (2.40 / 0.88))
+    assert starts()["taxed"] == pytest.approx(typed_chance(desk, [leg], 2.40, choices=TAX))
+
+
+def test_the_picks_i_skipped_start_at_an_even_chance_also_after_tax():
+    desk = Desk()
+    desk.save([proposal.choice_change(desk.entries, proposal.TAX, proposal.TAX_12, date.fromisoformat(NIGHT))],
+              NOW - timedelta(minutes=1))
+    mine = [desk.edge(line(number), 6) for number in range(2)]
+    desk.show(*mine)
+    left = paper(desk, TIP + timedelta(hours=1))
+    assert left and {round(value, 3) for value in proposal.starts(left, desk.entries, mine, DEFAULTS).values()} == {0.5}
 
 
 @pytest.mark.parametrize("choices", (Choices(), TAX))

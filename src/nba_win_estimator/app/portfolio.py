@@ -345,15 +345,16 @@ def _result_order(one: Settled) -> tuple:
 
 @dataclass(frozen=True, slots=True)
 class Reading:
-    """A group of coupons beside coin flips at the same stakes and real odds, read at 100, 200, 300... of them."""
+    """A group of coupons beside luck alone at the same stakes and real odds, read at 100, 200, 300... of them."""
 
     state: str = TOO_EARLY
     read_at: int = 0
 
 
-def read_group(coupons: Iterable[Settled]) -> Reading:
+def read_group(coupons: Iterable[Settled], starts: Mapping[str, float]) -> Reading:
     """No verdict below 100 settled coupons. Then the first 100, 200, 300... decide, so it cannot be caught at a good
-    moment. The range is that of the Summary page: two-sided 99% of coin flips, one chance in two for every bet."""
+    moment. The range is two-sided 99%, as on the Summary page, of bets that win with the chance ``starts`` gives each
+    coupon's bets: one in two, less at odds above the usual ones, which win less often and pay more."""
     done = sorted((one for one in coupons if one.done), key=_result_order)
     count = len(done) // READ_EVERY * READ_EVERY
     if not count:
@@ -361,7 +362,7 @@ def read_group(coupons: Iterable[Settled]) -> Reading:
     mean = variance = 0.0
     for one in done[:count]:
         if one.decided:
-            chance = 0.5 ** len(one.coupon.legs)
+            chance = starts[one.coupon.key] ** len(one.coupon.legs)
             mean += chance * one.coupon.payout - one.coupon.stake
             variance += chance * (1 - chance) * one.coupon.payout ** 2
     profit, half = sum(one.profit for one in done[:count]), Z * math.sqrt(variance)
@@ -387,9 +388,10 @@ class Group:
         return f"{GROUP_NAMES[self.name]}: {SHAPES[self.double]}"
 
 
-def compare(coupons: Iterable[Settled], skipped: Iterable[Settled]) -> list[Group]:
+def compare(coupons: Iterable[Settled], skipped: Iterable[Settled], starts: Mapping[str, float]) -> list[Group]:
     """Me and the program. Singles and doubles stay in rows of their own, and so does the fun plan.
 
+    ``starts`` is the chance of each bet by coupon, from proposal.starts.
     The three groups of the question are always there; a row of doubles or of the fun plan only when it has a coupon.
     """
     parts: dict[tuple[str, bool], list[Settled]] = {(name, False): [] for name in (PROGRAM, OWN, SKIPPED)}
@@ -398,7 +400,8 @@ def compare(coupons: Iterable[Settled], skipped: Iterable[Settled]) -> list[Grou
     for one in skipped:
         parts.setdefault((SKIPPED, one.coupon.double), []).append(one)
     order = list(GROUP_NAMES)
-    return [Group(name, double, tally(members), tally(one for one in members if not one.coupon.late), read_group(members))
+    return [Group(name, double, tally(members), tally(one for one in members if not one.coupon.late),
+                  read_group(members, starts))
             for (name, double), members in sorted(parts.items(), key=lambda row: (order.index(row[0][0]), row[0][1]))]
 
 
@@ -455,9 +458,10 @@ def season_end(day: date) -> date:
                default=CALENDARS[SUPPORTED_SEASON].regular_end)
 
 
-def season_range(shown: Picture) -> SeasonRange | None:
-    """The end of the regular season at my recent pace, stakes and real odds, each bet with a 50% chance.
+def season_range(shown: Picture, starts: Mapping[str, float]) -> SeasonRange | None:
+    """The end of the regular season at my recent pace, stakes and real odds, without any edge.
 
+    Every bet wins with the chance ``starts`` gives its coupon: one in two, less at odds above the usual ones.
     The pace is that of the last 28 days, or since the first coupon when that is shorter, but at least 7 days. Further
     coupons are drawn from the recent ones with replacement. Open coupons are played out too. None below 5 recent ones.
     """
@@ -470,14 +474,14 @@ def season_range(shown: Picture) -> SeasonRange | None:
     further = round(len(recent) / span * (end - shown.day).days)
     rng = np.random.default_rng(RANGE_SEED)
     stake, payout, chance = (np.asarray([value(one.coupon) for one in recent], dtype=float) for value in (
-        lambda coupon: coupon.stake, lambda coupon: coupon.payout, lambda coupon: 0.5 ** len(coupon.legs)))
+        lambda coupon: coupon.stake, lambda coupon: coupon.payout, lambda coupon: starts[coupon.key] ** len(coupon.legs)))
     total = np.full(RANGE_TRIALS, float(shown.balance))
     drawn = rng.integers(len(recent), size=(RANGE_TRIALS, further))
     total += (np.where(rng.random(drawn.shape) < chance[drawn], payout[drawn], 0.0) - stake[drawn]).sum(axis=1)
     for one in shown.coupons:
         if not one.done:
             left = sum(result.state != WON for result in one.result.legs) or len(one.coupon.legs)
-            total += np.where(rng.random(RANGE_TRIALS) < 0.5 ** left, one.coupon.payout, 0.0) - one.coupon.stake
+            total += np.where(rng.random(RANGE_TRIALS) < starts[one.coupon.key] ** left, one.coupon.payout, 0.0) - one.coupon.stake
     low, middle, high = np.quantile(np.maximum(total, 0.0), [RANGE[0], 0.5, RANGE[1]]).tolist()
     return SeasonRange(end, further, len(recent), round(low), round(middle), round(high))
 

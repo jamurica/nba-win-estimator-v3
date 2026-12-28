@@ -773,7 +773,7 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 - For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
 - Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
 
-Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal.
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 
@@ -840,12 +840,13 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 - **Times.** A coupon is placed now while all its games are still ahead. Otherwise the offered time is one minute before the first tipoff of the night of its first game, marked as estimated. A result counts from the end of the game that decided it; one set by hand from the end of the game on its date, for today from now, and it keeps that moment while its date stays the same. No result counts from before the coupon was placed.
 - **Balance** = paid in − paid out + settled profit. Open stakes are part of it and shown apart. The Sunday confirmation stores the amount that was seen; the difference is derived. When a forgotten coupon from before a confirmation is added, the seen amount stays and the difference is recomputed. An entry saves only the confirmations that it changes and shows. One that a corrected score has changed waits until it is accepted by itself.
 - **As of.** A past date is rebuilt from all events by their own dates, also those entered later.
-- **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what coin flips at the same odds would give. The result is shown with and without coupons added later, because one remembers winners more easily.
-- **End of the season.** 4,000 simulated runs with a chance of 50% per bet, at the pace, stakes and odds of the last four weeks, with a fixed seed; the middle 90% is shown.
+- **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what luck would give at the same stakes and real odds. Luck means that each bet wins with its start, as the coupon form computes it: 0.5, or less at odds above the usual ones. The result is shown with and without coupons added later, because one remembers winners more easily.
+- **End of the season.** 4,000 simulated runs at the pace, stakes and odds of the last four weeks, with a fixed seed. Every bet, also of an open coupon, wins with the same start; the middle 90% is shown.
 
 ### Limitations
 
 - The chance rests on closing lines typed by hand from one bookmaker, see [above](#limitations-6).
+- Odds below the usual ones keep the start of 0.5, although such a side wins more often. A group of coupons at low odds can therefore look better than luck.
 - That a better line than the close wins more often by *d* per point is an average over games and lines. It does not know the game.
 - *t* = 0.5 is an assumption until 100 pairs are read. A bookmaker that is usually off makes the gap look like an edge.
 - The rule finds only large and lasting edges. At odds of 1.85 a single needs a chance of 54.1%, so the lower end of the mean CLV must reach 1.9 points on the full game, 0.9 on the Q1 total and 0.7 on one team in Q1; the mean itself must be higher.

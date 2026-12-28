@@ -856,9 +856,11 @@ def _portfolio() -> None:
                if one.coupon.night <= day]
     if shown.coupons or skipped:
         st.subheader("You and the program")
-        _group_table(portfolio.compare(shown.coupons, skipped))
-        st.caption(f"The page compares a group only from {summary.READ_EVERY} settled coupons, then at every further "
-                   f"{summary.READ_EVERY}. Refunds are in no rate. People remember winners more easily, so the table also shows the "
+        starts = proposal.starts([*shown.coupons, *skipped], entries, book.lines, default_odds)
+        _group_table(portfolio.compare(shown.coupons, skipped, starts))
+        st.caption(f"The page compares a group with luck only from {summary.READ_EVERY} settled coupons, then at every further "
+                   f"{summary.READ_EVERY}. Luck means a 50% chance for every bet, and less when the odds before tax are above "
+                   "your usual ones, because the bookmaker then gives your side less. Refunds are in no rate. People remember winners more easily, so the table also shows the "
                    "profit without the coupons added later.")
     if not past:
         _outdated_box()
@@ -884,7 +886,7 @@ def _balance_sentence(shown: portfolio.Picture) -> str:
 
 
 def _range_box(shown: portfolio.Picture) -> None:
-    found = portfolio.season_range(shown)
+    found = portfolio.season_range(shown, proposal.starts(shown.coupons, entries, book.lines, default_odds))
     with st.container(border=True):
         st.markdown(f"**Where this may end on {summary.day_text(portfolio.season_end(shown.day))}**")
         if found is None:
@@ -892,8 +894,9 @@ def _range_box(shown: portfolio.Picture) -> None:
             return
         st.markdown(f"### {_plain(found.low)} to {_plain(found.high)}")
         st.markdown(f"Nine times out of ten, if you go on as in the last {portfolio.RECENT_DAYS} days, about "
-                    f"{summary.plural(found.coupons, 'more coupon')} at your stakes and real odds, and every bet has a 50% chance. The "
-                    f"middle of the range is {_plain(found.middle)}. A simulation, not a forecast.")
+                    f"{summary.plural(found.coupons, 'more coupon')} at your stakes and real odds, and no bet has an edge: its "
+                    "chance is 50%, or less when its odds are above your usual ones. The middle of the range is "
+                    f"{_plain(found.middle)}. A simulation, not a forecast.")
 
 
 if portfolio_tab.open:
