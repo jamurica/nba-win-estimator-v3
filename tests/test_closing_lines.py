@@ -173,6 +173,16 @@ def test_a_priced_line_typed_after_tipoff_is_still_stored_late_and_left_out_of_c
     assert signals[0]["tier"] == "PASS" and signals[0]["tier_reason"] == "Recorded at or after tipoff"
     late = LedgerSnapshot([], [], snapshot.fixtures, [], lines, signals)
     assert cl.clv_cases(late) == []
+    # That line has no price. A priced one typed late, for a total or for Q1, stays out just the same.
+    fixture = _fixture(1, DAY)
+    tip = datetime.fromisoformat(fixture["tipoff_utc"])
+    priced = {"total": {"status": "Priced", "line": 54.5, "side": "OVER", "tier": "A", "method": METHOD}}
+    closings = [_close(fixture, "total", 222.5), _close(fixture, "q1_total", 55.5)]
+    for moment, count in ((tip - timedelta(minutes=1), 2), (tip + timedelta(minutes=1), 0)):
+        typed = _snapshot([(fixture, 220.5, "OVER", "A", {})], closings, [(fixture, priced)])
+        for row in (*typed.market_lines, *typed.q1_inputs):
+            row.update(recorded_at_utc=utc_text(moment), late=moment >= tip)
+        assert len(cl.clv_cases(typed)) == count
 
 
 # --- CLV ---------------------------------------------------------------------------------------------------------

@@ -153,6 +153,16 @@ def test_gate_passes_when_both_upper_bounds_are_below_the_margin(outcomes):
     assert evidence["targets"]["team"]["games"] == 160 and evidence["active_model"] == "B0"
 
 
+def test_gate_reads_the_upper_bound_and_not_the_average(outcomes):
+    # The Challenger is 0.02 worse on average, inside the margin, but the errors of single games vary far more.
+    noise = [6, -6, 5, -5, 4, -4, 7, -7]
+    snapshot, accepted = _snapshot(_games(160, days=160, active=lambda i: (8, 8),
+                                          challenger=lambda i: (8.02 + noise[i * 5 % 8], 8.02 + noise[i * 5 % 8])))
+    team = _evaluate(outcomes, snapshot, accepted)[(VERSION, "team")]
+    assert team["point_difference"] == pytest.approx(0.02) and team["ci_high"] > 0.05
+    assert (team["target_status"], team["passed"]) == (FAIL, 0)
+
+
 def test_gate_fails_on_team_mae_when_only_the_total_is_unchanged(outcomes):
     snapshot, accepted = _snapshot(_games(160, days=160, active=lambda i: (1 + i % 2, 1 + i % 2),
                                           challenger=lambda i: (3 + i % 2, -1 + i % 2)))

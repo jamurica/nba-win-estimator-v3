@@ -133,6 +133,13 @@ def test_calibration_and_promotion_are_paired_and_enforce_training_cutoff(tmp_pa
     )
     assert evidence["paired_games"] == 100
     assert evidence["passed"]
+    # Better than the Champion, but worse than Elo on the same games: no promotion.
+    strong = [{**forecast, "p_elo": 0.995 if forecast["projected_total"] > 200 else 0.005} for forecast in forecasts]
+    behind = promotion_evidence(
+        strong, results, champion_version="v3", challenger_version="challenge", as_of=moment,
+        training_cutoff=date(2026, 12, 1), trained_at=TIP - timedelta(days=10),
+    )
+    assert behind["reasons"] == ["Log Loss must beat the champion by 0.001 and match or beat Elo"]
     poorly_calibrated = [
         {**forecast, "p_selected_home": 0.85 if forecast["p_selected_home"] > 0.5 else 0.15}
         if forecast["model_version"] == "challenge" else forecast

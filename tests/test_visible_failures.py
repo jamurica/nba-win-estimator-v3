@@ -21,6 +21,24 @@ def world(tmp_path, monkeypatch):
     return SeasonWorld(tmp_path, monkeypatch)
 
 
+def _raise(error):
+    def fail(*args, **options):
+        raise error
+    return fail
+
+
+def test_only_an_update_with_forecasts_says_something_new_about_the_candidate(world, monkeypatch):
+    """The gate step keeps the earlier reason when the operation issued no forecasts, so it has to be told."""
+    told, real = [], daily_forecast._gate_status
+    monkeypatch.setattr(daily_forecast, "_gate_status", lambda *args, forecasting, **options: (
+        told.append(forecasting), real(*args, forecasting=forecasting, **options))[1])
+    world.daily("2027-01-08")
+    world.run("rebuild")
+    monkeypatch.setattr(daily_forecast, "validate_live_history", _raise(data.DataValidationError("An invented gap")))
+    world.run()
+    assert told == [True, False, False]
+
+
 @pytest.fixture
 def locks(monkeypatch):
     """File names that another program holds: Windows refuses to replace them. Each may be let go after some tries."""

@@ -234,6 +234,37 @@ def test_bootstrap_resamples_whole_dates_and_is_reproducible():
     assert constant == pytest.approx((1.0, 1.0))
 
 
+def test_the_verdict_reads_the_upper_end_of_a_95_percent_interval():
+    days, spread = _days([1] * 400), np.where(np.arange(400) % 2, 1.0, -1.0)  # A standard error of 1 / 20 = 0.05.
+    low, high = date_bootstrap(days, spread)[0]
+    assert (low, high) == pytest.approx((-1.96 * 0.05, 1.96 * 0.05), rel=0.06)  # The 90% bound would be 1.645 x 0.05.
+    # 1.8 standard errors below the limit: a 95% interval refuses this Candidate, a 90% interval would pass it.
+    level, elo, errors = np.full(400, 0.6), np.full(400, 0.9), np.full(400, 14.0)
+    step = LOG_LOSS_LIMIT / 4
+    worse = gate_verdict(days, level, level + LOG_LOSS_LIMIT - 1.8 * step + step * 20 * spread, elo, errors, errors)
+    assert not worse["passed"] and worse["log_loss_difference"] == pytest.approx(LOG_LOSS_LIMIT - 1.8 * step)
+    better = gate_verdict(days, level, level + LOG_LOSS_LIMIT - 2.2 * step + step * 20 * spread, elo, errors, errors)
+    assert better["passed"]
+    step = TOTAL_MAE_LIMIT / 4
+    worse = gate_verdict(days, level, level, elo, errors, errors + TOTAL_MAE_LIMIT - 1.8 * step + step * 20 * spread)
+    assert not worse["passed"] and "total-MAE" in worse["reasons"][0]
+
+
+def test_the_verdict_waits_for_a_game_of_the_sample_without_a_result():
+    start = date(2026, 12, 20)
+    plan = [(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)]
+    # One game on the last date of the sample is still open, another one after it.
+    last, after = start + timedelta(days=29), start + timedelta(days=30)
+    begun = datetime.combine(last, datetime.min.time(), UTC) + timedelta(days=1, hours=12)
+    waiting = gate_games(_snapshot([*plan, (last, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun)
+    counts, evidence = evaluate(waiting)
+    assert evidence is None and (counts["pending_games"], counts["common_games"]) == (1, 310)
+    dropped = gate_games(_snapshot([*plan, (last, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun + timedelta(days=3))
+    assert evaluate(dropped)[1]["games"] == 300 and evaluate(dropped)[0]["dropped_games"] == 1
+    later = gate_games(_snapshot([*plan, (after, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun)
+    assert evaluate(later)[1]["games"] == 300  # Only games up to the last date of the sample hold it back.
+
+
 def test_verdict_passes_an_equal_candidate_and_fails_each_condition():
     days = _days([10] * 30)
     rng = np.random.default_rng(3)
@@ -637,7 +668,9 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     monkeypatch.setattr(q1_experiment, "prepare", lambda *args, **kwargs: inputs)
     monkeypatch.setattr(q1_experiment, "recorded_replay", lambda *args: {"identical": True})
     monkeypatch.setattr(training_games, "results_of_training", lambda *args: training_games.TrainedResults([]))
-    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history: np.zeros((len(rows), 2)))
+    given = []
+    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history=None: (
+        given.append(history), np.zeros((len(rows), 2)))[1])
     monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: np.zeros((len(rows), 2)))
     monkeypatch.setattr(v40_model, "eligible", lambda row: True)
     monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
@@ -661,6 +694,8 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     result = q1_operational.fit_from_data(tmp_path, download=False, now=moment)
     assert fits == [(LEGACY, moment), (FIRST, moment - timedelta(seconds=1))]
     assert result["candidate_fit"]["model_version"] == "q1-2"
+    # M5b replays every finished game, so the replay of both ensembles gets all of them and not only the rows.
+    assert len(given) == 2 and all(history is inputs.history for history in given)
 
 
 def test_a_pass_counts_only_against_the_active_it_was_measured_against(registry, tmp_path):
