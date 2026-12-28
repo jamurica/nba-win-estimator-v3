@@ -167,7 +167,13 @@ The **Closing line value** tab compares each priced line with its closing line (
 - the mean CLV with a 95% interval, and what the interval resampled: whole 14-day blocks once there are 8 of them, otherwise whole NBA dates from 20 dates on, otherwise no interval;
 - the shares of positive (with a 95% interval), zero and negative CLV, all out of the lines with a closing line.
 
-Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. Below 100 lines with a closing line it reads *Too early*; from 100 it reads *Edge indicated* when the whole interval is above zero, otherwise *No edge indicated*. The blue box states it. Every other row is descriptive, because reading many rows would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
+Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. The blue box states it:
+
+- It is read only at 100, 200, 300… lines with a closing line. Until the first hundred it says *Too early*, with the count so far. Between two readings the last one stays, with its date, its mean, its 99% interval and the count at which the next one is due.
+- It says *Edge indicated* when the whole 99% interval is above zero, otherwise *No edge indicated*.
+- **What a bet needs** is the mean CLV from which a bet on a total pays at your default odds, about +1.8 points at 1.85 and before tax. A smaller edge can be real and still lose money.
+
+The figures in the table follow every import and only describe. Every other row is descriptive too, because reading many rows, or one row every day, would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
 
 ![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
 

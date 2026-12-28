@@ -37,9 +37,7 @@ from nba_win_estimator.app.coupons import (
 from nba_win_estimator.app.summary import CURRENCY, LOST, REFUNDED, WON
 from nba_win_estimator.bets_store import BetsError, Change
 from nba_win_estimator.current_data import utc_datetime
-from nba_win_estimator.q1_market import Q1Settings
 from nba_win_estimator.v40_daily_view import WARSAW
-from nba_win_estimator.v41_market import MarketSettings
 
 TONIGHT, ADD, PORTFOLIO, COUPONS = "Tonight", "Add a coupon", "Portfolio", "My coupons"
 OPEN_TAB, KEPT_TAB, FORM, NOTICE = "bets_tab", "bets_open_tab", "bets_form", "bets_notice"
@@ -223,12 +221,7 @@ clv_rows = _rows("clv_lines")
 account = portfolio.read_account(entries, scores)
 wallet = portfolio.picture(account, today, now=now)
 values = line_value.load()
-try:
-    saved_odds = app_inputs.load_settings(current.data_dir)
-except ValueError:
-    saved_odds = {"market": {}, "q1": {}}
-default_odds = {"full": float(saved_odds["market"].get("odds") or MarketSettings().odds),
-                "q1": float(saved_odds["q1"].get("odds") or Q1Settings().odds)}
+default_odds = app_inputs.default_odds(current.data_dir)
 
 if notice := st.session_state.pop(NOTICE, None):
     st.success(notice, icon=":material/check_circle:")

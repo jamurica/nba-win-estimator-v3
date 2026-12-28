@@ -319,8 +319,8 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         fixture["tipoff_utc"] = tip_utc
         tipoff = datetime.fromisoformat(tip_utc)
         closed = game["fixture_id"] == CLOSED_FIXTURE
-        closing = {"line": CLOSING_LINE, "revision": 1,
-                   "recorded_at_utc": (tipoff + timedelta(minutes=20)).isoformat()} if closed else None
+        closing = ({"line": CLOSING_LINE, "revision": 1,
+                    "recorded_at_utc": (tipoff + timedelta(minutes=20)).isoformat()},) if closed else ()
         cases.append(closing_lines.Case(fixture, "total", tipoff, game["market_line"],
                                         (tipoff - timedelta(hours=7)).isoformat(), False,
                                         {closing_lines.AS_RECORDED: (game["market_side"], game["market_tier"])},
@@ -345,7 +345,7 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         closing = {"line": line + (move if side == "OVER" else -move), "revision": 1,
                    "recorded_at_utc": (tipoff + timedelta(minutes=15)).isoformat()}
         cases.append(closing_lines.Case(fixture, "total", tipoff, line, (tipoff - timedelta(hours=6)).isoformat(),
-                                        index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, closing))
+                                        index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, (closing,)))
     as_of = datetime.fromisoformat(AS_OF)
     return listing, closing_lines.line_rows(cases), closing_lines.evaluation_rows(cases, as_of=as_of)
 

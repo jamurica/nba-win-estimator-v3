@@ -8,7 +8,8 @@ my lines have been better than the closing lines, or when a second bookmaker sho
 The move from closing lines is read for three groups at 100, 200, 300... lines with a closing line, and only when at
 least 80% of the lines whose time for a closing line is over have one. It is the lower end of the 99% interval of the
 mean closing line value, never below 0. Between two readings the last one stays in force. This is a new use of closing
-line value: the pre-registered reading on the Evaluation page is another question and stays as it is.
+line value: the pre-registered reading on the Evaluation page is another question, about A and B totals together, and
+gives one of three words, not a number of points.
 
 The gap to a second bookmaker moves the fair line from mine towards the other by the share t. t starts at one half and
 learns only from my own pairs of lines and their closing lines, never from wins and losses.

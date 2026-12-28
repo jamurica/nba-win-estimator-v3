@@ -733,8 +733,15 @@ The interval resamples whole groups of lines, 2,000 times with seed 2027, and ta
 
 Only one row is read: **market Total, tier rule As recorded, Fresh, segment A+B**. It was chosen before any closing line was recorded.
 
-- Below 100 lines with a closing line it reads *Too early*.
-- From 100, it reads *Edge indicated* when the lower end of the 95% interval of the mean CLV is above zero, and *No edge indicated* otherwise, including when no interval can be computed.
+- It is read only at 100, 200, 300… lines with a closing line. Before the first hundred it says *Too early*. Between two readings the last one stays.
+- A reading takes the first 100, 200, 300… lines in the order in which their closing lines were first entered, with the closing lines stored at the moment the last of them was entered. It can therefore be recomputed from the journal at any time. A closing line corrected later enters at the next reading.
+- It says *Edge indicated* when the lower end of the two-sided 99% interval of the mean CLV is above zero (the 0.5% quantile of the bootstrap described above), and *No edge indicated* otherwise, including when no interval can be computed.
+
+`clv_evaluation.csv` holds the reading in the primary row: its lines, time, mean and interval, and the count at which the next one is due. The daily mean and its 95% interval follow every import and only describe.
+
+**Changed on 2026-12-28 (v5.4.0 read otherwise).** Up to v5.4.0 the row was read after every import, from 100 lines on, with the 95% interval. In simulated seasons without any edge those words appeared in 14 to 20% of the seasons, because the interval was looked at every day. The change was made before any reading of 100 lines: the copy of the journal checked on that day held none. With the new rule *Edge indicated* appears in about 5 to 6% of simulated seasons of 500 lines without an edge. That is more than five readings at 0.5% would suggest. While whole NBA dates are resampled, a single reading errs in about 0.6 to 0.9%. From 8 blocks of 14 days on, it errs in about 1.4 to 3.8%, because an interval from so few blocks is too narrow.
+
+**What a bet needs.** *Edge indicated* does not mean that a bet pays. At odds *o* it pays from a chance of 1 / *o*, so the mean CLV has to reach (1 / *o* − 0.5) / *d* points, with *d* = 0.022 for the full-game total ([Points into chance](#real-chance)). At the default odds of 1.85 that is about 1.8 points, before tax. The Evaluation page shows the number for the odds in Settings next to the reading.
 
 Every other row is descriptive. With 4 markets, 3 rules, 4 segments and 2 data statuses there are close to 100 rows, so some would show an apparent edge by chance alone.
 
@@ -775,7 +782,7 @@ Without an edge the chance times the real odds is then at most 1, whatever the o
 - A reading is stored with its lines, so a line entered later does not change it. A corrected closing line does.
 - The move counts only up to the distance at which *d* was measured: 5 points for the full game, 3 for the Q1 total, 2 for one team in Q1.
 
-This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, uses a 95% interval and stays as it is.
+This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, about the A and B totals together, and gives words instead of points. Both are made at each hundred lines with the 99% interval.
 
 **Points into chance.** *d* is the share of games that end within the reach of the line, divided by twice the reach, rounded down. `line_value.json` holds the values with their provenance.
 

@@ -100,7 +100,7 @@ What the status of a run means:
 
 The Evaluation page reports results that are mostly chance in the short run. Read them with these rules:
 
-- **Small samples.** A row with fewer than 30 settled games or lines is marked *Preliminary*. Calibration bins and ECE appear only from 100. The CLV reading needs 100 lines with a closing line.
+- **Small samples.** A row with fewer than 30 settled games or lines is marked *Preliminary*. Calibration bins and ECE appear only from 100. The CLV reading is made only at 100, 200, 300… lines with a closing line.
 - **95% intervals.** The hit rate carries a Wilson 95% interval. Its width at a 50% hit rate is roughly:
 
   | Settled lines | Hit rate interval |
@@ -112,7 +112,7 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
 
   Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
 - **Many rows.** Model-signal segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
-- **CLV.** Read only **Total, As recorded, Fresh, A+B**. Below 100 lines with a closing line it says *Too early*. [Closing line value](METHODOLOGY.md#closing-line-value)
+- **CLV.** Read only the blue box: **Total, As recorded, Fresh, A+B**, at 100, 200, 300… lines with a closing line, with the 99% interval. Before the first hundred it says *Too early*; between two readings the last one stays. The daily figures in the table describe. *Edge indicated* is not enough for a bet to pay: the box also says how many points that takes at your default odds. [Closing line value](METHODOLOGY.md#closing-line-value)
 - **Summary page.** It shows the same settled lines as money. Only one view gets a verdict: *Best per game*, stakes of 100, 100 and 0 PLN, all teams, all markets, the whole season, read at 100, 200, 300 and so on settled bets against coin flips (z = 2.576). It is not a gate: no model, price or grade follows from it. [Summary](USER_GUIDE_APP.md#view)
 - **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
 
@@ -715,7 +715,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Q1 gate calendar blocks | 8 blocks of 14 days |
 | *Preliminary* mark | Fewer than 30 settled games or lines |
 | Calibration bins and ECE | From 100 |
-| CLV reading | From 100 lines with a closing line |
+| CLV reading | At 100, 200, 300… lines with a closing line; two-sided 99% interval |
 | Current bias window | Last 30 NBA dates |
 | Closing line entry | From tipoff to 7 days after |
 | Rolling windows | Last 30, 100 and 300 |

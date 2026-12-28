@@ -11,9 +11,15 @@ than hit rate or return. The lines are the ones evaluation uses (the latest vali
 side); a line without a closing line is counted, not scored.
 
 The evaluation reports, per data status, market, pricing method and tier, the mean CLV with a bootstrap interval, the
-share of positive CLV with a Wilson interval and the share at zero. One row is pre-registered as the primary reading:
-Total, As recorded, Fresh, A+B. Only that row can read "Edge indicated", and only from 100 lines with a closing line;
-every other row is descriptive, because reading many rows would find edges by chance.
+share of positive CLV with a Wilson interval and the share at zero. These figures follow every import and describe.
+
+One row is pre-registered as the primary reading: Total, As recorded, Fresh, A+B. Only that row can read "Edge
+indicated"; every other row is descriptive, because reading many rows would find edges by chance. Since 2026-12-28 it is
+read only at 100, 200, 300... lines with a closing line, with the two-sided 99% interval, and keeps its last reading in
+between. Reading the 95% interval after every import, as before, showed an edge in 14 to 20% of simulated seasons
+without one. A reading takes the first 100, 200, 300... lines in the order their closing lines were first entered, with
+the values stored at that moment, so it can be recomputed from the journal at any time; a closing line corrected later
+enters at the next reading.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
@@ -66,7 +72,8 @@ SEGMENTS = ("A", "B", "A+B", "PASS")
 METHODS = (AS_RECORDED, METHOD_LABELS[METHOD], METHOD_LABELS[PREVIOUS_METHOD], METHOD_LABELS[CASES_METHOD])
 MIN_DATES = 20
 PRIMARY = {"data_status": FRESH_DATA, "market": MARKET_LABELS["total"], "method": AS_RECORDED, "segment": "A+B"}
-PRIMARY_MIN_LINES = 100
+READ_EVERY = 100  # Lines with a closing line between two readings, and before the first one.
+READ_LEVELS = (0.005, 0.995)  # Two-sided 99%.
 EDGE, NO_EDGE, TOO_EARLY = "Edge indicated", "No edge indicated", "Too early"
 BLOCKS_UNIT, DATES_UNIT = "14-day blocks", "NBA dates"
 ZERO = 1e-9
@@ -89,6 +96,7 @@ EVALUATION_COLUMNS = (
     "data_status", "market", "method", "segment", "lines", "with_close", "without_close", "mean_clv",
     "mean_clv_low95", "mean_clv_high95", "interval_unit", "interval_groups", "positive", "zero", "negative",
     "positive_share", "positive_low95", "positive_high95", "zero_share", "negative_share", "primary", "reading",
+    "reading_lines", "reading_at_utc", "reading_mean_clv", "reading_low99", "reading_high99", "next_reading_lines",
     "sample_note", "as_of_utc",
 )
 
@@ -219,7 +227,12 @@ class Case:
     recorded_at: str
     stale: bool
     sides: dict  # Method label -> (side, tier); As recorded always, the two named methods when both are stored.
-    closing: dict | None = None
+    history: tuple[dict, ...] = ()  # Every revision of its closing line, oldest first.
+
+    @property
+    def closing(self) -> dict | None:
+        """The newest revision."""
+        return self.history[-1] if self.history else None
 
     @property
     def game_date(self) -> date:
@@ -229,6 +242,16 @@ class Case:
         if self.closing is None or method not in self.sides:
             return None
         return clv_points(self.sides[method][0], self.line, self.closing["line"])
+
+    @property
+    def closed_at(self) -> datetime:
+        """When a closing line was first entered."""
+        return utc_datetime(self.history[0]["recorded_at_utc"])
+
+    def clv_at(self, moment: datetime) -> float:
+        """The CLV as recorded with the closing line stored at ``moment``."""
+        known = [row for row in self.history if utc_datetime(row["recorded_at_utc"]) <= moment]
+        return clv_points(self.sides[AS_RECORDED][0], self.line, known[-1]["line"])
 
 
 def clv_points(side: str, line: float, closing: float) -> float:
@@ -258,7 +281,9 @@ def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
     from .q1_market import settle_q1
     from .v41_market import settle
 
-    closings = latest_closing(snapshot.closing_lines)
+    closings: dict[tuple[str, str], list[dict]] = {}
+    for row in sorted(snapshot.closing_lines, key=lambda row: row["revision"]):
+        closings.setdefault((row["fixture_id"], row["market"]), []).append(dict(row))
     schedule = {row["fixture_id"]: row for row in snapshot.fixtures}
     cases = []
     for item in settle(snapshot):
@@ -282,17 +307,18 @@ def clv_cases(snapshot: LedgerSnapshot) -> list[Case]:
 
 
 def _case(row: Mapping, market: str, line: float, recorded_at: str, stale: bool, sides: dict,
-          closings: Mapping, schedule: Mapping[str, Mapping]) -> Case:
+          closings: Mapping[tuple[str, str], Sequence[dict]], schedule: Mapping[str, Mapping]) -> Case:
     """``schedule`` gives the present tipoff of the game: the line keeps the one it was stored with."""
     fixture = {key: row[key] for key in FIXTURE_KEYS}
     present = schedule.get(fixture["fixture_id"])
     if present is not None and present.get("tipoff_utc") and same_meeting(row, present):
         fixture["tipoff_utc"] = present["tipoff_utc"]
-    closing = closings.get((fixture["fixture_id"], market))
-    if closing is not None and not same_meeting(closing, fixture):
-        closing = None
+    history = tuple(closings.get((fixture["fixture_id"], market), ()))
+    if history and not same_meeting(history[-1], fixture):
+        history = ()
+    history = tuple(row for row in history if same_meeting(row, fixture))
     return Case(fixture, market, utc_datetime(fixture["tipoff_utc"]), float(line), recorded_at, bool(stale), sides,
-                closing)
+                history)
 
 
 # --- Evaluation ----------------------------------------------------------------------------------------------------
@@ -357,19 +383,31 @@ def _in_segment(tier: str, segment: str) -> bool:
 
 def _note(metrics: Mapping) -> str:
     notes = []
-    if metrics["with_close"] < PRIMARY_MIN_LINES:
+    if metrics["with_close"] < READ_EVERY:
         notes.append(f"Preliminary: {metrics['with_close']} lines with a closing line")
     if metrics["with_close"] and metrics["mean_clv_low95"] is None:
         notes.append(f"No interval below {MIN_DATES} NBA dates")
     return ". ".join(notes)
 
 
-def reading(metrics: Mapping) -> str:
-    """The pre-registered reading of the primary row."""
-    if metrics["with_close"] < PRIMARY_MIN_LINES:
-        return TOO_EARLY
-    low = metrics["mean_clv_low95"]
-    return EDGE if low is not None and low > 0 else NO_EDGE
+def reading(cases: Sequence[Case]) -> dict:
+    """The pre-registered reading of the primary row, from ``cases``, the lines of that row.
+
+    It is made at each full hundred of lines with a closing line, and the last one stays until the next.
+    """
+    closed = sorted((case for case in cases if case.history),
+                    key=lambda case: (case.closed_at, case.tipoff, case.fixture["fixture_id"], case.market))
+    count = len(closed) // READ_EVERY * READ_EVERY
+    result = {"reading": TOO_EARLY, "reading_lines": count, "next_reading_lines": count + READ_EVERY}
+    if not count:
+        return result
+    chosen = closed[:count]
+    moment = chosen[-1].closed_at
+    values = [case.clv_at(moment) for case in chosen]
+    interval = mean_interval(values, [case.game_date for case in chosen], levels=READ_LEVELS)
+    return {**result, "reading": EDGE if interval and interval["low"] > 0 else NO_EDGE, "reading_at_utc": utc_text(moment),
+            "reading_mean_clv": sum(values) / count, "reading_low99": interval["low"] if interval else None,
+            "reading_high99": interval["high"] if interval else None}
 
 
 def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
@@ -397,7 +435,7 @@ def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
                     row = {"data_status": status, "market": MARKET_LABELS[market], "method": method,
                            "segment": segment, **metrics, "sample_note": _note(metrics), "as_of_utc": stamp}
                     primary = all(row[key] == value for key, value in PRIMARY.items())
-                    row.update(primary="Yes" if primary else "", reading=reading(metrics) if primary else "")
+                    row.update(primary="Yes" if primary else "", **(reading(chosen) if primary else {"reading": ""}))
                     output.append(row)
     return output
 

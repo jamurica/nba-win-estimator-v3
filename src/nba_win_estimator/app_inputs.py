@@ -258,6 +258,22 @@ def empty_settings() -> dict:
     return {block: dict.fromkeys(keys) for block, keys in SETTING_BLOCKS.items()}
 
 
+def default_odds(data_dir: Path) -> dict[str, float]:
+    """The odds a line gets when I type none, for a full game and for a first quarter, as Settings say.
+
+    Settings that cannot be read give the program's own defaults; the page Settings reports the damage.
+    """
+    from .q1_market import Q1Settings
+    from .v41_market import MarketSettings
+
+    try:
+        saved = load_settings(data_dir)
+    except ValueError:
+        saved = {"market": {}, "q1": {}}
+    return {"full": float(saved["market"].get("odds") or MarketSettings().odds),
+            "q1": float(saved["q1"].get("odds") or Q1Settings().odds)}
+
+
 def load_settings(data_dir: Path) -> dict:
     """Saved settings with every key; a blank value means the default."""
     stored = _read_json(inputs_dir(data_dir) / SETTINGS_FILE) or {}
