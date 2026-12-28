@@ -11,12 +11,13 @@ The project began as a personal Excel workbook. Since v5.0.0 it no longer uses E
 3. For live forecasts, build the frozen v3 fit with the [historical evaluation](#run-the-historical-evaluation) and set `BALLDONTLIE_API_KEY` in your Windows user environment. Start the first **Daily Update** from `update_forecasts.cmd`; after that use the Operations page. Run it before tipoff.
 
 - **Summary** shows in plain words what the model's picks would have earned, as a scoreboard and not as advice.
+- **My bets** says what is worth betting tonight, which is usually nothing, and keeps the coupons you really placed, their results and your balance.
 - **Today** shows the slate with the Champion and ensemble forecasts, fair odds, priced total lines and Q1.
 - **Inputs, Results and Settings** take total lines, Q1 lines, player statuses (out or uncertain), closing lines, manual scores and settings.
 - **Operations** starts every operation, from Daily Update to training, model changes and backups.
 - **Evaluation, Models, Journal and Data status** show how the forecasts did, which model is live and whether the data is complete.
 
-The app listens on 127.0.0.1 only. It writes `data/inputs` and its run records in `data/app`; the exports and the journal are written by the operations it starts. [App guide](docs/USER_GUIDE_APP.md) · [Maintenance guide](docs/MAINTENANCE_GUIDE.md): what to check daily, weekly, monthly and through the season, when to train or change a model, and what to do when something goes wrong.
+The app listens on 127.0.0.1 only. It writes `data/inputs`, your coupons in `data/bets` and its run records in `data/app`; the exports and the journal are written by the operations it starts. [App guide](docs/USER_GUIDE_APP.md) · [Maintenance guide](docs/MAINTENANCE_GUIDE.md): what to check daily, weekly, monthly and through the season, when to train or change a model, and what to do when something goes wrong.
 
 `update_forecasts.cmd` opens the same operations as a menu in a console. [The launcher](docs/LAUNCHER.md)
 

@@ -1,6 +1,7 @@
-"""Settings: training, total-line pricing, Q1 pricing and the Q1 gate, and the links of the app.
+"""Settings: training, total-line pricing, Q1 pricing and the Q1 gate, the links of the app and my weekly limit.
 
-Each block is saved on its own with the validators the control panel applies; a blank field uses the default.
+Each block is saved on its own with the validators the control panel applies; a blank field uses the default. The
+weekly limit of My bets is kept in the bets file, because versions before that page would drop it from the settings.
 """
 
 import math
@@ -8,8 +9,8 @@ from collections.abc import Mapping
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs
-from nba_win_estimator.app import ui
+from nba_win_estimator import app_inputs, bets_store
+from nba_win_estimator.app import notes, portfolio, ui
 from nba_win_estimator.bias_pricing import CREDIBLE_LEVEL, MIN_GAMES
 from nba_win_estimator.current_data import SUPPORTED_SEASON
 from nba_win_estimator.q1_comparison import GateSettings
@@ -154,3 +155,29 @@ for block, fields in FIELDS.items():
             st.rerun()
 st.caption("New total and Q1 line revisions store the default odds and model-signal thresholds in force when they are "
            "imported; earlier revisions keep theirs. Training settings apply to Train New Model and Daily Update.")
+
+with st.form("settings_form_bets", border=True):
+    st.subheader("My bets")
+    bets_path = bets_store.bets_path(current.data_dir)
+    problem = notes.DEMO_INPUTS_TEXT if current.demo else ""
+    try:
+        bets = bets_store.read(bets_path, read_only=current.demo)
+    except bets_store.BetsError as error:
+        bets, problem = (), str(error)
+        st.error(problem)
+    locked = bool(problem) or not state.writable
+    low, high = portfolio.WEEKLY_RANGE
+    share = bets_store.setting(bets, portfolio.WEEKLY_LIMIT, portfolio.WEEKLY_DEFAULT)
+    percent = st.number_input("Weekly limit, % of capital", min_value=100 * low, max_value=100 * high, value=round(100 * share, 1),
+                              step=0.5, format="%.1f", key="setting_bets_weekly_limit", disabled=locked, width=260,
+                              help=f"All stakes of one NBA week, Sunday to Saturday. {100 * low:.0f} to {100 * high:.0f}, "
+                                   f"default {100 * portfolio.WEEKLY_DEFAULT:.0f}. It applies at once to the page My bets.")
+    if st.form_submit_button("Save the weekly limit", type="primary", icon=":material/save:", disabled=locked):
+        change = bets_store.setting_change(bets, portfolio.WEEKLY_LIMIT, round(percent / 100, 4))
+        try:
+            bets_store.save(bets_path, [change] if change else [], now=ui.now())
+        except bets_store.BetsError as error:
+            ui.errors_box("Nothing was saved", [str(error)])
+        else:
+            st.session_state["settings_notice"] = f"The weekly limit is {percent:g}% of the capital."
+            st.rerun()

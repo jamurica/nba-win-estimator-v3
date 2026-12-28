@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .. import (
     app_inputs,
+    bets_store,
     closing_lines,
     drift_warnings,
     ensemble_gate,
@@ -57,7 +58,7 @@ from ..model_registry import (
 )
 from ..total_shrink import setting as shrink_setting
 from ..total_shrink import shrink_price
-from . import demo_players, demo_season
+from . import demo_bets, demo_players, demo_season
 from .paths import AppPaths
 
 SLATE_DAY = "2026-01-17"
@@ -531,7 +532,8 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / "elo_daily.csv", ELO_DAILY_COLUMNS, _elo())
     write_csv(out / "elo_games.csv", ELO_GAME_COLUMNS, [])
 
-    write_csv(out / v41_market.JOURNAL_FILE, v41_market.JOURNAL_COLUMNS, v41_market.journal_rows(totals))
+    total_rows, q1_rows = v41_market.journal_rows(totals), q1_market.journal_rows(revisions)
+    write_csv(out / v41_market.JOURNAL_FILE, v41_market.JOURNAL_COLUMNS, total_rows)
     write_csv(out / v41_market.FIXTURES_FILE, v41_market.FIXTURE_COLUMNS, [
         {"fixture_id": game["fixture_id"], "game_date": game["game_date"], "away_team_id": game["away_team_id"],
          "home_team_id": game["home_team_id"], "tipoff_utc": _tip(game["game_date"])[0],
@@ -559,7 +561,7 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / q1_market.FORECAST_FILE, q1_market.FORECAST_COLUMNS, q1["forecasts"])
     write_csv(out / q1_market.FIXTURES_FILE, q1_market.FIXTURE_COLUMNS, q1["fixtures"])
     write_csv(out / q1_market.ISSUES_FILE, q1_market.ISSUE_COLUMNS, [])
-    write_csv(out / q1_market.JOURNAL_FILE, q1_market.JOURNAL_COLUMNS, q1_market.journal_rows(revisions))
+    write_csv(out / q1_market.JOURNAL_FILE, q1_market.JOURNAL_COLUMNS, q1_rows)
     write_csv(out / q1_market.SCENARIO_FILE, q1_market.SCENARIO_COLUMNS, q1["scenarios"])
     write_csv(out / q1_market.LADDER_FILE, q1_market.LADDER_COLUMNS, q1["ladder"])
     write_csv(out / q1_live.CORE_FILE, q1_live.CORE_COLUMNS, q1["core"])
@@ -600,6 +602,7 @@ def write_demo(data_dir: Path) -> AppPaths:
          "observed_total": row["actual_total"], "prior_scoring_total": 224.6 if index else None, "model_version": "v3"}
         for index, row in enumerate(journal[:2])])
     _write_inputs(data_dir, journal, current)
+    demo_bets.write(bets_store.bets_path(data_dir), total_rows, q1_rows, as_of)
     migrate_ledger(paths.journal)
     return paths
 

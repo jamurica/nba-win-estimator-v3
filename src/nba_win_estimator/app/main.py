@@ -85,6 +85,8 @@ navigation = st.navigation({
               default=True),
         _page("summary", "Summary", ":material/account_balance_wallet:",
               "What the picks would have earned, the strategies and tonight's bets."),
+        _page("my_bets", "My bets", ":material/receipt_long:",
+              "Tonight's proposal, the coupons you really placed and your balance."),
         _page("journal", "Journal", ":material/menu_book:", "Every issued forecast and its result."),
         _page("evaluation", "Evaluation", ":material/analytics:",
               "Live quality, calibration, market benchmarks and the historical replay."),

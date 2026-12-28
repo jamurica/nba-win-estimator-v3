@@ -744,3 +744,101 @@ Every other row is descriptive. With 4 markets, 3 rules, 4 segments and 2 data s
 - Lines are stored at the default odds, and no odds are recorded for the closing line. CLV is therefore in points, not in probability or price; a move across a frequent total, such as from 219.5 to 220.5, counts the same as any other one-point move.
 - Q1 lines are fewer and their markets thinner, so their CLV is noisier.
 - A positive CLV shows agreement with later market movement, not profit. A line that beats the close still loses money if the bookmaker's margin is larger than the edge.
+
+## My bets: real chance, stake and choice
+
+The page My bets says what is worth betting tonight and keeps the coupons that were really placed. Nothing in it feeds back into forecasts, prices, grades or the journal. The rules are in `app/real_chance.py`, `app/proposal.py`, `app/coupons.py` and `app/portfolio.py`, the storage in `bets_store.py`.
+
+### Real chance
+
+The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides:
+
+`chance = 0.5 + d × move`
+
+*d* is the gain in the chance to win for one point of line. The *move* is the number of points by which the line is better than the fair one. It comes from the CLV of earlier lines or from a second bookmaker, whichever is larger. The two are not added, because both may measure the same thing.
+
+**A coupon typed by hand** has odds of its own, and they carry information. When my side pays 1.95 and the other 1.76, the bookmaker gives my side about 47%. On the tab *Add a coupon* 0.5 is therefore replaced by a start:
+
+`start = 0.5 × min(1, usual odds / odds before tax)`
+
+- The usual odds are those stored with my line for that market, or the default odds in Settings when there is no line. Usual odds above 2.00 count as 2.00, because two equal sides never pay more.
+- The odds before tax are the payout divided by the stake, divided by what the chosen tax leaves (1 or 0.88).
+- For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
+- Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
+
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal.
+
+**Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
+
+- A group is read only at 100, 200, 300… lines with a closing line, in the order in which the closing lines were entered. Of the group's lines whose 7 days for a closing line are over, at least 80% must have one; otherwise that reading is refused and the next hundred is the next chance. Between two readings the last one stays in force.
+- The move is the lower end of the two-sided 99% interval of the mean CLV (the 0.5% quantile of the group bootstrap used for CLV; z = 2.576), never below 0. With too few dates for an interval it is 0.
+- A reading is stored with its lines, so a line entered later does not change it. A corrected closing line does.
+- The move counts only up to the distance at which *d* was measured: 5 points for the full game, 3 for the Q1 total, 2 for one team in Q1.
+
+This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, uses a 95% interval and stays as it is.
+
+**Points into chance.** *d* is the share of games that end within the reach of the line, divided by twice the reach, rounded down. `line_value.json` holds the values with their provenance.
+
+| Group | *d* | Measured, with 95% interval | From |
+|---|---:|---:|---|
+| Full-game total | 0.022 | 0.0221 [0.0209, 0.0232] | 4,901 games of 2022–23 to 2025–26 against the market total; the same as in Stage 16 |
+| Q1 total | 0.048 | 0.0480 [0.0460, 0.0501] | 5,271 errors of the registered Q1 B0 model |
+| Q1, one team | 0.067 | 0.0675 [0.0645, 0.0705] | The same model, home and away pooled |
+
+Against real frequencies: on the same games a line that was better by 1, 2, 3, 4 and 5 points won 2.3, 4.4, 6.7, 9.0 and 11.0 percentage points more often; 0.022 per point gives 2.2 to 11.0. There are no historical Q1 lines. Real first quarters around lines made from the market total and handicap give 0.049 [0.047, 0.051] and 0.068 [0.066, 0.070], so the committed Q1 values are slightly cautious. The values are refitted once a year by hand with `python -m nba_win_estimator.line_value`.
+
+**A second bookmaker.** For tonight's A and B picks another bookmaker's line can be typed: `fair line = my line + t × (second line − my line)`.
+
+- *t* starts at 0.5. For two bookmakers about which nothing is known this is right on average, whatever the gap.
+- The gap counts only when both lines were typed at most 10 minutes apart. My line has the time it was entered, or of a later confirmation that it still stands. From a gap of 3 points (1.5 in Q1) both lines must be checked again first; that check holds only for the two lines that were looked at.
+- The better line is the one to take, and the chance is that of the better line. When mine is better, its advantage is *t* × gap; when the other one is, (1 − *t*) × gap. Once *t* has been learned, the second formula uses the upper end of its interval instead of *t*, which is stricter. With several bookmakers the best line wins, and the smallest of their gaps counts.
+- *t* learns from pairs of lines and never from wins and losses. It is the slope through the origin of (closing line − my line) on (second line − my line), for pairs at most 10 minutes apart with a gap of at least 0.5 and a closing line. Full game and Q1 are separate, and whole games are resampled together. It is read at 100, 200, 300… pairs. When the 99% interval lies wholly above or wholly below 0.5, *t* becomes its lower end, kept between 0 and 0.9; otherwise it stays as it was.
+
+### Stake
+
+- **Real odds** are payout / stake, so tax is already counted. With *12% tax* the page takes 88% of the stake as played: odds of 1.85 are really 1.63.
+- **Stake** = a quarter of Kelly at the real odds, at most 2% of the capital per coupon, rounded down to whole PLN; below 1 PLN there is no bet.
+- **Capital** = the last confirmed balance plus the profit settled since then, less money paid out since. Money paid in counts from the next confirmation.
+- **Weekly limit.** All coupons of an NBA week (Sunday to Saturday), placed and proposed, stay within a share of the capital, 5% by default. A coupon belongs to the week of its first game.
+- **Odds above 1.95 count as 1.95** when the page decides whether a bet pays, so no single is proposed below a chance of 51.3%. In a double each bet is capped in the same way before the tax, so with 12% tax two equal bets need at least 54.7% each. The stake and the payout follow the real odds. The next section says why.
+
+### False alarms
+
+A season without any edge can still show a positive lower end by chance. 3,000 simulated seasons were read by this rule, in all three groups together, for three numbers of lines per night, with independent lines, with lines that depend on each other within a night, and with nights that depend on each other within a fortnight.
+
+| Season without an edge in which the page would ever propose a stake | Share |
+|---|---:|
+| Odds 1.80 or 1.85 | 0% |
+| Odds 1.90 | at most 0.3% |
+| Odds 1.95 | at most 1.3% |
+| Odds 1.95, line moves 1.5 times wider and strongly dependent | at most 4.5% |
+| Double after 12% tax | 0% |
+
+Without the ceiling of 1.95 the rule would fail: the lower end itself is above 0 at some reading in 9 to 20% of such seasons, and in up to half with the strongest dependence. At odds of 2.00 each of these would become a bet. The table covers closing lines only. A gap to a second bookmaker is not a statistical reading and can give a stake on any night.
+
+For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of cases. A true 0.9 is found at 100 pairs in 38 to 80% of cases and at 200 in 71 to 99%, depending on the noise.
+
+### Choice
+
+- Only fresh lines with the grade A or B take part, before tipoff, stored in time and with checked flags in Q1. At most one bet per game: the highest chance first, then the grade, then the cautious EV, then a fixed order.
+- *Best per game* goes through all of them, *Best per day* takes only the first and no double. There is no choice of all lines, because bets on one game often win or lose together, so stakes sized one by one would be too high.
+- **Singles** are proposed when they have positive expected growth at the real odds.
+- **A double** is proposed only when tonight has no single that does, also not one that was placed or whose game has begun, when both bets have a positive EV before tax, and the double has one after tax. It is made of the first two of the order. After any coupon of the program was placed for the night there is none.
+- **Fun plan**: off by default. When nothing has an edge, one single of 1% of the capital, at most one per night and three per week, inside the weekly limit, shown with its average cost at a chance of 50%. Its bet uses up the night also when it was saved as an own choice, for example at another line. It is not a recommendation.
+- A proposal is stored with its numbers when it is shown, and stored again when it changes or is taken back. A coupon counts as the program's only when it has exactly the proposed bets, on the proposed or a better line and at odds that are still worth taking. A proposal is never recomputed for a past evening.
+
+### Results and portfolio
+
+- **Coupons** settle by the accepted final and Q1 scores and the line on the coupon, by the rule of the journals. A double is lost when one bet is lost. A push or a cancelled game in a double, whose other bet is not lost, asks for the paid amount. A postponed game stays open. A result set by hand wins over the scores and can be withdrawn.
+- **Times.** A coupon is placed now while all its games are still ahead. Otherwise the offered time is one minute before the first tipoff of the night of its first game, marked as estimated. A result counts from the end of the game that decided it; one set by hand from the end of the game on its date, for today from now, and it keeps that moment while its date stays the same. No result counts from before the coupon was placed.
+- **Balance** = paid in − paid out + settled profit. Open stakes are part of it and shown apart. The Sunday confirmation stores the amount that was seen; the difference is derived. When a forgotten coupon from before a confirmation is added, the seen amount stays and the difference is recomputed. An entry saves only the confirmations that it changes and shows. One that a corrected score has changed waits until it is accepted by itself.
+- **As of.** A past date is rebuilt from all events by their own dates, also those entered later.
+- **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what coin flips at the same odds would give. The result is shown with and without coupons added later, because one remembers winners more easily.
+- **End of the season.** 4,000 simulated runs with a chance of 50% per bet, at the pace, stakes and odds of the last four weeks, with a fixed seed; the middle 90% is shown.
+
+### Limitations
+
+- The chance rests on closing lines typed by hand from one bookmaker, see [above](#limitations-6).
+- That a better line than the close wins more often by *d* per point is an average over games and lines. It does not know the game.
+- *t* = 0.5 is an assumption until 100 pairs are read. A bookmaker that is usually off makes the gap look like an edge.
+- The rule finds only large and lasting edges. At odds of 1.85 a single needs a chance of 54.1%, so the lower end of the mean CLV must reach 1.9 points on the full game, 0.9 on the Q1 total and 0.7 on one team in Q1; the mean itself must be higher.

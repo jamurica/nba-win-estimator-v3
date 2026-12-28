@@ -19,6 +19,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Enter the total lines, Q1 lines and the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
 | ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
+| ☐ | If you bet: record every coupon you placed, winners and losers alike | My bets | – |
 
 ### Weekly
 
@@ -28,6 +29,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Check freshness, completeness and open conflicts | Data status | – |
 | ☐ | Read the settled lines, Q1 lines, CLV and calibration | Evaluation | – |
 | ☐ | Read Training Readiness, the promotion gates, the ensemble gate and the drift warnings | Data status, Models | – |
+| ☐ | If you bet: confirm the balance on Sunday | My bets → Portfolio | – |
 | ☐ | Make a backup | Operations | 9 Backup Database |
 
 ### Monthly
@@ -51,6 +53,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Refit and archive (a methodology decision) | Offseason | 6, 12, 13, 16, 17 |
 | ☐ | Train an ensemble Candidate early enough for its gate: about six weeks of regular season ([February checklist](#february-the-five-member-candidate)) | By late February | 9, then 12 |
 | ☐ | Refit the T2 weight w once, by the committed rule (a methodology decision) | After the regular season | Code update (section 5) |
+| ☐ | Refit the value of one point of line that My bets uses (a methodology decision) | After the regular season | Code update (section 5) |
 
 ## 2. Daily routine
 
@@ -341,7 +344,8 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 3. Refit the T2 weight once after the regular season, by the rule in `src/nba_win_estimator/total_shrink.json`: the weight on a grid from 0.00 to 1.00 with the highest no-push log likelihood on all earlier seasons with lines, ties to the smaller weight. The Stage 10 study code (`python -m nba_win_estimator.recalibration_study`) computes it. The new value is a methodology decision and a code update of that file; nothing refits it automatically. Until then a later season keeps the committed w, and its lines show *Refit due*.
 4. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
 5. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
-6. Get the code update with the next season's calendar.
+6. Refit the value of one point of line that My bets uses, `src/nba_win_estimator/line_value.json`. `python -m nba_win_estimator.line_value --data-dir data --output <new file>` measures it from the stored historical lines and the errors of the registered Q1 model, and writes a new file to review; it never overwrites one. Changing the committed file is a methodology decision and a code update. Without a refit the old values stay in use.
+7. Get the code update with the next season's calendar.
 
 ## 6. If … then …
 
@@ -397,6 +401,12 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | `Review` with *The drift warnings were not computed*, *The ensemble gate was not evaluated* or *The T2 prices were not exported* | That step failed; the message ends with the reason. The forecasts are issued. Until it works again, the drift warnings are empty, Models keeps the earlier count of the Candidate, or the T2 prices are missing | Run Daily Update again. If it repeats, keep the message and the run log: the code needs a look |
 | *Not written, because another program has it open: …* | Another program, often Excel, holds an export file. The operation tried again for a few seconds and at its end. Forecasts, lines and results are in the journal; only this file still shows the earlier state | Close the file there, then run the operation again |
 | *Backup saved … but it is not complete* | A registered model file is missing or damaged in `data/models/v32` | Copy the named file back from an earlier backup, then run **9 Backup Database** again. The forecasts of that model stay unavailable until then |
+| *Backup saved … but it is not complete* and *bets/bets.sqlite3: not saved* | The file of My bets is damaged or busy. Everything else is in the backup | Run **9 Backup Database** again. If it repeats, restore the bets file from an earlier backup: [My bets only](#my-bets-only) |
+| My bets says *The bets file is busy* | Another tab, a backup or a sync program holds the file for a moment. Nothing was saved | Wait a few seconds and save again |
+| My bets says *The bets file … could not be used* | The file was cut off or changed by another program. Nothing is written to it any more | [My bets only](#my-bets-only) |
+| My bets says *… was written by a newer version of the app* | You went back to older code | Return to the newer code. The file is left as it is |
+| A coupon stays **Open** although the game is over | No accepted score is stored: Daily Update has not run since, a result conflict is open, or the Q1 score is missing | Run Daily Update. For an old Q1 score that the app never had, set the result by hand on My coupons |
+| A coupon asks for the **paid amount** | A push or a cancelled game in a double: the odds of the other bet are not known | Copy the paid amount from the bookmaker on My coupons |
 | **Restoring from a backup** | Data damaged or a change to undo | Section 7 |
 | Status **Review** with `Candidate: M5b could not be computed …`, or the warning *The last update did not journal the Candidate* on Models with that reason | M5b failed for the five-member Candidate. Nothing else is affected | Run Daily Update again before tipoff. If it stays, [If M5b fails](#ensemble) and the February checklist |
 | `Candidate: The team box scores are not available …` or `… no verified Active ensemble …` | The Candidate is journaled only beside a full forecast of the Active ensemble | Solve the problem of the Active ensemble, named in the same status line, then run Daily Update again |
@@ -438,7 +448,7 @@ The same entry lets the finished season pass its check next summer (*Season … 
 
 | Backup | When | Where | Contains |
 |---|---|---|---|
-| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); and `receipt.json` with the SHA-256 of every file |
+| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); `bets/bets.sqlite3`, your coupons, payments and confirmed balances, if you use My bets; and `receipt.json` with the SHA-256 of every file |
 | Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code. `pre_statuses` is the journal before its first player status; going back to v5.2.1 does not need it |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
@@ -467,7 +477,11 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    Copy-Item "$data\models\v32" "$aside\models_v32" -Recurse
    Copy-Item "$data\exports\modeling\holdout\model_parameters.json" $aside
    Move-Item "$data\inputs" "$aside\inputs"
+   if (Test-Path "$data\bets") { Copy-Item "$data\bets" "$aside\bets" -Recurse }
+   $restoreBets = $false   # $true also takes My bets back to the backup
    ```
+
+   **My bets** has a file of its own, `data/bets/bets.sqlite3`. It does not depend on the journal, so restoring the journal is no reason to lose the coupons you typed since. Leave `$restoreBets` at `$false` unless the bets file itself is damaged.
 
    The journal moves together with a `forecast_ledger.sqlite3-journal`, if there is one. **Never leave that file beside a restored journal**: SQLite would play it into the restored file and bring back the state you are replacing. The test showed exactly that. Moved together, the pair stays consistent and can be opened later.
 4. **Copy the backup back:**
@@ -478,6 +492,11 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    Copy-Item "$backup\exports\modeling\holdout\model_parameters.json" "$data\exports\modeling\holdout" -Force
    if (Test-Path "$backup\inputs") { Copy-Item "$backup\inputs" "$data\inputs" -Recurse }
    else { Copy-Item "$aside\inputs" "$data\inputs" -Recurse }   # a backup made before v4.7.1
+   if ($restoreBets -and (Test-Path "$backup\bets\bets.sqlite3")) {
+       Remove-Item "$data\bets\bets.sqlite3*"   # a copy is in $aside
+       New-Item -ItemType Directory -Force "$data\bets" | Out-Null
+       Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
+   }
    ```
 
    Model files trained after the backup stay in `data/models/v32/artifacts` but are not in the restored `registry.json`, so they are neither listed nor used. Leave them. Without `data/inputs` no operation runs, because no input source is chosen; that is why an older backup takes the current inputs back.
@@ -486,6 +505,7 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    ```powershell
    $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
    foreach ($file in $receipt.sha256.PSObject.Properties) {
+       if ($file.Name -like 'bets/*' -and -not $restoreBets) { continue }   # you kept the present one
        $restored = if ($file.Name -like 'forecast_ledger.sqlite3/*') { "$data\exports\current\forecast_ledger.sqlite3" }
                    else { Join-Path $data $file.Name }
        $hash = if (Test-Path -LiteralPath $restored) { (Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash.ToLower() } else { 'missing' }
@@ -497,6 +517,26 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
 6. **Open and run.** Start the app. Data status → **Journal** shows the restored counts. A schema version below 5, from a backup made by older code, is shown in red until the next operation that writes the journal upgrades it; that operation also saves a `pre_*` copy in `data/backups`. Then run Daily Update.
 
 Keep the `before_restore_*` folder until you are sure the restore is what you wanted.
+
+### My bets only
+
+To take only the bets file back, stop the app and run this in the project folder. Coupons and payments entered after the backup are lost; type them again.
+
+```powershell
+$data = (Resolve-Path .\data).Path
+$backup = "$data\backups\journal_and_models_<UTC time>"   # the newest backup that has a bets folder
+$aside = "$data\backups\bets_before_restore_" + (Get-Date -Format 'yyyyMMddTHHmmss')
+New-Item -ItemType Directory $aside | Out-Null
+New-Item -ItemType Directory -Force "$data\bets" | Out-Null
+if (Test-Path "$data\bets\bets.sqlite3") { Move-Item "$data\bets\bets.sqlite3*" $aside }   # with a leftover bets.sqlite3-journal
+Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
+$receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
+(Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
+```
+
+### Going back from v5.4.0 to a version without My bets
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.3.0 (`8f449e7`), and start the app again. Versions 4.9.1 and 5.0.0 to 5.3.0 do not read `data/bets`, leave it as it is and do not copy it in **9 Backup Database**. Before you go back, copy the folder `data/bets` yourself. After you return to v5.4.0, the page goes on with the same file, and coupons for the days in between can be added with *Add a coupon*.
 
 ### Going back to older code
 
@@ -576,6 +616,7 @@ Keep them until you are sure you will not go back. Lines, flags and settings tha
 - `data/cache/balldontlie-nba-v1/`: the verified API snapshots; rebuilding them takes a Full Data Refresh;
 - `data/v40/` and `data/q1/`: the box-score and player-box snapshots recorded in the models;
 - `data/inputs/`: what you entered;
+- `data/bets/`: your coupons, payments and confirmed balances. They exist nowhere else;
 - `data/backups/`, above all the `pre_*` journal copies.
 
 ## 8. Reference
@@ -594,7 +635,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 6 | Train New Model | `train` | Trains a v3.2 Ridge candidate | None | Not logged | Step: optional reason | Training threshold reached |
 | 7 | Evaluate Models | `evaluate` | Offline comparison of rating variants and refit policies under `data/exports/v32` | None | Not logged | One click | Review due |
 | 8 | Change Active Model | `model` | Activates a Ridge candidate that passes the promotion gate, or an ensemble Candidate whose gate passed; `ROLLBACK`; `ROLLBACK SHADOW`; `ROLLBACK SHADOW WITHOUT Q1` | None | Not logged | Model, reason, CONFIRM | Gate passes |
-| 9 | Backup Database | `backup` | Verified copy of the journal, models and inputs, with checksums | None | Under 1 s | One click | Weekly and before changes |
+| 9 | Backup Database | `backup` | Verified copy of the journal, models, inputs and My bets, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
 | 11 | Check API Key | `key` | Says whether the key is set; no request | None | Instant | One click | Key problems, new season |
 | 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: recipe, optional reason | Ensemble threshold reached; back up first |
@@ -620,6 +661,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/cache/balldontlie-nba-v1/` | Verified API snapshots |
 | `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
 | `data/inputs/` | App input source, settings, lines, flags and player statuses per date, manual scores |
+| `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings. Append-only: a correction is a new revision. Written only by the app's pages My bets and Settings, never by an operation. Private; made with the first thing you save |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
 | `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
 | `data/backups/` | Backups (section 7) |
@@ -629,6 +671,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `src/nba_win_estimator/team_strength_m5b_games.json` | Checksums of the finished games M5b was fitted on, for the check before training; no scores |
 | `src/nba_win_estimator/total_shrink.json` | The committed T2 weight w = 0.03 for 2026–27, its fitting rule and provenance |
 | `src/nba_win_estimator/drift_reference.json` | The committed log-loss reference of the drift warnings |
+| `src/nba_win_estimator/line_value.json` | The committed value of one point of line for My bets (0.022, 0.048, 0.067), with its rule and provenance |
 | `data/exports/current/ensemble_gate.csv` | The ensemble gate: Active, Candidate, progress and, after the verdict, its evidence. The frozen verdicts are in `registry.json` (`ensemble_gate_verdicts`), the activations and rollbacks in `ensemble_decisions` |
 | `data/exports/current/market_t2.csv`, `market_t2_evaluation.csv`, `market_ladder_t2.csv`, `drift_warnings.csv` | The T2 price of every stored line, its evaluation against the stored price and 0.5, the T2 ladder, the drift warnings. Every older export keeps its columns |
 | `data/exports/current/q1_player_list.csv`, `q1_cases.csv`, `q1_player_statuses.csv`, `q1_player_evaluation.csv` | The eight players and long absences of each team, the possible lineups of each game, the status that counts for each player and game, and how often uncertain players played. `q1_core_players.csv` keeps the core five as before |
@@ -659,6 +702,7 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Q1 | Q1 promotion minimum games (N) | 300 | 100–5000 |
 | Q1 | Q1 non-inferiority margin (M) | 0.05 points | 0.01–0.50 |
 | Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
+| My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
 
@@ -679,6 +723,10 @@ New line revisions store the odds and thresholds in force when they are imported
 | Update lock wait | 20 minutes |
 | T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
 | Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576) |
+| My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
+| My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
+| My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage) and at 100, 200, 300… pairs; two-sided 99% intervals, 2,000 resamples, seed 2027 |
+| My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
 ## 9. What the notes in the app mean

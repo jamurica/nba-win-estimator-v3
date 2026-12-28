@@ -298,8 +298,11 @@ def _case(row: Mapping, market: str, line: float, recorded_at: str, stale: bool,
 # --- Evaluation ----------------------------------------------------------------------------------------------------
 
 
-def mean_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
+def mean_interval(values: Sequence[float], days: Sequence[date], *,
+                  levels: tuple[float, float] = (0.025, 0.975)) -> dict | None:
     """95% bootstrap interval of the mean, resampling whole calendar groups with the unit used.
+
+    ``levels`` gives another interval of the same resamples; the My bets page reads the 99% one.
 
     From 8 groups of 14 days the groups are 14-day blocks; below that, whole NBA dates, as ``bias_pricing.block_se``
     does. With fewer than 20 NBA dates there is no interval. 2,000 resamples with seed 2027.
@@ -322,7 +325,7 @@ def mean_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
     sums, sizes = np.asarray([totals[key] for key in order]), np.asarray([counts[key] for key in order])
     sampled = np.random.default_rng(BOOTSTRAP_SEED).integers(len(order), size=(BOOTSTRAP_TRIALS, len(order)))
     means = sums[sampled].sum(axis=1) / sizes[sampled].sum(axis=1)
-    low, high = np.quantile(means, [0.025, 0.975]).tolist()
+    low, high = np.quantile(means, list(levels)).tolist()
     return {"low": low, "high": high, "unit": unit, "groups": len(order)}
 
 
