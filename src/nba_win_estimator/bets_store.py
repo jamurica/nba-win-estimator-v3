@@ -161,6 +161,20 @@ def save(path: Path, changes: Iterable[Change], *, now: datetime, seen: int | No
     return saved
 
 
+def create(path: Path, entries: Iterable[Entry]) -> None:
+    """A new file with these entries and their own times, for the Demo. An existing file is left as it is."""
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(_connect(path, "rwc")) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _create(connection)
+        connection.executemany(
+            "INSERT INTO entries (kind, key, revision, recorded_at_utc, body) VALUES (?, ?, ?, ?, ?)",
+            [(entry.kind, entry.key, entry.revision, text(entry.recorded_at), _json(entry.body)) for entry in entries])
+        connection.execute("COMMIT")
+
+
 def _append(connection: sqlite3.Connection, changes: Sequence[Change], now: datetime,
             seen: int | None) -> tuple[Entry, ...]:
     if not _has_table(connection):

@@ -9,7 +9,7 @@ from bets_world import Bets, World, at
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from nba_win_estimator import bets_store  # noqa: E402
+from nba_win_estimator import app_inputs, bets_store  # noqa: E402
 from nba_win_estimator.app import coupons, ui  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
@@ -312,6 +312,7 @@ def test_the_page_never_touches_the_exports(page):
 
 def test_the_weekly_limit_is_set_on_the_settings_page_and_kept_in_the_bets_file(page):
     page.write()
+    app_inputs.set_input_source(page.folder, app_inputs.APP)
     app = AppTest.from_file(str(MAIN), default_timeout=60).run()
     app.switch_page("app_pages/settings.py")
     fine(app.run())

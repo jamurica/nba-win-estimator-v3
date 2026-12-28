@@ -392,7 +392,7 @@ def test_the_season_range_is_fixed_and_needs_a_few_recent_coupons(world):
     money.pay("m", 1000, at("2026-11-01"))
     shown = money.on("2026-12-10")
     first, again = portfolio.season_range(shown), portfolio.season_range(shown)
-    assert first == again and first.end == portfolio.season_end() and first.recent == 28
+    assert first == again and first.end == portfolio.season_end(shown.day) == date(2027, 4, 11) and first.recent == 28
     further = (first.end - date(2026, 12, 10)).days
     assert first.coupons == further  # One a day.
     mean = shown.balance + further * (0.5 * 1850 - 1000)
@@ -400,6 +400,12 @@ def test_the_season_range_is_fixed_and_needs_a_few_recent_coupons(world):
     assert first.middle == pytest.approx(mean, abs=0.15 * sd)
     assert first.low == pytest.approx(mean - 1.645 * sd, abs=0.2 * sd) and first.high == pytest.approx(mean + 1.645 * sd, abs=0.2 * sd)
     assert portfolio.season_range(portfolio.picture(portfolio.read_account((), world.scores), date(2026, 12, 10))) is None
+
+
+def test_the_season_of_a_date_ends_with_its_own_regular_season():
+    assert portfolio.season_end(date(2026, 1, 17)) == date(2026, 4, 12)
+    assert portfolio.season_end(date(2026, 7, 1)) == date(2027, 4, 11)
+    assert portfolio.season_end(date(2030, 1, 1)) == date(2027, 4, 11)  # The last season the program knows.
 
 
 def test_the_range_never_falls_below_zero(world):

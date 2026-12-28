@@ -442,8 +442,10 @@ class SeasonRange:
     high: int = 0
 
 
-def season_end(season: int = SUPPORTED_SEASON) -> date:
-    return CALENDARS[season].regular_end
+def season_end(day: date) -> date:
+    """The end of the regular season that a date belongs to, or of the last known one."""
+    return min((one.regular_end for one in CALENDARS.values() if one.regular_end >= day),
+               default=CALENDARS[SUPPORTED_SEASON].regular_end)
 
 
 def season_range(shown: Picture) -> SeasonRange | None:
@@ -452,7 +454,7 @@ def season_range(shown: Picture) -> SeasonRange | None:
     The pace is that of the last 28 days, or since the first coupon when that is shorter, but at least 7 days. Further
     coupons are drawn from the recent ones with replacement. Open coupons are played out too. None below 5 recent ones.
     """
-    end = season_end()
+    end = season_end(shown.day)
     recent = [one for one in shown.coupons if shown.day - timedelta(days=RECENT_DAYS) < one.coupon.night <= shown.day]
     if len(recent) < MIN_RECENT or shown.day >= end:
         return None

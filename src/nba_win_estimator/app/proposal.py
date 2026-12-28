@@ -21,15 +21,30 @@ from ..bets_store import Change, Entry
 from ..line_value import LineValue
 from ..q1_market import CONFIRMED
 from . import portfolio
-from .coupons import FUN, PROGRAM, Coupon, Leg, Scores, Settled, automatic, leg_of
+from .coupons import (
+    FUN,
+    OPEN,
+    OWN,
+    PROGRAM,
+    Coupon,
+    Leg,
+    Result,
+    Scores,
+    Settled,
+    automatic,
+    leg_of,
+)
 from .portfolio import Account, Picture
 from .real_chance import (
+    APART,
+    CHECK_BOTH,
     EVEN,
     GROUP,
+    MINE,
     OTHER,
+    SAME,
     Chance,
     GroupState,
-    SecondLine,
     Share,
     chance_of,
     group_states,
@@ -42,7 +57,7 @@ from .real_chance import (
     reading_changes,
 )
 from .real_chance import lowest_odds as _lowest
-from .summary import GRADES, MARKET, ORDER, Book, Line, rank
+from .summary import GRADES, MARKET, Book, Line, nba_today, plain, rank
 
 NO_TAX, TAX_12 = "none", "12"
 TAXES = {NO_TAX: "No tax", TAX_12: "12% tax"}
@@ -52,6 +67,9 @@ MODES = {PER_GAME: "Best per game", PER_DAY: "Best per day"}
 TAX, MODE, FUN_PLAN, BOOKMAKER = "tax", "mode", "fun_plan", "bookmaker"  # Settings in the bets file.
 
 KELLY, CAP = 0.25, 0.02
+# Higher odds than this count as this when the page decides whether a bet pays. Seasons without any edge often show a
+# small move by chance, and at odds near 2.00 every small move would be a bet; so no bet is made below a chance of 51.3%.
+HIGHEST_ODDS = 1.95
 FUN_STAKE, FUN_PER_WEEK = 0.01, 3
 PLN = 100  # Grosz.
 
@@ -99,16 +117,16 @@ class Pick:
 
     @property
     def needed(self) -> float:
-        return needed_chance(self.odds)
+        return needed_chance(min(self.odds, HIGHEST_ODDS))
 
     @property
     def pays(self) -> bool:
         """Whether a single earns money on average at the real odds."""
-        return self.chance.p * self.odds > 1 + 1e-9
+        return self.chance.p * min(self.odds, HIGHEST_ODDS) > 1 + 1e-9
 
     @property
     def pays_before_tax(self) -> bool:
-        return self.chance.p * self.line.odds > 1 + 1e-9
+        return self.chance.p * min(self.line.odds, HIGHEST_ODDS) > 1 + 1e-9
 
     @property
     def order(self) -> tuple:
@@ -225,20 +243,24 @@ class Evening:
     def headline(self) -> str:
         return {NO_GAMES: "No games tonight", NO_LINES: "No lines for tonight yet", DOUBLE: "One double tonight",
                 NOTHING: "Bet nothing more tonight" if self.placed else "Bet nothing tonight",
-                SINGLES: "1 single tonight" if len(self.bets) == 1 else f"{len(self.bets)} singles tonight"}[self.state]
+                SINGLES: "One single tonight" if len(self.bets) == 1 else f"{len(self.bets)} singles tonight"}[self.state]
 
     @property
     def reason(self) -> str:
         """One sentence why."""
         decisions = {pick.decision for pick in self.picks}
+        cost = plain(sum(bet.stake for bet in self.bets) / PLN)
         if self.state == NO_GAMES:
             return "The exports have no game for this NBA date. Daily Update reads the schedule."
         if self.state == NO_LINES:
             return "Enter tonight's lines on the Inputs page and import them; then this page says whether one is worth a bet."
         if self.state == DOUBLE:
-            return "No single pays after the tax, but these two bets together do: the tax is charged once per coupon."
+            return ("After the tax no single pays, but it is charged once per coupon, so these two bets together do; the stake is "
+                    f"{cost}.")
         if self.state == SINGLES:
-            return "Your closing lines, or the gap to another bookmaker, say that the chance is higher than these odds need."
+            return ("Its chance is above what the odds need" if len(self.bets) == 1 else "Their chances are above what the odds need")\
+                + f", and {'it costs' if len(self.bets) == 1 else 'together they cost'} {cost}: a quarter of Kelly, never above 2% of "\
+                "your capital for one coupon."
         if not self.picks:
             return "None of tonight's lines has grade A or B."
         for decision, text in (
@@ -252,7 +274,8 @@ class Evening:
             return "No line of tonight can be bet any more, or not yet: see the reasons below."
         if TAXED in decisions:
             return "A pick has an edge before the tax, but not after it, and there is no second one for a double."
-        return "No pick has a chance above what its odds need. That is the usual answer."
+        return "No pick has a confirmed edge, " + ("so the right stake is 0 PLN." if self.choices.keeps == 1 else
+                                                   "and the tax makes the bar even higher.")
 
 
 def _players(line: Line, book: Book) -> str:
@@ -288,8 +311,6 @@ def _blocked(line: Line, book: Book, now: datetime) -> str:
 
 def known_at(account: Account, moment: datetime) -> Account:
     """The account without coupons placed and results that count from later than ``moment``."""
-    from .coupons import OPEN, Result
-
     return replace(account, coupons=tuple(
         one if one.result.at is None or one.result.at <= moment else replace(one, result=Result(OPEN))
         for one in account.coupons if one.coupon.placed_at <= moment))
@@ -303,8 +324,6 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     Closing lines, results and my own entries from after ``now`` are left out, whatever the exports hold by today.
     ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then.
     """
-    from .summary import nba_today
-
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
     choices = choices or read_choices(entries, night)
@@ -470,8 +489,8 @@ def _takes(leg: Leg, proposed: Leg) -> bool:
     return leg.line <= proposed.line if leg.side == "OVER" else leg.line >= proposed.line
 
 
-def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> Coupon:
-    """The coupon marked with who chose it, by the proposal shown when it was placed.
+def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> tuple[Coupon, str]:
+    """The coupon marked with who chose it, by the proposal shown when it was placed, and the reason in one sentence.
 
     It is the program's only as a whole: the same bets, each at the proposed line or a better one, and real odds that
     are worth taking. The fun plan has no lowest odds. A coupon placed after a tipoff, or without a stored proposal, is
@@ -480,17 +499,39 @@ def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> Coupon:
     found = in_force(entries, coupon.night, coupon.placed_at)
     late = coupon.first_tipoff is not None and coupon.placed_at >= coupon.first_tipoff
     if found is None or late:
-        return replace(coupon, legs=tuple(replace(leg, origin="own", shown={}) for leg in coupon.legs), proposal={})
-    body, origin = found.body, "own"
+        why = "it was placed after its game had started" if late else "no proposal was stored for that evening by then"
+        return replace(coupon, legs=tuple(replace(leg, origin=OWN, shown={}) for leg in coupon.legs), proposal={}), \
+            f"It counts as your own choice: {why}."
+    body, origin, why = found.body, OWN, "This is your own choice. It is kept apart from the program's picks."
     for bet, name in [*((bet, PROGRAM) for bet in body["bets"]), *(((body["fun"], FUN),) if body.get("fun") else ())]:
         proposed = [leg_of(leg) for leg in bet["legs"]]
-        whole = len(proposed) == len(coupon.legs) and all(any(_takes(leg, one) for one in proposed) for leg in coupon.legs)
-        if whole and (name == FUN or coupon.odds >= bet["lowest_odds"] - 0.005):
-            origin = name
-            break
+        if len(proposed) != len(coupon.legs) or not all(any(_takes(leg, one) for one in proposed) for leg in coupon.legs):
+            continue
+        if name == PROGRAM and coupon.odds < bet["lowest_odds"] - 0.005:
+            why = (f"It counts as your own choice: the program takes this bet only at real odds of {bet['lowest_odds']:.2f} or "
+                   "more.")
+            continue
+        origin = name
+        why = "This is the program's proposal." if name == PROGRAM else "This is the coupon of the fun plan."
+        break
     shown = {(leg["fixture_id"], leg["market"], leg["side"]): leg.get("shown") or {} for leg in body["picks"]}
     return replace(coupon, legs=tuple(replace(leg, origin=origin, shown=shown.get((leg.fixture_id, leg.market, leg.side), {}))
-                                      for leg in coupon.legs), proposal={"night": found.key, "revision": found.revision})
+                                      for leg in coupon.legs), proposal={"night": found.key, "revision": found.revision}), why
+
+
+def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue]) -> float:
+    """The chance of a bet I am typing: that of tonight's pick, else one half.
+
+    A line on the coupon that is worse than the one of the pick lowers it. A better one is not trusted to raise it.
+    """
+    pick = next((pick for pick in shown.picks if pick.line.key == (leg.fixture_id, leg.game_date, leg.market)
+                 and pick.line.side == leg.side), None) if shown else None
+    if pick is None or leg.line is None:
+        return EVEN
+    value = values[GROUP[leg.market]]
+    worse = leg.line - pick.chance.line if leg.side == "OVER" else pick.chance.line - leg.line
+    points = pick.chance.move - max(0.0, worse)
+    return EVEN + value.d * max(-value.reach, min(points, value.reach))
 
 
 def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores, now: datetime) -> list[Settled]:
@@ -556,27 +597,22 @@ def distances(shown: Evening, values: Mapping[str, LineValue], default_odds: Map
         odds = prices[len(prices) // 2] if prices else default_odds["full" if group == "full" else "q1"]
         value = values[group]
         both = None if keeps == 1 else needed_move(odds * math.sqrt(keeps), value)
-        rows.append(Distance(state, odds, needed_move(odds * keeps, value), both, value.reach))
+        rows.append(Distance(state, odds, needed_move(min(odds * keeps, HIGHEST_ODDS), value), both, value.reach))
     return rows
 
 
 def second_text(pick: Pick) -> str:
     """What the second line means for a pick, in a few words."""
-    from . import real_chance as rc
-
     chance = pick.chance
     if chance.second is None:
         return ""
     gap = abs(chance.second.line - pick.line.line)
-    return {rc.MINE: "Keep your line, it is better", OTHER: f"Take the other line, {chance.line:.1f}",
-            rc.SAME: "The same line", rc.APART: f"{gap:g} apart, not used: typed more than 10 minutes apart",
-            rc.CHECK_BOTH: f"{gap:g} apart: check both lines again first"}[chance.verdict]
+    return {MINE: "Keep your line, it is better", OTHER: f"Take the line of {chance.book}, {chance.line:.1f}",
+            SAME: f"{chance.second.book} has the same line",
+            APART: f"{gap:g} apart, but not typed within 10 minutes, so it is not used",
+            CHECK_BOTH: f"{gap:g} apart: check both lines again first"}[chance.verdict]
 
 
-def second_lines_open(pick: Pick) -> bool:
-    """Whether a second line can still be typed for a pick."""
-    return pick.decision not in NOT_NOW.values()
-
-
-__all__ = ["ORDER", "Bet", "Choices", "Distance", "Evening", "Pick", "SecondLine", "distances", "evening", "skipped",
-           "store_changes", "with_origin"]
+def can_type(pick: Pick) -> bool:
+    """Whether a second line still makes sense for a pick."""
+    return pick.decision not in (NOT_NOW["started"], NOT_NOW["off"], NOT_NOW["late"])

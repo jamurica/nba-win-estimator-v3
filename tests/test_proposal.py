@@ -105,7 +105,7 @@ def test_the_payout_is_rounded_to_the_grosz():
 def test_without_an_edge_the_answer_is_nothing_with_a_reason():
     shown = Desk().tonight(line(), line(1, "q1_total", value=56.5, grade="B"))
     assert (shown.headline, shown.bets, shown.fun) == ("Bet nothing tonight", (), None)
-    assert set(decisions(shown).values()) == {proposal.NO_EDGE} and "above what its odds need" in shown.reason
+    assert set(decisions(shown).values()) == {proposal.NO_EDGE} and "0 PLN" in shown.reason
 
 
 def test_the_evening_says_when_there_is_no_game_no_line_or_no_good_line():
@@ -122,7 +122,7 @@ def test_the_evening_says_when_there_is_no_game_no_line_or_no_good_line():
 def test_singles_are_counted_in_the_headline():
     desk = Desk()
     one, two = desk.edge(line(), 2), desk.edge(line(1), 3)
-    assert desk.tonight(one).headline == "1 single tonight"
+    assert desk.tonight(one).headline == "One single tonight"
     shown = desk.tonight(one, two)
     assert shown.headline == "2 singles tonight" and [pick.line.fixture_id for pick in shown.picks] == ["bdl:1", "bdl:0"]
 
@@ -147,6 +147,15 @@ def test_a_confirmed_group_gives_singles_at_the_odds_that_pay():
     assert decisions(shown) == {("bdl:0", NIGHT, "full"): proposal.BET, ("bdl:1", NIGHT, "full"): proposal.BET}
     weak = Desk().tonight(line(odds=1.70), clv=rows)
     assert weak.bets == () and weak.picks[0].decision == proposal.NO_EDGE
+
+
+@pytest.mark.parametrize("odds", [2.0, 2.2])
+def test_high_odds_alone_are_no_edge(odds):
+    desk = Desk()
+    plain, small = line(odds=odds), desk.edge(line(1, odds=odds), 0.5)  # 50% and 51.1%.
+    shown = desk.tonight(plain, small)
+    assert shown.bets == () and {pick.needed for pick in shown.picks} == {1 / 1.95}
+    assert len(desk.tonight(desk.edge(line(2, odds=odds), 1)).bets) == 1
 
 
 def test_a_q1_group_does_not_help_the_full_game():
@@ -338,7 +347,7 @@ def place(desk, bet, key=None, now=None, *, payout=None):
     body = bet.body
     made = coupons.make_coupon(key or f"c{len(desk.entries)}", [coupons.leg_of(leg) for leg in body["legs"]], body["stake"] / 100,
                                (payout or body["payout"]) / 100, now, estimated=False, scores=desk.world.scores, now=now)
-    made = proposal.with_origin(made, desk.entries)
+    made, _ = proposal.with_origin(made, desk.entries)
     desk.save([bets_store.Change(bets_store.COUPON, made.key, made.body())], now)
     return next(one for one in coupons.read_coupons(desk.entries) if one.key == made.key)
 
@@ -411,15 +420,15 @@ def test_a_worse_line_odds_too_low_or_another_side_is_my_own_choice(change, payo
     leg = replace(desk.world.leg(0, NIGHT), **change)
     made = coupons.make_coupon("c", [leg], 20, payout, NOW + timedelta(minutes=1), estimated=False, scores=desk.world.scores,
                                now=NOW + timedelta(minutes=1))
-    assert proposal.with_origin(made, desk.entries).origin == origin
+    assert proposal.with_origin(made, desk.entries)[0].origin == origin
 
 
 def test_without_a_stored_proposal_or_before_it_the_coupon_is_my_own():
     desk = Desk()
     made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, 39, NOW, estimated=False, scores=desk.world.scores, now=NOW)
-    assert proposal.with_origin(made, desk.entries).origin == OWN
+    assert proposal.with_origin(made, desk.entries)[0].origin == OWN
     desk.show(desk.edge(line(), 3), now=NOW + timedelta(minutes=30))
-    assert proposal.with_origin(made, desk.entries).origin == OWN
+    assert proposal.with_origin(made, desk.entries)[0].origin == OWN
 
 
 def test_a_forgotten_coupon_follows_the_proposal_of_its_evening_never_a_new_one():
@@ -428,7 +437,7 @@ def test_a_forgotten_coupon_follows_the_proposal_of_its_evening_never_a_new_one(
     later = at("2027-02-12", "10:00")
     placed, estimated = coupons.default_placed(DAY, desk.world.scores, later)
     made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, 39, placed, estimated=estimated, scores=desk.world.scores, now=later)
-    marked = proposal.with_origin(made, desk.entries)
+    marked, _ = proposal.with_origin(made, desk.entries)
     assert marked.origin == PROGRAM and marked.proposal["revision"] == 1
     assert [one for one in desk.entries if one.kind == bets_store.PROPOSAL][-1].revision == 1
 
@@ -438,7 +447,7 @@ def test_a_coupon_placed_after_tipoff_is_my_own():
     desk.show(desk.edge(line(), 3))
     late = TIP + timedelta(minutes=5)
     made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, 39, late, estimated=False, scores=desk.world.scores, now=late)
-    assert proposal.with_origin(made, desk.entries).origin == OWN
+    assert proposal.with_origin(made, desk.entries)[0].origin == OWN
 
 
 def test_one_leg_of_a_proposed_double_is_not_the_proposal():
@@ -446,7 +455,7 @@ def test_one_leg_of_a_proposed_double_is_not_the_proposal():
     shown = desk.show(*[desk.edge(line(number, odds=1.92), 3) for number in range(2)], choices=TAX)
     leg = coupons.leg_of(shown.bets[0].body["legs"][0])
     made = coupons.make_coupon("c", [leg], 10, 17, NOW, estimated=False, scores=desk.world.scores, now=NOW)
-    marked = proposal.with_origin(made, desk.entries)
+    marked, _ = proposal.with_origin(made, desk.entries)
     assert marked.origin == OWN and marked.legs[0].shown["decision"] == proposal.IN_DOUBLE
     assert place(desk, shown.bets[0]).origin == PROGRAM
 
@@ -559,7 +568,7 @@ def expected(rows, capital, used, limit, keeps, per_day):
     ordered = sorted(rows, key=lambda row: (-round(row["p"], 9), "ABC".index(row["grade"]), -row["ev"], row["place"], row["tip"],
                                             row["game"]))
     room, found = max(0, limit - used), []
-    paying = [row for row in ordered if row["p"] * row["odds"] * keeps > 1 + 1e-9]
+    paying = [row for row in ordered if row["p"] > 1 / min(1.95, row["odds"] * keeps) + 1e-9]
     seen = set()
     firsts = [row for row in paying if not (row["game"] in seen or seen.add(row["game"]))]
     for row in firsts[:1] if per_day else firsts:
@@ -571,7 +580,7 @@ def expected(rows, capital, used, limit, keeps, per_day):
     if paying or per_day:
         return found
     seen = set()
-    legs = [row for row in ordered if row["p"] * row["odds"] > 1 + 1e-9 and not (row["game"] in seen or seen.add(row["game"]))][:2]
+    legs = [row for row in ordered if row["p"] > 1 / min(1.95, row["odds"]) + 1e-9 and not (row["game"] in seen or seen.add(row["game"]))][:2]
     if len(legs) == 2:
         chance, odds = legs[0]["p"] * legs[1]["p"], legs[0]["odds"] * legs[1]["odds"] * keeps
         if chance * odds > 1 + 1e-9:
@@ -614,6 +623,33 @@ def test_stakes_and_choice_agree_with_an_independent_calculation():
         assert all(stake <= 2 * capital for _, stake in got)
         assert len({key[0] for keys, _ in got for key in keys}) == sum(len(keys) for keys, _ in got)
     assert {(0, False, False, False), (1, True, False, False), (2, False, True, False), (1, False, False, True)} <= kinds
+
+
+def test_the_reason_of_an_own_choice_is_told():
+    desk = Desk()
+    desk.show(desk.edge(line(), 3))
+
+    def why(payout, placed=NOW):
+        made = coupons.make_coupon("c", [desk.world.leg(0, NIGHT)], 20, payout, placed, estimated=False, scores=desk.world.scores,
+                                   now=max(NOW, placed))
+        return proposal.with_origin(made, desk.entries)[1]
+
+    assert why(39) == "This is the program's proposal."
+    assert "only at real odds of 1.77 or more" in why(35)
+    assert "no proposal was stored" in why(39, NOW - timedelta(hours=1)) and "after its game had started" in why(39, TIP)
+
+
+def test_the_chance_of_a_typed_bet_follows_tonights_pick_and_a_worse_line_lowers_it():
+    desk = Desk()
+    shown = desk.tonight(desk.edge(line(), 2))
+    leg = desk.world.leg(0, NIGHT)
+
+    def chance(**change):
+        return proposal.leg_chance(replace(leg, **change), shown, VALUES)
+
+    assert chance() == pytest.approx(0.544) and chance(line=221.5) == pytest.approx(0.522)
+    assert chance(line=210.5) == chance() and chance(line=250.5) == pytest.approx(0.5 - 0.11)
+    assert chance(side="UNDER") == chance(market="q1_total", line=56.5) == 0.5 == proposal.leg_chance(leg, None, VALUES)
 
 
 def test_the_distance_to_an_edge_is_shown_for_each_group():
