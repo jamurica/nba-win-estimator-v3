@@ -163,6 +163,8 @@ In **Model comparison** and the ensemble total PIT table, a *Source* column tell
 
 The **Promised and real** tab shows, for the lines graded A or B that won or lost, the average win rate their prices promised, the real win rate and the number of lines, by market. Pushes are counted apart. Below 100 lines the row says *No conclusion*. Later, a promise above the whole 95% range of the real rate means that the prices promise too much. The table describes: no price or grade follows from it. [Promised against real](METHODOLOGY.md#promised-against-real)
 
+![Promised and real win rates on the Demo data](user-guide-assets/app-evaluation-promised.png)
+
 The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the pricing method and the market; the table has one row per model-signal segment (A, B, A+B, PASS) with:
 
 - the lines, those with a closing line and those without;
@@ -505,7 +507,7 @@ Saving inputs is refused as well until the run ends.
 
 ![Operations page on the Demo data](user-guide-assets/app-operations.png)
 
-![The step of Train Ensemble Candidate with the recipe, on the Demo data](user-guide-assets/app-operations-recipe.png)
+![The step of Train Ensemble Candidate with invented games: the last date of the training data and the games left out](user-guide-assets/app-operations-recipe.png)
 
 **After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
