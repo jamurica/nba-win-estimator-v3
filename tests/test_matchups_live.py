@@ -396,3 +396,34 @@ def test_the_import_of_statuses_names_a_failed_step_and_keeps_its_own_result(mon
     text, result = control_panel._q1_operation(tmp_path, "q1", date(2027, 1, 10), {"controls": {}}, {}, confirmed=False)
     assert text == "3 Q1 input revisions recorded, 0 input issues, 1 settled Q1 lines. Not saved {'build': False}"
     assert {name: result[name] for name in counts} == counts
+
+
+def test_a_box_with_a_missing_statistic_costs_one_team_game_only(monkeypatch, tmp_path):
+    """One bad row of the source must not switch the page off for the season."""
+    import duckdb
+
+    from nba_win_estimator import q1_data, v40_data
+
+    day, path = date(2026, 11, 3), tmp_path / "boxes.parquet"
+    columns = (*player_props_data.COLUMNS, "steals", "blocks", "reason")
+    rows = [(day, 0, team, f"{team}{i}", "G", 30, 20, 5, 4, 2, 15, 4, 1, 2, None if (team, i) == ("AAA", 3) else 1, 1, None)
+            for team in ("AAA", "BBB") for i in range(6)]
+    with duckdb.connect() as connection:
+        connection.execute("CREATE TABLE p (" + ", ".join(
+            f"{name} {'DATE' if name == 'game_date' else 'VARCHAR' if name in ('team_abbreviation', 'athlete_id', 'athlete_position_abbreviation', 'reason') else 'DOUBLE'}"
+            for name in columns) + ")")
+        connection.executemany(f"INSERT INTO p VALUES ({', '.join('?' * len(columns))})", rows)
+        connection.execute(f"COPY p TO '{path.as_posix()}' (FORMAT parquet)")
+    lines = {team: SimpleNamespace(lines=[SimpleNamespace(played=True, athlete_id=f"{team}{i}", minutes=30, points=20,
+                                                          starter=i < 5) for i in range(6)]) for team in ("AAA", "BBB")}
+    monkeypatch.setattr(q1_data, "_player_manifest_path", lambda *_: path)
+    monkeypatch.setattr(q1_data, "_read_player_manifest", lambda *_: {"asset": {"sha256": "x"}})
+    monkeypatch.setattr(q1_data, "_snapshot_path", lambda *_: path)
+    monkeypatch.setattr(q1_data, "_row_team", lambda row: row["team_abbreviation"])
+    monkeypatch.setattr(q1_data, "q1_labels", lambda *_: (None, None))
+    monkeypatch.setattr(q1_data, "load_player_boxes", lambda *_: ({("g", team): box for team, box in lines.items()}, None))
+    monkeypatch.setattr(v40_data, "load_advanced", lambda *_: None)
+    game = SimpleNamespace(game_id="g", game_date=day, season_end_year=2027, home_team_id="AAA", away_team_id="BBB",
+                           stage="regular", neutral_site=False)
+    match, = stored.season_matches(tmp_path, [game], 2027)
+    assert set(match.boxes) == {"BBB"} and match.boxes["BBB"].players[0].stats == (20, 5, 4, 2, 2)

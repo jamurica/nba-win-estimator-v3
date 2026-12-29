@@ -32,7 +32,8 @@ BLOWOUT_TEXT = (
 POSITION_TEXT = (
     "The expected change against a normal game of that team: its own usual pace and an average opponent. What a defence allows "
     "to one position did not improve any forecast, so guards, forwards and centres show the number of the whole team. A "
-    "stronger colour is a bigger change, up or down. It is never a hint to bet."
+    "stronger colour is a bigger change, up or down. It is never a hint to bet. For assists the real change in 2025-26 was "
+    "about 1.5 times the one shown."
 )
 
 

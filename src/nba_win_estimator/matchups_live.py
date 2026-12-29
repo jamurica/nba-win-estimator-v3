@@ -69,9 +69,15 @@ MIN_EVALUATED = 500  # Player-games before Evaluation draws any conclusion.
 
 # The spread of each forecast for 2026-27: a and b of the variance m + a * m^b, fitted on the forecasts of 2020-21 to
 # 2025-26 (summary.json of the study's last stage).
-SHAPES: dict[str, tuple[float, float]] = {}
-RANGES: tuple[str, ...] = ()  # The statistics whose 80% range held in 2025-26.
-CHANCES: tuple[int, ...] = ()  # The blowout limits whose chance passed; the others show the league's share.
+SHAPES: dict[str, tuple[float, float]] = {
+    "PTS": (5.788990422043703, 0.6562171342705823),
+    "REB": (0.1699356728034499, 1.4046440036263452),
+    "AST": (0.17367096799858492, 1.180696232128393),
+    "3PM": (0.21011149836684098, 0.7502807681204449),
+    "STOCKS": (0.13543370106210828, 0.0),
+}
+RANGES: tuple[str, ...] = ("PTS", "REB", "AST", "3PM", "STOCKS")  # The statistics whose 80% range held in 2025-26.
+CHANCES: tuple[int, ...] = (20,)  # The blowout limits whose chance passed; the others show the league's share.
 
 EVALUATION_KEY = "players"
 Rows = Mapping[str, np.ndarray]

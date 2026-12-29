@@ -162,7 +162,8 @@ else:
                 st.dataframe(pd.DataFrame(show.moved_rows(player, case)), hide_index=True, width="stretch",
                              alt=f"The steps from the average of {player['athlete_name']} to his forecast")
             st.caption("In units of each statistic. The position of the defence is not a step, because it did not pass its "
-                       "test. \"Other inputs\" is what the model adds beyond the simple formula.")
+                       "test. \"Other inputs\" is what the model adds beyond the simple formula. For steals + blocks the "
+                       "opponent mattered about 1.3 times as much as the pace and opponent steps say.")
 st.caption(f"Saved {last.recorded_at.astimezone(ui.WARSAW):%Y-%m-%d %H:%M} Poland time · player boxes through "
            f"{game['boxes_through'] or '–'} · method {game['method']}")
 

@@ -30,7 +30,6 @@ from .matchups_data import (
     TARGETS,
     BoxPlayer,
     MatchupState,
-    extra_columns,
     first_pace,
     player_rows,
     stack,
@@ -109,7 +108,10 @@ def finished_games(data_dir: Path, season: int) -> list:
 
 
 def season_matches(data_dir: Path, games: Iterable, season: int) -> list[Match]:
-    """The validated matches of one season with steals + blocks, as ``matchups_data.load`` builds them for all."""
+    """The validated matches of one season with steals + blocks, as ``matchups_data.load`` builds them for all.
+
+    A team box with a missing statistic counts as no box, so one bad row of the source costs one game and not the season.
+    """
     import duckdb
 
     from .q1_data import (
@@ -134,10 +136,10 @@ def season_matches(data_dir: Path, games: Iterable, season: int) -> list[Match]:
     labels, _ = q1_labels(data_dir, games, advanced)
     boxes, _ = load_player_boxes(data_dir, games, advanced, labels)
     path = _snapshot_path(root, _read_player_manifest(root, season)["asset"]["sha256"], _player_asset(season))
-    extra = extra_columns(path)
+    columns = (*COLUMNS, "steals", "blocks")
     settings = {"autoinstall_known_extensions": "false", "autoload_known_extensions": "false", "threads": "1"}
     with duckdb.connect(":memory:", config=settings) as connection:
-        found = connection.execute(f"SELECT {', '.join(COLUMNS)} FROM read_parquet(?) WHERE minutes > 0",
+        found = connection.execute(f"SELECT {', '.join(columns)} FROM read_parquet(?) WHERE minutes > 0",
                                    [str(path)]).fetchall()
         idle = connection.execute("SELECT game_date, team_id, team_abbreviation, athlete_id, reason FROM read_parquet(?) "
                                   "WHERE coalesce(minutes, 0) = 0 AND athlete_id IS NOT NULL", [str(path)]).fetchall()
@@ -150,7 +152,7 @@ def season_matches(data_dir: Path, games: Iterable, season: int) -> list[Match]:
 
     raw = {}
     for values in found:
-        row = dict(zip(COLUMNS, values, strict=True))
+        row = dict(zip(columns, values, strict=True))
         if team := team_of(row["team_id"], row["team_abbreviation"]):
             raw[(str(row["game_date"])[:10], team, str(row["athlete_id"]))] = row
     listed: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -171,15 +173,19 @@ def season_matches(data_dir: Path, games: Iterable, season: int) -> list[Match]:
                 row = raw[(day, team, line.athlete_id)]
                 if row["minutes"] != line.minutes or row["points"] != line.points:
                     raise ModelError(f"Statistics of {game.game_id} do not match the validated box")
-                stocks, labelled = extra[(day, team, line.athlete_id)]
+                numbers = [row[name] for name in columns if name not in COLUMNS[:5]]
+                if any(value is None or not np.isfinite(float(value)) for value in numbers):
+                    players = []
+                    break
                 stats = (float(row["points"]), float(row["rebounds"]), float(row["assists"]),
-                         float(row["three_point_field_goals_made"]), stocks)
+                         float(row["three_point_field_goals_made"]), float(row["steals"]) + float(row["blocks"]))
                 possessions = float(row["field_goals_attempted"] + 0.44 * row["free_throws_attempted"]
                                     - row["offensive_rebounds"] + row["turnovers"])
-                if not np.isfinite([*stats, possessions]).all():
-                    raise ModelError(f"Missing statistics in {game.game_id}")
-                players.append(BoxPlayer(line.athlete_id, position_group(row["athlete_position_abbreviation"]),
-                                         float(line.minutes), bool(line.starter), stats, possessions, labelled))
+                label = row["athlete_position_abbreviation"]
+                players.append(BoxPlayer(line.athlete_id, position_group(label), float(line.minutes), bool(line.starter),
+                                         stats, possessions, bool(str(label or "").strip())))
+            if not players:
+                continue
             valid[team] = TeamBox(team, tuple(players), frozenset(listed[(day, team)]))
         matches.append(Match(game.game_id, game.game_date, season, game.home_team_id, game.away_team_id,
                              game.stage == "regular" and not game.neutral_site, valid))
