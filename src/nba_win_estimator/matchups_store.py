@@ -116,20 +116,35 @@ def read(path: Path, kind: str, keys: Iterable[str] | None = None) -> tuple[Entr
     The file is opened for writing although nothing is written: SQLite must be able to undo a save that a crash cut
     short.
     """
+    query = f"SELECT {_COLUMNS} FROM entries WHERE kind = ?"
+    if keys is None:
+        rows = _rows(path, query, [(kind,)])
+    else:
+        rows = _rows(path, f"{query} AND key = ?", [(kind, key) for key in sorted(set(keys))])
+    return tuple(sorted(map(_entry, rows), key=lambda entry: entry.id))
+
+
+def _rows(path: Path, query: str, arguments: Iterable[tuple]) -> list[tuple]:
     if not path.is_file():
-        return ()
-    query, chosen = f"SELECT {_COLUMNS} FROM entries WHERE kind = ?", None if keys is None else sorted(set(keys))
+        return []
     try:
         with closing(_connect(path, "rw")) as connection:
             if not _has_table(connection):
-                return ()
-            if chosen is None:
-                rows = connection.execute(f"{query} ORDER BY id", (kind,)).fetchall()
-            else:
-                rows = [row for key in chosen for row in connection.execute(f"{query} AND key = ? ORDER BY id", (kind, key))]
+                return []
+            return [row for values in arguments for row in connection.execute(query, values)]
     except sqlite3.Error as error:
         raise _plain(path, error) from error
-    return tuple(sorted(map(_entry, rows), key=lambda entry: entry.id))
+
+
+def read_keys(path: Path, kind: str) -> set[str]:
+    """The keys of one kind without their bodies, which are large for whole games."""
+    return {row[0] for row in _rows(path, "SELECT DISTINCT key FROM entries WHERE kind = ?", [(kind,)])}
+
+
+def read_latest(path: Path, kind: str, keys: Iterable[str]) -> dict[str, Entry]:
+    """The newest revision of the given keys. The earlier revisions are not read."""
+    query = f"SELECT {_COLUMNS} FROM entries WHERE kind = ? AND key = ? ORDER BY revision DESC LIMIT 1"
+    return {row[2]: _entry(row) for row in _rows(path, query, [(kind, key) for key in sorted(set(keys))])}
 
 
 def latest(entries: Iterable[Entry]) -> dict[str, Entry]:

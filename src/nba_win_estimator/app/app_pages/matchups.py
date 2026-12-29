@@ -9,7 +9,8 @@ from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.matchups_data import TARGETS
-from nba_win_estimator.matchups_player_model import progress
+from nba_win_estimator.matchups_player_model import missing_boxes, progress
+from nba_win_estimator.player_status import player_key
 
 STRONG = 0.08  # A change of 8% has the darkest background.
 
@@ -67,12 +68,16 @@ except matchups_store.MatchupsError as error:
 last = matchups_store.before(saved, {key: utc_datetime(saved[-1].body["tipoff_utc"])}).get(key) if saved else None
 if last is None:
     now = progress(current.data_dir)
-    if not now.ready and not current.demo:
+    if not now.ready and not current.demo and (missing := missing_boxes(current.data_dir)):
+        st.info(f"Player forecasts need the player box scores of earlier seasons, and {len(missing)} of them are not on this "
+                f"computer: {', '.join(f'{year - 1}-{year % 100:02d}' for year in missing)}.", title="No player forecasts",
+                icon=":material/inventory_2:")
+    elif not now.ready and not current.demo:
         st.info(f"The player model of this season is being prepared: step {now.done} of {now.steps}. Every Daily Update "
-                "goes on with it for up to 45 seconds. The guide shows how to finish it at once.",
+                "goes on with it for up to 40 seconds. The guide shows how to finish it at once.",
                 title="Not ready yet", icon=":material/hourglass_top:")
     else:
-        st.info("No matchup was saved for this game before tipoff. Daily Update saves regular-season games of its date.")
+        st.info("No matchup is saved for this game. Daily Update saves the regular-season games of its date before tipoff.")
     st.stop()
 game = last.body
 typed = app_inputs.load_games(current.data_dir, day).get(chosen["fixture_id"]) or {}
@@ -130,9 +135,10 @@ if not team["players"]:
     st.info("No player list was there when these numbers were saved.")
 else:
     with right:
-        place = st.selectbox("Player", range(len(team["players"])), key=f"matchups_player_{key}_{team['team']}",
-                             format_func=lambda i: show.player_label(team["players"][i]))
-    player = team["players"][place]
+        # The options are players, not places: an operation can save another order while the page is open.
+        people = {player_key(row): row for row in team["players"]}
+        player = people[st.selectbox("Player", list(people), key=f"matchups_player_{key}_{team['team']}",
+                                     format_func=lambda who: show.player_label(people[who]))]
     st.caption(show.lineup_text(team))
     if text := show.returning(player):
         st.warning(text, title="Back from a long absence", icon=":material/personal_injury:")
@@ -185,11 +191,12 @@ def _saved(message: str) -> None:
 if moment >= utc_datetime(game["tipoff_utc"]):
     st.caption("This game has started, so no new line can be entered for it.")
 else:
-    listed = [(row, side) for side in game["teams"].values() for row in side["players"] if row.get("athlete_id")]
+    listed = {row["athlete_id"]: (row, side) for side in game["teams"].values() for row in side["players"]
+              if row.get("athlete_id")}
     with st.form(f"matchups_line_{key}", clear_on_submit=True):
         first, second = st.columns(2)
         with first:
-            who = st.selectbox("Player", range(len(listed)), index=None, key="matchups_line_player", disabled=not writable,
+            who = st.selectbox("Player", list(listed), index=None, key="matchups_line_player", disabled=not writable,
                                format_func=lambda i: f"{listed[i][0]['athlete_name']} ({listed[i][1]['team']})")
         with second:
             what = st.selectbox("Statistic", TARGETS, format_func=show.LABELS.get, key="matchups_line_statistic",
@@ -203,7 +210,7 @@ else:
                                    key="matchups_line_under", disabled=not writable)
         if st.form_submit_button("Save line", icon=":material/save:", disabled=not writable):
             try:
-                if who is None:
+                if who not in listed:
                     raise matchups_lines.LineError("Choose a player")
                 matchups_lines.enter(current.data_dir, game, listed[who][0], what, line, over, under, now=ui.now())
             except ValueError as error:
@@ -212,7 +219,11 @@ else:
                 _saved("Line saved")
     st.caption("Typing the same player and statistic again corrects the line. The earlier entry stays in the file.")
 
-rows = matchups_lines.read_table(current.data_dir)
+try:
+    rows = matchups_lines.read_table(current.data_dir)
+except matchups_store.MatchupsError as error:
+    st.error(str(error))
+    st.stop()
 if rows:
     shown = st.radio("Show", ["This game", "All lines"], horizontal=True, key="matchups_lines_shown")
     part = [row for row in rows if shown == "All lines" or row["game_key"] == key]
@@ -223,12 +234,12 @@ if rows:
         key="matchups_lines", alt="My player lines next to the forecasts, the closing lines and what the players did")
     st.caption(f"{sum(row['pair'] for row in rows)} of {matchups_lines.FIRST_READING} pairs for the first reading. A pair is "
                "a line with a closing line, a forecast saved before it, and a player who played.")
-    mine = {f"{row['athlete_name']}, {show.LABELS[row['statistic']]} {row['line']:g}": row
-            for row in rows if row["game_key"] == key}
+    mine = {row["key"]: row for row in rows if row["game_key"] == key}
     if mine and writable:
         started = moment >= utc_datetime(game["tipoff_utc"])
         with st.expander("Enter a closing line" if started else "Withdraw a line"):
-            picked = mine[st.selectbox("Line", list(mine), key=f"matchups_pick_{key}")]
+            picked = mine[st.selectbox("Line", list(mine), key=f"matchups_pick_{key}", format_func=lambda i: (
+                f"{mine[i]['athlete_name']}, {show.LABELS[mine[i]['statistic']]} {mine[i]['line']:g}"))]
             closing = st.number_input("Closing line", value=picked["closing"], min_value=0.0, step=0.5, format="%.1f",
                                       key=f"matchups_closing_{picked['key']}") if started else None
             if st.button("Save closing line" if started else "Withdraw this line", key="matchups_change"):

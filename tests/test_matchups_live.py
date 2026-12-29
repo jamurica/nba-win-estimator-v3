@@ -91,6 +91,9 @@ def test_a_finished_model_replaces_its_steps_and_a_damaged_one_is_refused(model_
         np.savez(stream, **found)
     with pytest.raises(stored.ModelError, match="damaged"):
         stored.load_model(tmp_path, SEASON)
+    copy.write_bytes(path.read_bytes()[:20_000])  # A copy that was cut short.
+    with pytest.raises(stored.ModelError, match=f"{path.name} cannot be read"):
+        stored.load_model(tmp_path, SEASON)
     copy.write_bytes(b"nothing")
     with pytest.raises(stored.ModelError, match="cannot be read"):
         stored.load_model(tmp_path, SEASON)
@@ -264,13 +267,15 @@ def world(model, model_dir, matches, tmp_path, monkeypatch):
     monkeypatch.setattr(live, "progress", lambda folder: stored.progress(folder, SEASON))
     monkeypatch.setattr(live, "season_matches", lambda folder, games, season: list(box.finished))
     monkeypatch.setattr(player_props_data, "current_games", lambda folder: [])
-    monkeypatch.setattr(live, "games_ahead", lambda output, now: [r for r in rows if now < tipoff])
-    monkeypatch.setattr(forecast_ledger, "read_snapshot", lambda path: SimpleNamespace(fixtures=[
-        {**r, "stage": "regular", "neutral_site": False, "season_end_year": SEASON} for r in rows]))
+    box.fixtures = [{**r, "stage": "regular", "neutral_site": False, "season_end_year": SEASON,
+                     "fixture_state": "scheduled"} for r in rows]
+    monkeypatch.setattr(live, "missing_boxes", lambda folder: [])
+    monkeypatch.setattr(live, "games_ahead", lambda output: [dict(r) for r in rows])
+    monkeypatch.setattr(forecast_ledger, "read_snapshot", lambda path: SimpleNamespace(fixtures=box.fixtures))
     monkeypatch.setattr(live, "_residuals", lambda folder, versions: {"e": np.linspace(-30, 30, 61)})
-    monkeypatch.setattr(live.q1_live, "stored_lists", lambda output: [
-        {**item, "fixture_id": m.game_id, "game_date": m.day.isoformat(), "side": side} for m in tonight
-        for side, team in (("home", m.home), ("away", m.away)) for item in listed(team)])
+    box.lists = [{**item, "fixture_id": m.game_id, "game_date": m.day.isoformat(), "side": side} for m in tonight
+                 for side, team in (("home", m.home), ("away", m.away)) for item in listed(team)]
+    monkeypatch.setattr(live.q1_live, "stored_lists", lambda output: box.lists)
     monkeypatch.setattr(app_inputs, "load_games", lambda folder, day: box.inputs)
     box.run = lambda: live.step(tmp_path, tmp_path, build=False, moment=lambda: box.now)
     box.read = lambda kind: matchups_store.read(matchups_store.store_path(tmp_path), kind)
@@ -302,7 +307,58 @@ def test_a_game_of_the_same_date_changes_nothing(world):
     assert len(entries) == 1 or entries[0].body["teams"] == entries[1].body["teams"]
 
 
-def test_a_traded_player_is_forecast_for_his_new_team(world, monkeypatch):
+@pytest.mark.parametrize("change", [
+    {"fixture_state": "postponed"}, {"fixture_state": "in_progress"}, {"game_date": "2027-04-01"},
+    {"tipoff_utc": "2020-01-01T00:00:00+00:00"}, {"tipoff_utc": None}, {"neutral_site": True}, {"stage": "postseason"},
+    {"season_end_year": SEASON - 1}])
+def test_the_journal_decides_whether_a_game_is_still_ahead(world, change):
+    """The export keeps the tipoff of the day a forecast was issued, also for a moved or postponed game."""
+    world.fixtures[0].update(change)
+    assert world.run() == {} and {e.key for e in world.read(GAME)} == {world.keys[1]}
+
+
+def test_a_later_tipoff_of_the_journal_is_saved(world):
+    later = (world.tipoff + timedelta(hours=2)).isoformat()
+    world.fixtures[0]["tipoff_utc"] = later
+    world.now = world.tipoff + timedelta(hours=1)
+    world.run()
+    entry, = world.read(GAME)
+    assert entry.body["tipoff_utc"] == later
+
+
+@pytest.mark.parametrize("status", ["Out", "Uncertain"])
+def test_a_typed_status_counts_after_the_player_left_the_list(world, status):
+    game = world.tonight[0]
+    world.inputs = {game.game_id: {"fixture_id": game.game_id, "game_date": game.day.isoformat(), "home_team_id": game.home,
+                                   "away_team_id": game.away, "home_checked": True,
+                                   "home_players": typed(game.home, **{f"{game.home}0": status})}}
+    world.run()
+    world.lists = [row for row in world.lists if row["athlete_id"] != f"{game.home}0"]
+    world.run()
+    first, second = (e.body["teams"]["home"] for e in world.read(GAME) if e.key == world.keys[0])
+    assert first["statuses"] == second["statuses"] == [[f"{game.home} 0", status]] and first["given"] == second["given"]
+    forecasts = [{row["athlete_id"]: row.get("forecast") for row in team["players"]} for team in (first, second)]
+    assert forecasts[0] == forecasts[1]
+
+
+def test_only_forecasts_of_the_present_method_are_evaluated(world, monkeypatch):
+    world.run()
+    world.finished.extend(world.tonight)
+    world.now = world.tipoff + timedelta(hours=14)
+    monkeypatch.setattr(live, "METHOD", "matchups-2")
+    world.run()
+    evaluation = world.read(EVALUATION)[-1].body
+    assert evaluation["method"] == "matchups-2" and evaluation["player_games"] == 0 and not evaluation["rows"]
+
+
+def test_without_the_older_boxes_nothing_fails(world, monkeypatch):
+    monkeypatch.setattr(live, "progress", lambda folder: stored.Progress(0, 13))
+    monkeypatch.setattr(live, "missing_boxes", lambda folder: [2019])
+    monkeypatch.setattr(live, "prepare", lambda *_, **__: pytest.fail("the build must not start"))
+    assert live.step(world.dir, world.dir, build=True, moment=lambda: world.now) == {} and world.read(GAME) == ()
+
+
+def test_a_traded_player_is_forecast_for_his_new_team(world):
     game = world.tonight[0]
     star, old = f"{game.home}0", game.home
     new = game.away
@@ -316,11 +372,9 @@ def test_a_traded_player_is_forecast_for_his_new_team(world, monkeypatch):
                 boxes[new] = replace(boxes[new], players=(*boxes[new].players, player(star, 0, np.random.default_rng(number))))
         moved.append(replace(match, boxes=boxes))
     world.finished = moved
-    lists = live.q1_live.stored_lists(None)
-    lists = [row for row in lists if row["athlete_id"] != star] + [
+    world.lists = [row for row in world.lists if row["athlete_id"] != star] + [
         {"athlete_id": star, "athlete_name": star, "player_group": "core", "fixture_id": game.game_id,
          "game_date": game.day.isoformat(), "side": "away"}]
-    monkeypatch.setattr(live.q1_live, "stored_lists", lambda output: lists)
     assert world.run() == {}
     body = next(e.body for e in world.read(GAME) if e.key == world.keys[0])
     row = next(row for row in body["teams"]["away"]["players"] if row["athlete_id"] == star)
@@ -364,7 +418,7 @@ def test_nothing_is_saved_while_the_model_is_being_built(world, monkeypatch):
 
 
 def test_a_long_build_leaves_no_time_for_forecasts(world, monkeypatch):
-    ticks = iter((0.0, 41.0))
+    ticks = iter((0.0, 26.0))
     monkeypatch.setattr(live, "prepare", lambda *args, **options: None)
     assert live.step(world.dir, world.dir, build=True, moment=lambda: world.now, clock=lambda: next(ticks)) == {}
     assert world.read(GAME) == ()
@@ -377,9 +431,9 @@ def test_games_ahead_come_from_the_daily_export(tmp_path):
            "away_team_id": "NYK", "fixture_id": "bdl:1", "ensemble_margin": "5.25", "ensemble_version": "v"}
     forecast_ledger.write_csv(tmp_path / v40_daily_view.DAILY_ENSEMBLE_FILE, v40_daily_view.DAILY_ENSEMBLE_COLUMNS,
                               [row, {**row, "row_type": "status"}, {**row, "tipoff_pl": "2027-01-10T01:00:00"}])
-    games = live.games_ahead(tmp_path, datetime(2027, 1, 10, 12, tzinfo=UTC))
-    assert [(g["tipoff_utc"], g["margin"]) for g in games] == [("2027-01-11T00:00:00+00:00", 5.25)]
-    assert live.games_ahead(tmp_path / "nothing", datetime.now(UTC)) == []
+    games = live.games_ahead(tmp_path)
+    assert [(g["fixture_id"], g["margin"], g["ensemble"]) for g in games] == [("bdl:1", 5.25, "v")] * 2
+    assert live.games_ahead(tmp_path / "nothing") == []
 
 
 def test_the_fictional_league_is_the_one_the_tests_expect(matches):

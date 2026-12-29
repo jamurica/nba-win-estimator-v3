@@ -136,3 +136,33 @@ def test_the_backup_is_a_checked_copy(tmp_path):
     matchups_store.save(path, [Change(GAME, KEY, body())], now=NOW)
     matchups_store.backup(path, tmp_path / "copy" / "file.sqlite3")
     assert matchups_store.read(tmp_path / "copy" / "file.sqlite3", GAME) == matchups_store.read(path, GAME)
+
+
+def test_keys_and_newest_revisions_are_read_without_the_rest(tmp_path):
+    path = path_of(tmp_path)
+    assert matchups_store.read_keys(path, GAME) == set() and matchups_store.read_latest(path, GAME, [KEY]) == {}
+    matchups_store.save(path, [Change(GAME, KEY, {"a": 1}), Change(GAME, "other", {"b": 1})], now=NOW)
+    matchups_store.save(path, [Change(GAME, KEY, {"a": 2}, 1)], now=NOW)
+    assert matchups_store.read_keys(path, GAME) == {KEY, "other"} and matchups_store.read_keys(path, LINE) == set()
+    found = matchups_store.read_latest(path, GAME, [KEY, "missing"])
+    assert {key: (entry.revision, entry.body) for key, entry in found.items()} == {KEY: (2, {"a": 2})}
+
+
+def test_a_game_played_on_another_date_is_named_and_forms_no_pair(tmp_path):
+    path = path_of(tmp_path)
+    matchups_lines.enter(tmp_path, GAME_ROW, PLAYER, "PTS", 21.5, None, None, now=NOW)
+    moved = matchups_store.game_key({**GAME_ROW, "game_date": "2027-03-30"})
+    matchups_store.save(path, [Change(RESULT, moved, played(**{"7": [30.0, 1.0, 1.0, 1.0, 1.0, 1.0]}))], now=TIPOFF)
+    row, = matchups_lines.read_table(tmp_path)
+    assert row["real"] == matchups_lines.MOVED and not row["pair"]
+
+
+def test_a_line_follows_the_tipoff_its_game_has_now(tmp_path):
+    path, later = path_of(tmp_path), TIPOFF + timedelta(hours=2)
+    matchups_lines.enter(tmp_path, GAME_ROW, PLAYER, "PTS", 21.5, None, None, now=NOW)
+    matchups_store.save(path, [Change(GAME, KEY, {**body(), "tipoff_utc": later.isoformat()})], now=NOW)
+    key = matchups_lines.line_key(GAME_ROW, "7", "PTS")
+    with pytest.raises(matchups_lines.LineError, match="from tipoff"):
+        matchups_lines.close(tmp_path, key, 22.5, now=TIPOFF + timedelta(minutes=30))
+    matchups_lines.withdraw(tmp_path, key, now=TIPOFF + timedelta(minutes=30))
+    assert matchups_lines.read_table(tmp_path) == []

@@ -10,7 +10,14 @@ from pathlib import Path
 
 from .. import matchups_store
 from ..matchups_data import TARGETS
-from ..matchups_live import CHANCES, EVALUATION_KEY, MIN_EVALUATED, RANGES, statuses_of
+from ..matchups_live import (
+    CHANCES,
+    EVALUATION_KEY,
+    MIN_EVALUATED,
+    RANGES,
+    given,
+    statuses_of,
+)
 from ..matchups_player_model import METHOD
 from ..matchups_store import EVALUATION, GAME, LINE, RESULT, Entry
 from ..player_props_data import POSITIONS
@@ -77,7 +84,8 @@ def _team(team: str, listed: Iterable[Mapping], typed: bool, draw: random.Random
                 draw.setstate(state)  # The same player, with one teammate less.
                 player["other_case"] = _forecast(season, positions["change"], draw, out + 0.05)
         players.append(player)
-    return {"team": team, "positions": positions, "typed": typed, "statuses": statuses_of(listed), "players": players}
+    return {"team": team, "positions": positions, "typed": typed, "statuses": statuses_of(listed),
+            "given": [list(pair) for pair in given(listed)] if typed else [], "players": players}
 
 
 def _game(row: Mapping, tipoff: str, draw: random.Random) -> dict:

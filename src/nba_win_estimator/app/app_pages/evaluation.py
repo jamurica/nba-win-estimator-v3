@@ -369,5 +369,6 @@ with player_tab:
         }, formats={"forecast_error": "%.2f", "average_error": "%.2f", "mean_miss": "%+.2f"}, key="matchups_evaluation",
             alt="The average error of the player forecasts next to that of the season average, by statistic")
         st.caption(("" if found["enough"] else f"**No conclusion below {MIN_EVALUATED} player-games.** ")
-                   + "The last forecast saved before each tipoff, for players who played. A smaller error is better. In a "
+                   + "The last forecast saved before each tipoff, for players who played. A smaller error is better. A "
+                     "player with fewer than five games this season has the average of his last 82 games instead. In a "
                      "game with an uncertain teammate the case where he plays counts. No betting rule follows from this.")

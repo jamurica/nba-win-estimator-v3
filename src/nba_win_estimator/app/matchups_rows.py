@@ -4,7 +4,6 @@ formats. It does not import Streamlit."""
 from collections.abc import Iterable, Mapping, Sequence
 
 from ..matchups_data import TARGETS
-from ..matchups_lines import VOID, WAITING
 from ..player_status import LONG_ABSENCE, OUT, UNCERTAIN
 
 LABELS = {"PTS": "Points", "REB": "Rebounds", "AST": "Assists", "3PM": "Threes made", "STOCKS": "Steals + blocks"}
@@ -159,10 +158,9 @@ def lineup_text(team: Mapping) -> str:
 
 def changed_statuses(stored: Mapping, saved: Iterable[Mapping]) -> bool:
     """Whether the statuses on the Inputs page are no longer the ones a saved forecast used."""
-    from ..matchups_live import statuses_of
+    from ..matchups_live import given
 
-    saved = list(saved)
-    return bool(saved) != bool(stored["typed"]) or bool(saved) and statuses_of(saved) != [list(p) for p in stored["statuses"]]
+    return [list(pair) for pair in given(saved)] != [list(pair) for pair in stored["given"]]
 
 
 def returning(player: Mapping) -> str:
@@ -175,7 +173,7 @@ def returning(player: Mapping) -> str:
 
 
 def real_text(value: float | str) -> str:
-    return value if value in (WAITING, VOID) else f"{value:.0f}"
+    return value if isinstance(value, str) else f"{value:.0f}"
 
 
 def line_rows(lines: Sequence[Mapping]) -> list[dict]:

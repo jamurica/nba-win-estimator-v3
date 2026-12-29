@@ -45,6 +45,7 @@ from .matchups_player_model import (
     PlayerModel,
     fit_inputs,
     load_model,
+    missing_boxes,
     prepare,
     progress,
     replay,
@@ -63,8 +64,8 @@ from .player_props_data import (
 from .player_props_models import redistributed_minutes
 from .player_status import AVAILABLE, OUT, SIDES, UNCERTAIN
 
-DAILY_BUDGET = 45.0  # Seconds a Daily Update may spend on building the model.
-FORECAST_BUDGET = 40.0  # Later than this the forecasts wait for the next run.
+DAILY_BUDGET = 40.0  # Seconds a Daily Update may spend on building the model.
+FORECAST_BUDGET = 25.0  # Later than this the forecasts wait for the next run.
 MIN_EVALUATED = 500  # Player-games before Evaluation draws any conclusion.
 
 # The spread of each forecast for 2026-27: a and b of the variance m + a * m^b, fitted on the forecasts of 2020-21 to
@@ -90,8 +91,8 @@ def _round(value: float, digits: int = 3) -> float:
 # --- Games ahead and their statuses ------------------------------------------------------------------------------
 
 
-def games_ahead(output: Path, now: datetime) -> list[dict]:
-    """The games of the daily export that have not tipped off, with our margin when an ensemble issued one."""
+def games_ahead(output: Path) -> list[dict]:
+    """The games of the daily export, with our margin when an ensemble issued one."""
     path = output / v40_daily_view.DAILY_ENSEMBLE_FILE
     if not path.is_file():
         return []
@@ -99,15 +100,31 @@ def games_ahead(output: Path, now: datetime) -> list[dict]:
         rows = [row for row in csv.DictReader(stream) if row.get("row_type") == "game"]
     games = []
     for row in rows:
-        if not row.get("tipoff_pl") or not row.get("fixture_id"):
-            continue
-        tipoff = datetime.fromisoformat(row["tipoff_pl"]).replace(tzinfo=v40_daily_view.WARSAW).astimezone(UTC)
-        if tipoff > now:
+        if row.get("fixture_id"):
             games.append({**{key: row[key] for key in matchups_store.IDENTITY},
-                          "tipoff_utc": tipoff.isoformat(timespec="seconds"),
                           "margin": _round(float(row["ensemble_margin"])) if row.get("ensemble_margin") else None,
                           "ensemble": row.get("ensemble_version") or None})
-    return sorted(games, key=lambda game: (game["tipoff_utc"], game["fixture_id"]))
+    return games
+
+
+def open_games(games: Iterable[Mapping], fixtures: Mapping[str, Mapping], season: int, now: datetime) -> list[dict]:
+    """The regular-season home games that are still to be played on the date and at the time the journal has now.
+
+    The export keeps the tipoff of the day a forecast was issued, so the journal decides: a postponed, moved or started
+    game gets no forecast.
+    """
+    found = []
+    for game in games:
+        row = fixtures.get(game["fixture_id"])
+        if row is None or row.get("fixture_state") != "scheduled" or not row.get("tipoff_utc") or any(
+                str(row.get(name)) != str(game[name]) for name in matchups_store.IDENTITY):
+            continue
+        if row.get("stage") != "regular" or row.get("neutral_site") or row.get("season_end_year") != season:
+            continue
+        tipoff = utc_datetime(row["tipoff_utc"])
+        if tipoff > now:
+            found.append({**game, "tipoff_utc": tipoff.isoformat(timespec="seconds")})
+    return sorted(found, key=lambda game: (game["tipoff_utc"], game["fixture_id"]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +134,7 @@ class Lineup:
     typed: bool
     players: tuple[dict, ...]  # The listed players with their status, in list order.
     playing: frozenset[str]  # Everybody who plays, uncertain players left out.
+    given: tuple[tuple[str, str], ...] = ()  # The statuses exactly as the Inputs page held them.
 
     def of_status(self, status: str) -> frozenset[str]:
         return frozenset(row["athlete_id"] for row in self.players if row["status"] == status and row.get("athlete_id"))
@@ -130,7 +148,10 @@ def lineup(listed: Sequence[Mapping], saved: Sequence[Mapping], recent: Iterable
     """The lineup of one team: typed statuses where there are any, and who appeared in the last game for the rest."""
     typed, players = bool(saved), []
     held = player_status.refreshed(saved, listed) if listed else [dict(row) for row in saved]
-    for row in listed or held:
+    # Whoever was typed Out or Uncertain counts even when the newest list no longer holds him.
+    gone = [row for row in held if row["status"] != AVAILABLE and not row.get("over")
+            and player_status.same_player(row, listed) is None] if listed else []
+    for row in (*(listed or held), *gone):
         row = {"athlete_id": row.get("athlete_id") or None, "athlete_name": row["athlete_name"],
                "player_group": row.get("player_group"), "missed_games": row.get("missed_games") or None,
                "returned_on": row.get("returned_on") or None}
@@ -144,7 +165,12 @@ def lineup(listed: Sequence[Mapping], saved: Sequence[Mapping], recent: Iterable
                 (playing.add if row["status"] == AVAILABLE else playing.discard)(row["athlete_id"])
     # Whoever is marked Out or Uncertain does not play in the lineup without the uncertain players.
     playing -= {row["athlete_id"] for row in players if row["status"] != AVAILABLE}
-    return Lineup(typed, tuple(players), frozenset(playing))
+    return Lineup(typed, tuple(players), frozenset(playing), given(saved))
+
+
+def given(saved: Iterable[Mapping]) -> tuple[tuple[str, str], ...]:
+    """Saved statuses in a form that can be compared, whatever the newest player list says."""
+    return tuple(sorted((player_status.player_key(row), str(row["status"])) for row in saved))
 
 
 def statuses_of(players: Iterable[Mapping]) -> list[list[str]]:
@@ -286,7 +312,8 @@ def team_forecast(model: PlayerModel, state: MatchupState, match: Match, team: s
         players.append({**{k: v for k, v in row.items() if v is not None}, **({"averages": found} if found else {}),
                         **({"without": why} if why else {"forecast": main[athlete]}),
                         **({"other_case": without[athlete]} if not why and athlete in without else {})})
-    return {"typed": side.typed, "statuses": statuses_of(side.players), "players": players}
+    return {"typed": side.typed, "statuses": statuses_of(side.players), "given": [list(pair) for pair in side.given],
+            "players": players}
 
 
 def chances(model: PlayerModel, margin: float | None, residuals: np.ndarray | None) -> dict:
@@ -329,8 +356,8 @@ def settle(path: Path, matches: Iterable[Match]) -> list[Change]:
         if len(match.boxes) == 2:
             finished[game_key({"fixture_id": match.game_id, "game_date": match.day.isoformat(),
                                "home_team_id": match.home, "away_team_id": match.away})] = match
-    known = {entry.key for entry in matchups_store.read(path, GAME, finished)}
-    held = matchups_store.latest(matchups_store.read(path, RESULT, known))
+    known = matchups_store.read_keys(path, GAME) & set(finished)
+    held = matchups_store.read_latest(path, RESULT, known)
     changes = []
     for key in sorted(known):
         body = result_body(finished[key])
@@ -340,7 +367,7 @@ def settle(path: Path, matches: Iterable[Match]) -> list[Change]:
 
 
 def evaluate(games: Mapping[str, Entry], results: Mapping[str, Entry]) -> dict:
-    """Forecast and season average against what players did, over the last forecast before each tipoff.
+    """Forecast and season average against what players did, over the last forecast of this method before each tipoff.
 
     A player who did not play is left out. In a game with an uncertain teammate the forecast of the main case counts,
     where every uncertain player plays.
@@ -348,7 +375,7 @@ def evaluate(games: Mapping[str, Entry], results: Mapping[str, Entry]) -> dict:
     errors: dict[str, list[tuple[float, float, float]]] = {target: [] for target in TARGETS}
     count, days = 0, set()
     for key, entry in games.items():
-        if key not in results:
+        if key not in results or entry.body["method"] != METHOD:
             continue
         played = results[key].body["players"]
         for team in entry.body["teams"].values():
@@ -368,13 +395,12 @@ def evaluate(games: Mapping[str, Entry], results: Mapping[str, Entry]) -> dict:
 
 
 def _evaluation_change(path: Path) -> list[Change]:
-    results = matchups_store.latest(matchups_store.read(path, RESULT))
+    results = matchups_store.read_latest(path, RESULT, matchups_store.read_keys(path, RESULT))
     if not results:
         return []
-    entries = matchups_store.read(path, GAME, results)
-    tipoffs = {entry.key: utc_datetime(entry.body["tipoff_utc"]) for entry in entries}
-    body = evaluate(matchups_store.before(entries, tipoffs), results)
-    held = matchups_store.latest(matchups_store.read(path, EVALUATION)).get(EVALUATION_KEY)
+    # A forecast is saved only before the tipoff it names, so the newest one is the last one before tipoff.
+    body = evaluate(matchups_store.read_latest(path, GAME, results), results)
+    held = matchups_store.read_latest(path, EVALUATION, [EVALUATION_KEY]).get(EVALUATION_KEY)
     return [Change(EVALUATION, EVALUATION_KEY, body, held.revision if held else 0)]
 
 
@@ -411,16 +437,15 @@ def issue(data_dir: Path, output: Path, model: PlayerModel, *, moment: Callable[
     matches = season_matches(data_dir, current_games(data_dir), model.season)
     changes, now = settle(path, matches), moment()
     matchups_store.save(path, changes, now=now)
-    matchups_store.save(path, _evaluation_change(path), now=now)
-    games = games_ahead(output, now)
+    if changes or not matchups_store.read_keys(path, EVALUATION):
+        matchups_store.save(path, _evaluation_change(path), now=now)
     fixtures = {row["fixture_id"]: row for row in read_snapshot(output / "forecast_ledger.sqlite3").fixtures}
-    games = [game for game in games if (row := fixtures.get(game["fixture_id"])) and row.get("stage") == "regular"
-             and not row.get("neutral_site") and row.get("season_end_year") == model.season]
+    games = open_games(games_ahead(output), fixtures, model.season, now)
     if not games:
         return {"games": 0, "results": len(changes)}
     lists = q1_live.lists_by_side(q1_live.stored_lists(output))
     residuals = _residuals(data_dir, (game["ensemble"] for game in games if game["ensemble"]))
-    held = matchups_store.latest(matchups_store.read(path, GAME, map(game_key, games)))
+    held = matchups_store.read_latest(path, GAME, map(game_key, games))
     boxes = max((m.day for m in matches if m.boxes), default=None)
     state, reached, new = model.state(), None, []
     for game in sorted(games, key=lambda item: item["game_date"]):
@@ -448,6 +473,8 @@ def step(data_dir: Path, output: Path, *, build: bool, moment: Callable[[], date
     """The whole daily step. It never raises: a failure is returned as one sentence under ``matchups_error``."""
     started = clock()
     try:
+        if not progress(data_dir).ready and missing_boxes(data_dir):
+            return {}  # Nothing failed: this computer does not have what the model needs, and the page says so.
         if build:
             prepare(data_dir, budget=DAILY_BUDGET, clock=clock)
         if not progress(data_dir).ready or clock() - started > FORECAST_BUDGET:

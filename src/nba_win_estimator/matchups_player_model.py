@@ -15,12 +15,14 @@ import hashlib
 import json
 import sys
 import time
+import zlib
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from itertools import groupby
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 
@@ -105,6 +107,14 @@ def finished_games(data_dir: Path, season: int) -> list:
     games = _completed(observations)
     validate_final_history(games, season)
     return games
+
+
+def missing_boxes(data_dir: Path, season: int = SUPPORTED_SEASON) -> list[int]:
+    """The seasons before ``season`` whose player boxes the model needs and this computer does not have."""
+    from .q1_data import _player_manifest_path, _player_root
+
+    return [year for year in range(FIRST_SEASON, season)
+            if not _player_manifest_path(_player_root(data_dir), year).is_file()]
 
 
 def season_matches(data_dir: Path, games: Iterable, season: int) -> list[Match]:
@@ -400,7 +410,7 @@ def _read(path: Path) -> dict[str, np.ndarray]:
         with np.load(path, allow_pickle=False) as found:
             arrays = {key: found[key] for key in found.files}
         stored = str(arrays.pop("checksum"))
-    except (OSError, ValueError, KeyError, EOFError) as error:
+    except (OSError, ValueError, KeyError, EOFError, BadZipFile, zlib.error) as error:
         raise ModelError(f"{path.name} cannot be read. {error}") from error
     if stored != _checksum(arrays):
         raise ModelError(f"{path.name} is damaged")

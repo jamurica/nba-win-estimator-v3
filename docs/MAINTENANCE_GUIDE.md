@@ -335,7 +335,7 @@ Models → **Q1**:
 
 The player forecasts come from one file per season, `data/matchups/model/player-model-<season>-*.npz`, built from the stored box scores of the seasons before. It is built once and does not change during the season, so a forecast of March uses the same model as one of December.
 
-- **By itself.** Every Daily Update builds for up to 45 seconds and stops. The build has 13 steps. On a busy computer one step took 13 to 44 seconds, so it can take up to 13 updates.
+- **By itself.** Every Daily Update builds for up to 40 seconds and stops. The build has 13 steps. On a busy computer one step took 13 to 44 seconds, so it can take up to 13 updates.
 - **At once.** Close no window, start no other operation, and run in the project folder:
 
   ```powershell
@@ -343,6 +343,7 @@ The player forecasts come from one file per season, `data/matchups/model/player-
   ```
 
   It takes about five minutes on a busy computer. It holds the update lock, so an operation started meanwhile waits. It writes only `data/matchups/model`.
+- **What it needs.** The stored player box scores of the earlier seasons, `data/q1/`. If a season is missing, nothing is built, the page names the season, and Daily Update stays Success.
 - **Next season.** The settings, the spread of each statistic, the statistics with a range and the chances of a blowout are fixed in the code (`matchups_player_model.py`, `matchups_live.py`) with the numbers of the study. A new season needs the study run again, which is a methodology decision and a code update. Until then Matchups saves nothing for the new season.
 
 ## 5. Season calendar
@@ -721,7 +722,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
 | `data/inputs/` | App input source, settings, lines, flags and player statuses per date, manual scores |
 | `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings. Append-only: a correction is a new revision. Written only by the app's pages My bets and Settings, never by an operation. Private; made with the first thing you save |
-| `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. Written by Daily Update, by Import Q1 Inputs and by the page |
+| `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. It grows by about 30 KB for each saved version of a game, so to some tens of MB in a season. Written by Daily Update, by Import Q1 Inputs and by the page |
 | `data/matchups/model/` | The player model of the season, `player-model-<season>-*.npz`, and its unfinished steps while it is being built. It can be built again from the box scores |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
 | `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
@@ -789,7 +790,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
 | My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage), with the interval of the CLV reading; and at 100, 200, 300… pairs, with a two-sided 99% interval of 2,000 resamples of whole games, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
-| Matchups, player forecasts | From 20 expected minutes and 10 games; the model is built in at most 45 s per Daily Update; no conclusion on Evaluation below 500 player-games; first reading of the player lines at 100 pairs |
+| Matchups, player forecasts | From 20 expected minutes and 10 games; the model is built in at most 40 s per Daily Update; no conclusion on Evaluation below 500 player-games; first reading of the player lines at 100 pairs |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
 ## 9. What the notes in the app mean

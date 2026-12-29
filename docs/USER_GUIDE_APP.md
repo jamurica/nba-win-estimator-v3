@@ -257,11 +257,11 @@ The date and the game are chosen as on Today. The page reads its own file, `data
 
 Statuses count from the next **Import now** or Daily Update on. If they changed on Inputs since, the page says so. A forecast is never overwritten: every change is saved as a new version with its time, up to tipoff.
 
-**My player lines** is optional. Choose a player, a statistic, the line and, if you like, both odds, for a game that has not started. After the game add the closing line, within 7 days, as for your other lines. The table shows your line next to our forecast, and later what the player did. *Void* means he did not play. There is deliberately no grade, no EV, no chance of over and no recommended side: the probability of going over a line failed its clean test for points. A correction is saved as a new version. *Withdraw* takes a line out of the list.
+**My player lines** is optional. Choose a player, a statistic, the line and, if you like, both odds, for a game that has not started. After the game add the closing line, within 7 days, as for your other lines. The table shows your line next to our forecast, and later what the player did. *Void* means he did not play. *Game moved* means the game was played on another date than the one you typed the line for: such a line stays without a result. There is deliberately no grade, no EV, no chance of over and no recommended side: the probability of going over a line failed its clean test for points. A correction is saved as a new version. *Withdraw* takes a line out of the list.
 
 After the season the lines answer one question: does the closing line move toward our forecast? The first reading is at 100 lines with a closing line. [Matchups protocol](MATCHUPS_PROTOCOL.md#reading-my-player-lines-after-the-season)
 
-**The first days.** The player model has to be built once a season from the stored box scores. Daily Update does it in pieces of up to 45 seconds, so the page may say *The player model of this season is being prepared: step 5 of 13* for up to 13 updates. The [Maintenance guide](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) shows how to build it at once, which takes about five minutes.
+**The first days.** The player model has to be built once a season from the stored box scores. Daily Update does it in pieces of up to 40 seconds, so the page may say *The player model of this season is being prepared: step 5 of 13* for up to 13 updates. The [Maintenance guide](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) shows how to build it at once, which takes about five minutes.
 
 #### My bets
 
@@ -590,7 +590,8 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | What you see | Why | What to do |
 |---|---|---|
 | Matchups says *The player model of this season is being prepared* | It is built in pieces by Daily Update | Run Daily Update on the next days, or [build it at once](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) |
-| Matchups says *No matchup was saved for this game before tipoff* | Daily Update did not run before this game, or it is no regular-season game | Nothing to do for that game |
+| Matchups says *No matchup is saved for this game* | Daily Update has not run on the date of this game yet, or it did not run before tipoff, or it is no regular-season game, or the game was postponed | Before tipoff run Daily Update on the date of the game; later there is nothing to do |
+| Matchups says *Player forecasts need the player box scores of earlier seasons* | The files of those seasons are not in the data folder of this computer | The rest of the app works without them. The message names the seasons; see [The player model of Matchups](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) |
 | A line of the run says *The player forecasts of the Matchups page were not saved* | Only this step failed. Every other forecast is complete | Run Daily Update again; if it repeats, keep the message |
 | My bets says *No lines for tonight yet* | No total or Q1 line of tonight is stored | Enter the lines on Inputs and press Import now |
 | My bets proposes nothing although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How close is a confirmed edge?* shows how far it is |

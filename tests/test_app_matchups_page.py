@@ -1,5 +1,6 @@
 """The Matchups page and its Evaluation section on the Demo and on a data folder of its own."""
 
+import json
 import shutil
 from datetime import datetime, timedelta
 
@@ -70,16 +71,16 @@ def test_the_advanced_switch_adds_the_parts(monkeypatch, folder):
 
 def test_statuses_change_what_a_player_shows(monkeypatch, folder):
     app = opened(monkeypatch, folder)  # DAL @ DEN: two players of DEN are out, one of DAL may return.
-    pick(app, "Player", 8)
+    pick(app, "Player", "demo-DAL-9")
     assert "comes back after 24 missed games" in texts(app) and "DAL: Demo player DAL-9 uncertain." in texts(app)
     next(radio for radio in app.radio if radio.label == "Team").set_value("DEN").run()
-    pick(app, "Player", 0)
+    pick(app, "Player", "demo-DEN-1")
     assert matchups_rows.WITHOUT["out"] in texts(app)
     pick(app, "Game", "MIA @ CHI")
     next(radio for radio in app.radio if radio.label == "Team").set_value("MIA").run()
-    pick(app, "Player", 0)
+    pick(app, "Player", "demo-MIA-1")
     assert "Demo player MIA-2 plays" in texts(app) and "Demo player MIA-2 does not play" in texts(app)
-    pick(app, "Player", 1)
+    pick(app, "Player", "demo-MIA-2")
     assert "He plays. If he does not, there is no forecast" in texts(app)
 
 
@@ -135,7 +136,7 @@ def test_a_line_is_saved_corrected_and_withdrawn_on_the_page(monkeypatch, privat
     path = matchups_store.store_path(private)
     before = len(matchups_store.read(path, LINE))
     for value in (24.5, 25.5):
-        app.selectbox(key="matchups_line_player").set_value(1)
+        app.selectbox(key="matchups_line_player").set_value("demo-DAL-2")
         app.selectbox(key="matchups_line_statistic").set_value("PTS")
         app.number_input(key="matchups_line_value").set_value(value)
         next(button for button in app.button if button.label == "Save line").click().run()
@@ -144,10 +145,34 @@ def test_a_line_is_saved_corrected_and_withdrawn_on_the_page(monkeypatch, privat
     assert len(entries) == before + 2 and [e.revision for e in entries[-2:]] == [1, 2]
     row = next(row for row in matchups_lines.read_table(private) if row["key"] == entries[-1].key)
     assert row["line"] == 25.5 and row["forecast"]
-    app.selectbox(key=f"matchups_pick_{row['game_key']}").set_value(
-        f"{row['athlete_name']}, Points 25.5").run()
+    app.selectbox(key=f"matchups_pick_{row['game_key']}").set_value(row["key"]).run()
     app.button(key="matchups_change").click().run()
     assert not app.exception and row["key"] not in {r["key"] for r in matchups_lines.read_table(private)}
+
+
+def test_a_line_goes_to_the_chosen_player_when_the_list_changes_meanwhile(monkeypatch, private):
+    """An operation saves another order of the players between opening the page and Save line."""
+    app = opened(monkeypatch, private, demo_mode="0")
+    path = matchups_store.store_path(private)
+    app.selectbox(key="matchups_line_player").set_value("demo-DAL-2")
+    app.number_input(key="matchups_line_value").set_value(20.5)
+    entry = next(e for e in matchups_store.read(path, GAME) if "DAL" in e.key)
+    body = json.loads(json.dumps(entry.body))
+    body["teams"]["away"]["players"].reverse()
+    matchups_store.save(path, [matchups_store.Change(GAME, entry.key, body, entry.revision)], now=AS_OF)
+    next(button for button in app.button if button.label == "Save line").click().run()
+    assert not app.exception and matchups_store.read(path, LINE)[-1].body["athlete_name"] == "Demo player DAL-2"
+
+
+def test_a_busy_file_is_a_message_and_not_an_error_page(monkeypatch, private):
+    app = opened(monkeypatch, private, demo_mode="0")
+
+    def busy(*_):
+        raise matchups_store.MatchupsError("The file with the player forecasts is busy.")
+
+    monkeypatch.setattr(matchups_lines, "read_table", busy)
+    app.run()
+    assert not app.exception and "is busy" in texts(app)
 
 
 def test_changed_statuses_are_named(monkeypatch, private):
@@ -164,9 +189,13 @@ def test_changed_statuses_are_named(monkeypatch, private):
 
 
 def test_without_a_model_the_page_says_how_far_it_is(monkeypatch, private):
+    from nba_win_estimator import matchups_player_model
+
     matchups_store.store_path(private).unlink()
-    app = opened(monkeypatch, private, demo_mode="0")
-    assert "step 0 of 13" in texts(app) and not app.metric
+    app = opened(monkeypatch, private, demo_mode="0")  # The Demo folder has no player boxes.
+    assert "8 of them are not on this computer: 2018-19" in texts(app) and not app.metric
+    monkeypatch.setattr(matchups_player_model, "missing_boxes", lambda folder: [])
+    assert "step 0 of 13" in texts(opened(monkeypatch, private, demo_mode="0"))
     assert "No finished game with a saved player forecast" in texts(opened(monkeypatch, private, "evaluation", "0"))
 
 
