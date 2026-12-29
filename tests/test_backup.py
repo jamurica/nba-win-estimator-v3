@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from nba_win_estimator import bets_store, control_panel
+from nba_win_estimator import bets_store, control_panel, matchups_store
 from nba_win_estimator.forecast_ledger import migrate_ledger, read_only_connection
 
 LEDGER = Path("exports/current/forecast_ledger.sqlite3")
@@ -251,3 +251,17 @@ def test_a_backup_never_changes_the_forecast_journal_or_the_exports(tmp_path):
     _bets(data, "c1")
     control_panel.backup_bundle(data)
     assert {file: _sha(file) for file in before} == before
+
+
+def test_the_backup_holds_the_player_forecasts_and_names_a_damaged_file(tmp_path):
+    data = _data_dir(tmp_path)
+    path = matchups_store.store_path(data)
+    matchups_store.save(path, [matchups_store.Change(matchups_store.LINE, "bdl:1|a|PTS", {"line": 20.5}, 0)], now=NOW)
+    backup = control_panel.backup_bundle(data)
+    name = "matchups/matchups.sqlite3"
+    assert _receipt(backup)[name] == _sha(backup / name) and not (backup / "bets").exists()
+    lines = matchups_store.LINE
+    assert matchups_store.read(backup / name, lines) == matchups_store.read(path, lines)
+    path.write_bytes(b"no database " * 200)
+    text, _ = control_panel._backup(data)
+    assert f"{name}: not saved" in text

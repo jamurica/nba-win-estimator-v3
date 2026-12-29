@@ -17,7 +17,7 @@ from pathlib import Path
 from shutil import copy2, rmtree
 from zipfile import BadZipFile
 
-from . import app_inputs, bets_store
+from . import app_inputs, bets_store, matchups_store
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -41,6 +41,7 @@ from .forecast_ledger import (
 from .game_problems import listing
 from .journal_views import CONTROL_COLUMNS, OPERATION_COLUMNS
 from .learning_monitor import write_learning_exports
+from .matchups_live import step as matchups_step
 from .members import DEFAULT_RECIPE, RECIPES
 from .model_registry import (
     ENSEMBLE_VERSION,
@@ -284,9 +285,10 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
     context = _q1_context(data_dir, day, moment)
     result = q1_step(data_dir, output, context, q1=q1, observations=(), games=(), issued=None, now=moment,
                      backup_dir=data_dir / "backups")
+    result.update(matchups_step(data_dir, output, build=False))  # Newly typed statuses change the player forecasts.
     message = (f'{result["q1_inputs_recorded"]} Q1 input revisions recorded, {result["q1_input_issues"]} input '
                f'issues, {result["q1_settled_lines"]} settled Q1 lines')
-    return message, result
+    return message + _failed_steps(result), result
 
 
 def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: dict, controls: dict,
@@ -318,14 +320,15 @@ def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: di
 
 
 def backup_bundle(data_dir: Path) -> Path:
-    """Copy the journal, the models, the app's inputs and my bets to a new folder under data/backups, with checksums.
+    """Copy the journal, the models, the app's inputs, my bets and the player forecasts to a new folder under
+    data/backups, with checksums.
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
     NBA date and the manual scores. A data directory without data/inputs is backed up without them, and one without
-    data/bets/bets.sqlite3 without my coupons and payments. Every registered model file is compared with its
-    registered checksum; the receipt lists what is missing or damaged under ``problems``, a bets file that could not
-    be copied too, and everything else is saved all the same. If a step fails, the new folder is removed again, so
-    every folder this writes has a receipt.
+    data/bets/bets.sqlite3 or data/matchups/matchups.sqlite3 without that file. Every registered model file is
+    compared with its registered checksum; the receipt lists what is missing or damaged under ``problems``, a private
+    file that could not be copied too, and everything else is saved all the same. If a step fails, the new folder is
+    removed again, so every folder this writes has a receipt.
     """
     ledger = data_dir / CURRENT_OUTPUT / "forecast_ledger.sqlite3"
     started = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
@@ -343,15 +346,18 @@ def backup_bundle(data_dir: Path) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             copy2(source, target)
             copied.append(target)
-        bets, problems = bets_store.bets_path(data_dir), []
-        if bets.is_file():
-            target = backup / bets.relative_to(data_dir)
+        problems = []
+        for source, store in ((bets_store.bets_path(data_dir), bets_store),
+                              (matchups_store.store_path(data_dir), matchups_store)):
+            if not source.is_file():
+                continue
+            target = backup / source.relative_to(data_dir)
             try:
-                bets_store.backup(bets, target)
+                store.backup(source, target)
                 copied.append(target)
-            except bets_store.BetsError as error:  # A damaged bets file must not cost the backup of the journal.
+            except ValueError as error:  # One damaged private file must not cost the backup of the journal.
                 rmtree(target.parent, ignore_errors=True)
-                problems.append(f"{bets.relative_to(data_dir).as_posix()}: not saved. {error}")
+                problems.append(f"{source.relative_to(data_dir).as_posix()}: not saved. {error}")
         checksums = {file.relative_to(backup).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
                      for file in copied}
         _write_json(backup / "receipt.json", {
@@ -514,7 +520,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     print(f"{status} | {text} | API requests {usage.attempts}")
 
 
-FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error")  # Steps that fail without stopping an update.
+FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error", "matchups_error")  # Steps that fail without stopping an update.
 
 
 def _failed_steps(result: Mapping) -> str:
