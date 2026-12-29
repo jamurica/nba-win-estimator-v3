@@ -155,7 +155,7 @@ A blowout is a final margin of 15 or more, or 20 or more, either way, overtime i
 
 ### (a) The chance
 
-- Chance = share of the ensemble's own stored margin errors *e* for which |margin forecast + *e*| reaches the limit, with half a game added to both outcomes, as the win probability does. Season *k* uses only what the emulated ensemble of season *k* had stored before it. Nothing is tuned.
+- Chance = share of the ensemble's own stored margin errors *e* for which |margin forecast + *e*| reaches the limit, with half a game added to both outcomes, as the win probability does. The simulated margin is rounded to a whole number first, because final margins are whole numbers. Season *k* uses only what the emulated ensemble of season *k* had stored before it. Nothing is tuned.
 - Comparison: a constant chance, the league's share of such games in all earlier seasons from 2018-19.
 - Reported: ten bins of the forecast chance with the real share, mean chance next to the real share, Brier score and log loss.
 - **Rule, per limit:** the chance is shown when, on development, its log loss is below that of the constant with a 95% block interval entirely below 0 and the mean chance is within 2 percentage points of the real share, and when in 2025-26 the log loss is not higher and the mean chance is within 4 points (about three standard errors of one season). Otherwise the page shows the league's share.
