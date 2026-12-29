@@ -83,6 +83,8 @@ navigation = st.navigation({
     "View": [
         _page("today", "Today", ":material/today:", "Forecasts, fair odds, total lines and Q1 of one NBA date.",
               default=True),
+        _page("matchups", "Matchups", ":material/compare_arrows:",
+              "How a game should change both teams, the forecast of one player, and the chance of a blowout."),
         _page("summary", "Summary", ":material/account_balance_wallet:",
               "What the picks would have earned, the strategies and tonight's bets."),
         _page("my_bets", "My bets", ":material/receipt_long:",
