@@ -222,6 +222,14 @@ def test_the_evaluation_page_shows_the_last_reading_and_when_the_next_one_is_due
             "is at 200 lines, there are 131 now.") in info
 
 
+def test_the_evaluation_page_says_when_a_reading_had_too_few_dates(demo, monkeypatch):
+    few = {"reading": "Too few dates", "with_close": "104", "reading_lines": "100", "next_reading_lines": "200",
+           "reading_at_utc": "2026-11-12T01:30:00+00:00", "reading_mean_clv": "0.52", "reading_low99": "", "reading_high99": ""}
+    info = _primary_row(monkeypatch, lambda row: row.update(few))
+    assert "**Too few dates**, read at 100 lines on 2026-11-12: mean CLV +0.52 points, no interval yet." in info
+    assert "needs at least 20 dates and 3 blocks" in info
+
+
 def test_the_evaluation_page_sets_the_promise_beside_the_result(demo):
     app = _render("evaluation")
     shown = next(frame.value for frame in app.dataframe if "Promised win rate" in frame.value.columns)

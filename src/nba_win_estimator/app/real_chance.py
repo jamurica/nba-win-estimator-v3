@@ -7,7 +7,7 @@ my lines have been better than the closing lines, or when a second bookmaker sho
 
 The move from closing lines is read for three groups at 100, 200, 300... lines with a closing line, and only when at
 least 80% of the lines whose time for a closing line is over have one. It is the lower end of the 99% interval of the
-mean closing line value, never below 0. Between two readings the last one stays in force. This is a new use of closing
+mean closing line value (``closing_lines.reading_interval``), never below 0. Between two readings the last one stays in force. This is a new use of closing
 line value: the pre-registered reading on the Evaluation page is another question, about A and B totals together, and
 gives one of three words, not a number of points.
 
@@ -25,7 +25,7 @@ import numpy as np
 
 from .. import bets_store
 from ..bets_store import Change, Entry
-from ..closing_lines import WINDOW, mean_interval
+from ..closing_lines import WINDOW, reading_interval
 from ..current_data import utc_datetime
 from ..freshness import FRESH_DATA
 from ..line_value import FULL, Q1_TEAM, Q1_TOTAL, LineValue
@@ -36,7 +36,6 @@ GROUP = {"full": FULL, "q1_total": Q1_TOTAL, "q1_home": Q1_TEAM, "q1_away": Q1_T
 GROUP_NAMES = {FULL: "Full-game total", Q1_TOTAL: "Q1 total", Q1_TEAM: "Q1, one team"}
 _LABELS = {"Total": "full", "Q1 total": "q1_total", "Q1 home": "q1_home", "Q1 away": "q1_away"}  # Of clv_lines.csv.
 READ_EVERY, COVERAGE = 100, 0.8
-LEVELS = (0.005, 0.995)  # Two-sided 99%, as z = 2.576.
 EVEN = 0.5
 
 TOGETHER = timedelta(minutes=10)  # Two lines typed further apart may have been the same line at two times.
@@ -44,6 +43,7 @@ CHECK_GAP = {"full": 3.0}  # From this gap both lines have to be checked again; 
 CHECK_GAP_Q1 = 1.5
 MIN_GAP = 0.5
 T_START, T_RANGE, T_TRIALS, T_SEED = 0.5, (0.0, 0.9), 2000, 2027
+T_LEVELS = (0.005, 0.995)  # Two-sided 99%, as z = 2.576.
 FAMILIES = {"full": "Full game", "q1": "First quarter"}
 
 
@@ -153,7 +153,7 @@ def _covered(lines: Iterable[Closed], moment: datetime) -> float | None:
 
 def _read(group: str, chosen: Sequence[Closed], keys: Sequence[str], coverage: float) -> MoveReading:
     values = [line.clv for line in chosen]
-    found = mean_interval(values, [date.fromisoformat(line.game_date) for line in chosen], levels=LEVELS)
+    found = reading_interval(values, [date.fromisoformat(line.game_date) for line in chosen])
     return MoveReading(group, len(keys), tuple(keys), coverage, sum(values) / len(values) if values else 0.0,
                        found["low"] if found else None, found["high"] if found else None)
 
@@ -340,7 +340,7 @@ def slope_interval(chosen: Sequence[Pair]) -> tuple[float, float]:
     games = sorted(top)
     tops, bottoms = np.asarray([top[game] for game in games]), np.asarray([bottom[game] for game in games])
     drawn = np.random.default_rng(T_SEED).integers(len(games), size=(T_TRIALS, len(games)))
-    low, high = np.quantile(tops[drawn].sum(axis=1) / bottoms[drawn].sum(axis=1), LEVELS).tolist()
+    low, high = np.quantile(tops[drawn].sum(axis=1) / bottoms[drawn].sum(axis=1), T_LEVELS).tolist()
     return low, high
 
 

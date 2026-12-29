@@ -15,9 +15,9 @@ share of positive CLV with a Wilson interval and the share at zero. These figure
 
 One row is pre-registered as the primary reading: Total, As recorded, Fresh, A+B. Only that row can read "Edge
 indicated"; every other row is descriptive, because reading many rows would find edges by chance. Since 2026-12-28 it is
-read only at 100, 200, 300... lines with a closing line, with the two-sided 99% interval, and keeps its last reading in
-between. Reading the 95% interval after every import, as before, showed an edge in 14 to 20% of simulated seasons
-without one. A reading takes the first 100, 200, 300... lines in the order their closing lines were first entered, with
+read only at 100, 200, 300... lines with a closing line and keeps its last reading in between. Reading the 95% interval
+after every import, as before, showed an edge in 14 to 20% of simulated seasons without one. Since 2026-12-29 a reading
+uses ``reading_interval``: the wider of two 99% intervals, one by NBA dates and one by 14-day blocks. A reading takes the first 100, 200, 300... lines in the order their closing lines were first entered, with
 the values stored at that moment, so it can be recomputed from the journal at any time; a closing line corrected later
 enters at the next reading.
 """
@@ -25,6 +25,7 @@ enters at the next reading.
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from math import sqrt
 from pathlib import Path
 
 import numpy as np
@@ -73,8 +74,9 @@ METHODS = (AS_RECORDED, METHOD_LABELS[METHOD], METHOD_LABELS[PREVIOUS_METHOD], M
 MIN_DATES = 20
 PRIMARY = {"data_status": FRESH_DATA, "market": MARKET_LABELS["total"], "method": AS_RECORDED, "segment": "A+B"}
 READ_EVERY = 100  # Lines with a closing line between two readings, and before the first one.
-READ_LEVELS = (0.005, 0.995)  # Two-sided 99%.
-EDGE, NO_EDGE, TOO_EARLY = "Edge indicated", "No edge indicated", "Too early"
+READ_LEVEL = 0.995  # Of the t quantile: a two-sided 99% interval.
+READ_BLOCKS = 3  # 14-day blocks that a reading needs, besides ``MIN_DATES`` NBA dates.
+EDGE, NO_EDGE, TOO_EARLY, TOO_FEW = "Edge indicated", "No edge indicated", "Too early", "Too few dates"
 BLOCKS_UNIT, DATES_UNIT = "14-day blocks", "NBA dates"
 ZERO = 1e-9
 
@@ -324,11 +326,10 @@ def _case(row: Mapping, market: str, line: float, recorded_at: str, stale: bool,
 # --- Evaluation ----------------------------------------------------------------------------------------------------
 
 
-def mean_interval(values: Sequence[float], days: Sequence[date], *,
-                  levels: tuple[float, float] = (0.025, 0.975)) -> dict | None:
+def mean_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
     """95% bootstrap interval of the mean, resampling whole calendar groups with the unit used.
 
-    ``levels`` gives another interval of the same resamples; the My bets page reads the 99% one.
+    It describes the daily figures and decides nothing; ``reading_interval`` is the one that is read.
 
     From 8 groups of 14 days the groups are 14-day blocks; below that, whole NBA dates, as ``bias_pricing.block_se``
     does. With fewer than 20 NBA dates there is no interval. 2,000 resamples with seed 2027.
@@ -351,8 +352,38 @@ def mean_interval(values: Sequence[float], days: Sequence[date], *,
     sums, sizes = np.asarray([totals[key] for key in order]), np.asarray([counts[key] for key in order])
     sampled = np.random.default_rng(BOOTSTRAP_SEED).integers(len(order), size=(BOOTSTRAP_TRIALS, len(order)))
     means = sums[sampled].sum(axis=1) / sizes[sampled].sum(axis=1)
-    low, high = np.quantile(means, list(levels)).tolist()
+    low, high = np.quantile(means, [0.025, 0.975]).tolist()
     return {"low": low, "high": high, "unit": unit, "groups": len(order)}
+
+
+def _group_error(values: np.ndarray, keys: Sequence[int]) -> tuple[float, int]:
+    """The standard error of the mean with whole groups of lines as the independent units, and the number of groups."""
+    _, group = np.unique(keys, return_inverse=True)
+    sums = np.bincount(group, weights=values - values.mean())  # Sum of the group minus the mean times its lines.
+    groups = len(sums)
+    return sqrt(groups / (groups - 1) * float(sums @ sums)) / len(values), groups
+
+
+def reading_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
+    """The 99% interval of a reading of the mean closing line value, for the Evaluation page and for My bets.
+
+    Two intervals are computed, one with NBA dates as groups and one with 14-day blocks: mean plus or minus
+    t(0.995, G - 1) times the standard error between the G groups. The lower low end and the higher high end count. Lines
+    of one date move together, and so may neighbouring dates; the blocks see the second, and the t quantile allows for
+    how few they are. None with fewer than 20 dates or 3 blocks.
+    """
+    from scipy.stats import t
+
+    dates = [day.toordinal() for day in days]
+    blocks = [day // BLOCK_DAYS for day in dates]
+    if len(set(dates)) < MIN_DATES or len(set(blocks)) < READ_BLOCKS:
+        return None
+    array = np.asarray(values, dtype=float)
+    mean, reach = float(array.mean()), 0.0
+    for keys in (dates, blocks):
+        error, groups = _group_error(array, keys)
+        reach = max(reach, float(t.ppf(READ_LEVEL, groups - 1)) * error)
+    return {"low": mean - reach, "high": mean + reach}
 
 
 def _metrics(cases: Sequence[Case], method: str) -> dict:
@@ -404,8 +435,9 @@ def reading(cases: Sequence[Case]) -> dict:
     chosen = closed[:count]
     moment = chosen[-1].closed_at
     values = [case.clv_at(moment) for case in chosen]
-    interval = mean_interval(values, [case.game_date for case in chosen], levels=READ_LEVELS)
-    return {**result, "reading": EDGE if interval and interval["low"] > 0 else NO_EDGE, "reading_at_utc": utc_text(moment),
+    interval = reading_interval(values, [case.game_date for case in chosen])
+    words = TOO_FEW if interval is None else EDGE if interval["low"] > 0 else NO_EDGE
+    return {**result, "reading": words, "reading_at_utc": utc_text(moment),
             "reading_mean_clv": sum(values) / count, "reading_low99": interval["low"] if interval else None,
             "reading_high99": interval["high"] if interval else None}
 

@@ -187,14 +187,15 @@ def _primary_text(row: dict | None) -> str:
     every = closing_lines.READ_EVERY
     rule = (f"The one pre-registered reading is Total, As recorded, Fresh, A+B. It is made only at {every}, {2 * every}, "
             f"{3 * every}... lines with a closing line and stays until the next one. It says Edge indicated when the whole "
-            "99% interval of the mean CLV is above zero.")
+            "99% interval of the mean CLV is above zero. That interval is the wider of two, one by NBA dates and one by "
+            f"14-day blocks, and needs at least {closing_lines.MIN_DATES} dates and {closing_lines.READ_BLOCKS} blocks.")
     if not row or row.get("next_reading_lines") in (None, ""):
         return rule + " It appears here after the next run."
     now, upcoming = number(row.get("with_close")) or 0, number(row["next_reading_lines"])
     if not number(row.get("reading_lines")):
         return f"**{row['reading']}**: {now:.0f} of {upcoming:.0f} lines with a closing line. {rule}"
     low, high = number(row.get("reading_low99")), number(row.get("reading_high99"))
-    interval = f"99% {low:+.2f} to {high:+.2f}" if low is not None and high is not None else "too few NBA dates for an interval"
+    interval = f"99% {low:+.2f} to {high:+.2f}" if low is not None and high is not None else "no interval yet"
     return (f"**{row['reading']}**, read at {number(row['reading_lines']):.0f} lines on {row['reading_at_utc'][:10]}: mean "
             f"CLV {number(row['reading_mean_clv']):+.2f} points, {interval}. The next reading is at {upcoming:.0f} lines, "
             f"there are {now:.0f} now. {rule}")
@@ -226,7 +227,7 @@ with clv:
         rows = ui.rows_where(evaluation, data_status=status, method=method, market=market_name)
         ui.show(rows, CLV_COLUMNS, formats=CLV_FORMATS, key="clv_eval")
         st.caption("These figures follow every import and only describe: many rows, looked at every day, show edges by "
-                   "chance. The mean CLV interval resamples whole 14-day blocks once there are 8 of them, otherwise whole "
+                   "chance. Their 95% interval resamples whole 14-day blocks once there are 8 of them, otherwise whole "
                    "NBA dates from 20 dates; below that there is no interval. Positive, at zero and negative "
                    "share the same count: every line with a closing line.")
     lines = ui.table("clv_lines")

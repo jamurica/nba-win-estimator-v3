@@ -741,7 +741,7 @@ The export `clv_evaluation.csv` reports, for each data status (Fresh, Stale), ma
 - the mean CLV with a 95% interval;
 - the share of positive CLV with a 95% Wilson interval, and the shares at zero and negative. All three share one denominator: the lines with a closing line.
 
-The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. For the Q1 markets, Robust bias v1 with player cases joins them from the first line with an uncertain or a returning player on; the rows of the total do not change. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
+The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. This 95% interval only describes; the [reading](#pre-registered-reading) uses another one. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. For the Q1 markets, Robust bias v1 with player cases joins them from the first line with an uncertain or a returning player on; the rows of the total do not change. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
 
 ### Pre-registered reading
 
@@ -749,11 +749,30 @@ Only one row is read: **market Total, tier rule As recorded, Fresh, segment A+B*
 
 - It is read only at 100, 200, 300… lines with a closing line. Before the first hundred it says *Too early*. Between two readings the last one stays.
 - A reading takes the first 100, 200, 300… lines in the order in which their closing lines were first entered, with the closing lines stored at the moment the last of them was entered. It can therefore be recomputed from the journal at any time. A closing line corrected later enters at the next reading.
-- It says *Edge indicated* when the lower end of the two-sided 99% interval of the mean CLV is above zero (the 0.5% quantile of the bootstrap described above), and *No edge indicated* otherwise, including when no interval can be computed.
+- It says *Edge indicated* when the whole two-sided 99% interval of the mean CLV, defined below, is above zero, and *No edge indicated* otherwise. Without at least 20 NBA dates and 3 blocks of 14 days there is no interval. It then says *Too few dates*, which is no edge either.
+
+**The interval of a reading.** Two intervals are computed from the same *N* lines with mean *m*: one with NBA dates as groups, one with 14-day blocks. With *G* groups, *n<sub>g</sub>* lines in group *g* and *S<sub>g</sub>* the sum of their CLV:
+
+`SE = sqrt(G / (G − 1) × Σ (S_g − m × n_g)²) / N`, and the interval is `m ± t(0.995, G − 1) × SE`.
+
+The low end of the reading is the lower of the two low ends, and its high end the higher of the two high ends. Lines of one date depend on each other. Neighbouring dates may too, which only the blocks can see. The blocks are few, and the *t* quantile with *G* − 1 degrees of freedom allows for that. Evaluation and [My bets](#real-chance) use the same function.
 
 `clv_evaluation.csv` holds the reading in the primary row: its lines, time, mean and interval, and the count at which the next one is due. The daily mean and its 95% interval follow every import and only describe.
 
-**Changed on 2026-12-28 (v5.4.0 read otherwise).** Up to v5.4.0 the row was read after every import, from 100 lines on, with the 95% interval. In simulated seasons without any edge those words appeared in 14 to 20% of the seasons, because the interval was looked at every day. The change was made before any reading of 100 lines: the copy of the journal checked on that day held none. With the new rule *Edge indicated* appears in about 5 to 6% of simulated seasons of 500 lines without an edge. That is more than five readings at 0.5% would suggest. While whole NBA dates are resampled, a single reading errs in about 0.6 to 0.9%. From 8 blocks of 14 days on, it errs in about 1.4 to 3.8%, because an interval from so few blocks is too narrow.
+**Changed on 2026-12-28 and 2026-12-29 (v5.5.0; v5.4.0 read otherwise).** Both changes were made before any reading of 100 lines: the copy of the journal checked on 2026-12-28 held none.
+
+1. *2026-12-28: when it is read.* Up to v5.4.0 the row was read after every import, from 100 lines on, with the 95% interval. In simulated seasons without any edge *Edge indicated* appeared in 14 to 20% of the seasons, because the interval was looked at every day. Since then it is read only at each full hundred, with a 99% interval.
+2. *2026-12-29: which interval.* The 99% interval was first taken from the bootstrap of the daily figures. With 8 to 12 blocks that interval is too narrow, and with whole dates it takes neighbouring dates as independent. The rule above replaces it.
+
+Share of simulated seasons without an edge in which *Edge indicated* appears at some reading. 1,200 seasons per case, 165 dates, about 5 lines per date, line moves with a standard deviation of 2 points, and an effect shared by the lines of one date of 0.5 or 1.0 points:
+
+| Correlation of neighbouring dates | Bootstrap, blocks from 8 on (2026-12-28) | Bootstrap, whole dates only | This rule |
+|---|---:|---:|---:|
+| 0 | 6.6 to 6.8% | 3.2% | 0.3 to 0.8% |
+| 0.5 | 9.4 to 13.0% | 7.3 to 12.2% | 1.9 to 2.3% |
+| 0.8 | 16.8 to 26.1% | 18.5 to 31.2% | 4.8 to 6.5% |
+
+The price is that a small edge is found less often. Within a season a true mean CLV of +0.3 points is found in 23 to 73% of cases (55 to 92% with the bootstrap of 2026-12-28), and one of +0.6 in 57 to 100% (85 to 100%). One of +1.0 is found in 92 to 100%, and one of +1.8, which a bet on a total needs, in every simulated season. The first reading often falls on too few dates: in about a third of the simulated seasons.
 
 **What a bet needs.** *Edge indicated* does not mean that a bet pays. At odds *o* it pays from a chance of 1 / *o*, so the mean CLV has to reach (1 / *o* − 0.5) / *d* points, with *d* = 0.022 for the full-game total ([Points into chance](#real-chance)). At the default odds of 1.85 that is about 1.8 points, before tax. The Evaluation page shows the number for the odds in Settings next to the reading.
 
@@ -792,11 +811,11 @@ Without an edge the chance times the real odds is then at most 1, whatever the o
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 
 - A group is read only at 100, 200, 300… lines with a closing line, in the order in which the closing lines were entered. Of the group's lines whose 7 days for a closing line are over, at least 80% must have one; otherwise that reading is refused and the next hundred is the next chance. Between two readings the last one stays in force.
-- The move is the lower end of the two-sided 99% interval of the mean CLV (the 0.5% quantile of the group bootstrap used for CLV; z = 2.576), never below 0. With too few dates for an interval it is 0.
+- The move is the lower end of the two-sided 99% interval of the mean CLV, never below 0. It is the [interval of the pre-registered reading](#pre-registered-reading), from the same function: the wider of the one by NBA dates and the one by 14-day blocks. With fewer than 20 dates or 3 blocks it is 0.
 - A reading is stored with its lines, so a line entered later does not change it. A corrected closing line does.
 - The move counts only up to the distance at which *d* was measured: 5 points for the full game, 3 for the Q1 total, 2 for one team in Q1.
 
-This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, about the A and B totals together, and gives words instead of points. Both are made at each hundred lines with the 99% interval.
+This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, about the A and B totals together, and gives words instead of points. Both are made at each hundred lines with the same 99% interval. *Changed on 2026-12-29 (v5.5.0):* v5.4.0 took the 0.5% quantile of the group bootstrap. The page reads stored readings with the new interval too.
 
 **Points into chance.** *d* is the share of games that end within the reach of the line, divided by twice the reach, rounded down. `line_value.json` holds the values with their provenance.
 
@@ -825,17 +844,19 @@ Against real frequencies: on the same games a line that was better by 1, 2, 3, 4
 
 ### False alarms
 
-A season without any edge can still show a positive lower end by chance. 3,000 simulated seasons were read by this rule, in all three groups together, for three numbers of lines per night, with independent lines, with lines that depend on each other within a night, and with nights that depend on each other within a fortnight.
+A season without any edge can still show a positive lower end by chance. 1,000 simulated seasons per case were read by this rule, in all three groups together, for three numbers of lines per night. The lines were independent, or alike within a night, or alike within a night and a fortnight, or neighbouring nights were alike too, with a correlation of 0.5 or 0.8. The same seasons were read with the interval of v5.4.0. The table gives the worst case.
 
-| Season without an edge in which the page would ever propose a stake | Share |
-|---|---:|
-| Odds 1.80 or 1.85 | 0% |
-| Odds 1.90 | at most 0.3% |
-| Odds 1.95 | at most 1.3% |
-| Odds 1.95, line moves 1.5 times wider and strongly dependent | at most 4.5% |
-| Double after 12% tax | 0% |
+| Season without an edge in which the page would ever propose a stake | Interval of v5.4.0 | This rule |
+|---|---:|---:|
+| Odds 1.85 | 0% | 0% |
+| Odds 1.90 | 0.4% | 0% |
+| Odds 1.95, neighbouring nights correlated by 0.5 at most | 1.4% | 0.3% |
+| Odds 1.95, neighbouring nights correlated by 0.8 | 6.1% | 0.6% |
+| Odds 1.95, line moves 1.5 times wider, correlated by 0.5 at most | 4.7% | 0.5% |
+| Odds 1.95, line moves 1.5 times wider, correlated by 0.8 | 15.2% | 2.5% |
+| Double after 12% tax, line moves 1.5 times wider | 0.1% | 0% |
 
-Without the ceiling of 1.95 the rule would fail: the lower end itself is above 0 at some reading in 9 to 20% of such seasons, and in up to half with the strongest dependence. At odds of 2.00 each of these would become a bet. The table covers closing lines only. A gap to a second bookmaker is not a statistical reading and can give a stake on any night.
+The ceiling of 1.95 is still needed: the lower end itself is above 0 at some reading of one of the three groups in 1 to 16% of such seasons, and in up to 20% with a correlation of 0.8 (11 to 48% and 62% with the interval of v5.4.0). At odds of 2.00 each of these would become a bet. The table covers closing lines only. A gap to a second bookmaker is not a statistical reading and can give a stake on any night.
 
 For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of cases. A true 0.9 is found at 100 pairs in 38 to 80% of cases and at 200 in 71 to 99%, depending on the noise.
 

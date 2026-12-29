@@ -27,7 +27,7 @@ from nba_win_estimator.app.real_chance import (
     read_seconds,
     reading_changes,
 )
-from nba_win_estimator.closing_lines import mean_interval
+from nba_win_estimator.closing_lines import mean_interval, reading_interval
 from nba_win_estimator.line_value import FULL, Q1_TEAM, Q1_TOTAL, load
 
 VALUES = load()
@@ -73,11 +73,19 @@ def test_the_move_is_the_lower_end_of_the_99_percent_interval_at_each_hundred():
     rows = season(250, 1.0)
     found = states(rows)[FULL]
     chosen = read_closed(rows[:200], NOW)
-    ends = mean_interval([one.clv for one in chosen], [date.fromisoformat(one.game_date) for one in chosen], levels=(0.005, 0.995))
+    ends = reading_interval([one.clv for one in chosen], [date.fromisoformat(one.game_date) for one in chosen])
     assert found.reading.lines == 200 and found.next_at == 300
     assert found.move == pytest.approx(ends["low"]) and 0 < found.move < 1.0
     usual = mean_interval([one.clv for one in chosen], [date.fromisoformat(one.game_date) for one in chosen])
     assert found.move < usual["low"]
+
+
+def test_a_reading_on_too_few_dates_gives_no_move():
+    start = date.fromordinal(date(2026, 12, 1).toordinal() // 14 * 14)
+    rows = [clv_row(f"g{index}", start + timedelta(days=index // 5), 2.0 + index % 3) for index in range(100)]
+    found = states(rows)[FULL]  # 20 dates, but only two blocks of 14 days.
+    assert found.reading.lines == 100 and found.reading.low is None and found.reading.mean > 2
+    assert found.move == 0 and chance(line(), state=found).p == 0.5
 
 
 def test_between_two_readings_the_last_one_stays():
@@ -285,6 +293,15 @@ def test_t_keeps_its_value_between_readings_and_the_two_families_learn_apart():
     shares = learn(later)
     assert shares["full"].t == learn(strong)["full"].t and shares["full"].pairs == 150
     assert shares["q1"].t == 0.5 and shares["q1"].pairs == 0
+
+
+def test_the_interval_of_t_is_the_two_sided_99_percent_one():
+    found = made_pairs(400, 0.6, noise=0.8)  # One pair per game.
+    slope = real_chance.slope(found)
+    square = sum(one.gap ** 2 for one in found)
+    error = sum((one.gap * (one.close - slope * one.gap)) ** 2 for one in found) ** 0.5 / square
+    low, high = real_chance.slope_interval(found)
+    assert (high - low) / (2 * error) == pytest.approx(2.576, rel=0.1)  # The 95% interval would give 1.96.
 
 
 def test_whole_games_are_resampled_together():

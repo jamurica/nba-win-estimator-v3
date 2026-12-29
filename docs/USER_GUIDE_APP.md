@@ -174,7 +174,8 @@ The **Closing line value** tab compares each priced line with its closing line (
 Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. The blue box states it:
 
 - It is read only at 100, 200, 300… lines with a closing line. Until the first hundred it says *Too early*, with the count so far. Between two readings the last one stays, with its date, its mean, its 99% interval and the count at which the next one is due.
-- It says *Edge indicated* when the whole 99% interval is above zero, otherwise *No edge indicated*.
+- It says *Edge indicated* when the whole 99% interval is above zero, otherwise *No edge indicated*. That interval is the wider of two: one treats the lines of an NBA date as one group, the other the lines of a 14-day block. It is not the 95% interval of the table.
+- *Too few dates* means that the lines came from fewer than 20 NBA dates or 3 blocks of 14 days. That can happen at the first hundred. It is no edge; the next hundred is the next chance.
 - **What a bet needs** is the mean CLV from which a bet on a total pays at your default odds, about +1.8 points at 1.85 and before tax. A smaller edge can be real and still lose money.
 
 The figures in the table follow every import and only describe. Every other row is descriptive too, because reading many rows, or one row every day, would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
@@ -237,7 +238,7 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
 - **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
 - **Why this answer** lists tonight's A and B picks: the real chance, the chance needed at your odds, the second line and the decision. The **real chance** of a pick is 50%, because the odds stored with your lines stand for two equal sides, until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. The model's own EV is not used, because past tests found no edge in it.
-- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed.
+- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed. The cautious end is the low end of the same 99% interval as in the reading under **Evaluation → Closing line value**. *Too few dates* under a group means that its last reading counts as 0 points.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
 
 ![My bets with a confirmed edge, a fictional example of the Demo](user-guide-assets/app-bets-edge.png)

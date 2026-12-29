@@ -1,6 +1,8 @@
 """Closing lines: the append-only journal table (schema 5), the closing-line import and closing line value (CLV)."""
 
+import math
 import sqlite3
+import statistics
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -324,6 +326,84 @@ def test_the_interval_resamples_blocks_or_nba_dates_and_needs_twenty_dates():
     assert blocks["unit"] == "14-day blocks" and blocks["groups"] >= 8 and blocks["low"] == blocks["high"] == 1.0
 
 
+def _by_hand(values, keys, quantile):
+    """One of the two intervals of a reading, step by step: the ends of mean ± quantile × standard error between groups."""
+    mean, groups = sum(values) / len(values), {}
+    for key, value in zip(keys, values, strict=True):
+        groups.setdefault(key, []).append(value)
+    count = len(groups)
+    squares = sum((sum(members) - mean * len(members)) ** 2 for members in groups.values())
+    reach = quantile * math.sqrt(count / (count - 1) * squares) / len(values)
+    return mean - reach, mean + reach
+
+
+def _season(random, dates, *, fortnight=0.0):
+    """Lines of unequal nights; ``fortnight`` is the spread that all lines of a 14-day block share."""
+    values, days = [], []
+    for index in range(dates):
+        day = date(2026, 10, 21) + timedelta(days=index)
+        shared = fortnight * math.sin(1.7 * (day.toordinal() // 14))
+        for _ in range(int(random.integers(1, 9))):
+            values.append(round(2 * (0.4 + shared + random.normal(0, 2))) / 2)
+            days.append(day)
+    return values, days
+
+
+# t(0.995) from a printed table, by the number of groups.
+T_995 = {3: 9.9248, 4: 5.8409, 5: 4.6041, 6: 4.0321, 20: 2.8609, 30: 2.7564, 41: 2.7045, 61: 2.6603}
+
+
+@pytest.mark.parametrize(("dates", "fortnight"), [(30, 0.0), (41, 0.0), (61, 0.0), (41, 3.0), (61, 3.0)])
+def test_a_reading_takes_the_wider_of_the_intervals_by_dates_and_by_blocks(dates, fortnight):
+    wider_blocks = set()
+    for seed in range(20):
+        values, days = _season(np.random.default_rng(seed), dates, fortnight=fortnight)
+        blocks = [day.toordinal() // 14 for day in days]
+        by_date = _by_hand(values, days, T_995[dates])
+        by_block = _by_hand(values, blocks, T_995[len(set(blocks))])
+        found = cl.reading_interval(values, days)
+        assert found["low"] == pytest.approx(min(by_date[0], by_block[0]), abs=1e-3)
+        assert found["high"] == pytest.approx(max(by_date[1], by_block[1]), abs=1e-3)
+        for low, high in (by_date, by_block):  # Never narrower than either of the two.
+            assert found["low"] <= low + 1e-3 and found["high"] >= high - 1e-3
+        wider_blocks.add(by_block[0] < by_date[0])
+    assert True in wider_blocks and (fortnight > 0 or False in wider_blocks)
+
+
+def test_equal_groups_give_the_textbook_interval_of_their_means():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)  # The first day of a block.
+    random, days, values = np.random.default_rng(4), [], []
+    for index in range(56):  # Four full blocks, three lines every day.
+        days += [start + timedelta(days=index)] * 3
+        values += random.normal(0.3 + index // 14, 1.0, 3).tolist()
+    means = [statistics.mean(values[first:first + 42]) for first in range(0, 168, 42)]
+    reach = T_995[4] * statistics.stdev(means) / math.sqrt(4)
+    found = cl.reading_interval(values, days)
+    assert (found["low"], found["high"]) == pytest.approx(
+        (statistics.mean(means) - reach, statistics.mean(means) + reach), abs=1e-3)
+
+
+def test_a_reading_needs_twenty_dates_and_three_blocks():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)
+
+    def found(offsets):
+        return cl.reading_interval([1.0 + index % 2 for index, _ in enumerate(offsets)],
+                                   [start + timedelta(days=day) for day in offsets])
+
+    assert found([]) is None
+    assert found([*range(18), 28] * 6) is None  # Three blocks, but 19 dates.
+    assert found([*range(20)] * 5) is None and found([*range(28)] * 4) is None  # Enough dates in two blocks.
+    assert found([*range(19), 28] * 5) is not None  # 20 dates and three blocks.
+
+
+def test_a_hundred_lines_on_too_few_dates_say_so_and_give_no_edge():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)
+    days = [start + timedelta(days=index // 5) for index in range(100)]  # 20 dates in two blocks.
+    row = _primary(cl.evaluation_rows(_cases([1.0, 2.0] * 50, days), as_of=TIP))
+    assert row["reading"] == "Too few dates" and row["reading_lines"] == 100 and row["next_reading_lines"] == 200
+    assert row["reading_mean_clv"] == 1.5 and row["reading_low99"] is None and row["reading_high99"] is None
+
+
 def test_only_the_primary_row_reads_and_it_needs_one_hundred_lines():
     start = date(2026, 10, 21)
     days = [start + timedelta(days=index // 3) for index in range(99)]
@@ -340,7 +420,7 @@ def test_only_the_primary_row_reads_and_it_needs_one_hundred_lines():
     flat = _primary(cl.evaluation_rows(_cases([1.0, -1.0, 0.5, -0.5, 0.25] * 24, days), as_of=TIP))
     assert flat["reading"] == "No edge indicated" and flat["reading_low99"] < 0 < flat["reading_high99"]
     few = _primary(cl.evaluation_rows(_cases([1.0] * 120, [start] * 120), as_of=TIP))
-    assert few["reading"] == "No edge indicated" and few["mean_clv_low95"] is None
+    assert few["reading"] == "Too few dates" and few["mean_clv_low95"] is None
     assert "No interval below 20 NBA dates" in few["sample_note"]
     q1 = cl.evaluation_rows(_cases([1.0, 2.0, 0.0, 1.5] * 30, days, market="q1_total"), as_of=TIP)
     assert next(row for row in q1 if row["market"] == "Q1 total" and row["segment"] == "A+B")["reading"] == ""
@@ -373,7 +453,7 @@ def test_the_reading_uses_the_two_sided_99_percent_interval():
     values = (noise - noise.mean()) / noise.std() + 0.22
     row = _primary(cl.evaluation_rows(_cases(values.tolist(), _days(100, 2)), as_of=TIP))
     assert row["mean_clv_low95"] > 0 > row["reading_low99"] and row["reading"] == "No edge indicated"
-    expected = cl.mean_interval(values.tolist(), _days(100, 2), levels=(0.005, 0.995))
+    expected = cl.reading_interval(values.tolist(), _days(100, 2))
     assert (row["reading_low99"], row["reading_high99"]) == pytest.approx((expected["low"], expected["high"]))
 
 

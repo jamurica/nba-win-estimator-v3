@@ -112,7 +112,7 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
 
   Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
 - **Many rows.** Model-signal segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
-- **CLV.** Read only the blue box: **Total, As recorded, Fresh, A+B**, at 100, 200, 300… lines with a closing line, with the 99% interval. Before the first hundred it says *Too early*; between two readings the last one stays. The daily figures in the table describe. *Edge indicated* is not enough for a bet to pay: the box also says how many points that takes at your default odds. [Closing line value](METHODOLOGY.md#closing-line-value)
+- **CLV.** Read only the blue box: **Total, As recorded, Fresh, A+B**, at 100, 200, 300… lines with a closing line, with the 99% interval. Before the first hundred it says *Too early*; between two readings the last one stays. *Too few dates* at the first hundred is normal and means no edge. The daily figures in the table describe. *Edge indicated* is not enough for a bet to pay: the box also says how many points that takes at your default odds. [Closing line value](METHODOLOGY.md#closing-line-value)
 - **Summary page.** It shows the same settled lines as money. Only one view gets a verdict: *Best per game*, stakes of 100, 100 and 0 PLN, all teams, all markets, the whole season, read at 100, 200, 300 and so on settled bets against coin flips (z = 2.576). It is not a gate: no model, price or grade follows from it. [Summary](USER_GUIDE_APP.md#view)
 - **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
 
@@ -552,6 +552,16 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.5.0 to v5.4.0
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.4.0 (`c2c5f97`), and start the app again. The journal, the models and `data/bets` keep their format, and v5.4.0 ignores the new columns and `promised_results.csv`. To return to v5.5.0: close the app, `git switch main`, and run Daily Update.
+
+What v5.4.0 does differently, so do not use it on such a day:
+
+- **After an activation or a rollback** it can price a new line from a forecast of the other ensemble. Run Daily Update before you enter lines.
+- **A score corrected after a training** stops 16 Fit Q1 Model. Do not run 12, 16 or 8 with it.
+- **Closing line value** is read after every import with the 95% interval, and My bets uses the narrower interval. Do not act on an edge that only v5.4.0 shows.
+
 ### Going back from v5.4.0 to a version without My bets
 
 Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.3.0 (`8f449e7`), and start the app again. Versions 4.9.1 and 5.0.0 to 5.3.0 do not read `data/bets`, leave it as it is and do not copy it in **9 Backup Database**. Before you go back, copy the folder `data/bets` yourself. After you return to v5.4.0, the page goes on with the same file, and coupons for the days in between can be added with *Add a coupon*.
@@ -733,7 +743,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Q1 gate calendar blocks | 8 blocks of 14 days |
 | *Preliminary* mark | Fewer than 30 settled games or lines |
 | Calibration bins and ECE | From 100 |
-| CLV reading | At 100, 200, 300… lines with a closing line; two-sided 99% interval |
+| CLV reading | At 100, 200, 300… lines with a closing line; the wider of two 99% intervals, by NBA dates and by 14-day blocks; at least 20 dates and 3 blocks |
 | Current bias window | Last 30 NBA dates |
 | Closing line entry | From tipoff to 7 days after |
 | Rolling windows | Last 30, 100 and 300 |
@@ -744,7 +754,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Promised and real | No conclusion below 100 lines with a win or a loss per market |
 | My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
-| My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage) and at 100, 200, 300… pairs; two-sided 99% intervals, 2,000 resamples, seed 2027 |
+| My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage), with the interval of the CLV reading; and at 100, 200, 300… pairs, with a two-sided 99% interval of 2,000 resamples of whole games, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 

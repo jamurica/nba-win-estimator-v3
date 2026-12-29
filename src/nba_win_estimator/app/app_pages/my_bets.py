@@ -36,6 +36,7 @@ from nba_win_estimator.app.coupons import (
 )
 from nba_win_estimator.app.summary import CURRENCY, LOST, REFUNDED, WON
 from nba_win_estimator.bets_store import BetsError, Change
+from nba_win_estimator.closing_lines import MIN_DATES, READ_BLOCKS
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.v40_daily_view import WARSAW
 
@@ -448,6 +449,9 @@ def _distance_box(shown: proposal.Evening) -> None:
             if state.refused and (state.reading is None or state.reading.lines < max(state.refused)):
                 st.caption(f":material/warning: Not read at {max(state.refused)}: fewer than {real_chance.COVERAGE:.0%} of the lines had a "
                            "closing line.")
+            elif state.reading is not None and state.reading.low is None:
+                st.caption(f":material/warning: Too few dates at {state.reading.lines} lines: a reading needs {MIN_DATES} NBA dates "
+                           f"and {READ_BLOCKS} blocks of 14 days, so it counts as 0 points.")
             elif state.coverage is not None and state.coverage < real_chance.COVERAGE:
                 st.caption(f":material/warning: {summary.percent(state.coverage)} of the lines got a closing line; a reading needs "
                            f"{real_chance.COVERAGE:.0%}.")
