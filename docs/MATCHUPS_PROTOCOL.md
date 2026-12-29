@@ -1,0 +1,207 @@
+# Matchups protocol (Stage 20)
+
+This is a pre-registered research design, committed before any result is computed. It answers three questions for the Matchups page:
+
+- **A1.** Does it help to know how an opponent defends each position, beyond how it defends overall?
+- **A2.** Which player forecast should the page show, and for which statistics may it show a range?
+- **A3.** How likely is a blowout, and what does an expected blowout do to starters?
+
+Rules for the whole document:
+
+- No variant, threshold, grid value or season is added or changed after results are seen.
+- Where the task left a choice open, this document takes the most cautious simple option ("Choice:").
+- Definitions not repeated here are those of [the player props protocol](PLAYER_PROPS_PROTOCOL.md) (Stage 8b, "8b") and of [its second part](PLAYER_PROPS_SHAPE_PROTOCOL.md) ("8b-A2").
+- There are no historical player lines in this project. Nothing here can show a betting edge, and no result is described as one.
+
+## What was seen before this commit
+
+**No position factor, displayed percentage, new range or blowout chance was computed on this project's data.** Seen were:
+
+- position labels, completeness of steals and blocks, number of spreads and of season-ahead forecasts per season, and running times;
+- all reports of the earlier stages. Two of their results matter here. V3 is already known to have a lower CRPS than V1 on both development and 2025-26, so A2 is partly known. The 80% interval of 8b is known to cover 83% (points), 87% (rebounds) and 90% (assists);
+- a planning study by the maintainer on other data (Kaggle player boxes, 2014-15 to 2017-18, about 68,500 appearances of 15 or more minutes, actual minutes known). It found a gain in mean absolute error from the opponent overall of 0.0104 PTS, 0.0057 REB, 0.0051 AST and 0.0016 3PM, and a further gain from the position of 0.0031 PTS (0.0012 to 0.0049), 0.0009 REB, none for AST and 0.0003 3PM. Raw position tables made the forecasts worse. **This is the hypothesis to confirm, not a result.**
+
+## Seasons, and what they were used for before
+
+Season *k* ends in year *k*.
+
+| Seasons | Use here | Used earlier |
+|---|---|---|
+| 2018-19 | history only | history in 8b |
+| 2019-20 to 2021-22 | tuning | tuning of the same player models in 8b |
+| 2022-23 to 2024-25 | development, pooled for every decision | development in 8b, 8b-A2 and most team stages (2, 3, 4, 8a, 10, 11, 12, 16) |
+| 2025-26 | scored once after everything is frozen | scored for V1, V2 and V3 in 8b and 8b-A2; a reused holdout for team margins in the team stages |
+| 2026-27 to the end of the data copy | report only | clean test of P(over) in 8b-A2 |
+
+So 2025-26 is new for the position factor and for the new range, but **not** a clean holdout for the player models or the margin.
+
+## Data
+
+- Player boxes, game list and 2026-27 catalogue: as in 8b and 8b-A2, from a private copy, read offline. Nothing is downloaded.
+- Steals and blocks come from the same player boxes.
+- Season-ahead margins of the present ensemble: the cache G_k of [Stage 10](RECALIBRATION_PROTOCOL.md) for 2020-21 to 2025-26. Every final score in it must equal the game list, otherwise the study stops.
+- Market spread: dataset A of [the market benchmark](MARKET_BENCHMARK_PROTOCOL.md) (CC0), one line of unknown time per game.
+- 2026-27 margins: the forecasts of the journal issued before tipoff.
+
+## Targets
+
+| Statistic | Role |
+|---|---|
+| PTS, REB, AST | primary |
+| 3PM, STOCKS (steals + blocks of one player added together) | secondary |
+
+**Rows and models** are those of 8b: a player who appears, with at least 10 earlier appearances and at least 20 expected minutes, in a regular-season game at a home venue. Every forecast is conditional on appearing. A known absence is defined as in 8b-A2. In the rows, STOCKS takes the place of PRA, which is not needed here. All other numbers must equal those of 8b-A2; the study checks this and stops otherwise.
+
+The settings of PTS, REB, AST and 3PM are the frozen ones of 8b. The settings of STOCKS (half-lives, constants, boosting) are tuned with the grids and the rule of 8b on 2019-20 to 2021-22.
+
+**Positions.** G, F and C from the ESPN label of the player's latest earlier appearance: C when the label contains C, G when it ends in G, F otherwise. A player without a label counts only toward the opponent's overall factor and gets that factor.
+
+## A1. Defence by position
+
+### Definition
+
+For opponent *d*, position *g* and statistic *S*, over all valid boxes of season *k* before the date:
+
+- **A** = what players of position *g* produced against *d*.
+- **E** = what they were expected to produce: the sum of m · (q/λ_q) · r. Here m is the minutes really played in that earlier game, q/λ_q its pace against the league, and r the player's V1 rate **as it stood before that game**.
+
+So a team that met weak centres is not taken for a good defence against centres. The factors, with A and E summed over all positions for the overall one:
+
+- overall: O* = (A + n₁) / (E + n₁), shrunk toward 1;
+- position: F = (A_g + n₂·O*) / (E_g + n₂), shrunk toward O*.
+
+n₁ and n₂ are in expected units of the statistic.
+
+### Compared forecasts
+
+All have the mean M · r · P · X, with M, r and P of V1, on the same player-games and without absences:
+
+| Name | X |
+|---|---|
+| No opponent | 1 |
+| Overall V1 | the opponent factor of V1 in 8b (per possession, not adjusted for who played) |
+| Overall adjusted | O* |
+| Position | F |
+| Raw position table, as a warning only | *S* per game allowed to position *g*, over the league's *S* per game of that position, without any shrinkage; 1 before the first game |
+
+Each forecast has its own negative binomial a and b, fitted on its own forecasts of 2020-21 to *k − 1*.
+
+### Tuning, on 2019-20 to 2021-22 only
+
+First n₁ for O*, then n₂ for F with n₁ fixed. Criterion: pooled mean CRPS, as in 8b. Both grids are a base value times ¼, ½, 1, 2 or 4. An optimum at an edge is reported and the grid is not extended.
+
+| Base | PTS | REB | AST | 3PM | STOCKS |
+|---|---|---|---|---|---|
+| n₁ | 500 | 500 | 200 | 100 | 100 |
+| n₂ | 2000 | 2000 | 1000 | 500 | 500 |
+
+The bases of PTS, REB, AST and the 500 of 3PM are the maintainer's. Choice: the other three are about as many games as those of AST.
+
+### Rule, per statistic
+
+Test statistic: CRPS of Position minus CRPS of the other forecast, averaged over the player-games of pooled development, with the 95% interval and two-sided p of 8b (14-day blocks, 2,000 resamples, seed 2027).
+
+The position factor is **used** for a statistic when all of these hold:
+
+1. against **Overall V1** and against **Overall adjusted** the interval lies entirely below 0. Choice: the first is the forecast in use; the second is the same formula without the position, so a pass cannot come from a better overall factor alone;
+2. for PTS, REB and AST: Holm p below 0.05 over these three, on the larger of the two p values;
+3. in 2025-26 neither of the two mean differences is above 0.
+
+3PM and STOCKS need 1 and 3 on their own and are marked as secondary.
+
+Where the factor is used, every row of that column shows F and the whole team shows O*. **Otherwise all positions and the whole team show the factor of V1.**
+
+### What it is worth
+
+For Position against Overall adjusted and for Overall V1 against No opponent, in units of the statistic: the mean and the 95th percentile of the change in the forecast, and the gain in mean absolute error of the mean forecast. The second is also given with the actual minutes, to compare with the planning study. The effect is expected to be small.
+
+### Is the displayed percentage honest?
+
+The page shows the change against **a normal game of the player's team**: its own usual pace and an average opponent.
+
+displayed = (P / P_own) · X − 1, with P_own the shrunk pace of the own team over the league's, and X the factor the rule chose.
+
+The normal game is N = M · r · P_own. On development, each statistic on its own:
+
+- player-games are grouped by displayed percentage with limits at −8, −5, −3, −1, 1, 3, 5 and 8, and the sum of the actual statistic over the sum of N, minus 1, stands next to the mean displayed percentage;
+- slope b of (actual / N) on the displayed percentage, weighted by N, with an intercept and a block interval. b = 1 is perfect. The intercept holds the general level error of V1, which is no matchup effect.
+
+**Reading:** honest when the interval of b contains 1 or b is between 0.75 and 1.25. Otherwise the page says in one sentence how much of the displayed change was seen. The numbers are not rescaled.
+
+## A2. Which player forecast
+
+Compared with known absences (definition of 8b-A2), on the five statistics:
+
+1. **V1p**: V1 with the position factor where the development part of A1 (points 1 and 2) accepts it, otherwise V1;
+2. **V3**: as in 8b;
+3. **V3p**: V3 with the factor F as one more input, for the statistics where A1 accepts it. Elsewhere it equals V3.
+
+**Choice of one model for all statistics,** on pooled development: the best is the lowest mean over PTS, REB and AST of CRPS relative to V1p. If a simpler one (in the order above) has a CRPS at most 0.3% higher than the best for all three, the simplest such one is taken. If 2025-26 then rejects the position factor for a statistic, that statistic uses the model without it.
+
+**Expected minutes** on the page are M₂ of 8b, which moves the minutes of absent teammates.
+
+**Lineup when nothing is typed.** The study knows who was absent; the page may not. Two assumptions are compared on development with the chosen model: *usual* (every teammate plays as often as in the reference games, so all absence inputs are 0) and *last game* (a teammate plays when he appeared in the team's last game). The one with the lower mean relative CRPS over PTS, REB and AST becomes the default. Its CRPS next to that with known absences shows what typing statuses is worth.
+
+### The range
+
+**Handling of whole numbers, fixed now.** The page can show only whole numbers, and the usual interval from the 10% to the 90% quantile covers more than 80% because the end values count in full. So the displayed range is the one of four candidates whose forecast probability is **closest to 80%**: with *l* and *h* the 10% and 90% quantiles, the ranges [l, h], [l+1, h], [l, h−1] and [l+1, h−1], as far as they are not empty. Ties go to the wider one, then to the one with the lower start. What is displayed is exactly what is tested, and no correction is added.
+
+- Reported: how often the range holds, overall and by fifths of the forecast (limits from development), on development and 2025-26. Next to it the same for the usual interval.
+- **Rule:** the page shows a range for a statistic only when it held in 77% to 83% of the 2025-26 player-games. Otherwise only the forecast is shown.
+
+## A3. Blowouts
+
+A blowout is a final margin of 15 or more, or 20 or more, either way, overtime included. Games: regular season, home venue, complete ensemble forecast.
+
+### (a) The chance
+
+- Chance = share of the ensemble's own stored margin errors *e* for which |margin forecast + *e*| reaches the limit, with half a game added to both outcomes, as the win probability does. Season *k* uses only what the emulated ensemble of season *k* had stored before it. Nothing is tuned.
+- Comparison: a constant chance, the league's share of such games in all earlier seasons from 2018-19.
+- Reported: ten bins of the forecast chance with the real share, mean chance next to the real share, Brier score and log loss.
+- **Rule, per limit:** the chance is shown when, on development, its log loss is below that of the constant with a 95% block interval entirely below 0 and the mean chance is within 2 percentage points of the real share, and when in 2025-26 the log loss is not higher and the mean chance is within 4 points (about three standard errors of one season). Otherwise the page shows the league's share.
+
+### (b) The bookmaker and our margin
+
+On games with a spread, for **starters**: players who started at least half of their last 10 appearances. Choice: known before the game, unlike the actual lineup.
+
+- *Expects a blowout* means a margin of 12.5 or more in either direction.
+- Four cases: both, only the bookmaker, only our model, neither.
+- As a number: difference = |spread| − our margin in the direction of the spread's favourite.
+- For each case, count of games and player-games, and the mean of actual minus forecast with a block interval, for minutes (forecast M₂), PTS, REB and AST (forecast of the model chosen in A2). For the difference: the slope per 5 points. All out-of-sample forecasts of 2020-21 to 2024-25 are used, 2025-26 is shown apart. Fewer than 8 blocks give no interval.
+- Also shown, as description of what really happens: the same means for games that ended by less than 15, 15 or more, and 20 or more points, and for starters of the favourite and of the underdog.
+
+**Use in the forecast.** Two corrections of the chosen forecast, for starters only: μ · exp(Σ c·x), with x centred on the fitting seasons and separate terms for the favourite and the underdog.
+
+- **B1:** x = |our margin|. This one could be used by the app.
+- **B2:** x = |spread| and the difference. The app has no spread, so it could only be information.
+
+The coefficients c are a Poisson fit on the forecasts of 2020-21 to *k − 1*; a and b stay those of the uncorrected forecast. A correction is used for a statistic when its CRPS on starters is lower on development with an interval entirely below 0 and a Holm p below 0.05 over the six comparisons, and 2025-26 does not point the other way. Otherwise blowouts are information on the page and never move a player forecast.
+
+## Order of work
+
+1. `develop` opens no file after 2024-25, repeats the V3 forecasts of 8b-A2, applies the rules and writes a freeze file with the settings and hashes of the code and of the scores.
+2. An independent reviewer without prior context checks leakage, definitions and the rules. Confirmed findings are fixed and `develop` is rerun into a new directory; earlier runs are kept.
+3. `holdout` refuses to run when the code differs from the freeze or when it was completed before. It reproduces the development scores, then scores 2025-26 once and adds 2026-27 as a report.
+
+**Suspicion checks.** A position gain above 1% of CRPS, or a correction in A3 above 1%, is investigated as a possible leak before anything is reported.
+
+## Tests
+
+Synthetic data only: target-game minutes and statistics never change a feature; games of one date do not see each other; rates in E are those before the game; trades; a missing position; an opponent without games; the factors of a planted weak defence against one position; the choice of the range; the rules at their limits; the guard of the holdout.
+
+## Reading my player lines after the season
+
+Fixed now, before any line is entered. The page stores lines typed by the maintainer and shows them next to the forecast, without a grade, an expected value, a chance of over or a side.
+
+- **Question:** does the closing line move toward our forecast?
+- **Pair:** one line with a closing line, for a player who played, whose forecast was saved before the line was typed. The forecast is the last one saved before that moment. The line is its first entry; a corrected line starts again with the time of the correction. A player who did not play is void and forms no pair.
+- **Value:** movement = closing line − line when the forecast is above the line, line − closing line when it is below. Divided by the forecast's standard deviation, so that points and assists can be read together. A forecast equal to the line is counted, not scored.
+- **Reading:** the rule of Evaluation (`closing_lines.reading_interval`): the wider of two two-sided 99% intervals of the mean, by NBA dates and by 14-day blocks, with at least 20 dates and 3 blocks. It is made at 100, 200, 300… pairs in the order of their closing lines and stays until the next one. **The first reading is at 100 pairs.** Per statistic only as a description.
+- "The closing line moves toward our forecast" is said only when the interval lies above 0. That would justify a new protocol for a betting rule. **Before that there is no betting rule.**
+
+## Reproduce
+
+```powershell
+python -m nba_win_estimator.matchups_study develop --data-dir <copy of data> --props-freeze <8b freeze.json> --props-a2 <8b-A2 develop output> --margins <folder with G_k files> --cache <directory> --output <new directory>
+python -m nba_win_estimator.matchups_study holdout --data-dir <copy of data> --props-freeze <8b freeze.json> --props-a2 <8b-A2 develop output> --margins <folder with G_k files> --cache <directory> --freeze <develop output>/freeze.json --output <new directory>
+```
