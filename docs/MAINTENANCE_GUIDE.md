@@ -579,13 +579,13 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
-### Going back to a version without Matchups
+### Going back from v5.6.0 to v5.5.0
 
-Nothing has to be restored. Versions up to v5.5.0 do not read `data/matchups`, leave it as it is and do not copy it in **9 Backup Database**. While such a version runs, no player forecast is saved, and those games stay without one. After you return, the page goes on with the same file.
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.5.0 (`c594c2f`), and start the app again. The journal, the models, `data/inputs` and `data/bets` keep their format. Versions up to v5.5.0 do not read `data/matchups`, leave it as it is and do not copy it in **9 Backup Database**. While such a version runs, no player forecast is saved, and those games stay without one. To return to v5.6.0: close the app, `git switch main`, and run Daily Update; the page goes on with the same file.
 
 ### Going back from v5.5.0 to v5.4.0
 
-Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.4.0 (`c2c5f97`), and start the app again. The journal, the models and `data/bets` keep their format, and v5.4.0 ignores the new columns and `promised_results.csv`. To return to v5.5.0: close the app, `git switch main`, and run Daily Update.
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.4.0 (`c2c5f97`), and start the app again. The journal, the models and `data/bets` keep their format, and v5.4.0 ignores the new columns and `promised_results.csv`. To return: close the app, `git switch main`, and run Daily Update.
 
 What v5.4.0 does differently, so do not use it on such a day:
 
