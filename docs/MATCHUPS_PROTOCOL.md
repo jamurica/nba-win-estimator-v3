@@ -216,3 +216,18 @@ The review of the first development run found no leakage and no error that chang
 - The constants a and b for 2026-27 are written to the output, because the page needs them.
 
 Two cautions for reading the results. The adjusted opponent factor and the position factor lie about 0.8% below 1 on average for points, and V1 is slightly too high for points, so part of their lower mean absolute error is only a lower level; only the two comparisons named in A1 describe an effect. The two blowout limits are tested without a correction for looking twice.
+
+## Result
+
+2025-26 was scored once, on 2026-12-29, with the frozen code and settings. The development scores were reproduced first.
+
+| Question | Development | 2025-26 | Decision |
+|---|---|---|---|
+| Position factor: PTS, REB, AST, 3PM, steals + blocks | No statistic passes | Nothing to confirm | Not used; every position shows the factor of the opponent overall |
+| Player forecast | V3, with known absences | – | V3; without typed statuses the players of the last game |
+| 80% range | – | Held in 80.3% to 81.7% | Shown for all five statistics |
+| Chance of 15 or more | Interval reaches +0.0009 | – | The league's share |
+| Chance of 20 or more | Passes | Passes | Shown |
+| Correction for blowouts, B1 and B2 | None passes | – | Not used |
+
+Numbers: [Methodology](METHODOLOGY.md#matchups-stage-20-information-only). No suspicion check was triggered.

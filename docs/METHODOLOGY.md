@@ -294,7 +294,7 @@ Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change 
 
 - **Mean forecast.** On 47,061 player-games of 2022–23 to 2024–25 the boosting model V3 has a lower CRPS than a tuned weighted average: −1.1% to −1.2% on points, rebounds and assists without absences, and −1.7% to −2.7% when it knows which teammates are out.
 - **P(over).** For points and points + rebounds + assists (PRA) the present model puts P(over) about 2 percentage points too low on development. The correction S1 passed the rule there. On the clean test (5,694 player-games of 2026–27, scored once) it was worse than the present model in all four cells: log loss +0.0012 to +0.0015 and P(over) 2.4 to 2.8 points too high. A likely cause, found after the test, is that the mean forecast was about 0.4 points too high that season.
-- **Decision.** P(over) for points and PRA is not shown, and there is no app page. A teammate listed with a coach's decision, or with no reason, no longer counts as a known absence; this costs 0.10–0.15% CRPS and is closer to what is known before a game.
+- **Decision.** P(over) for points and PRA is not shown, and Stage 8b got no app page. Stage 20 shows the mean forecast of V3 on the page [Matchups](#matchups-stage-20-information-only), without P(over). A teammate listed with a coach's decision, or with no reason, no longer counts as a known absence; this costs 0.10–0.15% CRPS and is closer to what is known before a game.
 
 ### Dynamic team strength (Stage 11): continues with M5b
 
@@ -342,6 +342,36 @@ Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change 
 - **A bookmaker at least 1 point from the median of the others.** Wins above the margin-free price: handicaps +5.2 points [1.9, 8.8] on development and +4.2 [−1.1, 9.5] on confirmation; totals +3.5 [1.3, 5.7] and +1.8 [−1.3, 4.7]. Not confirmed.
 - **Fair line** = own + *t* × (other − own). Against the median of the others *t* = 0.79 [0.53, 1.08] for handicaps and 0.67 [0.40, 1.01] for totals; against Pinnacle 0.89 [0.54, 1.13] and 0.83 [0.27, 1.14]. For two interchangeable bookmakers *t* is 0.5 by construction.
 - **One point of line** changes the chance near the line by 3.2% for handicaps and 2.2% for totals (2022–23 to 2025–26).
+
+### Matchups (Stage 20): information only
+
+[Protocol](MATCHUPS_PROTOCOL.md). Development 2022–23 to 2024–25 (47,061 player-games), then 2025–26 once (16,045), and 2026–27 as a report (5,694). Earlier studies had already used all of these seasons for other questions. CRPS differences in the unit of the statistic; negative is better.
+
+| Statistic | Opponent overall against no opponent | Position against opponent overall | Holm p | 2025–26 |
+|---|---|---|---:|---|
+| PTS | −0.0031 | +0.0018 [0.0005, 0.0030] | 0.96 | +0.0003 [−0.0014, 0.0023] |
+| REB | −0.0013 | −0.0005 [−0.0011, 0.0001] | 0.71 | −0.0005 [−0.0013, 0.0003] |
+| AST | −0.0023 | −0.0002 [−0.0005, 0.0001] | 0.50 | −0.0001 [−0.0005, 0.0004] |
+| 3PM | −0.0010 | −0.0001 [−0.0003, 0.0001] | – | −0.0001 [−0.0003, 0.0002] |
+| Steals + blocks | −0.0024 | 0.0000 | – | 0.0000 [−0.0004, 0.0003] |
+
+- **Position is not used.** No statistic passes the rule. A raw table of what a team allowed to a position makes the forecasts 1.6% to 2.9% worse on development and 1.3% to 2.4% worse in 2025–26. All positions show the factor of the whole team.
+- **What the opponent is worth.** It moves a points forecast by 0.24 on average and by more than 0.69 in one of 20 player-games. With the real minutes known, it lowers the mean absolute error of points by 0.007, of rebounds by 0.003, of assists by 0.004.
+- **Displayed percentage.** Slope of the real change on the displayed one, development: PTS 0.94 [0.81, 1.06], REB 0.81 [0.67, 0.95], AST 1.13 [0.97, 1.26], 3PM 1.01, steals + blocks 1.29 [1.14, 1.43]. In 2025–26: PTS 1.29 [1.01, 1.56], REB 0.98, AST 1.47 [1.25, 1.67], 3PM 0.86, steals + blocks 1.29. The page says that changes of assists and of steals + blocks are shown too small.
+- **Forecast shown.** V3 of Stage 8b with known absences: 0.3% to 2.4% better than the formula V1 on development and 0.5% to 2.2% in 2025–26. Mean absolute error in 2025–26, next to the season average: points 5.07 and 5.29, rebounds 1.98 and 2.03, assists 1.52 and 1.57, threes 1.023 and 1.031, steals + blocks 1.006 and 1.024. When no statuses are typed, the players of the last game are assumed; not knowing the absences then costs 1.5% CRPS on points.
+- **80% range.** Of four whole-number ranges the one closest to 80% is shown. It held in 80.3% (PTS), 80.7% (REB), 80.4% (AST), 81.7% (3PM) and 80.4% (steals + blocks) of 2025–26, inside the required 77% to 83%.
+- **Chance of a blowout.** From the ensemble's margin and its stored errors. For 20 or more: log loss −0.0057 [−0.0113, −0.0009] against the league's share on development and −0.0119 [−0.0186, −0.0055] in 2025–26, mean chance 20.9% and real share 22.9%: shown. For 15 or more: −0.0044 [−0.0103, +0.0009] on development, so the league's share is shown, although 2025–26 looked good (−0.0157). In the 105 games of 2026–27 both chances were worse than the constant: 20.5% expected and 13.3% real for 20 or more.
+- **Expected blowouts and starters,** real less forecast, 2020–21 to 2024–25. A blowout is a line or a margin of 12.5 or more.
+
+| Who expects it | Games | Minutes | Points |
+|---|---:|---|---|
+| Bookmaker and our model | 111 | −1.17 [−1.80, −0.52] | −0.38 [−0.78, 0.02] |
+| Only the bookmaker | 417 | −1.35 [−1.64, −1.04] | −0.30 [−0.55, −0.07] |
+| Only our model | 34 | −1.27 [−2.58, −0.06] | −0.47 [−1.26, 0.31] |
+| Neither | 5,423 | −0.21 [−0.35, −0.09] | −0.03 [−0.10, 0.03] |
+
+- **No correction for a blowout.** Neither our margin nor the spread and its difference from our margin lowers the CRPS of starters by the rule (all Holm p ≥ 0.80), so a likely blowout never changes a player forecast. In games that really ended 20 or more points apart, starters played 3.6 minutes less than forecast and scored 1.6 points less.
+- **On the page.** Forecasts are saved with every Daily Update and Q1 import before tipoff, in a file of their own, with the method, the statuses used and the time. Evaluation compares them with the results. No betting rule exists for player lines; the [reading after the season](MATCHUPS_PROTOCOL.md#reading-my-player-lines-after-the-season) was fixed before the first line.
 
 ## Q1 points research (Phase A)
 

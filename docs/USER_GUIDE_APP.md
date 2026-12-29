@@ -2,10 +2,11 @@
 
 The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. You also enter lines, flags, scores and settings there and start every operation from it.
 
-Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only three folders:
+Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only four folders:
 
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/bets`: your coupons, payments and confirmed balances from [My bets](#my-bets);
+- `data/matchups`: your player lines from [Matchups](#matchups), beside the player forecasts that Daily Update saves there;
 - `data/app/runs`: one folder per run started from the app, with its log.
 
 For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
@@ -139,6 +140,8 @@ The four tabs:
 
 ![Summary, the Every bet tab, on the Demo data](user-guide-assets/app-summary-bets.png)
 
+**Matchups** shows, for one game, how much each team should produce against this opponent, how likely a blowout is, and a forecast for each player. It has a section of its own: [Matchups](#matchups).
+
 **My bets** says what is worth betting tonight and keeps the coupons you really placed. It has a section of its own: [My bets](#my-bets).
 
 **Journal** lists the saved forecasts, either one Champion forecast per fixture or every saved forecast. It also has the line and Q1 input revisions with the uncertain and returning players and the pricing method, the Q1 scores, the results and any result conflict, newest date first.
@@ -182,6 +185,10 @@ The figures in the table follow every import and only describe. Every other row 
 
 ![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
 
+The **Players** tab compares the saved player forecasts of [Matchups](#matchups) with what the players did: the number of player-games, and for each statistic the average error of the forecast next to that of the season average. *Real less forecast* is the average miss, so a value below zero means that we forecast too much. No conclusion below 500 player-games.
+
+![The Players tab of the Evaluation page, Demo data](user-guide-assets/app-evaluation-matchups.png)
+
 In the **historical replay** (History tab), the columns marked *actual* are the final scores, and the columns marked *forecast* are what the model forecast from the information before the game. The page opens on the latest season, newest games first.
 
 The v3 total forecast has one input, the teams' prior scoring total. In a season's first games no team has a scoring history yet, so that input is filled with the training median. Every such game gets the same forecast total, about 223 to 224 points, and *Total input* marks those rows as imputed.
@@ -223,6 +230,38 @@ They are warnings only: nothing changes by itself, and the data status is not af
 - the journal's schema version and size;
 - every export with its age;
 - the backups.
+
+#### Matchups
+
+The date and the game are chosen as on Today. The page reads its own file, `data/matchups/matchups.sqlite3`, which **Daily Update** fills before the games. Nothing here changes another forecast, a price, a grade or the journal, and nothing here is a reason to bet: no test has shown an edge over a bookmaker's line on players. Only regular-season games of this season with a home court are covered.
+
+![Matchups, the game and the positions, on the Demo data](user-guide-assets/app-matchups-game.png)
+
+**The game and a blowout.** Our margin, and how often such a game ends 15 or more and 20 or more points apart, whoever wins. For 20 or more the chance comes from our margin and from how far past margins were off. For 15 or more that calculation did not pass its test, so the page shows the share of all games since 2018–19, the same number for every game. One sentence says what a blowout does to starters: they play less and produce less, but nobody can see it well enough before the game to improve a player's forecast. So a likely blowout is information, and the numbers below do not contain it.
+
+**Positions.** For both teams, the expected change of points, rebounds, assists and made threes in percent against a normal game of that team. +4% means 4% more than usual. It holds two things: the pace of the two teams together, and what the opponent allows, compared with what his earlier opponents were expected to produce. A team that only met weak centres therefore does not look like a good defence. The study found that the opponent's record against **one position** improves no forecast, so guards, forwards and centres show the number of the whole team. A darker colour is a bigger change in either direction. The percentages for points, rebounds and threes were about right on average. For assists the real change in 2025–26 was about 1.5 times the one shown.
+
+**Advanced stats** adds, for each team: pace and opponent apart, and the raw average per game the opponent allowed to each position, with the number of games behind it. Read the raw average as history. As a forecast it was worse than knowing nothing about the position.
+
+![Matchups, a player with what moved his forecast, on the Demo data](user-guide-assets/app-matchups-player.png)
+
+**Player.** Choose the team, then one of the players of Inputs. The table shows the forecast for this game next to his season average and his last 10 games, for points, rebounds, assists, threes, steals + blocks and minutes.
+
+- **80% range:** in about 8 of 10 games he ends inside it. It held in 80% to 82% of the player-games of 2025–26 for all five statistics, so all five show it. If a statistic misses that test in a later study, the page says so and leaves its range out.
+- **What moved the forecast** goes in steps from his average to the forecast, in points, rebounds and so on: minutes, form, pace, opponent, absent teammates and *Other inputs*, which is what the model adds beyond the simple formula.
+- **Out** on Inputs: he gets no forecast, and his teammates' forecasts change.
+- **Uncertain** on Inputs: his teammates show two forecasts, one with him and one without him. With several uncertain players the first table counts all of them in, the second counts all of them out.
+- **No statuses saved** for a team: the page assumes that everybody who played in the team's last game plays again. The caption above the table says so.
+- **Back from a long absence:** a warning. Nobody knows how many minutes he will get.
+- **Averages only:** a player with fewer than 20 expected minutes or fewer than 10 games gets no forecast, because the study did not test such players.
+
+Statuses count from the next **Import now** or Daily Update on. If they changed on Inputs since, the page says so. A forecast is never overwritten: every change is saved as a new version with its time, up to tipoff.
+
+**My player lines** is optional. Choose a player, a statistic, the line and, if you like, both odds, for a game that has not started. After the game add the closing line, within 7 days, as for your other lines. The table shows your line next to our forecast, and later what the player did. *Void* means he did not play. There is deliberately no grade, no EV, no chance of over and no recommended side: the probability of going over a line failed its clean test for points. A correction is saved as a new version. *Withdraw* takes a line out of the list.
+
+After the season the lines answer one question: does the closing line move toward our forecast? The first reading is at 100 lines with a closing line. [Matchups protocol](MATCHUPS_PROTOCOL.md#reading-my-player-lines-after-the-season)
+
+**The first days.** The player model has to be built once a season from the stored box scores. Daily Update does it in pieces of up to 45 seconds, so the page may say *The player model of this season is being prepared: step 5 of 13* for up to 13 updates. The [Maintenance guide](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) shows how to build it at once, which takes about five minutes.
 
 #### My bets
 
@@ -464,7 +503,7 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 
 Two of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs` and your coupons in `data/bets`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets` and the player forecasts and lines in `data/matchups`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
 
 The steps ask for:
@@ -550,6 +589,9 @@ The app shows whatever the last run wrote. If an export is older than the curren
 
 | What you see | Why | What to do |
 |---|---|---|
+| Matchups says *The player model of this season is being prepared* | It is built in pieces by Daily Update | Run Daily Update on the next days, or [build it at once](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) |
+| Matchups says *No matchup was saved for this game before tipoff* | Daily Update did not run before this game, or it is no regular-season game | Nothing to do for that game |
+| A line of the run says *The player forecasts of the Matchups page were not saved* | Only this step failed. Every other forecast is complete | Run Daily Update again; if it repeats, keep the message |
 | My bets says *No lines for tonight yet* | No total or Q1 line of tonight is stored | Enter the lines on Inputs and press Import now |
 | My bets proposes nothing although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How close is a confirmed edge?* shows how far it is |
 | My bets: *This changes a balance that you confirmed, in a way you have not seen yet* | A balance was confirmed or a result changed after the page was drawn. Nothing was saved | Look at the change that the page shows now, then save again |
