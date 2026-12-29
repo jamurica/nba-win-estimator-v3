@@ -144,7 +144,7 @@ Compared with known absences (definition of 8b-A2), on the five statistics:
 
 ### The range
 
-**Handling of whole numbers, fixed now.** The page can show only whole numbers, and the usual interval from the 10% to the 90% quantile covers more than 80% because the end values count in full. So the displayed range is the one of four candidates whose forecast probability is **closest to 80%**: with *l* and *h* the 10% and 90% quantiles, the ranges [l, h], [l+1, h], [l, h−1] and [l+1, h−1], as far as they are not empty. Ties go to the wider one, then to the one with the lower start. What is displayed is exactly what is tested, and no correction is added.
+**Handling of whole numbers, fixed now.** The page can show only whole numbers, and the usual interval from the 10% to the 90% quantile covers more than 80% because the end values count in full. So the displayed range is the one of four candidates whose forecast probability is **closest to 80%**: with *l* and *h* the 10% and 90% quantiles, the ranges [l, h], [l+1, h], [l, h−1] and [l+1, h−1], as far as they are not empty. Ties go to the wider one, then to the one with the lower start. What is displayed is exactly what is tested, and no correction is added. The test uses the known absences; the same table for the default lineup is reported next to it.
 
 - Reported: how often the range holds, overall and by fifths of the forecast (limits from development), on development and 2025-26. Next to it the same for the usual interval.
 - **Rule:** the page shows a range for a statistic only when it held in 77% to 83% of the 2025-26 player-games. Otherwise only the forecast is shown.
@@ -166,7 +166,7 @@ On games with a spread, for **starters**: players who started at least half of t
 
 - *Expects a blowout* means a margin of 12.5 or more in either direction.
 - Four cases: both, only the bookmaker, only our model, neither.
-- As a number: difference = |spread| − our margin in the direction of the spread's favourite.
+- As a number: difference = |spread| − our margin in the direction of the spread's favourite. A spread of 0 names no favourite: the difference is 0 and its players count neither as the favourite's nor as the underdog's.
 - For each case, count of games and player-games, and the mean of actual minus forecast with a block interval, for minutes (forecast M₂), PTS, REB and AST (forecast of the model chosen in A2). For the difference: the slope per 5 points. All out-of-sample forecasts of 2020-21 to 2024-25 are used, 2025-26 is shown apart. Fewer than 8 blocks give no interval.
 - Also shown, as description of what really happens: the same means for games that ended by less than 15, 15 or more, and 20 or more points, and for starters of the favourite and of the underdog.
 
@@ -179,7 +179,7 @@ The coefficients c are a Poisson fit on the forecasts of 2020-21 to *k − 1*; a
 
 ## Order of work
 
-1. `develop` opens no file after 2024-25, repeats the V3 forecasts of 8b-A2, applies the rules and writes a freeze file with the settings and hashes of the code and of the scores.
+1. `develop` uses no game after 2024-25 (the bookmaker's spreads are one file for all seasons; later rows are dropped as soon as it is read), repeats the V3 forecasts of 8b-A2, applies the rules and writes a freeze file with the settings and hashes of the code and of the scores.
 2. An independent reviewer without prior context checks leakage, definitions and the rules. Confirmed findings are fixed and `develop` is rerun into a new directory; earlier runs are kept.
 3. `holdout` refuses to run when the code differs from the freeze or when it was completed before. It reproduces the development scores, then scores 2025-26 once and adds 2026-27 as a report.
 
@@ -205,3 +205,14 @@ Fixed now, before any line is entered. The page stores lines typed by the mainta
 python -m nba_win_estimator.matchups_study develop --data-dir <copy of data> --props-freeze <8b freeze.json> --props-a2 <8b-A2 develop output> --margins <folder with G_k files> --cache <directory> --output <new directory>
 python -m nba_win_estimator.matchups_study holdout --data-dir <copy of data> --props-freeze <8b freeze.json> --props-a2 <8b-A2 develop output> --margins <folder with G_k files> --cache <directory> --freeze <develop output>/freeze.json --output <new directory>
 ```
+
+## Changes after the independent review, before 2025-26 was scored
+
+The review of the first development run found no leakage and no error that changes a decision. These points were changed on 2026-12-29 and development was run again. No rule, grid or limit changed.
+
+- The freeze also holds a hash of the ensemble's margins and of the spreads up to 2024-25, and `holdout` checks it. Two more modules belong to the hashed code.
+- The blowout table also gives the starters of the favourite and of the underdog as a whole, which this protocol asked for. The treatment of a spread of 0 is now written down (32 games).
+- How often the ranges hold with the default lineup is reported.
+- The constants a and b for 2026-27 are written to the output, because the page needs them.
+
+Two cautions for reading the results. The adjusted opponent factor and the position factor lie about 0.8% below 1 on average for points, and V1 is slightly too high for points, so part of their lower mean absolute error is only a lower level; only the two comparisons named in A1 describe an effect. The two blowout limits are tested without a correction for looking twice.

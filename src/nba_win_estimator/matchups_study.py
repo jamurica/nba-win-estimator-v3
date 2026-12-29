@@ -87,7 +87,7 @@ CORRECTIONS = ("B1", "B2")
 TOLERANCE = 1e-9
 CODE_FILES = ("matchups_data.py", "matchups_models.py", "matchups_study.py", "player_props_data.py",
               "player_props_models.py", "player_props_study.py", "player_props_shape.py", "market_history_metrics.py",
-              "market_history_data.py", "q1_data.py")
+              "market_history_data.py", "market_history.py", "recalibration_forecasts.py", "q1_data.py")
 MARKER = "holdout_scored.json"
 
 Rows = Mapping[str, np.ndarray]
@@ -486,8 +486,9 @@ def game_columns(rows: Rows, margins: Sequence[Mapping], spreads: Mapping[str, f
 
 
 def difference(columns: Mapping[str, np.ndarray]) -> np.ndarray:
-    """|spread| minus our margin in the direction of the spread's favourite."""
-    return np.abs(columns["spread"]) - columns["ours"] * np.where(columns["spread"] >= 0, 1.0, -1.0)
+    """|spread| minus our margin in the direction of the spread's favourite; 0 when the spread names no favourite."""
+    spread = columns["spread"]
+    return np.where(spread == 0, 0.0, np.abs(spread) - columns["ours"] * np.sign(spread))
 
 
 def case_of(columns: Mapping[str, np.ndarray]) -> np.ndarray:
@@ -505,10 +506,11 @@ def case_tables(rows: Rows, columns: Mapping[str, np.ndarray], errors: Mapping[s
     keep = np.isin(rows["season"], seasons) & (rows["start_share"] >= 0.5) & np.isfinite(columns["ours"]) \
         & np.isfinite(columns["spread"]) & np.isfinite(errors["PTS"])
     case, final = case_of(columns), np.abs(columns["final"])
-    favourite = columns["spread"] > 0
+    favourite, underdog = columns["spread"] > 0, columns["spread"] < 0  # A spread of 0 has neither.
+    sides = (("favourite", favourite), ("underdog", underdog))
     groups = [("case", name, case == name) for name in CASES]
-    groups += [(f"case, {who}", name, (case == name) & own) for name in CASES[:3]
-               for who, own in (("favourite", favourite), ("underdog", ~favourite))]
+    groups += [("starters of", who, own) for who, own in sides]
+    groups += [(f"case, {who}", name, (case == name) & own) for name in CASES for who, own in sides]
     groups += [("final margin", "under 15", final < 15), ("final margin", "15 or more", final >= 15),
                ("final margin", "20 or more", final >= 20)]
     table = []
@@ -525,7 +527,7 @@ def case_tables(rows: Rows, columns: Mapping[str, np.ndarray], errors: Mapping[s
         table.append(row)
     gap, slopes = difference(columns), []
     for name, x in (("difference", gap), ("|spread|", np.abs(columns["spread"])), ("|our margin|", np.abs(columns["ours"]))):
-        for who, own in (("all", keep), ("favourite", keep & favourite), ("underdog", keep & ~favourite)):
+        for who, own in (("all", keep), ("favourite", keep & favourite), ("underdog", keep & underdog)):
             for key, error in errors.items():
                 test = block_slope(rows["day"][own], x[own], error[own])
                 slopes.append({"period": period, "number": name, "starters": who, "forecast": key,
@@ -771,6 +773,23 @@ def scores_hash(run: Mapping, rows: Rows) -> str:
     return digest.hexdigest()
 
 
+def inputs_hash(margins_dir: Path, spreads: Mapping[str, float], games: Iterable) -> str:
+    """The stored margins and the spreads of the seasons up to development."""
+    last, digest = max(DEVELOPMENT), hashlib.sha256()
+    for season in range(FIRST_CHRONOLOGICAL, last + 1):
+        digest.update((margins_dir / f"G_{season}.json").read_bytes())
+    early = {g.game_id for g in games if g.season_end_year <= last}
+    digest.update(json.dumps(sorted((k, v) for k, v in spreads.items() if k in early)).encode())
+    return digest.hexdigest()
+
+
+def as_shown(rows: Rows, run: Mapping, chosen: Mapping[str, Mapping], lineup: str, frozen: Mapping, seasons: Sequence[int],
+             period: str) -> list[dict]:
+    """How often the ranges hold when nothing is typed and the default lineup stands in for the known absences."""
+    means = {t: run["more"].get(t, run["plain"][t]) if chosen[t]["name"] == "V3p" else run["plain"][t] for t in TARGETS}
+    return range_table(rows, {t: chosen[t] | {"mean": means[t][lineup]} for t in TARGETS}, frozen["fifths"], seasons, period)
+
+
 def period_tables(rows: Rows, games: Sequence, margins: Sequence[Mapping], run: Mapping, settings: Mapping, frozen: Mapping,
                   allowed: Mapping[str, bool], seasons: Sequence[int], period: str, workers: int) -> dict:
     """Every table of one period, apart from the pooled position table that decides."""
@@ -844,6 +863,8 @@ def develop(data_dir: Path, props_freeze: Path, props_a2: Path, margins_dir: Pat
               "fifths": {t: np.quantile(chosen[t]["mean"][keep], (0.2, 0.4, 0.6, 0.8)).tolist() for t in TARGETS}}
     tables = period_tables(rows, games, margins, run, settings, frozen, accepted, DEVELOPMENT, "development pooled", workers)
     frozen["lineup"] = choose_lineup(tables["lineups"]) if tables["lineups"] else "usual"
+    if tables["lineups"]:
+        tables["ranges_nothing_typed"] = as_shown(rows, run, chosen, frozen["lineup"], frozen, DEVELOPMENT, "development pooled")
     blowouts = blowout_tables(rows, run, chosen, CHAIN, DEVELOPMENT, {"2020-21 to 2024-25": CHAIN[1:]}, workers)
     corrections = correction_table(rows, blowouts.pop("corrections"), DEVELOPMENT, "development pooled")
     frozen["corrections"] = correction_rule(corrections)
@@ -852,6 +873,7 @@ def develop(data_dir: Path, props_freeze: Path, props_a2: Path, margins_dir: Pat
                                                                   period_label(s))]
     freeze = {**frozen, "position_rule": run["decision"], "suspicious": suspicions(run["table"], corrections),
               "code_sha256": code_hash(), "development_scores_sha256": scores_hash(run, rows),
+              "development_inputs_sha256": inputs_hash(margins_dir, spreads, games),
               "props_freeze_sha256": hashlib.sha256(props_freeze.read_bytes()).hexdigest(),
               "margins_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(margins_dir.glob("G_*.json"))
                                  if int(p.stem[2:]) <= last},
@@ -882,6 +904,8 @@ def holdout(data_dir: Path, margins_dir: Path, cache: Path, freeze_path: Path, o
     margins = read_margins(margins_dir, range(FIRST_CHRONOLOGICAL, HOLDOUT + 1), by_id)
     margins += read_journal_margins(data_dir, by_id)
     spreads = read_spreads(data_dir, games, HOLDOUT)
+    if inputs_hash(margins_dir, spreads, games) != freeze["development_inputs_sha256"]:
+        raise ValueError("The margins or the spreads differ from the frozen development run")
     run = analyse(rows, games, margins, spreads, settings, freeze["units"], chain, freeze["accepted"], workers)
     if scores_hash(run, rows) != freeze["development_scores_sha256"]:
         raise ValueError("The development scores do not repeat; the holdout was not scored")
@@ -895,6 +919,9 @@ def holdout(data_dir: Path, margins_dir: Path, cache: Path, freeze_path: Path, o
     parts = [period_tables(rows, games, margins, run, settings, freeze, allowed, (s,), period_label(s), workers)
              for s in (HOLDOUT, CURRENT)]
     tables = {name: parts[0][name] + parts[1][name] for name in parts[0]}
+    if tables["lineups"]:
+        tables["ranges_nothing_typed"] = [row for s in (HOLDOUT, CURRENT) for row in as_shown(
+            rows, run, chosen, freeze["lineup"], freeze, (s,), period_label(s))]
     blowouts = blowout_tables(rows, run, chosen, chain, (*DEVELOPMENT, HOLDOUT), {label: (HOLDOUT,)}, workers)
     found = blowouts.pop("corrections")
     corrections = correction_table(rows, found, (HOLDOUT,), label)
@@ -908,7 +935,8 @@ def holdout(data_dir: Path, margins_dir: Path, cache: Path, freeze_path: Path, o
                         for name, found in freeze["corrections"].items()}}
     write_output(output, {
         "position.csv": position, **_csvs(tables), **_csvs(blowouts), "corrections.csv": corrections,
-        "summary.json": {"final": final, "freeze": str(freeze_path), "code_sha256": freeze["code_sha256"],
+        "summary.json": {"final": final, "shapes": {t: {str(s): [float(v) for v in chosen[t]["shape"][s]]
+                                                        for s in (HOLDOUT, CURRENT)} for t in TARGETS}, "freeze": str(freeze_path), "code_sha256": freeze["code_sha256"],
                          "margins_sha256": hashlib.sha256((margins_dir / f"G_{HOLDOUT}.json").read_bytes()).hexdigest(),
                          "coverage": coverage, "provenance": provenance(__file__)}})
     for marker in markers:
