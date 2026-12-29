@@ -65,12 +65,13 @@ def test_the_advanced_switch_adds_the_parts(monkeypatch, folder):
     app.toggle[0].set_value(True).run()
     assert not app.exception and len(app.dataframe) == before + 4
     assert list(app.dataframe[1].value["Part"]) == ["Pace", "Opponent", "Together"]
+    assert list(app.dataframe[2].value) == ["Position", "PTS", "REB", "AST", "3PM"]
 
 
 def test_statuses_change_what_a_player_shows(monkeypatch, folder):
     app = opened(monkeypatch, folder)  # DAL @ DEN: two players of DEN are out, one of DAL may return.
     pick(app, "Player", 8)
-    assert "comes back after 24 missed games" in texts(app) and "two" not in texts(app)
+    assert "comes back after 24 missed games" in texts(app) and "DAL: Demo player DAL-9 uncertain." in texts(app)
     next(radio for radio in app.radio if radio.label == "Team").set_value("DEN").run()
     pick(app, "Player", 0)
     assert matchups_rows.WITHOUT["out"] in texts(app)
@@ -183,6 +184,6 @@ def test_the_sentences_of_a_range_and_a_share():
     assert "No range" not in matchups_rows.range_text({"forecast": {"statistics": statistics}})
     statistics["AST"] = {}
     assert "No range for assists" in matchups_rows.range_text({"forecast": {"statistics": statistics}})
-    assert "15 or more and of 20 or more" in matchups_rows.league_text(["15", "20"])
+    assert "15 or more and by 20 or more" in matchups_rows.league_text(["15", "20"])
     assert matchups_rows.percent(0.041) == "+4%" and matchups_rows.percent(-0.001) == "0%"
     assert timedelta(0) == AS_OF - AS_OF

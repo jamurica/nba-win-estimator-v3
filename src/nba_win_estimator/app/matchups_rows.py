@@ -61,7 +61,7 @@ def margin_text(game: Mapping) -> str:
 
 def league_text(limits: Sequence[str]) -> str:
     """Why some chances are the same for every game."""
-    names = " and of ".join(f"{limit} or more" for limit in limits)
+    names = " and by ".join(f"{limit} or more" for limit in limits)
     verb = "chances did" if len(limits) > 1 else "chance did"
     return f"Our {verb} not pass the test for a win by {names}, so the league's share is shown. It is the same for every game."
 
@@ -84,10 +84,9 @@ def part_rows(team: Mapping) -> list[dict]:
 
 
 def allowed_rows(team: Mapping) -> list[dict]:
-    """What the opponent allowed per game to each position, next to the league."""
-    found = team["positions"]
-    return [{"Position": name, **{f"{SHORT[t]}{suffix}": found[key][group][t] for t in TABLE_TARGETS
-                                  for key, suffix in (("allowed", ""), ("league", ", league"))}}
+    """What the opponent allowed per game to each position, with the league in brackets."""
+    allowed, league = (team["positions"][key] for key in ("allowed", "league"))
+    return [{"Position": name, **{SHORT[t]: f"{allowed[group][t]:.1f} ({league[group][t]:.1f})" for t in TABLE_TARGETS}}
             for group, name in GROUPS.items()]
 
 
@@ -152,7 +151,7 @@ def lineup_text(team: Mapping) -> str:
         return (f"{team['team']}: no statuses were saved, so everybody who played in the team's last game is expected "
                 "to play.")
     found = {status: [row["athlete_name"] for row in team["players"] if row["status"] == status
-                      and row.get("player_group") != LONG_ABSENCE] for status in (OUT, UNCERTAIN)}
+                      and (status, row.get("player_group")) != (OUT, LONG_ABSENCE)] for status in (OUT, UNCERTAIN)}
     parts = [f"{', '.join(names)} {status.lower()}" for status, names in found.items() if names]
     return f"{team['team']}: {'; '.join(parts) if parts else 'everybody listed plays'}."
 

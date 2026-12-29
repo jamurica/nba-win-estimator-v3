@@ -100,7 +100,7 @@ st.markdown(show.BLOWOUT_TEXT)
 # --- Positions ------------------------------------------------------------------------------------------------------
 
 st.subheader("Positions")
-advanced = st.toggle("Advanced", key="matchups_advanced", help="Pace and opponent apart, and what the opponent allowed.")
+advanced = st.toggle("Advanced stats", key="matchups_advanced", help="Pace and opponent apart, and what the opponent allowed.")
 for side, column in zip(("away", "home"), st.columns(2), strict=True):
     team = game["teams"][side]
     with column:
@@ -113,7 +113,7 @@ for side, column in zip(("away", "home"), st.columns(2), strict=True):
             parts = pd.DataFrame(show.part_rows(team))
             st.dataframe(parts.style.format(lambda value: show.percent(value, 1), subset=list(parts)[1:]), hide_index=True,
                          width="stretch", alt=f"Pace and opponent apart for {team['team']}")
-            st.caption(f"What {other} allowed per game to each position, next to the league, over "
+            st.caption(f"What {other} allowed per game to each position, with the league in brackets, over "
                        f"{team['positions']['games']} games. These raw numbers made forecasts worse in the study.")
             st.dataframe(pd.DataFrame(show.allowed_rows(team)), hide_index=True, width="stretch",
                          alt=f"What {other} allowed to each position per game, next to the league average")

@@ -106,7 +106,7 @@ navigation = st.navigation({
     "Run": [
         _page("operations", "Operations", ":material/play_circle:", "Start launcher operations and follow runs."),
     ],
-})
+}, expanded=True)  # Otherwise Streamlit folds the last pages away from the thirteenth page on.
 with st.sidebar:
     st.caption("Demo data" if current.demo else f"Data directory: `{current.data_dir}`")
     if run_started := st.session_state.pop("run_started", None):
