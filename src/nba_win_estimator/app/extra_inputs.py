@@ -93,10 +93,11 @@ def without_old_odds(values: Mapping[str, object], came: Mapping[str, "Source"],
     """The start values of the extra fields, without fetched odds whose line was changed while the fields were folded away."""
     kept = dict(values)
     for market, source in came.items():
-        name, sides = key(ROW_OF.get(market, "handicap_line")), (f"{market}_first", f"{market}_second")
-        if market != WINNER and name in st.session_state and not _same(st.session_state[name], source.line) and (
-                tuple(kept.get(side) for side in sides) == (source.first, source.second)):
-            kept.update(dict.fromkeys(sides))
+        name = key(ROW_OF.get(market, "handicap_line"))
+        if market != WINNER and name in st.session_state and not _same(st.session_state[name], source.line):
+            for side, odds in ((f"{market}_first", source.first), (f"{market}_second", source.second)):
+                if kept.get(side) == odds:
+                    kept[side] = None
     return kept
 
 
@@ -156,11 +157,14 @@ def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | N
     def own_odds(market: str, line: float | None, first: float | None, second: float | None) -> tuple[float | None, float | None]:
         """The odds of a line, without those that were fetched for another one."""
         source = fetched.get(market)
-        if cleared or source is None or source.line == line or (first, second) == (None, None) or (first, second) != (source.first, source.second):
+        if cleared or source is None or source.line == line:
             return first, second
-        told.append(f"{market_values.NAMES[market]}: the odds {odds_text(first, second)} were fetched for {show(source.line)} "
+        old = tuple(value if value is not None and value == came else None for value, came in ((first, source.first), (second, source.second)))
+        if old == (None, None):
+            return first, second
+        told.append(f"{market_values.NAMES[market]}: the odds {odds_text(*old)} were fetched for {show(source.line)} "
                     "and are no longer used")
-        return None, None
+        return None if old[0] else first, None if old[1] else second
 
     def add(make: Callable[[], Change | None]) -> None:
         try:
@@ -260,10 +264,10 @@ def _halve(key: str, source: Source | None = None, odds: Sequence[str] = ()) -> 
         same = market_values.typed_line(st.session_state[key], "") == source.line
     except MarketError:
         return
-    held = tuple(st.session_state.get(name) for name in odds)
-    if not same and held == (source.first, source.second):
-        for name in odds:
-            st.session_state[name] = None
+    if not same:
+        for name, came in zip(odds, (source.first, source.second), strict=False):
+            if st.session_state.get(name) == came:
+                st.session_state[name] = None
 
 
 def own_line(label: str, value: object, key: str, *, enabled: bool, placeholder: str = "Blank keeps the stored value",

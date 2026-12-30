@@ -215,6 +215,8 @@ class Own:
     revision: int
     source: str = ""  # MANUAL, or the source of a fetched line; empty before v5.9.0.
     book: str = ""  # The bookmaker: its name when I typed the line, its name at the source when it was fetched.
+    odds_at: datetime | None = None  # When the line got its present odds: a new price for the same line has its own time.
+    saved_at: datetime | None = None  # When the line was saved, also a fetched one.
 
     def odds(self, side: str) -> float | None:
         return self.first if side == SIDES[self.market][0] else self.second
@@ -251,6 +253,7 @@ def read_values(entries: Iterable[Entry]) -> Values:
     """Every typed line and pair of odds in its newest revision."""
     found = Values()
     since: dict[tuple[str, str], tuple[object, datetime]] = {}
+    priced: dict[str, tuple[object, datetime]] = {}
     for entry in entries:
         if entry.kind not in (OWN, OTHER):
             continue
@@ -263,8 +266,11 @@ def read_values(entries: Iterable[Entry]) -> Values:
         if entry.kind == OWN:
             if body.get("at_utc"):  # The time that counts for a fetched line is the time of fetching.
                 at = min(entry.recorded_at, utc_datetime(body["at_utc"]))
+            odds = (*mark, body["first"], body["second"])
+            if entry.key not in priced or priced[entry.key][0] != odds:
+                priced[entry.key] = odds, at if body.get("at_utc") else entry.recorded_at
             found.own[entry.key] = Own(body["market"], body["line"], body["first"], body["second"], at, entry.revision,
-                                       body.get("source", ""), body.get("book", ""))
+                                       body.get("source", ""), body.get("book", ""), priced[entry.key][1], since[slot][1])
         elif body["line"] is None:
             found.other.pop(entry.key, None)
         else:

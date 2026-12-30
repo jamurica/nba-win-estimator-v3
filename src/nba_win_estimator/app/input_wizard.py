@@ -8,7 +8,7 @@ summary of the date ends the steps, with one Import now.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 import streamlit as st
@@ -315,12 +315,14 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     values: dict[str, object] = {}
     lines: dict[str, float | None] = {}
     wrong: list[str] = []
+    _let_go(context.day, _fetched_fields(context.fills.get(identifier), key))
     fill = extra_inputs.whole(context.fills.get(identifier), key)
-    fetched, came = extra_inputs.filled(fill), extra_inputs.sources(entries, fixture, fill)
+    st.session_state[f"wizard_filled_{context.day}"] = _fetched_fields(fill, key)
+    fetched, came = extra_inputs.filled(fill), extra_inputs.sources(entries, fixture, context.fills.get(identifier))
     start = {**opened, **{name: value for name, value in fetched.items() if name in extra_inputs.LABELS}}
     extra_values = {**extra_inputs.opened(entries, fixture), **{name: value for name, value in fetched.items() if name not in start}}
+    extra_values = extra_inputs.without_old_odds(extra_values, came, key)  # First: odds of an old line must not come back.
     _refill(context.day, {key(name): value for name, value in {**_line_texts(start), **extra_values}.items()})
-    extra_values = extra_inputs.without_old_odds(extra_values, came, key)
 
     def own(name: str, field_market: str, enabled: bool) -> None:
         """A line of my bookmaker: the typed text, and the number it stands for."""
@@ -414,6 +416,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         st.session_state["inputs_notice"] = " ".join((f"Saved {name}. Import now records it in the journal.",
                                                       *(f"{text}." for text in built.told)))
         fetch_box.forget(context.day, identifier)
+        st.session_state.pop(f"wizard_filled_{context.day}", None)
         _go(context.day, index + 1)
     elif back:
         _go(context.day, index - 1)
@@ -435,6 +438,25 @@ def _opened(saved: Mapping, players: Mapping[str, list[dict]]) -> dict[str, obje
 
 def _line_texts(row: Mapping) -> dict[str, str]:
     return {name: market_values.shown_line(number(row.get(name))) for name in extra_inputs.LABELS}
+
+
+def _fetched_fields(fill: pregame.Fill | None, key: Callable[[str], str]) -> dict[str, dict[str, object]]:
+    """What a fetch puts into the fields of the open step, by market."""
+    return {market: {key(name): market_values.shown_line(value) if name in extra_inputs.LABELS else value
+                     for name, value in extra_inputs.filled(replace(fill, quotes={market: quote})).items()}
+            for market, quote in (fill.quotes if fill else {}).items()}
+
+
+def _let_go(day: str, fetched: Mapping[str, Mapping[str, object]]) -> None:
+    """Empty the fields that still hold exactly what an earlier fetch put there, so that the newer one, or the saved value,
+    takes their place. Otherwise the old line would look like one that I typed now."""
+    state, opened = st.session_state, dict(st.session_state.get(f"wizard_opened_{day}", {}))
+    for market, held in state.get(f"wizard_filled_{day}", {}).items():
+        here = {key: value for key, value in held.items() if key in state}
+        if here and fetched.get(market) != held and all(state[key] == value for key, value in here.items()):
+            for key, value in here.items():
+                state[key] = opened[key] = "" if isinstance(value, str) else None
+    state[f"wizard_opened_{day}"] = opened
 
 
 def _refill(day: str, values: Mapping[str, object]) -> None:

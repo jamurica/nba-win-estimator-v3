@@ -416,7 +416,7 @@ def _refuse_changed(rows: Mapping[str, dict], previous: Mapping[str, dict],
 
 
 def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: Fixtures | None = None,
-               opened: Mapping[str, Mapping] | None = None, now: datetime | None = None) -> dict:
+               opened: Mapping[str, Mapping] | None = None, now: datetime | None = None, lines_only: bool = False) -> dict:
     """Validate and save the typed values of the given games of one NBA date. Any invalid row means nothing is written.
 
     Only the given games are checked. Every other saved row of the date stays exactly as it is, also when the exports
@@ -425,16 +425,17 @@ def save_games(data_dir: Path, day: str, rows: Iterable[Mapping], *, fixtures: F
     holds the game, so closing lines can be added to a past date; the import submits listed games only.
 
     ``opened`` holds the saved rows the page was opened with. A game saved again since then refuses the save with
-    ``ChangedError``, which carries both versions.
+    ``ChangedError``, which carries both versions. ``lines_only``: fetched lines are added and nobody looked at a player,
+    so player statuses keep the time at which they were typed.
     """
     _refuse_while_running(data_dir)
     fixtures = fixtures or read_fixtures(data_dir)
     with _SAVING:
-        return _save_games(data_dir, day, list(rows), fixtures, opened, now or datetime.now(UTC))
+        return _save_games(data_dir, day, list(rows), fixtures, opened, now or datetime.now(UTC), lines_only)
 
 
 def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixtures,
-                opened: Mapping[str, Mapping] | None, moment: datetime) -> dict:
+                opened: Mapping[str, Mapping] | None, moment: datetime, lines_only: bool = False) -> dict:
     path = _games_path(data_dir, day)
     try:
         previous = load_games(data_dir, day)
@@ -511,7 +512,10 @@ def _save_games(data_dir: Path, day: str, rows: list[Mapping], fixtures: Fixture
     _refuse_changed(submitted, {key: row for key, row in previous.items() if key in submitted
                                 and _same(row, submitted[key])}, opened)
     saved = {key: row for key, row in previous.items() if key not in submitted}
-    saved.update({key: {**row, "saved_at_utc": stamp} for key, row in submitted.items()
+    # The time of a row is the time of its player statuses for the import, so lines alone do not renew it.
+    stays = {key for key, row in previous.items() if lines_only and row.get("saved_at_utc")
+             and any(row.get(f"{side}_players") for side in SIDES)}
+    saved.update({key: {**row, "saved_at_utc": previous[key]["saved_at_utc"] if key in stays else stamp} for key, row in submitted.items()
                   if any(row[name] is not None for name in VALUE_FIELDS)})
     record = {"format": FORMAT, "game_date": day, "saved_at_utc": stamp,
               "games": sorted(saved.values(), key=lambda row: row["fixture_id"])}

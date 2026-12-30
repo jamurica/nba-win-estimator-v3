@@ -238,9 +238,10 @@ def choice_change(entries: Iterable[Entry], name: str, value, night: date) -> Ch
 
 
 def seen_at(shown: "Evening", picks: Iterable[Pick]) -> datetime | None:
-    """When the oldest price behind these picks was typed or fetched."""
-    return min((moment for pick in picks if pick.line.key in shown.compared for moment in shown.compared[pick.line.key].times),
-               default=None)
+    """When the oldest price behind these picks was typed or fetched, another bookmaker's included."""
+    found = [moment for pick in picks if pick.line.key in shown.compared for moment in shown.compared[pick.line.key].times]
+    found += [pick.chance.second.typed_at for pick in picks if pick.chance.second and pick.chance.verdict in (MINE, OTHER, SAME)]
+    return min(found, default=None)
 
 
 def beside(shown: "Evening", values: Mapping[str, LineValue]) -> list[pinnacle.Row]:
@@ -415,6 +416,8 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     for key, one in compared.items():  # The odds of the last fetch that still shows my line are the ones I can get.
         if one.fetched and one.first and one.second:
             real[key], equal[key] = one.odds(one.line.side), 2 / market_values.implied_sum(one.first, one.second)
+        elif one.verdict in pinnacle.COUNTS and (one.first or one.second):  # Only one side's odds: the other side's follow.
+            real.setdefault(key, one.likely_odds(one.line.side))
     games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)} | {line.fixture_id for line in mine}
     entered = len(mine) + sum(row.game_date == day for row in book.uncounted)
     picks = []
@@ -448,7 +451,7 @@ def _beside_pinnacle(chance: Chance, one: pinnacle.Compared, line: Line, shares:
     With another bookmaker's line that counts as well, the lower of the two chances holds: the larger of several gaps
     would be right too rarely. ``move`` stays the points above the start, which the form needs for a line I type there.
     """
-    if one.verdict not in (pinnacle.USED, pinnacle.CHECK):
+    if one.verdict not in pinnacle.COUNTS:
         return chance
     share, gap = shares[family(line.market)], one.toward(line.side)
     p = one.chance(line.side, share, value, move)
@@ -695,15 +698,21 @@ def starts(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable
 def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue], start: float = EVEN) -> float:
     """The chance of a bet I am typing: its start, with what the line of tonight's pick gains or loses.
 
-    A line on the coupon that is worse than the one of the pick lowers it. A better one is not trusted to raise it.
+    A line on the coupon that is worse than the one of the pick lowers it. A better one is not trusted to raise it. A line
+    that is no pick has the points of its gap to Pinnacle, so that the form and the table of the evening agree.
     """
     pick = next((pick for pick in shown.picks if pick.line.key == (leg.fixture_id, leg.game_date, leg.market)
                  and pick.line.side == leg.side), None) if shown else None
-    if pick is None or leg.line is None:
+    one = shown.compared.get((leg.fixture_id, leg.game_date, leg.market)) if shown else None
+    if leg.line is None or pick is None and (one is None or one.verdict not in pinnacle.COUNTS):
         return start
     value = values[GROUP[leg.market]]
-    worse = leg.line - pick.chance.line if leg.side == "OVER" else pick.chance.line - leg.line
-    points = pick.chance.move - max(0.0, worse)
+    if pick is not None:
+        line, move = pick.chance.line, pick.chance.move
+    else:
+        line, move = one.line.line, one.points(leg.side, shown.pinnacle_shares[family(leg.market)], 0.0, value.reach)
+    worse = leg.line - line if leg.side == "OVER" else line - leg.line
+    points = move - max(0.0, worse)
     return max(0.0, start + value.d * max(-value.reach, min(points, value.reach)))
 
 

@@ -237,7 +237,10 @@ def check(data_dir: Path, output: Path, *, client: Client | None = None, now: da
     body = {"passed": good, "at_utc": utc_text(moment), "lines": lines, "markets": markets,
             "books": [slug for slug in known if plans[slug] == ALLOWED], "plan": plans, "calls": client.calls}
     held = market_store.latest(entries, SOURCE).get(CHECKED)
-    market_store.save(path, [Change(SOURCE, CHECKED, body, held.revision if held else 0)], now=moment)
+    month = market_store.latest(entries, SOURCE).get(_month(moment))
+    market_store.save(path, [Change(SOURCE, CHECKED, body, held.revision if held else 0),
+                             Change(SOURCE, _month(moment), {"limit": plan.limit, "used": plan.used + client.counted},
+                                    month.revision if month else 0)], now=moment)
     verdict = "The source passed the check. You can switch the closing lines on in Settings" if good else \
         "The source did not pass the check, so the closing lines stay off"
     return f"{verdict}. " + ". ".join(lines), {} if good else {"odds_check_failed": True}

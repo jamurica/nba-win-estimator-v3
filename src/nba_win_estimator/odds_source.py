@@ -80,6 +80,10 @@ class RefusedError(OddsError):
     """The plan does not allow what was asked for."""
 
 
+class AnswerError(OddsError):
+    """The source failed at this one question or answered in another form; the next question may get an answer."""
+
+
 class QuotaError(OddsError):
     """The month's requests are used up."""
 
@@ -142,7 +146,8 @@ class Client:
                 return b"", pause
             if status == 404 and code == NO_GAMES:
                 raise NoGamesError("The source has no such game") from None
-            kind = RefusedError if status == 403 or code == RESTRICTED else GameError if status in (400, 404, 422) else OddsError
+            kind = RefusedError if status == 403 or code == RESTRICTED else GameError if status in (400, 404, 422) else (
+                AnswerError if status >= 500 else OddsError)
             raise kind(f"The source answered with error {status}: {_REASONS.get(status, 'it has a problem')}") from None
         except (URLError, http.client.HTTPException, OSError):
             raise OddsError("The source could not be reached") from None
@@ -236,7 +241,7 @@ def before_games(client: Client, bookmaker: str) -> list[Mapping]:
         return []
     rows = [answer] if isinstance(answer, Mapping) and answer.get("fixtureId") else answer
     if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
-        raise OddsError("The odds of the evening have another form than documented")
+        raise AnswerError("The odds of the evening have another form than documented")
     return rows
 
 

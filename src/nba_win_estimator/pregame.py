@@ -36,6 +36,7 @@ LISTS = 2  # The list of games is asked for once per date, and once more when it
 RESERVE = odds_step.RESERVE
 LEFT_OUT = "left out"
 UNAVAILABLE = "suspended"
+CLOSED = "closed"  # In the stored lines of a game: the markets whose marked main line could not be bet on.
 
 
 # --- Settings --------------------------------------------------------------------------------------------------
@@ -146,7 +147,27 @@ def lines_of(book: Mapping, markets: Mapping[str, Sequence], at: datetime) -> di
     return {market: sorted(held.values(), key=lambda quote: quote.line or 0.0) for market, held in found.items()}
 
 
+def closed_mains(book: Mapping, markets: Mapping[str, Sequence], found: Mapping[str, Sequence[Quote]]) -> list[str]:
+    """The markets whose marked main line cannot be bet on now. A bookmaker closes it while it moves, so none of the other
+    lines takes its place: they may stand far away."""
+    marked = set()
+    for number, value in (book.get("markets") or {}).items():
+        if number not in markets or not isinstance(value, Mapping):
+            continue
+        outcomes = value.get("outcomes")
+        for outcome in (outcomes.values() if isinstance(outcomes, Mapping) else ()):
+            players = outcome.get("players") if isinstance(outcome, Mapping) else None
+            player = players.get("0") if isinstance(players, Mapping) else None
+            if isinstance(player, Mapping) and player.get("mainLine") is True:
+                marked.add(markets[number][0])
+    return [market for market in MARKETS if market in marked and not any(quote.main for quote in found.get(market, ()))]
+
+
 # --- A fetch ---------------------------------------------------------------------------------------------------
+
+
+class NoListError(OddsError):
+    """The list of games has no NBA game for the date."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,7 +288,12 @@ def fetch(data_dir: Path, games: Sequence[Mapping], day: str, *, client: Callabl
     problem, missed = "", list(left_out)
     try:
         if needs:
-            known, body = _list(api, date.fromisoformat(day))
+            try:
+                known, body = _list(api, date.fromisoformat(day))
+            except (odds_source.GameError, odds_source.AnswerError, NoListError):
+                if not lists:
+                    raise
+                body = lists[-1].body  # The stored list still serves my other games. It counts as the second one of the date.
             stored.append(Row(GAMES, day, clock(), "", "", body))
         for slug in asked:
             answer, lines, out = _ask(api, slug, games, known, markets, clock)
@@ -311,7 +337,7 @@ def _list(api: Client, day: date) -> tuple[list[SourceGame], list]:
         answer = []
     found = [game for game in odds_source.nba_games(answer, finished=False) if game.day == day]
     if not found:
-        raise OddsError("The source lists no NBA game for this date")
+        raise NoListError("The source lists no NBA game for this date")
     return found, [[game.id, game.home, game.away, game.start.isoformat()] for game in found]
 
 
@@ -330,7 +356,7 @@ def _ask(api: Client, slug: str, games: Sequence[Mapping], known: Sequence[Sourc
         answer = odds_source.before_games(api, slug)
     except odds_source.RefusedError:
         return Answer(slug, clock(), problem="your plan does not allow this bookmaker. Run the check of the source again"), {}, []
-    except odds_source.GameError as error:
+    except (odds_source.GameError, odds_source.AnswerError) as error:
         return Answer(slug, clock(), problem=str(error).rstrip(".")), {}, []
     at = clock()
     offered: dict[str, list[Mapping]] = {}
@@ -376,9 +402,12 @@ def _game_lines(row: Mapping, slug: str, game: Mapping, found: SourceGame, marke
         if book.get("suspended") is not False or book.get("bookmakerIsActive") is False:
             return UNAVAILABLE, {}
         lines = lines_of(book, markets, at)
+        closed = closed_mains(book, markets, lines)
     except (KeyError, TypeError, AttributeError, ValueError):
         return "its odds have another form than documented", {}
-    return "", {market: [quote.body() for quote in lines[market]] for market in MARKETS if market in lines}
+    body = {market: [quote.body() for quote in lines[market]] for market in MARKETS if market in lines}
+    reason = f"closed for the moment: {', '.join(market_values.NAMES[market] for market in closed)}" if closed else ""
+    return reason, {**body, **({CLOSED: closed} if closed and body else {})}
 
 
 # --- What was shown last ---------------------------------------------------------------------------------------
@@ -392,6 +421,7 @@ class Offer:
     at: datetime
     day: str  # The NBA date that was asked about.
     games: Mapping[str, Mapping[str, tuple[Quote, ...]]] = field(default_factory=dict)
+    closed: Mapping[str, frozenset[str]] = field(default_factory=dict)  # By game the markets whose main line was closed.
 
     @property
     def name(self) -> str:
@@ -406,14 +436,17 @@ class Offer:
         return self.games.get(game, {}).get(market, ())
 
     def main(self, game: str, market: str) -> Quote | None:
-        return main_quote(self.quotes(game, market))
+        """The main line; None while the bookmaker has it closed."""
+        return None if market in self.closed.get(game, ()) else main_quote(self.quotes(game, market))
 
     def at_line(self, game: str, market: str, line: float | None) -> Quote | None:
         """The odds of exactly this line."""
         return next((quote for quote in self.quotes(game, market) if quote.line == line), None)
 
     def nearest(self, game: str, market: str, line: float) -> Quote | None:
-        """The line nearest to mine; of two equally near the one with the closer odds."""
+        """The line nearest to mine; of two equally near the one with the closer odds. None while the main line is closed."""
+        if market in self.closed.get(game, ()):
+            return None
         return min(self.quotes(game, market), key=lambda quote: (abs(quote.line - line), abs(quote.first - quote.second)), default=None)
 
 
@@ -421,12 +454,16 @@ def offers(rows: Iterable[Row]) -> list[Offer]:
     """Every fetch that was answered, oldest first."""
     rows = list(rows)
     lines: dict[tuple[str, datetime, str], dict] = {}
+    closed: dict[tuple[str, datetime, str], dict] = {}
     for row in rows:
         if row.kind == LINES:
-            lines.setdefault((row.bookmaker, row.at, row.day), {})[row.game] = {
-                market: tuple(map(quote_of, quotes)) for market, quotes in row.body.items()}
-    return [Offer(row.bookmaker, row.at, row.day, lines.get((row.bookmaker, row.at, row.day), {})) for row in rows
-            if row.kind == FETCH and not row.body.get("problem")]
+            name = row.bookmaker, row.at, row.day
+            lines.setdefault(name, {})[row.game] = {
+                market: tuple(map(quote_of, quotes)) for market, quotes in row.body.items() if market != CLOSED}
+            if row.body.get(CLOSED):
+                closed.setdefault(name, {})[row.game] = frozenset(row.body[CLOSED])
+    return [Offer(name[0], name[1], name[2], lines.get(name, {}), closed.get(name, {})) for row in rows
+            for name in [(row.bookmaker, row.at, row.day)] if row.kind == FETCH and not row.body.get("problem")]
 
 
 def of_day(found: Iterable[Offer], game: Mapping) -> list[Offer]:
@@ -455,7 +492,8 @@ class Fill:
 def fill_of(offer: Offer, game: Mapping, lines: Mapping[str, float | None], values: Values, markets: Iterable[str]) -> Fill:
     """``lines`` are my saved or imported lines by market, ``values`` what is saved beside them, ``markets`` those I may type.
 
-    A field with a value is never filled over. A saved line whose odds are empty gets the odds of the same line only.
+    A field with a value is never filled over. A saved line whose odds are empty gets the odds of the same line only. A
+    line that I saved after this fetch has not moved: the fetch is the older of the two.
     """
     name, quotes, moved = market_store.game_key(game), {}, {}
     for market in markets:
@@ -471,7 +509,8 @@ def fill_of(offer: Offer, game: Mapping, lines: Mapping[str, float | None], valu
         elif line is None:
             quotes[market] = quote
         elif line != quote.line:
-            moved[market] = line, quote
+            if not fits or offer.at >= own.line_at:
+                moved[market] = line, quote
         elif not odds:
             quotes[market] = quote
     return Fill(offer, quotes, moved)
@@ -518,10 +557,13 @@ def check_change(entries: Iterable[Entry], game: Mapping, market: str, mine: flo
                                   "other": other}, entry.revision if entry else 0)
 
 
-def is_checked(entries: Iterable[Entry], game: Mapping, market: str, mine: float | None, other: float) -> bool:
-    """Whether I looked at exactly these two lines."""
+def is_checked(entries: Iterable[Entry], game: Mapping, market: str, mine: float | None, other: float,
+               since: datetime | None = None) -> bool:
+    """Whether I looked at exactly these two lines, after ``since`` when it is given: where odds belong to the comparison, a
+    look says nothing about odds that came later."""
     entry = market_store.latest(entries, CHECKED).get(market_values.key(game, market))
-    return entry is not None and (entry.body["line"], entry.body["other"]) == (mine, other)
+    return entry is not None and (entry.body["line"], entry.body["other"]) == (mine, other) and (
+        since is None or entry.recorded_at >= since)
 
 
 def with_reference(values: Values, found: Sequence[Offer], game: Mapping, entries: Iterable[Entry],

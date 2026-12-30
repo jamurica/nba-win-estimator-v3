@@ -267,7 +267,7 @@ def test_the_table_shows_the_same_filled_values_and_saves_them(world):
 def test_a_failure_is_one_sentence_and_the_page_goes_on(world):
     world.answer({FORTUNA: lambda: refusal(500), PIN: []})
     app = world.fetch()
-    assert "The lines were not all fetched: The source answered with error 500" in _texts(app)
+    assert "The lines were not all fetched: Fortuna: The source answered with error 500" in _texts(app)
     version = _version(app)
     app.text_input(key=_field(FIRST, "line", version)).set_value("219.5").run()
     _button(app, _field(FIRST, "save", version)).click().run()
@@ -302,3 +302,110 @@ def test_settings_without_a_tested_plan_ask_for_the_check(world):
     market_store.save(market_store.store_path(world.folder), [market_store.Change(market_store.SOURCE, odds_step.CHECKED, old, held.revision)], now=NOW)
     app = _open("settings")
     assert app.selectbox(key="setting_pregame_book").options == ["Typed by hand"] and "tests with one request each" in _texts(app)
+
+
+# --- What the review of v5.9.0 found -----------------------------------------------------------------------------
+
+
+def test_the_odds_of_an_old_line_never_come_back(world):
+    """Any other field touched after the line was typed over: the odds stay empty."""
+    app = _save_all(world.fetch())
+    version = _version(app)
+    world.at(60)
+    app.text_input(key=_field(FIRST, "line", version)).set_value("223").run()
+    app.text_input(key=_field(FIRST, "handicap_line", version)).set_value("-6").run()
+    for note in ("a", "b"):
+        app.text_input(key=_field(FIRST, "notes", version)).set_value(note).run()
+        assert [_value(app, name) for name in ("full_first", "full_second", "handicap_first", "handicap_second")] == [None] * 4
+    _button(app, _field(FIRST, "save", version)).click().run()
+    assert not app.error and (world.own("full").line, world.own("full").first, world.own("full").book) == (223.5, None, "Betclic")
+    assert (world.own("handicap").line, world.own("handicap").first) == (-6.5, None)
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_a_fetched_line_can_be_emptied(world, saved):
+    app = _save_all(world.fetch()) if saved else world.fetch()
+    version = _version(app)
+    app.text_input(key=_field(FIRST, "line", version)).set_value("").run()
+    app.text_input(key=_field(FIRST, "notes", version)).set_value("no total here").run()
+    assert _value(app, "line") == "" and _value(app, "full_first") is None
+    _button(app, _field(FIRST, "save", version)).click().run()
+    assert not app.error and world.saved[FIRST]["line"] is None and world.saved[FIRST]["total_line"] == 55.5
+
+
+def test_an_odd_that_i_changed_first_goes_with_its_old_line_only_where_it_was_fetched(world):
+    app = world.fetch()
+    version = _version(app)
+    app.number_input(key=_field(FIRST, "full_first", version)).set_value(1.95).run()
+    app.text_input(key=_field(FIRST, "line", version)).set_value("223").run()
+    assert (_value(app, "full_first"), _value(app, "full_second")) == (1.95, None)
+
+
+def test_a_new_fetch_replaces_what_the_last_one_put_into_the_fields(world):
+    """With something unsaved the fields are not drawn anew. An old fetched line must not pass for one that I typed now."""
+    app = world.fetch()
+    version = _version(app)
+    app.text_input(key=_field(FIRST, "notes", version)).set_value("mine").run()
+    app.text_input(key=_field(FIRST, "home_line", version)).set_value("29.5").run()
+    world.at(20)
+    world.shows(totals=(223.0, 214.0))
+    app = world.fetch(app)
+    assert [_value(app, name) for name in ("line", "notes", "home_line")] == ["223.0", "mine", "29.5"]
+    _button(app, _field(FIRST, "save", _version(app))).click().run()
+    assert not app.error, [item.value for item in app.error]
+    own = world.own("full")
+    assert (own.line, own.first, own.source, own.book, own.line_at) == (223.0, 1.9, "oddspapi", FORTUNA, NOW + 20 * MINUTE)
+    assert world.saved[FIRST]["home_line"] == 29.5 and world.own("q1_home") is None  # Typed without odds.
+
+
+def test_a_fetch_in_another_tab_leaves_my_fields_with_their_own_origin(world):
+    app = world.fetch()
+    world.at(20)
+    world.shows(totals=(223.0, 214.0))
+    world.fetch()  # Another tab.
+    app.text_input(key=_field(FIRST, "notes", _version(app))).set_value("x").run()
+    assert _value(app, "line") == "221.5"
+    _button(app, _field(FIRST, "save", _version(app))).click().run()
+    own = world.own("full")
+    assert (own.line, own.source, own.book, own.line_at) == (221.5, "oddspapi", FORTUNA, NOW)
+
+
+def test_a_click_during_the_fetch_does_not_lose_its_answer(world, monkeypatch):
+    """Streamlit stops the script at its next call when something is clicked; the answer is there on the next run."""
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+    from streamlit.runtime.scriptrunner_utils.script_requests import RerunData
+
+    whole, stops = pregame.fetch, [True]
+
+    def interrupted(*args, **more):
+        done = whole(*args, **more)
+        if stops:
+            stops.clear()
+            context = get_script_run_ctx()
+            context.script_requests.request_rerun(RerunData(query_string="", page_script_hash=context.page_script_hash))
+        return done
+
+    monkeypatch.setattr(pregame, "fetch", interrupted)
+    app = world.fetch()
+    app.run()
+    assert _value(app, "line") == "221.5" and "The empty fields of 2 games were filled" in _texts(app) and len(world.service.asked) == 4
+
+
+def test_a_busy_market_file_is_not_called_saved(world, monkeypatch):
+    app = world.fetch()
+    monkeypatch.setattr(extra_inputs.market_store, "save", lambda *_, **__: (_ for _ in ()).throw(market_store.MarketError("The file is busy")))
+    _button(app, f"fetch_save_{SLATE_DAY}").click().run()
+    said = " ".join(item.value for item in app.success)
+    assert "without their odds" in said and "total 221.5" in said and "1.90" not in said and "winner" not in said
+    assert "The file is busy" in _texts(app) or any("busy" in item.value for item in (*app.error, *app.warning))
+
+
+def test_saving_lines_does_not_renew_the_time_of_the_player_statuses(world):
+    app = _open("inputs")
+    side = next(side for side in ("home", "away") if any(f"{side}_status" in (item.key or "") for item in app.button_group))
+    app.checkbox(key=_wizard(SLATE_DAY, 0, FIRST, f"{side}_checked")).check().run()
+    _button(app, _wizard(SLATE_DAY, 0, FIRST, "save")).click().run()
+    typed = world.saved[FIRST]["saved_at_utc"]
+    world.at(30)
+    _save_all(world.fetch(_open("inputs")))
+    assert world.saved[FIRST]["line"] == 221.5 and world.saved[FIRST]["saved_at_utc"] == typed != world.saved[SECOND]["saved_at_utc"]

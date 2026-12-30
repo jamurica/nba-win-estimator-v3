@@ -294,6 +294,7 @@ def test_the_step_stays_off_until_the_check_passed_and_the_start_never_moves(wor
     before = ledger.read_bytes()
     text, failed = odds_step.check(data_dir, output, client=service.client(), now=NOW)
     assert failed == {} and len(service.asked) == 8 and "This check used 6 requests of the month" in text and ledger.read_bytes() == before
+    assert store.latest(store.read(store.store_path(data_dir)), store.SOURCE)[odds_step._month(NOW)].body == {"limit": 250, "used": 46}
     assert "You can switch the closing lines on" in text and "Found: closing Total at Pinnacle for PHI @ BOS (222, " in text
     assert "Example game: PHI @ BOS, planned start 2026-12-02 01:00 UTC, real start 2026-12-02 01:10 UTC" in text
     assert "Found: closing Q1 total" in text and "NOT found: closing Q1 home" in text and "Polish bookmakers (STS, Superbet)" in text

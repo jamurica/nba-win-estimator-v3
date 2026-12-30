@@ -19,6 +19,7 @@ from nba_win_estimator import (
 from nba_win_estimator.app import accounts, pinnacle, proposal, real_chance
 from nba_win_estimator.app.pinnacle import (
     APART,
+    BARE,
     CAUTION,
     CHANGED,
     CHECK,
@@ -62,9 +63,9 @@ class Night:
         self.entries.append(Entry(len(self.entries) + 1, change.kind, change.key, change.replaces + 1, at, change.body))
         return self
 
-    def checked(self, mine, other):
+    def checked(self, mine, other, *, minutes=0):
         change = pregame.check_change(self.entries, game_of(mine), mine.market, mine.line, other)
-        self.entries.append(Entry(len(self.entries) + 1, change.kind, change.key, change.replaces + 1, mine.entered, change.body))
+        self.entries.append(Entry(len(self.entries) + 1, change.kind, change.key, change.replaces + 1, mine.entered + minutes * MINUTE, change.body))
         return self
 
     def compare(self, mine, *, now=NOW, seconds=(), bets=()):
@@ -414,3 +415,141 @@ def test_closing_line_value_is_described_by_the_bookmaker_of_my_line():
     assert (found["Fortuna"].lines, found["Fortuna"].closed, found["Fortuna"].mean, found["Fortuna"].positive) == (3, 2, 0.25, 0.5)
     assert found["Betclic"].mean == 2.0 and found[clv_books.BY_HAND].lines == 1  # The line of "e" is another one than the saved.
     assert list(found)[-1] == clv_books.BY_HAND
+
+
+# --- What the review of v5.9.0 found -----------------------------------------------------------------------------
+
+
+def seconds_of(mine, value, *, minutes, book="Pinnacle", checked=False):
+    at = mine.entered + minutes * MINUTE
+    return real_chance.SecondLine(mine.fixture_id, mine.game_date, mine.market, book, value, at, mine.line, mine.side, mine.entered, mine.tipoff, checked)
+
+
+def look_at(mine, minutes):
+    """I said that my line still stands."""
+    at = mine.entered + minutes * MINUTE
+    return Entry(1, bets_store.CHECK, "|".join(mine.key), 1, at, {"line": mine.line, "at_utc": bets_store.text(at)})
+
+
+def later(mine, minutes):
+    return mine.entered + minutes * MINUTE
+
+
+@pytest.mark.parametrize("side", ["OVER", "UNDER"])
+def test_a_gap_against_a_side_never_counts_less_when_it_is_larger(side):
+    mine = line(1, side=side, market="q1_home", value=28.5)
+    sign, chances = (1 if side == "OVER" else -1), []
+    for points in (0, 1, 1.5, 2, 2.5, 4, 8):
+        one = Night().own(mine, 1.92, 1.92).show(PIN, mine, (28.5 - sign * points, 1.91, 1.91)).compare(mine)
+        chances.append(one.chance(side, FLAT["q1"], VALUES["q1_team"], move=2.6))
+        far = Night().own(mine, 1.92, 1.92).show(PIN, mine, (28.5 + sign * points, 1.91, 1.91)).compare(mine)
+        assert far.chance(side, FLAT["q1"], VALUES["q1_team"]) <= 0.5 + VALUES["q1_team"].d * CAUTION / 2 * 1.5 + 1e-9  # Far in its favour: not believed.
+    assert chances == sorted(chances, reverse=True) and one.verdict == FAR and chances[-1] == chances[3]
+
+
+def test_new_odds_for_the_same_line_have_their_own_time():
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night().own(mine, 1.64, 2.25, book="Betclic").show(PIN, mine, (27.5, 1.85, 1.97)).own(mine, 1.95, 1.85, book="Betclic", minutes=55)
+    one = night.compare(mine, now=later(mine, 56))
+    assert one.verdict == APART and one.at == later(mine, 55) and one.first == 1.95
+    night.show(PIN, mine, (27.5, 1.85, 1.97), minutes=57)
+    assert night.compare(mine, now=later(mine, 58)).verdict == USED
+
+
+def test_my_look_never_brings_back_older_odds_of_a_fetched_line():
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night().own(mine, 1.95, 1.93).show(FORTUNA, mine, (26.5, 1.70, 2.12), minutes=50).show(PIN, mine, (26.5, 1.65, 2.25), minutes=50)
+    one = night.compare(mine, now=later(mine, 53), bets=[look_at(mine, 52)])
+    assert one.first == 1.70 and one.verdict == USED and one.at == later(mine, 52)
+    night.show(FORTUNA, mine, (28.5, 1.9, 1.9), minutes=60)
+    assert night.compare(mine, now=later(mine, 63), bets=[look_at(mine, 62)]).verdict == GONE
+
+
+def test_my_look_at_a_large_gap_says_nothing_about_later_odds():
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night().own(mine, 1.9, 1.9).show(PIN, mine, (28.0, 1.9, 1.9)).checked(mine, 28.0, minutes=1)
+    assert night.compare(mine, now=later(mine, 2)).verdict == USED
+    night.show(FORTUNA, mine, (26.5, 1.95, 1.85), minutes=55).show(PIN, mine, (28.0, 1.65, 2.30), minutes=55)
+    assert night.compare(mine, now=later(mine, 56)).verdict == CHECK
+    night.checked(mine, 28.5, minutes=56).checked(mine, 28.0, minutes=57)
+    assert night.compare(mine, now=later(mine, 58)).verdict == USED
+
+
+@pytest.mark.parametrize(("market", "points", "odds"), [("full", 3.0, (1.93, 1.95)), ("q1_total", 1.5, (1.93, 1.95)), ("q1_home", 1.5, (1.98, 1.92))])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_gap_of_exactly_the_limit_asks_for_a_check(market, points, odds, sign):
+    value = {"full": 220.5, "q1_total": 55.5, "q1_home": 28.5}[market]
+    mine = line(1, side="OVER", market=market, value=value)
+    one = Night().own(mine, *odds).show(PIN, mine, (value + sign * points, *odds)).compare(mine)
+    assert abs(one.gap) == pytest.approx(points) and one.verdict == CHECK
+
+
+def test_without_my_odds_a_gap_counts_only_against_a_side():
+    for market, value in (("q1_total", 55.5), ("full", 221.5)):
+        mine = line(1, side="OVER", market=market, value=value)
+        one = Night().show(PIN, mine, (value + 1, 1.9, 1.9)).compare(mine)
+        group = VALUES[real_chance.GROUP[market]]
+        assert one.verdict == BARE and one.chance("OVER", FLAT["q1"], group) == 0.5 and one.chance("UNDER", FLAT["q1"], group) < 0.5
+    row = pinnacle.table([one], FLAT, VALUES, 1.0, 1.95)[0]
+    assert not row.known and not row.pays
+
+
+def test_the_odds_of_a_side_follow_from_those_of_the_other_one():
+    """Only the under is typed. The over is not priced at the default odds, which stand for two equal sides."""
+    mine = line(1, side="OVER", market="q1_home", value=26.5, odds=1.9)
+    night = Night().own(mine, None, 2.15, book="Betclic").show(PIN, mine, (26.5, 1.75, 2.1))
+    one = night.compare(mine)
+    assert 1 / one.likely_odds("OVER") + 1 / 2.15 == pytest.approx(2 / 1.9) and one.likely_odds("UNDER") == 2.15
+    pick = evening(Desk(), night, mine).picks[0]
+    assert pick.line.odds == pytest.approx(one.likely_odds("OVER")) and pick.chance.p == pytest.approx(one.chance("OVER", FLAT["q1"], VALUES["q1_team"]))
+    leg = proposal.Leg(mine.fixture_id, mine.game_date, mine.away, mine.home, mine.market, "OVER", mine.line, mine.tipoff)
+    shown = evening(Desk(), night, mine)
+    typed = proposal.coupon_chance([leg], shown, VALUES, [mine], {"full": 1.9, "q1": 1.9}, pick.line.odds)
+    assert typed == pytest.approx(pick.chance.p, abs=1e-6)  # The form starts at the same chance and does not take it off twice.
+
+
+def test_a_typed_pinnacle_line_is_not_together_with_odds_of_a_later_fetch():
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night().own(mine, 1.9, 1.9).show(FORTUNA, mine, (26.5, 1.95, 1.95), minutes=55)
+    assert night.compare(mine, now=later(mine, 56), seconds=[seconds_of(mine, 27.5, minutes=2)]).verdict == APART
+    assert Night().own(mine, 1.9, 1.9).compare(mine, now=later(mine, 56), seconds=[seconds_of(mine, 27.5, minutes=2)]).verdict == USED
+
+
+def test_a_new_line_counts_from_its_saving_and_not_from_its_fetching():
+    """Fetched before the import of the old line and saved after it."""
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night()
+    change = market_values.own_change((), game_of(mine), mine.market, 28.5, 1.9, 1.9,
+                                      {"source": "oddspapi", "book": FORTUNA, "at_utc": market_store.text(later(mine, -3))})
+    night.entries.append(Entry(1, change.kind, change.key, 1, later(mine, 2), change.body))
+    assert night.compare(mine, now=later(mine, 4)).verdict == CHANGED
+
+
+def test_the_age_of_a_proposal_includes_the_other_bookmakers_price():
+    mine = line(1, side="OVER", value=227.5)
+    desk = Desk()
+    night = Night().own(mine, 1.9, 1.9).show(FORTUNA, mine, (227.5, 1.9, 1.9), minutes=58).show(PIN, mine, (227.5, 1.9, 1.9), minutes=58)
+    shown = evening(desk, night, mine, now=later(mine, 59))
+    pick = shown.picks[0]
+    second = replace(pick, chance=replace(pick.chance, second=seconds_of(mine, 225.5, minutes=1, book="Betbook"), verdict=real_chance.OTHER))
+    assert proposal.seen_at(shown, [pick]) == later(mine, 58) and proposal.seen_at(shown, [second]) == later(mine, 1)
+
+
+@pytest.mark.parametrize("side", ["OVER", "UNDER"])
+def test_the_form_and_the_table_name_the_same_chance_for_a_line_without_a_grade(side):
+    mine = line(1, side="OVER", market="q1_home", value=26.5, grade="Pass")
+    night = Night().own(mine, 1.85, 1.95).show(PIN, mine, (25.5, 1.91, 1.91))
+    shown = evening(Desk(), night, mine)
+    one = shown.compared[mine.key]
+    leg = proposal.Leg(mine.fixture_id, mine.game_date, mine.away, mine.home, mine.market, side, mine.line, mine.tipoff)
+    typed = proposal.coupon_chance([leg], shown, VALUES, [mine], {"full": 1.9, "q1": 1.9}, one.odds(side))
+    assert typed == pytest.approx(one.chance(side, FLAT["q1"], VALUES["q1_team"]), abs=1e-6)
+
+
+def test_the_record_takes_the_odds_at_which_i_took_the_line():
+    mine = line(1, side="OVER", market="q1_home", value=26.5)
+    night = Night().own(mine, 1.9, 1.9, book="Betclic").show(PIN, mine, (26.5, 1.9, 1.9)).own(mine, 2.3, 1.6, book="Betclic", minutes=70)
+    past, = pinnacle.history([mine], night.entries, night.offers, (), VALUES, TIP + timedelta(hours=1))
+    assert past.at == mine.entered and past.gap == pytest.approx(0)
+    late = Night().own(mine, book="Betclic").own(mine, 1.9, 1.9, book="Betclic", minutes=4).show(PIN, mine, (26.5, 1.9, 1.9))
+    assert pinnacle.history([mine], late.entries, late.offers, (), VALUES, TIP + timedelta(hours=1))[0].at == later(mine, 4)

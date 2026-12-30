@@ -351,7 +351,7 @@ def _old(seen: datetime | None) -> str:
         return ""
     minutes = int((now - seen).total_seconds() // 60)
     age = f"{minutes} minutes" if minutes < 120 else f"{minutes // 60} hours"
-    return f"These prices are from {seen.astimezone(WARSAW):%H:%M}, {age} ago. Fetch the lines again on Inputs before you bet."
+    return f"These prices are from {seen.astimezone(WARSAW):%H:%M}, {age} ago. Fetch the lines again on Inputs, or look at your bookmaker for a typed one, before you bet."
 
 
 def _better_text(line: summary.Line, side: str, shown: proposal.Evening) -> str:
@@ -478,6 +478,8 @@ def _pinnacle_table(rows: Sequence[pinnacle.Row], shown: proposal.Evening) -> No
         name = f"{'**' if row.pays else ''}{SIDES[one.side]}, {abs(one.gap):.1f} points{'**' if row.pays else ''}"
         if one.verdict == pinnacle.CHECK:
             return f"{name}  \nLarge: check both first"
+        if one.verdict == pinnacle.BARE:
+            return f"{name}  \nType your odds first"
         extra = "" if not row.pays else f"  \nfrom odds of {real_chance.lowest_odds(row.chance):.2f}" + (
             "" if (*one.key, one.side) in graded else ", but no grade A or B")
         return f"{name}  \n{summary.percent(row.chance)}, needs {summary.percent(row.needed)}{extra}"
@@ -528,15 +530,21 @@ def _not_compared(found: Sequence[pinnacle.Compared]) -> None:
     """Why lines are missing in the table, and one button for typed lines that still stand."""
     found = list(found)
     why = {pinnacle.APART: "typed or fetched more than 10 minutes from Pinnacle's", pinnacle.GONE: "no longer shown by your bookmaker",
-           pinnacle.CHANGED: "saved on Inputs but not imported yet", pinnacle.FAR: "too far from every line of Pinnacle",
+           pinnacle.CHANGED: "saved on Inputs but not imported yet", pinnacle.FAR: "too far from every line of Pinnacle, which counts only against your side",
            pinnacle.MISSING: "without a line of Pinnacle"}
     counts = [f"{sum(one.verdict == name for one in found)} {text}" for name, text in why.items() if any(one.verdict == name for one in found)]
     if counts:
         st.caption(f"Not compared: {'; '.join(counts)}.")
-    still = [one.line for one in found if one.verdict == pinnacle.APART and not one.fetched and one.other_at and now - one.other_at <= real_chance.TOGETHER]
+    old = [one for one in found if one.verdict == pinnacle.APART and not one.fetched and one.other_at and now - one.other_at <= real_chance.TOGETHER]
+    still = [one.line for one in old]
+    if old:
+        st.markdown("Do these lines that you typed still stand, with the same odds? If not, type the new ones on Inputs.  \n" + "; ".join(
+            f"{one.line.game} {real_chance.market_name(one.line.market)} **{one.line.line:.1f}**"
+            + (f" at {one.first or 0:.2f} / {one.second or 0:.2f}".replace("0.00", "–") if one.first or one.second else ", odds not typed")
+            for one in old))
     if still and st.button(f"My {summary.plural(len(still), 'typed line')} still {'stands' if len(still) == 1 else 'stand'}",
                            key="bets_pinnacle_still", disabled=bool(blocked), icon=":material/visibility:",
-                           help=blocked or "Look at your bookmaker first. It stores the present time for these lines."):
+                           help=blocked or "Look at your bookmaker first. It stores the present time for these lines and their odds."):
         _save([real_chance.check_change(entries, line, ui.now()) for line in still], "")
 
 
@@ -572,11 +580,20 @@ def _picks_table(shown: proposal.Evening) -> None:
     st.table(pd.DataFrame([{
         "Pick": f"{_whole(pick.line.game)}  \n**{_whole(pick.line.market_pick)}**", "Grade": f"**{pick.line.grade}**",
         **({} if shown.equal else {"Real chance": f"**{summary.percent(pick.chance.p)}**"}),
-        "Odds": f"{pick.line.odds:.2f}" + ("" if pick.line.key in my_odds and not pick.chance.book else " (default)"),
+        "Odds": f"{pick.line.odds:.2f}" + _odds_note(pick, shown),
         "Needed": summary.percent(pick.needed),
         "Second line": proposal.second_text(pick) or "–",
         "Decision": pick.decision + (f"  \n{pick.players}." if pick.players else ""),
     } for pick in shown.picks]), hide_index=True, border="horizontal", alt="Tonight's A and B picks with their chance and decision")
+
+
+def _odds_note(pick: proposal.Pick, shown: proposal.Evening) -> str:
+    """Whether the odds of a pick are mine, the default ones, or those that follow from the other side's."""
+    one = shown.compared.get(pick.line.key)
+    if not pick.chance.book and (pick.line.key in my_odds or one is not None and one.odds(pick.line.side)):
+        return ""
+    return " (from the other side)" if not pick.chance.book and one is not None and one.verdict in pinnacle.COUNTS and (
+        one.first or one.second) else " (default)"
 
 
 def _second_box(shown: proposal.Evening) -> None:
@@ -650,7 +667,7 @@ def _second_answer(pick: proposal.Pick, typed: real_chance.SecondLine | None) ->
     line, key = pick.line, "|".join(pick.line.key)
     fresh = now - _looked_at(line) <= real_chance.TOGETHER
     if typed is None:
-        if not fresh and st.button(f"My line is still {line.line:.1f}", key=f"bets_still_{key}", disabled=bool(blocked),
+        if not fresh and st.button(f"My line is still {line.line:.1f}" + (f" at {my_odds[line.key]:.2f}" if line.key in my_odds else ""), key=f"bets_still_{key}", disabled=bool(blocked),
                                    help=blocked or "Look at your bookmaker first. It stores the present time for your line."):
             _save([real_chance.check_change(entries, line, ui.now())], "")
         return

@@ -493,7 +493,7 @@ def test_a_checked_gap_becomes_a_bet_and_an_old_one_asks_for_a_new_fetch(page):
     assert (widget(app, "number_input", "_full_line").value, widget(app, "number_input", "_stake").value) == (224.5, None)
     page.moment += timedelta(minutes=9)
     app = page.tab(show(page), "Tonight")
-    assert "11 minutes ago. Fetch the lines again on Inputs before you bet." in texts(app)
+    assert "11 minutes ago. Fetch the lines again on Inputs, or look at your bookmaker for a typed one, before you bet." in texts(app)
 
 
 def test_my_other_account_is_named_where_the_same_bet_is_better(page):

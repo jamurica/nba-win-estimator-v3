@@ -1,6 +1,7 @@
 """The lines before the games: what one click asks, takes, leaves out and stores. Every answer is made up."""
 
 import sqlite3
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -126,7 +127,8 @@ def test_the_marked_line_is_the_main_one_and_without_a_mark_the_closest_odds(tmp
     ("12215", {"marketActive": True, "outcomes": {"122151": {"players": []}}})])
 def test_a_market_that_cannot_be_bet_on_both_sides_is_left_out_alone(tmp_path, closed):
     offer, done = one(tmp_path, closed, market("winner", None, 1.6, 2.4))
-    assert set(offer.games[NAME]) == {"winner"} and done.left_out == () and done.problem == ""
+    assert set(offer.games[NAME]) == {"winner"} and done.problem == ""
+    assert all("closed for the moment: Total" in text for text in done.left_out)  # Said when the marked main line is the closed one.
 
 
 def test_a_suspended_or_started_game_and_one_without_odds_give_nothing(tmp_path):
@@ -310,3 +312,45 @@ def test_a_gap_of_three_points_needs_my_look_at_exactly_these_two_lines(tmp_path
     assert not unchecked()
     run(tmp_path, source({FORTUNA: both(FORTUNA), PIN: both(PIN, total=226.0)}), NOW + 5 * MINUTE)
     assert unchecked()
+
+
+def test_no_other_line_takes_the_place_of_a_closed_main_line(tmp_path):
+    """A bookmaker closes its main line while it moves it. The lines that stay open may stand far away."""
+    far = [market("full", 209.5, 1.2, 4.4, main=False), market("full", 215.5, 1.35, 3.1, main=False)]
+    offer, done = one(tmp_path / "a", market("full", 221.5, 1.9, 1.9, open=(False, True)), *far, market("winner", None, 1.6, 2.4))
+    assert offer.main(NAME, "full") is None and offer.nearest(NAME, "full", 221.5) is None and "closed for the moment: Total" in done.left_out[0]
+    assert offer.at_line(NAME, "full", 215.5).first == 1.35 and offer.main(NAME, "winner").first == 1.6  # What was shown is kept.
+    game = GAMES[0]
+    assert pregame.with_reference(mv.Values(), [replace(offer, bookmaker=PIN)], game, ()).other == {}
+    assert set(pregame.fill_of(offer, game, {}, mv.Values(), mv.MARKETS).quotes) == {"winner"}
+    open_one, _ = one(tmp_path / "b", market("full", 221.5, 1.9, 1.9, on=False), market("full", 222.5, 1.9, 1.92), *far)
+    assert open_one.main(NAME, "full").line == 222.5  # Two are marked and one of them is open.
+
+
+@pytest.mark.parametrize(("answer", "text"), [(lambda: refusal(500), "error 500"), (5, "another form"), ([5], "another form"),
+                                              ({"error": "x"}, "another form")])
+def test_a_failure_at_my_bookmaker_costs_only_that_bookmaker(tmp_path, answer, text):
+    ready(tmp_path)
+    done = run(tmp_path, source({FORTUNA: answer, PIN: both(PIN)}))
+    assert text in done.answers[0].problem and done.answers[1].games == 2 and done.problem == ""
+
+
+def test_a_second_list_that_fails_leaves_the_stored_one_in_use(tmp_path):
+    ready(tmp_path)
+    run(tmp_path, source({FORTUNA: both(FORTUNA), PIN: both(PIN)}, games=LIST[:1]))
+    for minutes, asked in ((5, 1), (10, 0)):  # It counts as the second list of the date, so it is not asked for again.
+        service = source({FORTUNA: both(FORTUNA), PIN: both(PIN)}, games=lambda _: refusal(500))
+        done = run(tmp_path, service, now=NOW + minutes * MINUTE)
+        assert [one.games for one in done.answers] == [1, 1] and done.problem == "" and paths(service).count("/v4/fixtures") == asked
+
+
+def test_a_line_that_i_saved_after_the_fetch_has_not_moved(tmp_path):
+    path = ready(tmp_path)
+    run(tmp_path, source({FORTUNA: both(FORTUNA), PIN: both(PIN)}))
+    offer = pregame.newest(offers(tmp_path), FORTUNA)
+    for minutes, moved in ((90, False), (-30, True)):
+        entries = [] if moved else store.read(path)
+        change = mv.own_change([], GAMES[0], "full", 225.5, 1.9, 1.9, {"source": "manual", "book": "Betclic"})
+        held = [store.Entry(1, change.kind, change.key, 1, NOW + minutes * MINUTE, change.body)]
+        fill = pregame.fill_of(offer, GAMES[0], {"full": 225.5}, mv.read_values([*entries, *held]), ["full"])
+        assert ("full" in fill.moved) is moved

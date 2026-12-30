@@ -85,13 +85,18 @@ def read(current: AppPaths, day: str, games: Iterable[Mapping], saved: Callable[
     offers = ui.offers(current, day)
     mine = pregame.newest(offers, pregame.chosen(entries).book)
     held = st.session_state.get(_key(day))
+    # What fills the fields is the fetch of this visit: another tab may have made a newer one since.
+    visit = next((one for one in offers if held and mine and one.bookmaker == mine.bookmaker and one.at == held["at"]), None)
     fills, moved = {}, {}
     if mine is not None:
         for game in ahead:
             values = market_values.read_values(extra_inputs.entries_of(entries, game))
-            fill = pregame.fill_of(mine, game, _own_lines(game, saved(game), stored(game), values), values, open_markets(game))
-            if held and held["at"] == mine.at and game["fixture_id"] not in held["done"] and fill.quotes:
-                fills[game["fixture_id"]] = fill
+            own, markets = _own_lines(game, saved(game), stored(game), values), tuple(open_markets(game))
+            fill = pregame.fill_of(mine, game, own, values, markets)
+            if visit is not None and game["fixture_id"] not in held["done"]:
+                first = fill if visit is mine else pregame.fill_of(visit, game, own, values, markets)
+                if first.quotes:
+                    fills[game["fixture_id"]] = first
             if fill.moved:
                 moved[game["fixture_id"]] = fill
     return Lines(day, ahead, offers, fills, moved)
@@ -122,6 +127,11 @@ def box(current: AppPaths, state: ui.InputState, lines: Lines, entries: Sequence
     if not lines.games:
         return
     chosen, day = pregame.chosen(entries), lines.day
+    # The answer is put into this plain dictionary in the same moment. A click or a key pressed while the page was asking
+    # stops the script at its next Streamlit call, and the requests would be spent for nothing.
+    result = st.session_state.setdefault(f"fetch_result_{day}", {})
+    if "done" in result:
+        _arrived(day, result, chosen, unsaved, redraw)
     with st.container(border=True):
         left, right = st.columns([2, 3], vertical_alignment="center")
         tonight = day == min(day, _today(now))
@@ -139,20 +149,27 @@ def box(current: AppPaths, state: ui.InputState, lines: Lines, entries: Sequence
             st.caption(f"{', '.join(asked)}.{'' if chosen.book else ' You type your lines by hand (Settings).'}{count}")
         if clicked:
             with st.spinner("Asking the bookmakers"):
-                done = pregame.fetch(current.data_dir, lines.games, day, client=CLIENT, clock=ui.now)
-            st.session_state[f"fetch_said_{day}"] = done
-            mine = next((one for one in done.answers if one.bookmaker == chosen.book and not one.problem), None)
-            if mine is not None:
-                st.session_state[_key(day)] = {"at": mine.at, "done": set()}
-                st.session_state[extra_inputs.OPEN] = True  # The odds are part of what was fetched.
-                if not unsaved:
-                    redraw()
+                result["done"] = pregame.fetch(current.data_dir, lines.games, day, client=CLIENT, clock=ui.now)
             st.rerun()
         _said(st.session_state.get(f"fetch_said_{day}"))
         _waiting(current, state, lines, entries, fixtures, saved, unsaved, redraw, now)
         _moved(current, state, lines, entries, fixtures, saved, unsaved, redraw, now)
         _checks(current, state, lines, entries, now)
         _table(lines, chosen, now)
+
+
+def _arrived(day: str, result: dict, chosen: pregame.Chosen, unsaved: bool, redraw: Callable[[], None]) -> None:
+    """Let an answer fill the fields. Interrupted, it is done again: every step may be repeated."""
+    done = result["done"]
+    st.session_state[f"fetch_said_{day}"] = done
+    mine = next((one for one in done.answers if one.bookmaker == chosen.book and not one.problem), None)
+    if mine is not None:
+        st.session_state[_key(day)] = {"at": mine.at, "done": set()}
+        st.session_state[extra_inputs.OPEN] = True  # The odds are part of what was fetched.
+        if not unsaved:
+            redraw()
+    result.pop("done", None)
+    st.rerun()
 
 
 CLIENT: Callable[[], odds_source.Client] | None = None  # The tests put a made-up source here.
@@ -165,8 +182,8 @@ def _today(now: datetime) -> str:
 def _said(done: pregame.Fetched | None) -> None:
     if done is None:
         return
-    if done.problem:
-        st.warning(f"The lines were not all fetched: {done.problem}. Typing, saving and importing work as always.", icon=":material/cloud_off:")
+    if problem := done.problem or "; ".join(f"{pregame.book_name(one.bookmaker)}: {one.problem}" for one in done.answers if one.problem):
+        st.warning(f"The lines were not all fetched: {problem}. Typing, saving and importing work as always.", icon=":material/cloud_off:")
     if done.text:
         st.caption(f"{done.text}.")
     if done.left_out:
@@ -205,20 +222,26 @@ def _store(current: AppPaths, day: str, games: Sequence[Mapping], fills: Mapping
         held = extra_inputs.entries_of(entries, game)
         built.append(extra_inputs.build(held, game, {market: number(row.get(name)) for market, name in FIELDS.items()}, None, now=now,
                                         fill=fill, hand=hand))
-        texts.append(f"- **{name_of(game)}**: " + ", ".join(f"{NAMES[market].lower()} {quote_text(market, quote)}"
-                                                          for market, quote in fill.quotes.items()))
+        texts.append((name_of(game), fill.quotes))
     try:
-        app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures, opened={row["fixture_id"]: saved(row) for row in rows}, now=now)
+        app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures, opened={row["fixture_id"]: saved(row) for row in rows}, now=now,
+                              lines_only=True)
     except app_inputs.ChangedError:
         st.session_state["inputs_problem"] = "Another tab saved one of these games in the meantime. Nothing was saved; look again."
         st.rerun()
     except app_inputs.InputError as error:
         ui.errors_box("Nothing was saved", error.errors)
         return
-    st.session_state["inputs_problem"] = extra_inputs.store(current, built, now)
+    st.session_state["inputs_problem"] = problem = extra_inputs.store(current, built, now)
+
+    def says(quotes: Mapping[str, pregame.Quote]) -> str:
+        """What was really stored: without the market file only the lines of the total and of Q1."""
+        return ", ".join(f"{NAMES[market].lower()} {shown_line(quote.line) if problem else quote_text(market, quote)}"
+                         for market, quote in quotes.items() if not problem or market in FIELDS) or "nothing"
+
     st.session_state["inputs_notice"] = (f"Saved the {'new ' if taken else ''}lines of {len(rows)} "
-                                         f"{'game' if len(rows) == 1 else 'games'} of {day}:\n" + "\n".join(texts)
-                                         + "\n\nImport now records them in the journal.")
+                                         f"{'game' if len(rows) == 1 else 'games'} of {day}{', without their odds' if problem else ''}:\n"
+                                         + "\n".join(f"- **{name}**: {says(quotes)}" for name, quotes in texts) + "\n\nImport now records them in the journal.")
     redraw()
     st.rerun()
 
@@ -228,7 +251,7 @@ def _moved(current: AppPaths, state: ui.InputState, lines: Lines, entries: Seque
     """My saved lines beside other ones that my bookmaker shows now."""
     if not lines.moved:
         return
-    st.markdown("**Your saved lines and the lines now**")
+    st.markdown(f"**Your saved lines and the lines of {next(iter(lines.moved.values())).offer.label}**")
     for game in lines.games:
         fill = lines.moved.get(game["fixture_id"])
         if fill is None:

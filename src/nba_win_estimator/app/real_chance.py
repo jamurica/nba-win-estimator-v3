@@ -42,6 +42,7 @@ TOGETHER = timedelta(minutes=10)  # Two lines typed further apart may have been 
 CHECK_GAP = {"full": 3.0}  # From this gap both lines have to be checked again; 1.5 for a Q1 line.
 CHECK_GAP_Q1 = 1.5
 MIN_GAP = 0.5
+SMALL = 1e-9
 T_START, T_RANGE, T_TRIALS, T_SEED = 0.5, (0.0, 0.9), 2000, 2027
 T_LEVELS = (0.005, 0.995)  # Two-sided 99%, as z = 2.576.
 FAMILIES = {"full": "Full game", "q1": "First quarter"}
@@ -243,7 +244,7 @@ def second_key(fixture_id: str, game_date: str, market: str, book: str) -> str:
 
 
 def needs_check(market: str, gap: float) -> bool:
-    return abs(gap) >= CHECK_GAP.get(market, CHECK_GAP_Q1)
+    return abs(gap) >= CHECK_GAP.get(market, CHECK_GAP_Q1) - SMALL
 
 
 def second_body(line: Line, book: str, value: object, now: datetime, *, checked: bool = False) -> dict:
