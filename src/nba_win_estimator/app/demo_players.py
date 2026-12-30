@@ -25,6 +25,7 @@ from ..q1_absence import CORE_SIZE
 SEED = 18
 FIRST_STATUSES = "2025-12-01"  # The first date with player statuses in the fictional season.
 AWAY_SINCE = {"DAL": 24}  # The missed games of a long absence, by team.
+MISSED_LAST = {("CHI", 2): 3, ("DEN", 3): 2, ("DEN", 6): 1, ("MIA", 7): 4}  # Games in a row missed so far, by team and place.
 # Tonight's exceptions by fixture and side: the place in the team's list and the status.
 TYPED = {
     "SYNTH-03": {"home": {1: OUT, 3: OUT}, "away": {9: UNCERTAIN}},
@@ -40,10 +41,10 @@ def players(team: str) -> list[dict]:
     """The list of one team as the player-list export holds it: the eight by minutes, then a long absence."""
     rows = [{"rank": place, "athlete_id": f"demo-{team}-{place}", "athlete_name": name(team, place),
              "player_group": CORE if place <= CORE_SIZE else ROTATION, "window_minutes": 340 - place * 20,
-             "window_games": 10, "core_source": "current"} for place in range(1, LIST_SIZE + 1)]
+             "window_games": 10, "core_source": "current", "missed_last": MISSED_LAST.get((team, place))} for place in range(1, LIST_SIZE + 1)]
     if team in AWAY_SINCE:
         rows.append({"rank": LIST_SIZE + 1, "athlete_id": f"demo-{team}-9", "athlete_name": name(team, 9),
-                     "player_group": LONG_ABSENCE, "missed_games": AWAY_SINCE[team], "first_missed": "2025-11-21",
+                     "player_group": LONG_ABSENCE, "missed_games": AWAY_SINCE[team], "first_missed": "2025-11-21", "minutes_before": 31.4,
                      "core_source": "current"})
     return rows
 
