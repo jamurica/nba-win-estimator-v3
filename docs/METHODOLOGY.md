@@ -583,6 +583,40 @@ The gate only reports evidence. Operation `19` **Change Active Q1 Model** recomp
 - The comparison starts with the first Daily Update that issues Challenger forecasts. Earlier games have no Challenger forecast and are not back-filled.
 - The journal migration is additive. To return to v4.2 code, restore the `pre_q1v1` backup, because v4.2 does not open a schema-4 journal.
 
+## Why this forecast
+
+Game detail splits the stored margin and total of the Champion and of the ensemble into parts, in points. It explains the
+model, not basketball: "adds 2.1 points in the model" says what the model does with its inputs, never why a team is good.
+
+**Method.** One for every model: the Shapley value of each group of inputs against one fixed average game, worked out over
+all 128 combinations of the seven groups. Nothing is sampled. For the linear models (the Champion, M1, M2) this is exactly
+the coefficient times the distance from the average, summed over the group. For M3 (pace times points per possession) and M4
+(trees) it shares equally what groups do together. The parts of the ensemble are those of its members with the stored
+weights. Parts are shown only when they add up to the stored forecast within a millionth of a point.
+
+**Average game.** Every input has its middle value in the training games of that ensemble, the same for both teams. What is
+left of the margin is home court; the total starts at the total of the average game.
+
+| Group | Inputs |
+|---|---|
+| strength | Elo, the Elo of earlier opponents, share of wins, point margin and net rating of the season |
+| recent form | every average of the last 5, 10 or 15 games or with fading weights, except the pace |
+| pace | pace of the season and recent pace |
+| offence, defence | points and ratings of the season scored and allowed, the shooting factors of the season, the team effects of M2 |
+| rest | days since the last game and back-to-back |
+| everything together | the scoring level of the league, the number of games, flags of missing data |
+
+The dynamic strength M5b, once it is a member, is linear in its own state: attack is offence, defence is defence, its home
+advantage is home court and its schedule effects are rest. Its state is saved with the forecast by Daily Update. Without
+that it stays in one piece in "everything together", and the page says so.
+
+**Check of stability, fixed before it was run.** 300 regular-season games are drawn from 2023-24 and 2024-25 with a fixed
+seed and explained with the Active ensemble. The parts with the average game above are compared with the parts with two
+other fair choices: the mean values of all games of 2023-24, and of 2024-25. A group is stable when, for the margin and for
+the total and against both choices, its part changes by at most 0.5 points on average and the correlation over the games is
+at least 0.95 (a part that is always below 0.05 points needs no correlation). If offence or defence fails, the two become
+one group and the check is repeated; any other group that fails joins "everything together".
+
 ## Line pricing under an uncertain bias
 
 From method `robust-bias-v1`, shown as **Robust bias v1**, full-game total lines and Q1 lines are priced as described here. The sections above describe the previous method, **Calibration median**. Lines priced earlier keep their stored method.
