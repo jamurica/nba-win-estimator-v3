@@ -158,6 +158,8 @@ Value: the accepted one; when none is accepted, the reference, with the plus-min
 
 The maintainer asked for the protocol to be checked again against the task. **Seen by then:** the coverage of the boxes, the number of team-games and the coefficients γ of the minutes. No value, strength, log loss, fusion weight, tier or cover rate had been computed. No grid, season, comparison or rule changed. Added were the months table across values, the smallest detectable effect, the suspicion limits of A3 and A6, the four answers of A3 for an unaccepted combination, the calmness of tiers, the long absences in the lists of A6, and the count of available players without minutes.
 
+Two details fixed while writing the code, also before any result: in 2020-21, which has no earlier season with forecasts, a combination equals the present ensemble, and this is what the fusion of A3 fits on; and the star of an absence in A4 stays the same player until he plays again or his latest appearance is for another team.
+
 ## Tests
 
 Synthetic data only: a planted star effect is recovered; later games, same-date games and target statistics change nothing; traded players; a return after a long absence; a missing box; the three sets; Holm and the rules; the freeze guard. One season of the plus-minus value is recomputed from the raw files by separate code.
