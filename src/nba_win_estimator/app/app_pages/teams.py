@@ -92,11 +92,11 @@ if not lines:
 else:
     market = st.segmented_control("Line", list(show.MARKETS), format_func=show.MARKETS.get, default=show.FULL, key="trends_market") or show.FULL
     if team is None:
-        ui.show(show.all_teams(lines, market, team_trends.TEAMS), {
+        ui.show(show.percents(show.all_teams(lines, market, team_trends.TEAMS), "share", "luck"), {
             "team": "Team", "games": "Games", "lines": "Lines", "over": "Over", "under": "Under", "push": "Push", "share": "Over share",
             "distance": "Average distance", "last_over": "Last 10: over", "last_under": "Under (last 10)", "last_push": "Push (last 10)",
             "last_distance": "Distance (last 10)", "luck": "This or more by luck"},
-            formats={"share": ui.PROBABILITY, "distance": ui.SIGNED, "last_distance": ui.SIGNED, "luck": ui.PROBABILITY,
+            formats={"share": show.PERCENT, "distance": ui.SIGNED, "last_distance": ui.SIGNED, "luck": show.PERCENT,
                      **dict.fromkeys(("games", "over", "under", "push", "last_over", "last_under", "last_push"), "%d")},
             key="trends_lines", pinned=("team",), alt="Over, under and push of every team against its lines",
             helps={"luck": "How many teams would have their last ten at least this one-sided if every game were a coin toss.",
@@ -118,11 +118,11 @@ if not games:
     st.info("No finished game of this season is in the local data.", icon=":material/hourglass_empty:")
 else:
     place = st.segmented_control("Where", list(show.PLACES), format_func=show.PLACES.get, default=team_trends.ALL, key="trends_place") or team_trends.ALL
-    ui.show(show.points_rows(games, team_trends.TEAMS if team is None else [team], place), {
+    ui.show(show.percents(show.points_rows(games, team_trends.TEAMS if team is None else [team], place), "q1_share"), {
         "team": "Team", "games": "Games", "scored": "Scored", "allowed": "Allowed", "total": "Total", "q1": "Q1 points", "q1_total": "Q1 total",
         "q1_share": "Share of its points in Q1", **({} if by_quarter else {"q1_games": "Games with a known Q1"})},
         formats={"scored": ui.POINTS, "allowed": ui.POINTS, "total": ui.POINTS, "q1": ui.POINTS, "q1_total": ui.POINTS,
-                 "q1_share": ui.PROBABILITY, "games": "%d", **({} if by_quarter else {"q1_games": "%d"})},
+                 "q1_share": show.TENTHS, "games": "%d", **({} if by_quarter else {"q1_games": "%d"})},
         key="trends_points", pinned=("team",), alt="Points scored and allowed per game by every team, with the league's average")
     st.caption(f"Per game in the regular season, {len(games)} games, overtime included."
                + ("" if by_quarter else " The schedule file is not on this computer, so first quarters are known only since the app stores them."))

@@ -20,6 +20,12 @@ FORECAST_NOTE = (
     "Real points less the ensemble's last forecast before tipoff. Above 0 the model was too low, below 0 too high. After 10 or 20 games "
     "a few points either way are normal for a single team."
 )
+PERCENT, TENTHS = "%.0f%%", "%.1f%%"
+
+
+def percents(rows: Iterable[Mapping], *columns: str) -> list[dict]:
+    """The rows with these shares as numbers of percent, so a table shows and sorts them."""
+    return [{**row, **{name: None if row[name] is None else 100 * row[name] for name in columns}} for row in rows]
 
 
 def lines_of(book: Book, closings: Iterable[Mapping], rows: Callable[[str], Iterable[Mapping]], start: str) -> list[Lined]:

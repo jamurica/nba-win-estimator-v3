@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from .matchups_rows import LABELS
+from .summary import plural
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +45,7 @@ def _mean(values) -> float | None:
 def statistic_rows(rows: Sequence[Mapping]) -> list[dict]:
     return [{"Statistic": LABELS[one.name], "Lines": str(one.lines), "Forecast was off by": f"{one.forecast:.1f}",
              "Your line was off by": f"{one.line:.1f}",
-             "Closing line was off by": "–" if one.closing is None else f"{one.closing:.1f} ({one.closed} lines)"} for one in by_statistic(rows)]
+             "Closing line was off by": "–" if one.closing is None else f"{one.closing:.1f} ({plural(one.closed, 'line')})"} for one in by_statistic(rows)]
 
 
 def all_forecasts(body: Mapping | None) -> list[dict]:

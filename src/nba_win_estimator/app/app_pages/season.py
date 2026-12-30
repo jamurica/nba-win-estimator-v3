@@ -25,7 +25,7 @@ def _saved(path: str, read_only: bool, stamp: object) -> tuple[list[dict], dict]
     return days, {key: entry.body for key, entry in season_store.read(file, season_store.OUTCOME, read_only=read_only).items()}
 
 
-current = ui.page_header("Season in View", "The rest of the season played 10,000 times from this morning's records.")
+current = ui.page_header("Season in View", "The rest of the season, played many times from the records of the morning.")
 path = season_store.store_path(current.data_dir)
 try:
     days, outcomes = _saved(str(path), current.demo, ui.stamp(path))
@@ -44,7 +44,7 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
     chosen = st.selectbox("Saved date", list(reversed(dates)), format_func=summary.day_text, key="season_day", width=200)
 body = dates[chosen]
 st.caption(f"The morning of {summary.day_text(body['day'])}: {body['played']} games played, {body['remaining']} left, "
-           f"{body['simulations']:,} simulations.".replace(",", summary.SPACE))
+           + f"{body['simulations']:,}".replace(",", summary.SPACE) + " simulations.")
 st.info("**Injuries are not in it.** Neither are trades, rest or a team that stops trying. The strength of a team comes from its "
         f"results alone and is drawn anew in every simulation, because nobody knows it exactly.{season_rows.MOVES.get(body['method'], '')}",
         icon=":material/healing:")
