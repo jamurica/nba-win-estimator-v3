@@ -625,6 +625,12 @@ moved to the level of the league on the day of the forecast, as described above.
 (another seed). The two other average games are now the mean values of the games of the same season so far, and of its last
 30 days.
 
+*Second run.* Every part of the margin passed again (largest change 0.01 points). Of the total, pace (0.45 and 0.50 points),
+offence (0.39 and 0.19), defence (0.29 and 0.15), rest and strength passed. Recent form failed (1.42 and 0.92 points, with
+correlations of 0.96 and 0.94), so by the rule it is in "everything together" for the total, and stands alone only for the
+margin. The total of the Champion has one input, the scoring in the last five games of both teams, so its whole distance
+from an average game stands in "everything together".
+
 ## Line pricing under an uncertain bias
 
 From method `robust-bias-v1`, shown as **Robust bias v1**, full-game total lines and Q1 lines are priced as described here. The sections above describe the previous method, **Calibration median**. Lines priced earlier keep their stored method.

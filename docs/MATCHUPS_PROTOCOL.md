@@ -274,6 +274,12 @@ For favourites only, on the games of the decision seasons in which the ensemble'
 
 The share of games by size of the handicap, how often the favourite covered, and the real share of both events by groups of *h* (0 to 3, 3.5 to 7, 7.5 to 12, 12.5 to 15, 15.5 to 18, 18.5 or more). Player forecasts do not change: A3 found no correction that helps.
 
+**Added after the independent review of 2026-12-30** (the decision seasons had been computed, 2025-26 had not). Nothing in the formula or the rule changed.
+
+- The mean chance against what happened is reported with an interval, because the review found the chances about 2 to 3 percentage points too high on average. The normal shape causes it: the real errors have a narrower middle and longer tails. A better shape would be a new design, with its own protocol.
+- "Adds something" is a weak test: 744 games, and an interval wide enough to miss a moderate effect. A "no" therefore reads "no sign that it adds something".
+- *N* = 3 is the lowest value of its grid, and its lead over 5 and 8 is tiny.
+
 **Suspicion check.** A gain above 0.05 in log loss against the league's share is examined before it is reported.
 
 ```powershell

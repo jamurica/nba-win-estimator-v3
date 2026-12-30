@@ -82,6 +82,8 @@ def _break_ties(rank: np.ndarray, teams: np.ndarray, wins: np.ndarray, values: d
                 else:
                     found = values[name][todo][:, teams]
                 value[here] = found[here]
+        # After the last criterion two teams would stay tied for ever; the order of the list ends that.
+        value = np.where(step[todo] >= np.where(size == 2, len(two), len(more)), -np.arange(len(teams), dtype=float), value)
         better = tied & (value[:, None, :] > value[:, :, None] + EPS)
         worse = tied & (value[:, None, :] < value[:, :, None] - EPS)
         split = (better | worse).any(axis=2)

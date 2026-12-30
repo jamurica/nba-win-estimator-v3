@@ -41,6 +41,8 @@ HOME = "home court"
 STRENGTH, FORM, PACE, OFFENCE, DEFENCE, REST, OTHER = (
     "strength", "recent form", "pace", "offence", "defence", "rest", "everything together")
 GROUPS = (STRENGTH, FORM, PACE, OFFENCE, DEFENCE, REST, OTHER)
+# Groups of the total whose size depends on which average game is taken (docs/METHODOLOGY.md, "Why this forecast").
+MERGED_IN_TOTAL = (FORM,)
 TOLERANCE = 1e-6  # Between the parts and the stored forecast, in points.
 SIDES = ("home_", "away_")
 _RATES = ("efg_rate", "turnover_rate", "offensive_rebound_rate", "free_throw_rate")
@@ -273,6 +275,12 @@ def explain_ensemble(rows: Sequence[Mapping], version: str, margin: float, total
     points = next((one for one in rows if one.get("variant") == STRENGTH_MEMBER and one["generated_at_utc"] == row["generated_at_utc"]
                    and one["model_version"].startswith(version)), None)
     return checked(ensemble_parts(row, load(version), split(points["forecast_id"]) if points else None, points), row)
+
+
+def shown_total(parts: Parts) -> dict[str, float]:
+    """The parts of the total as they are shown: a group that did not give stable answers joins "everything together"."""
+    return {group: value + (sum(parts.total[name] for name in MERGED_IN_TOTAL) if group == OTHER else 0.0)
+            for group, value in parts.total.items() if group not in MERGED_IN_TOTAL}
 
 
 def rounded(start: float, parts: Mapping[str, float], digits: int = 1) -> tuple[float, dict[str, float]]:

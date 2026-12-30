@@ -47,7 +47,8 @@ CANDIDATES = (BASELINE, ELO, STRENGTH)
 TOLERANCE = 0.01
 RESAMPLES = 5000
 SHORT_RANGE = 0.05
-CODE_FILES = ("season_study.py", "season_simulation.py", "season_rules.py", "team_strength.py", "features.py")
+CODE_FILES = ("season_study.py", "season_simulation.py", "season_rules.py", "team_strength.py", "features.py", "strength_member.py",
+              "daily_forecast.py", "market_history.py", "market_history_data.py", "handicap_data.py")
 MARKER = "holdout_scored.json"
 
 
@@ -259,7 +260,10 @@ def intervals(rows: Mapping[str, Sequence[Mapping]]) -> dict:
 
 def decide(mae: Mapping[str, float]) -> dict:
     """The rule of the protocol: the lower error, Elo when it is within 1%, the baseline when neither beats it."""
-    best = STRENGTH if mae[ELO] > mae[STRENGTH] * (1 + TOLERANCE) else ELO
+    simple = mae[ELO] <= mae[STRENGTH] * (1 + TOLERANCE)
+    if simple and mae[STRENGTH] < mae[BASELINE] <= mae[ELO]:
+        simple = False  # The simple one is preferred only when it beats the baseline itself.
+    best = ELO if simple else STRENGTH
     beats = min(mae[ELO], mae[STRENGTH]) < mae[BASELINE]
     return {"strength": best, "beats_baseline": beats, "shown": best if beats else BASELINE}
 
@@ -306,8 +310,14 @@ def packaged_fits(seasons: Iterable[int]) -> dict[int, Fit]:
     return {s: member.season_fit(s) for s in seasons if s in FIT_SEASONS}
 
 
+def _games_for(name: str, games: Sequence[Game]) -> list[Game]:
+    """The decision seasons: the baseline takes its home share from all earlier seasons, the others start in 2018-19."""
+    return list(games) if name == BASELINE else [g for g in games if g.season_end_year >= FIRST_CANONICAL]
+
+
 def develop(data_dir: Path, output: Path, workers: int, cache: Path | None = None) -> dict:
     output.mkdir(parents=True)
+    code = code_hash()  # Before the first number; compared again at the end.
     games = load_games(data_dir, DECISION[-1])
     first = games[0].season_end_year
     new_fits = packaged_fits(DECISION)
@@ -327,8 +337,7 @@ def develop(data_dir: Path, output: Path, workers: int, cache: Path | None = Non
         tuning[name] = [{"values": list(v), "crps": loss, **{k: summary(tuning[name][v])[k] for k in ("mae", "held", "promised")}}
                         for v, loss in losses.items()]
     print("tuned", chosen, flush=True)
-    canonical = [g for g in games if g.season_end_year >= FIRST_CANONICAL]
-    jobs = [(n, chosen[n], canonical, s, new_fits[s] if n == STRENGTH else None) for n in CANDIDATES for s in DECISION]
+    jobs = [(n, chosen[n], _games_for(n, games), s, new_fits[s] if n == STRENGTH else None) for n in CANDIDATES for s in DECISION]
     rows: dict[str, list] = {}
     for job, found in zip(jobs, run_jobs(jobs, workers), strict=True):
         rows.setdefault(job[0], []).extend(found)
@@ -336,14 +345,17 @@ def develop(data_dir: Path, output: Path, workers: int, cache: Path | None = Non
     decision = decide({n: result[n]["all"]["mae"] for n in CANDIDATES})
     shown = result[decision["shown"]]["all"]
     decision["range_note"] = shown["held"] < shown["promised"] - SHORT_RANGE
-    edges = {n: [v == c for v, c in zip(chosen[n], ends, strict=True)] for n in CANDIDATES
-             for ends in (GRID[n][0], GRID[n][-1])}
+    edges = {n: {which: [v == c for v, c in zip(chosen[n], GRID[n][index], strict=True)]
+                 for which, index in (("lowest", 0), ("highest", -1))} for n in CANDIDATES}
+    if code_hash() != code:
+        raise SystemExit("The code changed during the run")
     report = {"tuning": tuning, "chosen": {n: list(v) for n, v in chosen.items()}, "edges": edges, "tables": result,
               "intervals": intervals(rows), "decision": decision, "suspicious": suspicious(result),
               "fits": {str(s): f.to_json() for s, f in (old_fits | new_fits).items()}}
     _write(output / "develop.json", report)
     _write(output / "rows.json", rows)
-    freeze = {"code": code_hash(), "chosen": report["chosen"], "decision": decision, "rows": _digest(rows),
+    new_fits |= packaged_fits((HOLDOUT,))
+    freeze = {"code": code, "chosen": report["chosen"], "decision": decision, "rows": _digest(rows),
               "fits": {str(s): f.to_json() for s, f in new_fits.items()}, "simulations": SIMULATIONS}
     _write(output / "freeze.json", freeze)
     return report
@@ -352,15 +364,15 @@ def develop(data_dir: Path, output: Path, workers: int, cache: Path | None = Non
 def holdout(data_dir: Path, freeze_path: Path, output: Path, workers: int) -> dict:
     """Score 2025-26 once, after the decision scores have been repeated exactly."""
     freeze = json.loads(freeze_path.read_text(encoding="utf-8"))
-    marker = freeze_path.with_name(MARKER)
+    marker = freeze_path.parent.parent / MARKER  # One for all freezes beside each other.
     if marker.exists():
-        raise SystemExit("2025-26 has already been scored with this freeze")
+        raise SystemExit("2025-26 has already been scored")
     if freeze["code"] != code_hash():
         raise SystemExit("The code differs from the freeze")
     output.mkdir(parents=True)
     fits = {int(s): Fit(body["parameters"], body["effects"], body["audit"]) for s, body in freeze["fits"].items()}
-    earlier = [g for g in load_games(data_dir, DECISION[-1]) if g.season_end_year >= FIRST_CANONICAL]
-    jobs = [(n, tuple(freeze["chosen"][n]), earlier, s, fits[s] if n == STRENGTH else None)
+    earlier = load_games(data_dir, DECISION[-1])
+    jobs = [(n, tuple(freeze["chosen"][n]), _games_for(n, earlier), s, fits[s] if n == STRENGTH else None)
             for n in CANDIDATES for s in DECISION]
     rows: dict[str, list] = {}
     for job, found in zip(jobs, run_jobs(jobs, workers), strict=True):
@@ -368,11 +380,11 @@ def holdout(data_dir: Path, freeze_path: Path, output: Path, workers: int) -> di
     if _digest(rows) != freeze["rows"]:
         raise SystemExit("The decision scores were not reproduced")
     marker.write_text(json.dumps({"started_at": datetime.now(UTC).isoformat()}), encoding="utf-8")
-    games = [g for g in load_games(data_dir, HOLDOUT) if g.season_end_year >= FIRST_CANONICAL]
-    fitted = packaged_fits((HOLDOUT,))[HOLDOUT]
-    jobs = [(n, tuple(freeze["chosen"][n]), games, HOLDOUT, fitted if n == STRENGTH else None) for n in CANDIDATES]
+    games = load_games(data_dir, HOLDOUT)
+    jobs = [(n, tuple(freeze["chosen"][n]), _games_for(n, games), HOLDOUT, fits[HOLDOUT] if n == STRENGTH else None) for n in CANDIDATES]
     last = {job[0]: found for job, found in zip(jobs, run_jobs(jobs, workers), strict=True)}
-    report = {"tables": tables(last), "intervals": intervals(last)}
+    found = tables(last)
+    report = {"tables": found, "intervals": intervals(last), "suspicious": suspicious(found)}
     _write(output / "holdout.json", report)
     _write(output / "rows.json", last)
     return report

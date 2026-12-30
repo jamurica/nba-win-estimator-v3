@@ -26,7 +26,8 @@ WINDOWS = (3, 5, 8)
 EVENTS = tuple((side, limit) for side in ("favourite", "any") for limit in LIMITS)
 GROUPS = ((0, 3), (3.5, 7), (7.5, 12), (12.5, 15), (15.5, 18), (18.5, 99))
 SUSPICIOUS = 0.05
-CODE_FILES = ("blowout_study.py", "matchups_models.py", "market_history_metrics.py")
+CODE_FILES = ("blowout_study.py", "matchups_models.py", "market_history_metrics.py", "matchups_study.py", "market_history.py",
+              "market_history_data.py", "daily_forecast.py", "handicap_data.py")
 MARKER = "holdout_scored.json"
 
 
@@ -220,6 +221,19 @@ def adds_something(rows: Sequence[Mapping]) -> bool:
     return all(r["low"] > 0 for r in rows)
 
 
+def calibration(games: Games, rows: np.ndarray, window: int) -> list[dict]:
+    """The chance from the handicap against what happened: the mean of real minus predicted with its interval."""
+    out = []
+    for side, limit in EVENTS:
+        here = usable(games, rows, side)
+        p, y = handicap_chance(games, here, window, side, limit), hit(games, here, side, limit)
+        draws = block_bootstrap([date.fromordinal(int(d)) for d in games.day[here]], lambda i, gap=y - p: float(gap[i].mean()))
+        low, high = np.quantile(draws, (0.025, 0.975))
+        out.append({"side": side, "limit": limit, "games": len(here), "predicted": float(p.mean()), "real": float(y.mean()),
+                    "difference": float((y - p).mean()), "low": float(low), "high": float(high)})
+    return out
+
+
 def described(games: Games, seasons: Sequence[int]) -> list[dict]:
     rows = games.of(seasons)
     out = []
@@ -278,24 +292,27 @@ def _write(path: Path, value: object) -> None:
 
 def develop(data_dir: Path, margins_dir: Path, output: Path) -> dict:
     output.mkdir(parents=True)
+    code = code_hash()
     games, counts = load(data_dir, DECISION[-1])
     window, losses = tune(games)
     margins = _margins(margins_dir, data_dir, DECISION)
     rows = _both(games, margins, DECISION)
     table, larger = compare(games, rows, margins, window), larger_margin(games, rows, margins)
     report = {"games": counts, "window": window, "tuning": losses, "table": table, "rule": rule(table),
-              "larger_margin": larger, "adds_something": adds_something(larger),
+              "larger_margin": larger, "adds_something": adds_something(larger), "calibration": calibration(games, rows, window),
               "described": described(games, range(2008, DECISION[-1] + 1)),
               "suspicious": [r for r in table if r["against_league"]["difference"] < -SUSPICIOUS]}
+    if code_hash() != code:
+        raise SystemExit("The code changed during the run")
     _write(output / "develop.json", report)
-    _write(output / "freeze.json", {"code": code_hash(), "window": window, "rule": report["rule"], "table": table})
+    _write(output / "freeze.json", {"code": code, "window": window, "rule": report["rule"], "table": table})
     return report
 
 
 def holdout(data_dir: Path, margins_dir: Path, freeze_path: Path, output: Path) -> dict:
-    freeze, marker = json.loads(freeze_path.read_text(encoding="utf-8")), freeze_path.with_name(MARKER)
+    freeze, marker = json.loads(freeze_path.read_text(encoding="utf-8")), freeze_path.parent.parent / MARKER
     if marker.exists():
-        raise SystemExit("2025-26 has already been scored with this freeze")
+        raise SystemExit("2025-26 has already been scored")
     if freeze["code"] != code_hash():
         raise SystemExit("The code differs from the freeze")
     games, _ = load(data_dir, DECISION[-1])
@@ -310,7 +327,9 @@ def holdout(data_dir: Path, margins_dir: Path, freeze_path: Path, output: Path) 
     table = compare(games, rows, margins, freeze["window"])
     latest = range(HOLDOUT + 1 - freeze["window"], HOLDOUT + 1)
     line = fit_line(games.handicap[games.of(latest)], games.margin[games.of(latest)])
-    report = {"table": table, "not_worse": not_worse(table), "larger_margin": larger_margin(games, rows, margins),
+    report = {"table": table, "not_worse": not_worse(table), "calibration": calibration(games, rows, freeze["window"]),
+              "suspicious": [r for r in table if r["against_league"]["difference"] < -SUSPICIOUS],
+              "larger_margin": larger_margin(games, rows, margins),
               "use_handicap": freeze["rule"]["use_handicap"] and not_worse(table),
               "page": {"seasons": list(latest), "games": len(games.of(latest)), "start": line.start, "slope": line.slope,
                        "sd": line.sd, "rarity": rarity(games, latest)},

@@ -54,10 +54,10 @@ Per team and replay, on 30 teams × 4 dates per season:
 - **MAE of final wins**: |mean of the simulated final wins − real final wins|. This is the decision metric. Root mean square error is reported.
 - **Range**: the 10% and 90% quantile of the simulated final wins (inverted distribution function, both ends included). How often it held, next to the share of simulations inside it. Whole numbers make that share larger than 80%, so the fair comparison is between the two.
 - **CRPS** of final wins.
-- **Brier score of reaching the playoffs** (the last 16), only for seasons in the present format with the play-in: 2021-22 and later. In earlier seasons places were given in another way. As a comparison: a constant 16/30. The top 6 and places 7 to 10 are reported in the same way.
+- **Brier score of reaching the playoffs** (the last 16), only for seasons in the present format with the play-in: 2021-22 and later. In earlier seasons places were given in another way. As a comparison: a constant 16/30. That is a very low bar, above all on 1 March, and beating it is no evidence of good chances. The top 6 and places 7 to 10 are reported in the same way.
 - The conference title and the title: one team a season, so no metric can judge them. They are not tested, and the page says so.
 
-Intervals: 95% bootstrap over whole team-seasons (4 dates together), 5,000 resamples, seed 2027. With 90 team-seasons they are wide. They describe the result and are not part of the rule. Teams of one season are not independent, because one team's win is another's loss, so an interval by seasons would be wider still.
+Intervals: 95% bootstrap over whole team-seasons (4 dates together), 5,000 resamples, seed 2027. With 90 team-seasons they are wide. They describe the result and are not part of the rule. Teams of one season are not independent, because one team's win is another's loss, so these intervals are probably too narrow.
 
 ## Rule
 
@@ -90,7 +90,7 @@ On the pooled MAE of final wins of 2022-23 to 2024-25:
 - Teams that can play in the postseason are those with one of the ten best records of their conference, ties for tenth place included.
 - **Simplified:** the simulation has no scores, so the point difference is replaced by a random draw. The NBA uses one too, as the very last step. The check on finished seasons uses the real point difference.
 
-**Postseason:** places 1 to 6 go to the playoffs. Play-in: 7 hosts 8, the winner is 7th; 9 hosts 10; the loser of the first game hosts the winner of the second, and the winner is 8th. Then best of seven, 2-2-1-1-1, bracket 1-8/4-5 and 2-7/3-6 without a new order, home court for the higher place. In the Finals it goes to the better record, then the games against each other, then a draw. No source of 2026 names a change for 2026-27.
+**Postseason:** places 1 to 6 go to the playoffs. Play-in: 7 hosts 8, the winner is 7th; 9 hosts 10; the loser of the first game hosts the winner of the second, and the winner is 8th. Then best of seven, 2-2-1-1-1, bracket 1-8/4-5 and 2-7/3-6 without a new order, home court for the higher place. In the Finals it goes to the better record. A tie there is simplified: the games against each other, then a draw. No source of 2026 names a change for 2026-27.
 
 **Check of the engine:** with the real results of every finished season from 2021-22 on, the computed places have to give the real play-in games, their hosts and all eight first-round pairs. This uses no forecast.
 
@@ -100,9 +100,17 @@ Injuries, trades, coaching changes and resting players before the playoffs. The 
 
 ## Order of work
 
-1. `develop`: tuning, the decision, the freeze file with the chosen values and hashes of the code and of the scores. No game of 2025-26 is read.
+1. `develop`: tuning, the decision, the freeze file with the chosen values and hashes of the code and of the scores. No game of 2025-26 is used: the loader reads the file, and those games are dropped before any calculation.
 2. An independent reviewer without prior context checks leakage, definitions and the rule. Confirmed findings are fixed and `develop` is rerun into a new directory; earlier runs are kept.
 3. `holdout` refuses to run when the code differs from the freeze or when it was completed before. It repeats the decision scores and then scores 2025-26 once.
+
+## Changes after the independent review, before any result
+
+The review of 2026-12-30 looked at the code while the first `develop` was still fitting M5b. **No result of this study existed.** That first run was stopped after its fits; only the fits were kept, because they depend on nothing that was changed.
+
+- The baseline's *c* now really comes from all earlier seasons in the decision seasons too. The code had used only 2018-19 onward.
+- Rule 1 had an unclear corner: Elo within 1% of M5b, but not better than the baseline while M5b is. **Elo is preferred only when it beats the baseline itself; otherwise M5b is taken.**
+- Both ends of a grid are reported. The code hash is taken before the first number and compared at the end. The freeze holds the fit for 2025-26 and more code files. One marker for all freezes stops a second holdout. The holdout runs the suspicion check too.
 
 ## Tests
 
