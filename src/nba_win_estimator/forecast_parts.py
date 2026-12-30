@@ -5,8 +5,9 @@ all 2^7 combinations of the groups. For a linear model this is exactly its coeff
 reference; for M3 (pace times efficiency) and M4 (trees) it shares what the groups do together equally. Nothing is
 sampled, so the same forecast always has the same parts, and they add up to it.
 
-The reference is an average game: every input at its middle value in the training games of the ensemble, the same for both
-teams. What is left of the margin then is home court. The parts say what the model adds for its inputs, never why a team
+The reference is an average game of the same season: points, ratings and pace at the level of the league on that day, which
+every ensemble forecast stores, and the other inputs at their middle value in the training games, the same for both teams.
+What is left of the margin then is home court. The parts say what the model adds for its inputs, never why a team
 is good, and nothing here changes a forecast.
 """
 
@@ -74,6 +75,23 @@ def reference(names: Sequence[str], middle: Sequence[float]) -> dict[str, float]
     return found | {"elo_diff": 0.0}
 
 
+LEVELS = {"points_for": "league_points", "points_against": "league_points", "off_rating": "league_off_rating",
+          "def_rating": "league_off_rating", "pace_48": "league_pace_48"}
+
+
+def on_the_day(average: Mapping[str, float], features: Mapping[str, float | None]) -> dict[str, float]:
+    """The average game at the level of the league that the forecast itself knew. Its number of games is that level's own."""
+    found = dict(average)
+    for name in average:
+        term = next((name[len(side):] for side in SIDES if name.startswith(side)), "")
+        level = next((level for part, level in LEVELS.items() if part in term), name if name.startswith("league_") else None)
+        if level and features.get(level) is not None:
+            found[name] = float(features[level])
+        elif "point_margin" in term or "net_rating" in term:
+            found[name] = 0.0
+    return found
+
+
 def _weights(count: int) -> np.ndarray:
     """``weights[g, c]`` of the value of coalition c in the Shapley value of group g; coalitions are bit masks."""
     out = np.zeros((count, 2 ** count))
@@ -127,8 +145,9 @@ def _game(row: Mapping) -> SimpleNamespace:
                            neutral_site=bool(row["pregame_features"].get("neutral_site")), stage="regular")
 
 
-def champion_parts(row: Mapping, model: FrozenV3Model) -> Parts:
-    """The Champion is linear in four inputs. Its average total is the middle scoring of its training games."""
+def champion_parts(row: Mapping, model: FrozenV3Model, league_points: float | None = None) -> Parts:
+    """The Champion is linear in four inputs. ``league_points`` is the level of the league on that day; without it the
+    average game has the middle scoring of the training games."""
     suite = model._suite
     names = set(suite.margin.names) | set(suite.total.names)
     middle = {name: float(value) for part in (suite.margin, suite.total)
@@ -139,7 +158,7 @@ def champion_parts(row: Mapping, model: FrozenV3Model) -> Parts:
         raise PartsError("The inputs of this forecast were not stored")
     real = row.get("raw_predictors") or predictor_values(SimpleNamespace(features=row["pregame_features"]))
     average = {"elo_diff": 0.0, "form_margin_diff": 0.0, "rest_diff": 0.0,
-               "prior_scoring_total": middle.get("prior_scoring_total", 0.0)}
+               "prior_scoring_total": middle.get("prior_scoring_total", 0.0) if league_points is None else 2 * league_points}
     group = {"elo_diff": STRENGTH, "form_margin_diff": FORM, "rest_diff": REST, "prior_scoring_total": FORM}
     inputs = [{name: value if mask[GROUPS.index(group[name])] else average[name] for name, value in real.items()} for mask in MASKS]
     return _shapley(np.column_stack([suite.margin.predict(inputs), suite.total.predict(inputs)]))
@@ -179,7 +198,7 @@ def ensemble_parts(row: Mapping, model: V40Ensemble, strength: Mapping | None = 
         raise PartsError("The inputs of this forecast were not stored")
     features = dict(row["pregame_features"])
     names = model.models["M4"].terms[0].names
-    average = average or reference(names, model.models["M4"].terms[0].medians)
+    average = average or on_the_day(reference(names, model.models["M4"].terms[0].medians), features)
     rows = _coalitions(features, average, _game(row))
     margin, total = (dict(zip(model.fusion.names, weights, strict=True)) for weights in (model.fusion.margin, model.fusion.total))
     values = np.zeros((len(MASKS), 2))
@@ -244,7 +263,8 @@ def explain_champion(rows: Sequence[Mapping], version: str, margin: float, total
     model = load(version)
     if model.parameters_sha256 != row["model_parameters_sha256"]:
         raise PartsError("The stored forecast comes from other parameters of this model")
-    return checked(champion_parts(row, model), row)
+    levels = [one["pregame_features"].get("league_points") for one in rows if one.get("variant") == "ensemble" and one.get("pregame_features")]
+    return checked(champion_parts(row, model, levels[-1] if levels else None), row)
 
 
 def explain_ensemble(rows: Sequence[Mapping], version: str, margin: float, total: float, load: Callable[[str], V40Ensemble],

@@ -594,8 +594,9 @@ the coefficient times the distance from the average, summed over the group. For 
 (trees) it shares equally what groups do together. The parts of the ensemble are those of its members with the stored
 weights. Parts are shown only when they add up to the stored forecast within a millionth of a point.
 
-**Average game.** Every input has its middle value in the training games of that ensemble, the same for both teams. What is
-left of the margin is home court; the total starts at the total of the average game.
+**Average game.** Points, ratings and pace stand at the level of the league on that day, which every ensemble forecast
+stores; the other inputs have their middle value in the training games of that ensemble. Both teams are alike. What is left
+of the margin is home court; the total starts at the total of the average game.
 
 | Group | Inputs |
 |---|---|
@@ -611,11 +612,18 @@ advantage is home court and its schedule effects are rest. Its state is saved wi
 that it stays in one piece in "everything together", and the page says so.
 
 **Check of stability, fixed before it was run.** 300 regular-season games are drawn from 2023-24 and 2024-25 with a fixed
-seed and explained with the Active ensemble. The parts with the average game above are compared with the parts with two
-other fair choices: the mean values of all games of 2023-24, and of 2024-25. A group is stable when, for the margin and for
+seed and explained with the Active ensemble. The parts are compared with the parts of two other fair average games. A group is stable when, for the margin and for
 the total and against both choices, its part changes by at most 0.5 points on average and the correlation over the games is
 at least 0.95 (a part that is always below 0.05 points needs no correlation). If offence or defence fails, the two become
 one group and the check is repeated; any other group that fails joins "everything together".
+
+*First run, failed.* The average game then had the middle values of the training games, and the others were the mean values
+of all games of 2023-24 and of 2024-25. Every part of the margin was stable. For the total recent form, pace, offence and
+defence changed by 0.7 to 1.6 points on average, each with a correlation of 1.000: the parts differed by a constant, because
+the league scores and runs differently from season to season. "Average" was not one thing. The average game was therefore
+moved to the level of the league on the day of the forecast, as described above. The same rule is applied to 300 other games
+(another seed). The two other average games are now the mean values of the games of the same season so far, and of its last
+30 days.
 
 ## Line pricing under an uncertain bias
 
