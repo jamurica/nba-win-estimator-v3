@@ -24,6 +24,8 @@ $env:PYTHONPATH = 'src'
 
 `update_forecasts.cmd` passes its own options on after `--menu`. The option names of the PowerShell script (`-Operation`, `-GameDate`, `-DataDirectory`, `-Offline`, `-Menu`, `-Request`, `-Confirm`) still work, in any case.
 
+`--operation odds-check` checks the source of the closing lines. It has no number in the menu. The launcher takes `ODDSPAPI_API_KEY` for `daily` and `odds-check` as it takes `BALLDONTLIE_API_KEY`: from the process first, then from the Windows user environment, for this run only. Neither key is ever printed.
+
 ## What the old launcher did, and what this one does
 
 The behaviour of `update_forecasts.ps1` was written down first, from its code and from runs on fictional data. The new launcher was tested against that list.

@@ -48,8 +48,19 @@ def grade(tier: object, side: object, result: object, *, late: bool = False) -> 
     return f"{tier}{note}" + (f" {MARKS[str(result)]}" if result in MARKS else "")
 
 
-def total_rows(slate: Iterable[Mapping]) -> list[dict]:
-    """One row per game of the slate, with or without a stored line."""
+def lean(pick: str, tier: object) -> str:
+    """The pick as the page names it. A PASS is no bet, so its side is only shown as a lean: "PASS (over)"."""
+    return f"PASS ({pick[:1].lower()}{pick[1:]})" if pick and tier == "PASS" else pick
+
+
+def dimmed(rows: Iterable[Mapping]) -> list[dict]:
+    """The same rows with the PASS ones in grey."""
+    return [{name: f":gray[{text}]" if text else text for name, text in row.items()}
+            if str(row.get("Grade") or "").startswith("PASS") else dict(row) for row in rows]
+
+
+def total_rows(slate: Iterable[Mapping], prices: Mapping[str, Mapping[str, str]] | None = None) -> list[dict]:
+    """One row per game of the slate, with or without a stored line. ``prices`` adds cells for my odds, by fixture."""
     output = []
     for game in slate:
         source = "ensemble" if number(game.get("ensemble_home")) is not None else "champion"
@@ -57,10 +68,11 @@ def total_rows(slate: Iterable[Mapping]) -> list[dict]:
         output.append({
             "Game": game["matchup"], "Home pts": points(game.get(f"{source}_home")),
             "Away pts": points(game.get(f"{source}_away")), "Line": "" if line is None else f"{line:.1f}",
-            "Pick": str(side).capitalize() if line is not None and side else "",
-            "Cautious EV": "" if line is None else cautious_ev(game.get("market_ev_robust"), game.get("market_ev")),
+            "Pick": lean(str(side).capitalize(), game.get("market_tier")) if line is not None and side else "",
             "Grade": "" if line is None else grade(game.get("market_tier"), side, game.get("market_result"),
                                                    late=game.get("market_status") == "Late line"),
+            "Cautious EV": "" if line is None else cautious_ev(game.get("market_ev_robust"), game.get("market_ev")),
+            **((prices or {}).get(game.get("fixture_id")) or {}),
         })
     return output
 
@@ -136,8 +148,8 @@ def q1_note(row: Mapping, market: str | None) -> str:
     return "; ".join(filter(None, notes))
 
 
-def q1_rows(rows: Iterable[Mapping]) -> list[dict]:
-    """One row per game with a Q1 forecast and the best of its lines."""
+def q1_rows(rows: Iterable[Mapping], prices: Mapping[str, Mapping[str, str]] | None = None) -> list[dict]:
+    """One row per game with a Q1 forecast and the best of its lines. ``prices`` adds cells for my odds, by fixture."""
     output = []
     for row in sorted(rows, key=lambda row: (row.get("tipoff_pl") or "", row.get("matchup") or "")):
         market = best_q1(row)
@@ -146,11 +158,13 @@ def q1_rows(rows: Iterable[Mapping]) -> list[dict]:
         shown = market or stored
         output.append({
             "Game": row.get("matchup"), "Home Q1": points(home), "Away Q1": points(away),
-            "Pick": "" if market is None else
-            f"{MARKET_NAMES[market]} {str(row[f'{market}_side']).capitalize()} {number(row[f'{market}_line']):.1f}",
-            "Cautious EV": "" if market is None else cautious_ev(row.get(f"{market}_ev_robust"), row.get(f"{market}_ev")),
+            "Pick": "" if market is None else lean(
+                f"{MARKET_NAMES[market]} {str(row[f'{market}_side']).capitalize()} {number(row[f'{market}_line']):.1f}",
+                row.get(f"{market}_tier")),
             "Grade": "" if shown is None else grade(row.get(f"{shown}_tier"), market, row.get(f"{shown}_result"),
                                                     late=row.get("signal_status") == "Late input"),
+            "Cautious EV": "" if market is None else cautious_ev(row.get(f"{market}_ev_robust"), row.get(f"{market}_ev")),
+            **((prices or {}).get(row.get("fixture_id")) or {}),
             "Note": q1_note(row, market),
         })
     return output

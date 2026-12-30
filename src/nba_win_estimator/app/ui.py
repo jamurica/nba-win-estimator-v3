@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from .. import app_inputs, run_state
+from .. import app_inputs, market_store, run_state
 from ..current_data import LEAGUE_ZONE
 from ..daily_forecast import CURRENT_OUTPUT, learning_games
 from ..model_registry import REGISTRY_DIR
@@ -250,3 +250,11 @@ def start_job(current: AppPaths, steps: Sequence[runs.Step], label: str) -> list
     st.session_state["run_started"] = label
     st.cache_data.clear()
     return []
+
+
+def market_entries(current: AppPaths) -> tuple[tuple[market_store.Entry, ...], str]:
+    """Everything typed beside the lines, and why it could not be read. A damaged file never stops a page."""
+    try:
+        return market_store.read(market_store.store_path(current.data_dir), read_only=current.demo), ""
+    except (ValueError, OSError) as error:
+        return (), str(error)

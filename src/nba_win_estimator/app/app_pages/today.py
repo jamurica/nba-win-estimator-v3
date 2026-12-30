@@ -3,7 +3,17 @@
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator.app import notes, player_rows, today_rows, ui
+from nba_win_estimator import market_values
+from nba_win_estimator.app import (
+    evening,
+    input_wizard,
+    mark_box,
+    market_rows,
+    notes,
+    player_rows,
+    today_rows,
+    ui,
+)
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, span
 from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
@@ -15,6 +25,8 @@ INTERVALS = {"home_points": "Home points", "away_points": "Away points", "margin
 
 ui.page_header("Today", "Forecasts issued before tipoff, one row per game. NBA dates are US Eastern; tipoff is "
                         "Poland time.")
+current = ui.paths()
+evening.box(current)
 daily = ui.table("daily_ensemble")
 if not ui.available(daily):
     st.stop()
@@ -51,6 +63,26 @@ q1 = ui.table("q1_forecasts")
 q1_rows = [row for row in q1.rows if row.get("row_type") == "game" and row.get("game_date") == day] \
     if ui.available(q1, quiet=True) else []
 q1_of = {row.get("fixture_id"): row for row in q1_rows}
+entries, market_problem = ui.market_entries(current)
+typed = {row["fixture_id"]: market_rows.values_of(entries, row) for row in slate}
+default_odds = dict(zip(("full", "q1"), input_wizard.default_odds(current.data_dir), strict=True))
+
+
+def _radar() -> None:
+    """The games ahead where my bookmaker stands far from the others. It keeps its place, so no open tab is closed."""
+    with st.container():
+        if market_problem:
+            st.error(market_problem, title="Your odds and market lines cannot be read")
+        found, apart = market_rows.radar(slate, entries, moment)
+        if found:
+            st.info("\n".join(f"- {item.text}" for item in found) + f"\n\n{notes.RADAR_TEXT}", title="Line radar",
+                    icon=":material/radar:")
+        if apart:
+            st.caption(f"Your line and the market line were typed more than 10 minutes apart: {', '.join(apart)}. Confirm on Inputs that "
+                       "both are current.")
+
+
+_radar()
 
 
 def _keep(key: str) -> None:
@@ -76,11 +108,59 @@ def _returns(rows: list[dict]) -> None:
 
 def _short(rows: list[dict], alt: str) -> None:
     st.markdown(notes.SIGNAL_LINE)
-    st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt=alt)
-    st.caption(f"{notes.CAUTIOUS_EV_TEXT} The grade uses it.")
+    st.table(pd.DataFrame(today_rows.dimmed(rows)), hide_index=True, border="horizontal", alt=alt)
+    st.caption(f"{notes.CAUTIOUS_EV_TEXT} The grade uses it. A grey row is a PASS, so no bet: its pick only says which way the model leans.")
+    if any("EV at your odds" in row for row in rows):
+        st.caption("**Your odds** are those you typed on Inputs, or your default. **EV at your odds** is the cautious EV at these odds, and "
+                   "**Wins needed** how often such a bet has to win to break even. The stored signal and its grade do not change with them.")
 
 
-forecasts, lines, q1_tab, detail = st.tabs(["Forecasts", "Total lines", "Q1", "Game detail"])
+def _my_odds(market: str) -> bool:
+    """Whether odds of my own were typed for this market on this date. Without any, the tables stay as short as before."""
+    return any(own.first or own.second for values in typed.values() for own in values.own.values() if own.market.startswith(market))
+
+
+def _total_prices() -> dict[str, dict]:
+    if not _my_odds("full"):
+        return {}
+    found = {}
+    for row in slate:
+        line, side = today_rows.number(row.get("market_line")), row.get("market_side")
+        price = None if line is None or not side else market_rows.my_price(
+            typed[row["fixture_id"]].own.get(market_values.key(row, "full")), line, side, default=default_odds["full"] or 1.85,
+            stored_odds=today_rows.number(row.get("market_odds")), p_over=today_rows.number(row.get("market_p_over")),
+            ev=today_rows.number(row.get("market_ev")), robust=today_rows.number(row.get("market_ev_robust")))
+        found[row["fixture_id"]] = market_rows.price_cells(price)
+    return found
+
+
+def _q1_prices() -> dict[str, dict]:
+    if not _my_odds("q1"):
+        return {}
+    journal, found = ui.table("q1_journal"), {}
+    stored = {row.get("fixture_id"): row.get("odds") for row in sorted(
+        journal.rows if ui.available(journal, quiet=True) else [], key=lambda row: int(row.get("revision") or 0))}
+    for row in q1_rows:
+        market, values = today_rows.best_q1(row), typed.get(row.get("fixture_id"))
+        price = None if market is None else market_rows.my_price(
+            values.own.get(market_values.key(row, market_rows.Q1_OF[market])) if values else None,
+            today_rows.number(row[f"{market}_line"]), row[f"{market}_side"], default=default_odds["q1"] or 1.85,
+            stored_odds=today_rows.number(stored.get(row.get("fixture_id"))), p_over=today_rows.number(row.get(f"{market}_p_over")),
+            ev=today_rows.number(row.get(f"{market}_ev")), robust=today_rows.number(row.get(f"{market}_ev_robust")))
+        found[row["fixture_id"]] = market_rows.price_cells(price)
+    return found
+
+
+def _reasons() -> dict[str, list[str]]:
+    """Why our chance may be wrong, by fixture, from what the journal knew before tipoff."""
+    journal, statuses = ui.table("q1_journal"), player_rows.stored_statuses()
+    inputs = [row for row in journal.rows if row.get("game_date") == day] if ui.available(journal, quiet=True) else []
+    return {row["fixture_id"]: market_rows.reasons_of(row, market_rows.sides_of(row, statuses, inputs, entries), entries) for row in slate}
+
+
+reasons = _reasons()
+
+forecasts, lines, q1_tab, winner_tab, detail = st.tabs(["Forecasts", "Total lines", "Q1", "Winner (Test)", "Game detail"])
 
 with forecasts:
     ui.show(slate, {
@@ -108,7 +188,7 @@ with lines:
     if not advanced:
         if not priced:
             st.info("No total line is stored for this date. Enter lines on the Inputs page.")
-        _short(today_rows.total_rows(slate), "Each game with its points, its total line, the pick and the grade")
+        _short(today_rows.total_rows(slate, _total_prices()), "Each game with its points, its total line, the pick and the grade")
         if champion := today_rows.champion_only(slate):
             st.caption(f"Champion points, because no ensemble forecast was issued: {', '.join(champion)}.")
         if moved := today_rows.earlier_priced(slate):
@@ -141,7 +221,7 @@ with lines:
 with q1_tab:
     advanced = _advanced("q1")
     if q1_rows and not advanced:
-        _short(today_rows.q1_rows(q1_rows), "Each game with its Q1 points and the best of its Q1 lines")
+        _short(today_rows.q1_rows(q1_rows, _q1_prices()), "Each game with its Q1 points and the best of its Q1 lines")
         st.caption("The pick is the best of the game's three Q1 lines: the highest grade, then the highest cautious EV, "
                    "then total, home, away. Game detail shows all three.")
     elif q1_rows:
@@ -168,6 +248,27 @@ with q1_tab:
         ui.tier_note()
     else:
         st.info("No Q1 forecast for this date.")
+
+with winner_tab:
+    st.markdown(notes.WINNER_TAB_TEXT)
+    table = [line for row in slate for line in market_rows.winner_rows(
+        row, typed[row["fixture_id"]].own.get(market_values.key(row, "winner")), reasons[row["fixture_id"]])]
+    if table:
+        st.table(pd.DataFrame(table), hide_index=True, border="horizontal",
+                 alt="Each team with our chance, the bookmaker's odds and chance, the difference and the EV")
+        st.caption("Our chance is the ensemble's, for the final score with overtime. The bookmaker's chance is that of your odds with the margin "
+                   "removed in proportion. **Our error?** says Clean when none of the known reasons holds for either team, else Check. "
+                   "There is no grade and no stake, and My bets never proposes a winner.")
+    else:
+        st.info("No ensemble forecast was issued for this date.")
+    if not any(row["Your odds"] for row in table):
+        st.info("No winner odds are typed for this date. They are optional: open the switch below the lines on Inputs.")
+    state = ui.input_state(current)
+    if ahead := [row for row in slate if (tipoff := market_rows.tipoff_of(row)) and tipoff > moment]:
+        st.markdown(f"**{mark_box.LABEL}**", help="Mark a game, or a team until a date, before tipoff. It then counts as Check.")
+        for row in ahead:
+            mark_box.show(current, entries, row, key=f"winner_mark_{row['fixture_id']}", enabled=state.writable, now=moment,
+                          label=row["matchup"])
 
 with detail:
     choice = st.selectbox("Game", [row["matchup"] for row in slate], key="today_game")
@@ -205,6 +306,11 @@ with detail:
                f"box scores through {game.get('box_scores_through') or '–'} · fusion {game.get('fusion') or '–'} · "
                f"fixture {fixture}")
 
+    if reasons[fixture]:
+        st.info("\n".join(f"- {text}" for text in reasons[fixture]) + "\n\nA note for the total and the Q1 lines too. It changes no "
+                "forecast, price or grade.", title="Check: what our forecast may not know", icon=":material/visibility_off:")
+    else:
+        st.caption("**Clean**: none of the known reasons why our forecast may be wrong holds for this game.")
     st.subheader("Total line")
     if game.get("market_line"):
         price = ui.t2_prices().get(fixture) or {}

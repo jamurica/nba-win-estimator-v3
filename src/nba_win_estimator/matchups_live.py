@@ -14,13 +14,21 @@ from __future__ import annotations
 import csv
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 import numpy as np
 
-from . import app_inputs, matchups_store, player_status, q1_live, v40_daily_view
+from . import (
+    app_inputs,
+    market_store,
+    matchups_store,
+    player_status,
+    q1_live,
+    roster,
+    v40_daily_view,
+)
 from .current_data import SUPPORTED_SEASON, utc_datetime
 from .matchups_data import (
     TARGETS,
@@ -154,9 +162,11 @@ def lineup(listed: Sequence[Mapping], saved: Sequence[Mapping], recent: Iterable
     for row in (*(listed or held), *gone):
         row = {"athlete_id": row.get("athlete_id") or None, "athlete_name": row["athlete_name"],
                "player_group": row.get("player_group"), "missed_games": row.get("missed_games") or None,
-               "returned_on": row.get("returned_on") or None}
-        old = player_status.same_player(row, held)
-        status = old["status"] if old is not None and old.get("clicked", True) else player_status.default_status(row)
+               "returned_on": row.get("returned_on") or None, "roster_status": row.get("roster_status")}
+        old, forced = player_status.same_player(row, held), row.pop("roster_status")
+        # A preselected status counts once its team was saved, and only as it was saved.
+        kept = old is not None and (old.get("clicked", True) or player_status.preselected(old))
+        status = old["status"] if kept else forced or player_status.base_status(row)
         players.append(row | {"status": status})
     playing = set(recent)
     if typed:
@@ -176,7 +186,7 @@ def given(saved: Iterable[Mapping]) -> tuple[tuple[str, str], ...]:
 def statuses_of(players: Iterable[Mapping]) -> list[list[str]]:
     """The exceptions of one team in a form that can be compared: name and status."""
     return sorted([str(row["athlete_name"]), str(row["status"])] for row in players
-                  if row["status"] != player_status.default_status(row))
+                  if row["status"] != player_status.base_status(row))
 
 
 # --- One game ----------------------------------------------------------------------------------------------------
@@ -420,11 +430,14 @@ def _residuals(data_dir: Path, versions: Iterable[str]) -> dict[str, np.ndarray]
     return found
 
 
-def _saved_statuses(data_dir: Path, game: Mapping) -> dict[str, list[dict]]:
-    """The statuses saved on the Inputs page for exactly this game."""
+def _saved_statuses(data_dir: Path, game: Mapping, changes: Sequence[market_store.Entry] = (),
+                    now: datetime | None = None) -> dict[str, list[dict]]:
+    """The statuses saved on the Inputs page for exactly this game, with the roster changes in force."""
     row = app_inputs.load_games(data_dir, game["game_date"]).get(game["fixture_id"]) or {}
     if any(str(row.get(name) or "") != str(game[name]) for name in matchups_store.IDENTITY):
         return {side: [] for side in SIDES}
+    if now is not None:
+        row = roster.seen_row(row, changes, now, utc_datetime(game["tipoff_utc"]))
     return {side: app_inputs.side_players(row, side) for side in SIDES}
 
 
@@ -444,6 +457,8 @@ def issue(data_dir: Path, output: Path, model: PlayerModel, *, moment: Callable[
     if not games:
         return {"games": 0, "results": len(changes)}
     lists = q1_live.lists_by_side(q1_live.stored_lists(output))
+    known = market_store.read_or_empty(market_store.store_path(data_dir))
+    news = roster.items(known)
     residuals = _residuals(data_dir, (game["ensemble"] for game in games if game["ensemble"]))
     held = matchups_store.read_latest(path, GAME, map(game_key, games))
     boxes = max((m.day for m in matches if m.boxes), default=None)
@@ -453,12 +468,16 @@ def issue(data_dir: Path, output: Path, model: PlayerModel, *, moment: Callable[
         # Only games of earlier dates enter: the state goes on from the previous date of the slate.
         replay(state, [m for m in matches if reached is None or m.day >= reached], day)
         reached = day
-        typed = _saved_statuses(data_dir, game)
+        typed = _saved_statuses(data_dir, game, known, now)
         sides = {}
         for side in SIDES:
             recent = state.team(game[f"{side}_team_id"]).recent
-            sides[side] = lineup(lists.get((game["fixture_id"], game["game_date"], side), []), typed[side],
-                                 recent[-1] if recent else ())
+            team = game[f"{side}_team_id"]
+            listed = roster.mark(lists.get((game["fixture_id"], game["game_date"], side), []), news, team, day)
+            found = lineup(listed, typed[side], recent[-1] if recent else ())
+            clicked = {row["athlete_id"] for row in typed[side] if row.get("clicked")}  # A status of this game wins.
+            away = {item.athlete_id for item in news if item.old_team == team and item.holds(day)} - clicked
+            sides[side] = replace(found, playing=found.playing - away)
         body = game_body(model, state, game, sides, residuals.get(game["ensemble"]),
                          boxes.isoformat() if boxes else "")
         key = game_key(game)

@@ -35,6 +35,7 @@ from ..forecast_ledger import utc_text
 OPERATIONS = (
     "daily", "manual", "force", "full", "rebuild", "train", "evaluate", "model", "backup", "resolve", "key",
     "train-ensemble", "evaluate-ensemble", "market", "q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1",
+    "odds-check",
 )
 OFFLINE_OPERATIONS = ("fit-q1", "train-q1")
 DATED_OPERATIONS = ("daily",)

@@ -730,3 +730,52 @@ def test_with_one_team_unchecked_every_case_has_the_price_the_flags_alone_would_
             line, plain = signal["markets"][market], same["markets"][market]
             assert line["cases"][number] == {"side": plain["side"], "ev_robust": plain["ev_robust"]}
             assert (line["tier"], line["tier_reason"]) == (plain["tier"], plain["tier_reason"])
+
+
+# --- Missed games and minutes before an absence (v5.7.0) ------------------------------------------------------------
+
+
+def _star(played, **options):
+    index = CoreIndex(_season(played, **options))
+    return next(row for row in listed_players(index, "BOS", 2026, _day(len(played))) if row["athlete_id"] == "star")
+
+
+@pytest.mark.parametrize(("played", "missed", "status"), [
+    ([1] * 12, 0, AVAILABLE), ([1] * 11 + [0], 1, AVAILABLE), ([1] * 10 + [0, 0], 2, OUT), ([1] * 9 + [0, 1, 0], 1, AVAILABLE)])
+def test_two_missed_games_in_a_row_start_as_out_and_one_is_only_marked(played, missed, status):
+    row = _star(played)
+    assert (row["missed_last"], player_status.default_status(row)) == (missed, status)
+    assert player_status.preselected(row) == (status == OUT) and player_status.base_status(row) == AVAILABLE
+
+
+def test_the_order_is_a_roster_change_then_a_long_absence_then_missed_games():
+    row = {"player_group": CORE, "missed_last": 5}
+    assert player_status.default_status({**row, "roster_status": UNCERTAIN}) == UNCERTAIN
+    long = {"player_group": LONG_ABSENCE, "missed_last": 12}
+    assert player_status.default_status(long) == OUT and not player_status.preselected(long)
+    assert player_status.default_status({**long, "returned_on": "2026-01-02"}) == AVAILABLE
+
+
+def test_the_minutes_before_an_absence_are_those_of_the_last_ten_appearances():
+    row = _star([1] * 12 + [0] * 11)
+    assert row["player_group"] == LONG_ABSENCE and row["minutes_before"] == 38.0
+    few = {**ROTATION_MINUTES, "star": 23.9}
+    index = CoreIndex({**_season([1] * 2, minutes={**ROTATION_MINUTES, "star": 48.0}),
+                       **{(f"h{place}", "BOS"): _box(f"h{place}", _day(2 + place), "BOS", few) for place in range(10)}})
+    assert player_status.minutes_before(index, "star", _day(12)) == pytest.approx(23.9)  # Twelve appearances, ten count.
+
+
+@pytest.mark.parametrize(("minutes", "caps"), [(23.9, False), (24.0, True), (None, True)])
+def test_a_first_game_back_caps_the_lines_only_from_24_minutes_on(tmp_path, minutes, caps):
+    ledger, plain = _issued(tmp_path), _issued(tmp_path, "plain")
+    _import(ledger, _typed(home=[{**away_star(AVAILABLE), "minutes_before": minutes}], away=[player("x")]))
+    _import(plain, _typed())
+    signal, other = _signal(ledger), _signal(plain)
+    for market in MARKETS:
+        if caps:
+            assert signal["markets"][market]["tier_reason"] == "Player star returns after 14 missed games"
+        else:
+            assert signal["markets"][market]["tier"] == other["markets"][market]["tier"]
+            assert signal["markets"][market]["ev_robust"] == other["markets"][market]["ev_robust"]
+    row, = journal_rows(settle_q1(read_snapshot(ledger, now=TIP)))
+    assert "Player star returns after 14 missed games" in row["returning_players"]

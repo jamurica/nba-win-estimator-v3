@@ -17,6 +17,7 @@ from .. import bets_store
 from ..bets_store import BetsError, Entry
 from ..closing_lines import closing_value
 from ..current_data import LEAGUE_ZONE, utc_datetime
+from ..market_values import WINNER, settle
 from .summary import (
     LOST,
     MARKET,
@@ -32,6 +33,11 @@ from .summary import (
 PROGRAM, FUN, OWN = "program", "fun", "own"
 ORIGINS = {PROGRAM: "The program", FUN: "Fun plan", OWN: "Your own choice"}
 SIDES = ("OVER", "UNDER")
+WINNER_SIDES = ("HOME", "AWAY")
+WINNER_NAME = "Winner (test)"
+# A bet on the winner is stored so that a version before v5.7.0, which knows no such market, still opens the file: its old
+# fields name a game that no export has, so that version leaves it open and never settles it by a wrong rule.
+WINNER_GAME, WINNER_LINE = "winner:", 0.5
 MAX_BETS = 2
 GAME_TIME = timedelta(hours=2)  # The shortest time after tipoff at which a finished game counts as finished.
 ESTIMATE = timedelta(minutes=1)  # An unknown placing time is this long before the night's first tipoff.
@@ -73,6 +79,7 @@ class Scores:
     fixtures: Mapping[str, Fixture] = field(default_factory=dict)
     planned: Mapping[str, Mapping[str, Fixture]] = field(default_factory=dict)  # By date, also games moved away later.
     points: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    finals: Mapping[str, tuple[int, int]] = field(default_factory=dict)  # Home and away, overtime included.
 
     def games(self, day: date | str) -> list[Fixture]:
         """The games of an NBA date in tipoff order, with those that were moved away from it."""
@@ -94,7 +101,14 @@ def read_scores(rows: Callable[[str], Iterable[Mapping]]) -> Scores:
     queue, q1_results = list(rows("results_queue")), list(rows("q1_results"))
     fixtures, planned = _schedule(_verified(rows("control_status")), rows("journal_summary"), queue,
                                   rows("market_fixtures"))
-    return Scores(fixtures, planned, _final_scores(queue, q1_results))
+    return Scores(fixtures, planned, _final_scores(queue, q1_results), final_pairs(queue))
+
+
+def final_pairs(queue: Iterable[Mapping]) -> dict[str, tuple[int, int]]:
+    """The accepted final score of each game, home first."""
+    return {row["fixture_id"]: (int(float(row["actual_home_score"])), int(float(row["actual_away_score"]))) for row in queue
+            if row.get("fixture_id") and row.get("tipoff_utc") and row.get("actual_home_score") not in (None, "")
+            and row.get("actual_away_score") not in (None, "")}
 
 
 # --- Coupons ---------------------------------------------------------------------------------------------------
@@ -122,19 +136,26 @@ class Leg:
     @property
     def pick(self) -> str:
         """For example "Q1 home: DEN Over 29.5"."""
+        if self.market == WINNER:
+            return f"Winner: {self.home if self.side == WINNER_SIDES[0] else self.away}"
         market = MARKET[self.market]
         team = {"home": f"{self.home} ", "away": f"{self.away} "}.get(market.side, "")
         return f"{market.short}: {team}{self.side.capitalize()} {self.line:.1f}"
 
     def body(self) -> dict:
-        return {"fixture_id": self.fixture_id, "game_date": self.game_date, "away": self.away, "home": self.home,
-                "market": self.market, "side": self.side, "line": self.line,
+        winner = self.market == WINNER
+        old = ("full", "OVER", WINNER_LINE) if winner else (self.market, self.side, self.line)
+        return {"fixture_id": f"{WINNER_GAME}{self.fixture_id}" if winner else self.fixture_id, "game_date": self.game_date,
+                "away": self.away, "home": self.home, "market": old[0], "side": old[1], "line": old[2],
+                **({"winner": {"fixture_id": self.fixture_id, "side": self.side}} if winner else {}),
                 "tipoff_utc": bets_store.text(self.tipoff) if self.tipoff else None, "origin": self.origin,
                 **({"shown": dict(self.shown)} if self.shown else {})}
 
 
 def leg_of(body: Mapping) -> Leg:
-    return Leg(body["fixture_id"], body["game_date"], body["away"], body["home"], body["market"], body["side"],
+    real = body.get("winner")
+    fixture_id, market, side = (real["fixture_id"], WINNER, real["side"]) if real else (body["fixture_id"], body["market"], body["side"])
+    return Leg(fixture_id, body["game_date"], body["away"], body["home"], market, side,
                float(body["line"]), utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None,
                body.get("origin", OWN), body.get("shown") or {})
 
@@ -160,6 +181,11 @@ class Coupon:
     @property
     def double(self) -> bool:
         return len(self.legs) > 1
+
+    @property
+    def winner(self) -> bool:
+        """Whether a bet on the winner is on it: such a coupon is a test and stands apart."""
+        return any(leg.market == WINNER for leg in self.legs)
 
     @property
     def odds(self) -> float:
@@ -263,6 +289,11 @@ def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, pl
         if game is None or (game.away, game.home) != (leg.away, leg.home):
             errors.append(f"{name}choose a game from the list")
             continue
+        if leg.market == WINNER:
+            if leg.side not in WINNER_SIDES:
+                errors.append(f"{name}choose the team that wins")
+            complete.append(replace(leg, line=WINNER_LINE, tipoff=game.tipoff))
+            continue
         if leg.market not in MARKET:
             errors.append(f"{name}choose a market")
         elif problem := line_error(leg.line, leg.market):
@@ -342,6 +373,12 @@ def leg_result(leg: Leg, scores: Scores) -> LegResult:
     if fixture.state in ("postponed", MOVED) or fixture.game_date != leg.game_date:
         return LegResult(POSTPONED, note="the game was postponed or moved: set the result by hand when the bookmaker "
                                          "settles it")
+    if leg.market == WINNER:
+        final = scores.finals.get(leg.fixture_id)
+        if final is None:
+            return LegResult(OPEN)
+        state = {"WIN": WON, "LOSS": LOST, "PUSH": PUSH}[settle(WINNER, leg.side, None, *final)]
+        return LegResult(state, None, over, f"final score {leg.away} {final[1]}, {leg.home} {final[0]}")
     points = scores.points.get((leg.fixture_id, leg.market))
     if points is None:
         missing = leg.market != "full" and (leg.fixture_id, "full") in scores.points
@@ -368,7 +405,7 @@ def automatic(coupon: Coupon, scores: Scores) -> Result:
 
     if lost := [row for row in rows if row[1].state == LOST]:
         return ended(lost, LOST, 0, min)
-    notes = "; ".join(dict.fromkeys(leg.note for leg in legs if leg.note))
+    notes = "; ".join(dict.fromkeys(leg.note for leg in legs if leg.note and leg.state not in (WON, LOST, PUSH)))
     if any(leg.state == POSTPONED for leg in legs):
         return Result(POSTPONED, legs=legs, note=notes)
     if any(leg.state == OPEN for leg in legs):

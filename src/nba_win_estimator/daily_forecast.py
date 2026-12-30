@@ -90,7 +90,10 @@ from .model_registry import (
     registry_rows,
     train_challenger,
 )
+from .odds_step import step as odds_step
 from .q1_live import Q1Context, base_rows, issue_q1, open_q1, q1_step
+from .rare import write_views as write_rare_views
+from .season_players import write_ahead
 from .source_state import (
     SOURCE_CACHE,
     VerifiedSources,
@@ -704,6 +707,11 @@ def run_pipeline(
     if operation == "daily" and ensemble_slate is not None:
         # Last, on its own file: whatever happens here changes no other forecast. It never raises.
         status.update(matchups_step(data_dir, output, build=True))
+        write_ahead(data_dir, output, SUPPORTED_SEASON, today=day, now=datetime.now(UTC))
+        # The closing lines come after every forecast and price of this update. It never raises either.
+        status.update(odds_step(data_dir, output))
+    if ensemble_slate is not None:
+        status.update(write_rare_views(data_dir, output))
     active = next(row for row in registry if row["is_active"])
     return {
         **status, "learning": learning, "model": active, "upcoming_forecasts": len(persisted),

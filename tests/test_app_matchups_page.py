@@ -113,7 +113,7 @@ def test_the_demo_parts_add_up_and_its_players_are_invented(folder):
 
 def test_evaluation_has_one_small_section(monkeypatch, folder):
     app = opened(monkeypatch, folder, "evaluation")
-    assert [tab.label for tab in app.tabs][-1] == "Players"
+    assert "Players" in [tab.label for tab in app.tabs]
     assert "No conclusion below 500 player-games" in texts(app)
 
 

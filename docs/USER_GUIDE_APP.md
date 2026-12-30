@@ -2,11 +2,12 @@
 
 The local app runs in a browser on your own computer. It shows today's forecasts, fair odds, priced lines, Q1, evaluation, models and data status. You also enter lines, flags, scores and settings there and start every operation from it.
 
-Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only four folders:
+Python computes every value. The app never writes the exports in `data/exports/current` or the forecast journal itself: operations started from the app run [the launcher](LAUNCHER.md), the same program that `update_forecasts.cmd` opens. The app writes only five folders:
 
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/bets`: your coupons, payments and confirmed balances from [My bets](#my-bets);
 - `data/matchups`: your player lines from [Matchups](#matchups), beside the player forecasts that Daily Update saves there;
+- `data/market`: everything optional from Inputs, that is your real odds, the winner odds, the handicap, the market lines, your marks and the [roster changes](#roster-changes), beside the closing prices that Daily Update can fetch;
 - `data/app/runs`: one folder per run started from the app, with its log.
 
 For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
@@ -58,7 +59,13 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 - **Current dates** are NBA today, NBA tomorrow and any date with a game that has not tipped off yet. The page opens on the earliest date with a game that has not tipped off; once every game of today has started, that is tomorrow, if its forecasts are issued.
 - **Archive** holds every other date. A date box appears there, newest first. With no current date the page shows the newest date with the box.
 
-The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belongs to the NBA date of the evening before. A banner gives the slate status from the last Daily Update. Four tabs follow:
+The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belongs to the NBA date of the evening before. A banner gives the slate status from the last Daily Update.
+
+**The evening list** stands at the top of Today, and also on Operations. It names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line, without Q1 lines or with nobody's status checked, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. On a day without games it names the next date with games.
+
+**The line radar** is a blue box that appears only when it has something to say: a game where your bookmaker's total or handicap is at least 1.5 points from the *market line*, the middle line of other bookmakers that you typed on [Inputs](#your-odds-the-winner-and-the-market-line). Both lines must have been typed, or confirmed, at most 10 minutes apart. It names both lines, the difference and the side it favours. From 3 points on it first asks you to check both lines, because a typing error is then more likely. It uses no model of ours and shows no grade, stake or EV. **How good is it?** In 12 seasons (2006–07 to 2017–18) such sides won 57.8% of 1,536 cases (95% range 54.9% to 60.7%), but only 55.4% of the 498 cases of 2015–18 (50.1% to 60.7%), and odds of 1.85 need 54.1%. The limit of 1.5 was chosen after looking at those data, the old lines had no times, and our own [Stage 16 study](HANDICAP_PROTOCOL.md) did not confirm the lower limit of 1 point. Expect about 14 cases a season at one bookmaker.
+
+Five tabs follow:
 
 - **Forecasts.** One row per game:
   - tipoff in Poland time;
@@ -68,7 +75,9 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
   - the data status of the forecast.
 
   In a Fallback row only the Champion issued a forecast.
-- **Total lines.** A short table with one row per game: the predicted points of both teams, the line, the **pick** (Over or Under), the **cautious EV** and the **grade**. A game without a line shows its points and an empty pick. When a game is final, a small mark next to the grade gives the result of the pick: *✓ won*, *✗ lost* or *= refunded*.
+- **Total lines.** A short table with one row per game: the predicted points of both teams, the line, the **pick** (Over or Under), the **grade** directly after it and the **cautious EV**. A row graded PASS is grey and its pick is only a lean, for example *PASS (over)*: the model leans that way, but it is no bet. A game without a line shows its points and an empty pick. When a game is final, a small mark next to the grade gives the result of the pick: *✓ won*, *✗ lost* or *= refunded*.
+
+  When you typed your bookmaker's odds for a game of the date, three columns appear: **Your odds** (or your default odds, marked), **EV at your odds**, which is the cautious EV of the stored signal at those odds, and **Wins needed**, the share of such bets that must win to break even. The stored signal and its grade do not change with your odds. Odds typed for another line than the priced one are not used, and the row says so.
 - **Q1.** The same for the first quarter. The points are the forecast for the stored missing-core flags. The pick is the best of the game's three Q1 lines, with its market, side and line: the highest grade, then the highest cautious EV, then total, home, away. The **Note** says when the missing players were not entered for a team, a player is uncertain or may play his first game back, the data are stale, or the line was priced on an earlier forecast than the points shown. Then it names the points of that forecast, because a stored price stays when a later update issues a new forecast. Total lines says the same under its table.
 
   **Cautious EV** is the EV if the model's recent average error is at the less favourable end of its likely range. It is the *EV robust* of the full tables, and the grade A, B or PASS uses it. The grades come from the model signal, which has not been shown to beat the line.
@@ -79,6 +88,16 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
   - **Q1**: for each Q1 line (total, home and away) the line, the side that the EV and model signal refer to, P(over), the EV, the EV robust, the model signal (unproven) with its reason and the result, and the uncertain and returning players. Q1 lines have no T2 price: there is no historical test of Q1 lines against the market. The Game column stays in view while you scroll the table sideways.
 
     EV averages over the uncertain forecast bias. EV robust is the lower EV at the two ends of the bias interval. When a player is uncertain it is the lowest of the possible lineups (see [Player statuses](#player-statuses)). It sets the model signal.
+- **Winner (Test).** Two rows per game, one for each team: our chance and fair odds from the ensemble, the odds you typed, the bookmaker's chance with the margin removed in proportion, the difference, and the EV at your odds. **This is a test, not advice.** In 16,082 games of 2009–10 to January 2023 a plain rating got a weight of only 0.07 beside the bookmaker's odds, and in Stage 22 our own chance got −0.01. Where the two differed by 5 percentage points or more, the bookmaker was right. So a large EV here is almost always our error. There is no grade, no stake and no proposal.
+
+  Beside every EV stands **Clean** or **Check** with the reasons. A game is Clean only when none of these holds for either team:
+  - one of the eight players is Out or Uncertain, or the team was not checked;
+  - a player joined or left the eight by a trade, waiver or signing within the team's last 10 games;
+  - a player may play his first game after a long absence;
+  - the team has fewer than 10 games this season;
+  - you marked the game. **The model does not see something** opens a short list: sudden trade, new coach, resting players, illness in the team, nothing left to play for, other. One click on the reason saves it, for this game or for a team until a date, with a note if you want. A mark counts only when it was entered before tipoff.
+
+  Clean is no recommendation either. On 1,410 clean games of 2010–11 to 2017–18 a plain rating got a weight of 0.23 beside the odds (−0.12 to 0.58), and betting every EV above 0 still lost 3.1%.
 - **Game detail.** For one game:
   - each model's projection, the range of the ensemble's members and the ensemble's 80% and 95% intervals. The members are M1–M4, and M5b when the Active ensemble has five members; the page names them;
   - the T2 price of the stored line and, below it, the model signal;
@@ -86,6 +105,7 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
   - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
   - the three stored Q1 lines with their pick, cautious EV, grade and reason;
   - with an uncertain player, the **possible lineups**: who plays, the Q1 points, and the cautious EV of each stored line, with the worst case marked (see [Player statuses](#player-statuses));
+  - the **reasons** of the tab Winner (Test), as a note for the total and the Q1 lines too. They change no forecast, price or grade;
   - the Q1 scenario grid for every flag combination, the Q1 ladder, and the listed players of both teams with their stored statuses.
 
 When a player may play his first game after a long absence, a box above Total lines and in Game detail names him. The full-game total keeps its grade, but no model knows about the return.
@@ -93,6 +113,8 @@ When a player may play his first game after a long absence, a box above Total li
 ![Today page on the Demo data](user-guide-assets/app-today.png)
 
 ![Total lines on the Demo data, the short view](user-guide-assets/app-today-lines.png)
+
+![Winner on the Demo data, with Clean and Check](user-guide-assets/app-today-winner.png)
 
 ![Q1 on the Demo data, the short view with uncertain and returning players](user-guide-assets/app-today-q1.png)
 
@@ -121,7 +143,7 @@ The **main rules** are *Best per game* with 100 PLN on A, 100 PLN on B and nothi
 
 The four tabs:
 
-- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and one list of the bets and of the graded lines that were not chosen (Profit says *not bet*). A bet that has no result yet says *waiting*. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, a player who may play his first game after a long absence, an uncertain player, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together.
+- **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and one list of the bets and of the graded lines that were not chosen (Profit says *not bet*). A bet that has no result yet says *waiting*. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, a player who may play his first game after a long absence, an uncertain player, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together. A line under the list says whether [My bets](#my-bets) names the same picks now, or why it does not: another choice there, a filter, or a grade without a stake here. Winner coupons and the winner test are nowhere on this page.
 - **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. Below them is the list of exactly these bets, and then a chart. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
 - **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation. Under the table you choose which of the three strategies the list of bets shows; it starts with the one selected above.
 - **Every bet.** All finished picks, newest first. *not bet* marks those that your strategy or your stakes skipped. *Refunded, game postponed* marks a bet whose game was postponed or moved after the choice. It is not counted as a settled bet, because Evaluation has no result for it. With *Best per day*, the note *Earlier version of the line* marks a bet on a line that was changed after the first tipoff of the night: the bet uses the version stored before it, so it can differ from the line on Evaluation.
@@ -183,11 +205,27 @@ Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data c
 
 The figures in the table follow every import and only describe. Every other row is descriptive too, because reading many rows, or one row every day, would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
 
+Once the [automatic closing lines](#closing-lines-by-themselves) are on, only lines from the start date on count for the reading; the tab names that date. The other rows describe all lines.
+
 ![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
 
 The **Players** tab compares the saved player forecasts of [Matchups](#matchups) with what the players did: the number of player-games, and for each statistic the average error of the forecast next to that of the season average. *Real less forecast* is the average miss, so a value below zero means that we forecast too much. No conclusion below 500 player-games.
 
 ![The Players tab of the Evaluation page, Demo data](user-guide-assets/app-evaluation-matchups.png)
+
+The **Winner (Test)** tab asks whether our chance of the winner is better than your bookmaker's, on the games for which you typed both odds before tipoff: log loss and Brier score of both, the difference with an interval, and a paper record of one unit in two rows fixed in advance, every side with an EV above 0 and every side with an EV of at least 10%. Everything is shown for all games, Clean and Check. **No conclusion below 300 games, for each of the three apart.**
+
+![The winner test on the Evaluation page, Demo data](user-guide-assets/app-evaluation-winner.png)
+
+The **Rare situations** tab records three rules by itself from what you typed before tipoff, whether you bet or not:
+
+- **R1**: your total is at least 1.5 points from the market line; the side it favours at your odds.
+- **R2**: the same for the handicap.
+- **R3**: the winner at odds of 5.00 or more while our fair odds are 3.50 or less.
+
+The table shows the cases, how many won, how many needed to, the profit per unit and how far the closing line moved toward the side. Only that movement is read, at 50, 100, 150… cases with a closing line, with an interval wide enough for three tests. *Line moves the side's way* means that the whole interval is above zero; *Not shown* means that it is not. Without closing lines there are only counts. A rule never becomes a proposal by itself. [Protocol](RARE_SITUATIONS_PROTOCOL.md)
+
+![The three rare situations on the Evaluation page, Demo data](user-guide-assets/app-evaluation-rare.png)
 
 In the **historical replay** (History tab), the columns marked *actual* are the final scores, and the columns marked *forecast* are what the model forecast from the information before the game. The page opens on the latest season, newest games first.
 
@@ -249,7 +287,7 @@ The date and the game are chosen as on Today. The page reads its own file, `data
 
 - **80% range:** in about 8 of 10 games he ends inside it. It held in 80% to 82% of the player-games of 2025–26 for all five statistics, so all five show it. If a statistic misses that test in a later study, the page says so and leaves its range out.
 - **What moved the forecast** goes in steps from his average to the forecast, in points, rebounds and so on: minutes, form, pace, opponent, absent teammates and *Other inputs*, which is what the model adds beyond the simple formula.
-- **Out** on Inputs: he gets no forecast, and his teammates' forecasts change.
+- **Out** on Inputs, or on the [Roster changes](#roster-changes) tab: he gets no forecast, and his teammates' forecasts change.
 - **Uncertain** on Inputs: his teammates show two forecasts, one with him and one without him. With several uncertain players the first table counts all of them in, the second counts all of them out.
 - **No statuses saved** for a team: the page assumes that everybody who played in the team's last game plays again. The caption above the table says so.
 - **Back from a long absence:** a warning. Nobody knows how many minutes he will get.
@@ -267,28 +305,35 @@ After the season the lines answer one question: does the closing line move towar
 
 The page has four tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
 
-**Tonight** answers one question: what is worth betting on this NBA date? Usually the answer is **Bet nothing tonight**, because the program has no proven edge over the bookmaker.
+**Tonight** starts with **Tonight's picks**: the A and B picks by the choice further down the page, best per game or best per day. Each shows the grade, your line with its odds, our number, and the players the grade depends on. **I bet this** opens the filled form of the next tab, where you add only the stake and the payout.
 
 ![My bets, the Tonight tab without an edge, on the Demo data](user-guide-assets/app-bets-tonight.png)
 
-- **The headline** is *Bet nothing tonight*, *One single tonight* (or more), or *One double tonight*, with one sentence why. *No lines for tonight yet* and *No games tonight* say that there is nothing to judge.
-- **Capital** is your last confirmed balance with the results since then. **Left this week** is what remains of the weekly limit; every coupon you placed counts. Without a confirmed balance nothing is proposed.
+Directly below stands what they mean for money. Usually it says: **Suggested stake: 0 PLN.** The model has not yet proven an edge over the bookmaker, so these picks are the model's opinion, not a reason to bet. That is no error of the page. Only when an edge is confirmed does a proposed coupon with its stake stand on top.
+
+- **The same picks as Summary.** Both pages use the same rule, so for the same choice they name the same picks. A line under the picks says when they can differ now, and why.
+- **Capital** is your last confirmed balance with the results since then. **Left this week** is what remains of the weekly limit; every coupon you placed counts. Without a confirmed balance one button stands here, **Start with your balance**, which opens the form on the tab Portfolio.
 - **Bookmaker**: *No tax* or *12% tax*. The tax takes 12% of the stake, so odds of 1.85 are really 1.63. The page remembers your choice.
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
 - **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
-- **Why this answer** lists tonight's A and B picks: the real chance, the chance needed at your odds, the second line and the decision. The **real chance** of a pick is 50%, because the odds stored with your lines stand for two equal sides, until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. The model's own EV is not used, because past tests found no edge in it.
-- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed. The cautious end is the low end of the same 99% interval as in the reading under **Evaluation → Closing line value**. *Too few dates* under a group means that its last reading counts as 0 points.
+- **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones. When your side pays more than the other one, the bookmaker gives it less than half, so the pick starts below 50%: at 2.20 against 1.65 at 42.9%.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
+
+**How the stake is decided** is folded. Inside:
+
+- Tonight's A and B picks with the **real chance**, the chance needed at your odds, the second line and the decision. Every pick starts at 50%, because usual odds stand for two equal sides, until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. While all of them stand at 50% the page says so in one sentence and leaves that column out. The model's own EV is not used, because past tests found no edge in it.
+- A second bookmaker (optional), below.
+- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **the closing lines must come from somewhere**: let the program [fetch them](#closing-lines-by-themselves), or type them. The cautious end is the low end of the same 99% interval as in the reading under **Evaluation → Closing line value**. *Too few dates* under a group means that its last reading counts as 0 points.
 
 ![My bets with a confirmed edge, a fictional example of the Demo](user-guide-assets/app-bets-edge.png)
 
-**A second bookmaker (optional).** Type the bookmaker's name once, then its line beside a pick. The page names the better line and saves it at once with the time; empty the field to remove it. The difference counts for the chance and the stake only when **both lines were typed at most 10 minutes apart**:
+**A second bookmaker (optional)**, in the folded part. Type the bookmaker's name once, then its line beside a pick. The page names the better line and saves it at once with the time; empty the field to remove it. The difference counts for the chance and the stake only when **both lines were typed at most 10 minutes apart**:
 
 - *My line is still 224.5* stores the present time for your own line. Press it after you have looked at your bookmaker again.
 - *Both are still right* does the same for both lines.
 - From a difference of 3 points (1.5 in Q1) the page asks you to look at both lines again before it counts them. Usually one of them is a typing error or an old line. After you enter a new line of your own it asks again.
 
-**Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. On the right you see the real odds, how often such a coupon must win, the real chance now and what the coupon costs or gives on average. The page refuses two bets from one game and a payout that is not above the stake.
+**Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, or the team for **Winner (test)**, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. On the right you see the real odds, how often such a coupon must win, the real chance now and what the coupon costs or gives on average. The page refuses two bets from one game and a payout that is not above the stake.
 
 **Real chance now** starts at 50% only when the coupon pays the usual odds or less. The usual odds are those stored with your line for that market, or the default odds in Settings when you have no line there. Higher odds mean that the bookmaker gives your side less than half: with usual odds of 1.85, a coupon at 1.95 starts at 47.4%. For a double the two usual odds are multiplied and the difference is shared equally between the bets. The tax you chose on *Tonight* is taken out before the comparison. Then a better or worse line is counted. So a coupon without an edge never looks profitable only because its odds are high. The field shows – until every bet has a game.
 
@@ -297,6 +342,7 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **A coupon you forgot.** Choose the past NBA date: the games of that night appear, and the coupon is settled at once. It is marked *added later*. Its time is set just before that night's first tipoff and marked as estimated, unless you type another one. A coupon whose games are still ahead is placed now, also when other games of the night have begun.
 - If the coupon is from before a balance you confirmed, the page first shows how the difference saved with that balance changes. The money you saw then stays true, so the coupon is not counted twice.
 - A coupon typed after tipoff is accepted and marked.
+- **A bet on the winner** is settled from the final score, overtime included. It uses the same balance and weekly limit, but it is a test: its profit has a row of its own, *Winner (test)*, and it is in no rate, comparison, simulation or proposal. A double with one such bet counts as a test as a whole. For the winner the page shows no real chance.
 - The page says whether the coupon follows the program's proposal, follows the fun plan or is your own choice, and why. The proposal counts as it was shown that evening.
 
 **Portfolio** shows the balance (paid in, less paid out, plus the profit), the open stakes, the profit, the coupons won against the rate you need, the biggest drop of the profit, and the balance beside the money you paid in. A top-up raises both lines, so it never looks like a win.
@@ -306,7 +352,7 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **As of the end of NBA date** shows the portfolio as it was then, from everything you have entered by now. A line says how many coupons were added later.
 - **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
 - **A result changed after you confirmed a balance** appears after a corrected score or a new result by hand. Look at the new difference and press *Save the new difference*. Another entry never accepts it along the way, and if that entry changes the same balance, the page shows both together and asks.
-- **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons. It compares each group with luck: a 50% chance for every bet, and less when its odds before tax are above your usual ones, by the same rule as on the tab *Add a coupon*. The last profit column leaves out the coupons added later, because one remembers winners more easily.
+- **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons. It compares each group with luck: a 50% chance for every bet, and less when its odds before tax are above your usual ones, by the same rule as on the tab *Add a coupon*. The last profit column leaves out the coupons added later, because one remembers winners more easily. *Winner (test)* has its own row and gets no verdict.
 - **Where this may end** simulates the rest of the season at your recent pace, stakes and odds, without any edge: each bet has a 50% chance, or less when its odds are above your usual ones. High odds therefore no longer make the end of the season look better. It is not a forecast.
 
 **My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. It counts from the date you give; the page offers the date of the last game, or today when a game was postponed. An amount you typed is there again when you open the coupon. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
@@ -317,7 +363,7 @@ On the Demo a switch above the tabs shows the page without and with a confirmed 
 
 ### Enter
 
-**Inputs** has one tab per current NBA date that the last Daily Update listed, marked *today* or *tomorrow*, by the same rule as [Today](#view): it opens on the earliest date with a game that has not tipped off. The last tab, [Archive](#archive), holds the earlier dates. Each date opens **Game by game**; the switch above it changes to **Table**. Both save the same values to the same file, `data/inputs/games/<date>.json`, with the same checks, so you can mix them.
+**Inputs** has one tab per current NBA date that the last Daily Update listed, marked *today* or *tomorrow*, by the same rule as [Today](#view): it opens on the earliest date with a game that has not tipped off. Then come [Archive](#archive) with the earlier dates and [Roster changes](#roster-changes). On a day without games a box names the next date with games. Each date opens **Game by game**; the switch above it changes to **Table**. Both save the same values to the same file, `data/inputs/games/<date>.json`, with the same checks, so you can mix them.
 
 **Game by game** takes one game at a time, in tipoff order, with a progress line (*Game 2 of 3*). Each step shows:
 
@@ -326,7 +372,12 @@ On the Demo a switch above the tabs shows the page without and with a confirmed 
 - **NBA injury report**, a link to the official report (the address is a setting);
 - the players of each team, each with a status *Available*, *Uncertain* or *Out*, and an **Absences checked** box per team (see [Player statuses](#player-statuses));
 - the fields: total line, line notes, Q1 total, Q1 home, Q1 away, Q1 notes, and the closing lines;
+- the folded optional fields (see [Your odds, the winner and the market line](#your-odds-the-winner-and-the-market-line)), and **The model does not see something** to mark the game;
 - the default odds the lines are stored at, read-only.
+
+**Half points.** Nearly every line of your bookmaker ends in .5, so a whole number gets it by itself: type 221 and 221.5 is saved, type −4 as a handicap and −4.5 is saved. *Will be saved* beside the field shows the value at once. For a real whole line type the decimal, 221.0. This holds for your own total, Q1 lines and handicap. In the market line, a second bookmaker's line, the closing lines and in all odds a whole number stays whole, because other bookmakers often use whole lines. A value that is already saved never changes when the page is opened again.
+
+**Find a player** stands above the statuses and searches all games of the date. An injury report goes from top to bottom, so type *lil*, see Lillard with his team and game, set his status there and type the next name. Accents and capital letters do not matter. A name that is not on the list is said to be not listed: then he changes nothing.
 
 The missing-core flag of a team comes from the statuses of its core five:
 
@@ -378,9 +429,25 @@ A blank cell keeps the value the journal holds. Q1 values are accepted only for 
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
 
+#### Your odds, the winner and the market line
+
+The switch **Odds, winner, handicap and market line** opens the optional fields of a game. They are folded away until you open them, and the page remembers your choice. Nothing here is needed for a forecast, a price or a grade.
+
+- **Over and Under** odds of the total and the Q1 lines. Empty means the default odds. Odds belong to a line. While the fields are open, what stands in them is saved; while they are folded away, a changed line drops the odds typed for the old one, and the page says so.
+- **Winner**: the odds of both teams, overtime included.
+- **Handicap** of the home team, for example −4.5 when it gives points, with its two odds.
+- **Market line** of the total and the handicap: the middle line of other bookmakers, read from a comparison site, with the number of bookmakers. Tick *Both lines are current* when you have just looked at both; that stores one time for both lines. From a difference of 3 points tick also that you checked both for typing errors.
+- After tipoff, the closing odds of the winner and the closing handicap, in the same 7 days as the other closing lines.
+
+An odds pair whose chances add up to less than 1.00 or more than 1.15 is probably a typing error, and the page asks you to confirm it.
+
+![Inputs, the optional odds and lines of a game, on the Demo data](user-guide-assets/app-inputs-odds.png)
+
 #### Player statuses
 
-Each team lists the **eight players with the most minutes over its last 10 games**. The first five are the **core five**, the same players that the missing-core flag has always counted. Everybody starts as *Available*, so you click only the exceptions. The words of the injury sources mean:
+Each team lists the **eight players with the most minutes over its last 10 games**. The first five are the **core five**, the same players that the missing-core flag has always counted. Inside the two groups the order follows the **minutes per game he played**, shown as *33.8 min per game, 5 of the last 10*, so a star who missed games does not stand below a role player. The order changes only what you see, not who belongs to the core five. Everybody starts as *Available*, with the exceptions below, so you click only what is different.
+
+**Missed the last game.** A listed player who missed his team's last game stands at the top of the list with the number of games missed. After one missed game that is only a mark. From two in a row he starts as **Out**: in the last eight seasons such a player missed the next game too in about 69% of cases, and after three in about 78%. Such a status counts only after you have saved the team as checked, and the page names the ones you have not touched. The words of the injury sources mean:
 
 | The source says | Mark |
 |---|---|
@@ -407,11 +474,33 @@ The full-game total, its price and the win probability do not use statuses.
 **Long absences.** Under the eight, a separate group lists the players whom the minutes rule misses: a player who was in the core five on the date of the first game he missed, has missed at least 10 games of this team in a row in this season, and last played for this team.
 
 - Until his first game back his default is *Out*. Change it when he may play. He never counts as a missing core player and never changes the flag.
-- Marked *Available* or *Uncertain* for his **first game back**, every Q1 line of that game is graded PASS with the reason *NAME returns after N missed games*. The points, probabilities and EVs stay as calculated. The full-game total keeps its grade and shows the same words as a warning.
+- Marked *Available* or *Uncertain* for his **first game back**, every Q1 line of that game is graded PASS with the reason *NAME returns after N missed games*, but only when he averaged **at least 24 minutes over his last 10 appearances before the absence**. A player who played less gets a note, and the grades stay. The minutes stand beside his name. The points, probabilities and EVs stay as calculated in both cases. The full-game total keeps its grade and shows the same words as a warning. The 24-minute rule holds for lines priced from v5.7.0 on.
 - From his second game on there is only a note, until the minutes rule puts him among the eight. If the return is cancelled, mark him *Out* again before tipoff.
 - No points are added for a return: past data showed no stable error of the ensemble in such games.
 
-**The record.** Import now stores every status of a checked team with the time, and never overwrites one: a change is a new row. After the game, Daily Update adds from the box scores whether the player appeared. Older saved inputs with only 0, 1 or 2+ work as before, and without an uncertain or returning player every price is the same as before.
+#### Roster changes
+
+A tab of its own on Inputs, for news that holds for many games, so that you do not click it every evening. Choose the team, then the player from that team's players of this season, most minutes first (or find him with the search box), then what happened:
+
+| Choice | What it asks | What it does |
+|---|---|---|
+| Traded | The new team | He leaves the old team and joins the new one, both written at once |
+| Out for the season | – | Out in every game from that date |
+| Out until a date | The date | Out before that date; from then on he starts as *Uncertain*, not as Available |
+| Waived | – | Out for that team |
+| Signed | The player: one of another team, or a new name | A note on his new team |
+
+- Every entry has the date it starts, today unless you change it, and an optional note. *Add a row* lets you save several players of one trade together.
+- **It counts as soon as you save it**, unlike the default after two missed games: the player is Out in every game from that date, with the reason beside his name, and you confirm the team as checked with one click. A status you set in one game wins, for that game only. A game that has started never changes.
+- **The flag keeps its meaning.** A player of the core five who was traded or is out for the season still counts as missing until the minutes rule drops him, because the Q1 correction was measured that way.
+- A player who joined is only a note, with his minutes per game before, until he has played there. No points are added.
+- **Daily Update checks the list against the box scores.** An entry of a player who played ends, and the evening list names him. A game that had already started when you saved the entry does not count: it may be the one in which he was hurt. A listed player who appeared for another team is proposed as *Traded*, with his new team filled in: press *Confirm* or *Not needed*.
+- *In force* lists the entries, newest first. *End today*, a correction or *Delete, it was a mistake* saves a new version; every earlier one stays stored.
+- Matchups uses the same list, from the next Import now or Daily Update on.
+
+![Inputs, the Roster changes tab, on the Demo data](user-guide-assets/app-inputs-roster.png)
+
+**The record of the statuses.** Import now stores every status of a checked team with the time, and never overwrites one: a change is a new row. After the game, Daily Update adds from the box scores whether the player appeared. Older saved inputs with only 0, 1 or 2+ work as before, and without an uncertain or returning player every price is the same as before.
 
 #### Saved values and the journal
 
@@ -454,15 +543,29 @@ The closing line is **the last pregame line, the one offered just before tipoff,
 
 The Evaluation page turns them into [closing line value](#view).
 
+#### Closing lines by themselves
+
+Nobody can type closing lines at night, and without them no edge can ever be confirmed. So Daily Update can fetch them from a free source, OddsPapi, after its forecasts. It is off until you switch it on:
+
+1. Create a free account at <https://oddspapi.io>. The free plan has 250 requests a month.
+2. Save the key as the Windows user variable `ODDSPAPI_API_KEY`, as you did for BALLDONTLIE, and start the app again. The key is never shown, logged or stored by the program.
+3. On Operations, under Maintenance, run **Check Closing Line Source**. It looks at finished games with at most 5 requests, writes nothing to the journal, and says in plain words what it found: games, teams, tipoff times, the total and Q1 markets and the bookmakers.
+4. When the check has passed, open **Settings → Closing lines by themselves**, choose your own bookmaker if it is offered, and switch it on.
+
+From then on every Daily Update asks for games that tipped off in the last 7 days, have a priced line and no closing line yet, grades A and B first, oldest first. What counts is the last price of **Pinnacle** before the real tipoff, never a live one. When it shows several lines, the one whose two odds are closest is taken. The line of your own bookmaker is stored beside it as a description. **A line you typed yourself always wins.** Any failure is only a warning: the forecasts are complete, and the next update tries again. The step stops at a reserve of 50 requests and says how many games are left. A normal month needs about one request per Daily Update.
+
+**The start date.** When you switch it on for the first time, counting starts on the next NBA date. Earlier A and B lines, for which nobody could have a closing line, then no longer stand in the way of the first reading. The date is stored once and never moves.
+
 **Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 1 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** has five blocks:
+**Settings** has six blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
 - **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
 - **My bets:** the weekly limit, 5% of the capital unless you change it (1 to 10%). It is kept with your coupons and applies at once.
+- **Closing lines by themselves:** the switch and your own bookmaker, see [above](#closing-lines-by-themselves).
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
@@ -475,17 +578,19 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 ## The daily routine
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
+   The evening list at the top of Today says what is still missing, now and after every step.
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
 3. **Enter the lines and flags.** Inputs opens on today's games, game by game:
-   1. Open the injury report with the link. For each team, mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
-   2. Enter the total line and the Q1 lines of the game.
-   3. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
+   1. News that holds for many games, such as a trade or a season-ending injury, goes once to [Roster changes](#roster-changes).
+   2. Open the injury report with the link. Type each name in **Find a player** and set his status there, or for each team mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
+   3. Enter the total line and the Q1 lines of the game; a whole number becomes .5 by itself. If you want, open the optional odds and market lines.
+   4. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
 
    The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
 4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
 5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
 6. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
-7. **After tipoff, the closing lines.** Note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
+7. **After tipoff, the closing lines.** With [the automatic step](#closing-lines-by-themselves) on there is nothing to do. Otherwise note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
 8. **If you bet**, open [My bets](#my-bets) before tipoff, and enter every coupon you place there. On Sunday confirm the balance.
 9. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
 10. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
@@ -497,14 +602,15 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 | Daily | Daily Update (today or tomorrow), Import now, Import Manual Results | One click |
 | Imports | Import Market Lines, Import Q1 Inputs | One click |
 | Evaluations | Evaluate Models, Evaluate Ensemble Models, Evaluate Q1 Models | One click |
-| Maintenance | Rebuild Team Ratings, Backup Database, Check API Key | One click |
+| Maintenance | Rebuild Team Ratings, Backup Database, Check API Key, Check Closing Line Source | One click |
 | Training and corrections | Train New Model, Train Ensemble Candidate, Fit Q1 Model, Train Q1 Challenger, Force API Refresh, Resolve Result Conflict | A step where you enter the values and press Start |
 | Typed confirmation | Full Data Refresh, Change Active Model, Change Active Q1 Model | A step where you type FULL or CONFIRM |
 
-Two of the one-click operations, as their help says:
+Three of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets` and the player forecasts and lines in `data/matchups`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets`, the player forecasts and lines in `data/matchups`, and your odds, market lines, marks and roster changes in `data/market`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
+- **Check Closing Line Source** asks OddsPapi with at most 5 requests whether it has what the program needs. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
 
 The steps ask for:
 
@@ -572,6 +678,8 @@ The files under `data/inputs` are JSON with `"format": 1`:
 | `games/<NBA date>.json` | The saved lines, flags, Q1 lines and notes of one NBA date |
 | `results.json` | The saved manual scores |
 
+The optional values of Inputs are not in these files but in `data/market/market.sqlite3`, where nothing is ever overwritten.
+
 Every file is written whole, through a temporary file, so an interrupted save leaves the previous version.
 
 ## Prices, model signals, fair odds and stale data
@@ -594,7 +702,12 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | Matchups says *Player forecasts need the player box scores of earlier seasons* | The files of those seasons are not in the data folder of this computer | The rest of the app works without them. The message names the seasons; see [The player model of Matchups](MAINTENANCE_GUIDE.md#the-player-model-of-matchups) |
 | A line of the run says *The player forecasts of the Matchups page were not saved* | Only this step failed. Every other forecast is complete | Run Daily Update again; if it repeats, keep the message |
 | My bets says *No lines for tonight yet* | No total or Q1 line of tonight is stored | Enter the lines on Inputs and press Import now |
-| My bets proposes nothing although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How close is a confirmed edge?* shows how far it is |
+| My bets says *Suggested stake: 0 PLN* although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How the stake is decided* shows how far a confirmed edge is |
+| A line was saved with .5 although you typed a whole number | Your own bookmaker's lines get .5 by themselves | Type the decimal for a real whole line: 221.0 |
+| A game has odds but no EV at your odds | They were typed for another line than the priced one | Look at the odds again on Inputs for the present line, then Save |
+| *Fetch closing lines in Daily Update* cannot be switched on | The check of the source has not passed yet | Run Check Closing Line Source on Operations |
+| The evening list says that closing lines could not be fetched | The source did not answer, the key is missing or the requests of the month are used up | Read the reason there. The next Daily Update tries again within 7 days; you can also type the lines |
+| Two saves: *… changed in another tab* for odds or a roster change | The same value was saved in another tab after this page opened. Nothing was overwritten | Reload the page and save again |
 | My bets: *This changes a balance that you confirmed, in a way you have not seen yet* | A balance was confirmed or a result changed after the page was drawn. Nothing was saved | Look at the change that the page shows now, then save again |
 | My bets: *… changed in another tab* | A coupon or a payment was saved in another tab after this page opened. Nothing was saved from this one | Reload the page, look at the new values, then save again if you still want to |
 | Inputs, Results, Settings and Operations are greyed out with "The app is not the input source yet" | `input_source.json` names the workbooks or is missing | [Switch once](#switching-from-the-workbooks) on Data status |

@@ -14,7 +14,14 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .current_data import FINAL, SUPPORTED_SEASON, GameObservation, utc_datetime
+from . import roster, season_players
+from .current_data import (
+    FINAL,
+    LEAGUE_ZONE,
+    SUPPORTED_SEASON,
+    GameObservation,
+    utc_datetime,
+)
 from .data import Game
 from .forecast_ledger import LedgerSnapshot, Q1Records, append_q1_records, utc_text
 from .freshness import assess
@@ -29,6 +36,7 @@ from .q1_market import (
     ridge_row,
 )
 from .q1_operational import Q1Model, league_share
+from .v41_market import counted_from
 
 if TYPE_CHECKING:
     from .features import FeatureRow
@@ -45,6 +53,8 @@ LIST_COLUMNS = (
     "fixture_id", "game_date", "side", "team_id", "rank", "athlete_id", "athlete_name", "player_group",
     "missed_games", "first_missed", "returned_on", "window_minutes", "window_games", "window_start", "window_end",
     "core_source", "boxes_through",
+    # Appended in v5.7.0: his team's latest games in a row without him, and his minutes before a long absence.
+    "missed_last", "minutes_before",
 )
 CORE_DAYS = 7
 NO_MODEL = "No Q1 model is registered for this NBA date. Run 16 Fit Q1 Model."
@@ -454,18 +464,24 @@ def q1_step(
         write_q1_views,
     )
 
-    ledger = output / "forecast_ledger.sqlite3"
+    ledger, notes = output / "forecast_ledger.sqlite3", {}
     load = registry_loader(data_dir)
     reports = [*api_reports(observations), *espn_reports(context, games)]
     snapshot, recorded = record_q1(ledger, reports=reports, now=now, backup_dir=backup_dir, index=context.index)
     if context.index is not None:
         write_csv(output / LIST_FILE, LIST_COLUMNS, player_lists(context, snapshot, now=now))
+        notes = season_players.step(data_dir, output, context.index, _listed_fixtures(snapshot, now),
+                                    season=SUPPORTED_SEASON, through=context.boxes_through,
+                                    today=now.astimezone(LEAGUE_ZONE).date(), now=now, known=[*snapshot.fixtures, *snapshot.results])
     listed = lists_by_side(stored_lists(output))
     report = Q1Import()
     if q1 is not None and q1.get("error"):
         report.issues.append({"fixture_id": "", "row": "", "message": q1["error"]})
     elif q1 is not None:
-        _, report = import_q1_inputs(ledger, q1.get("entries", ()), q1["settings"], load=load, now=now,
+        entries, problem = roster.with_entries(data_dir, q1.get("entries", ()), snapshot.fixtures, now)
+        if problem:
+            notes = {**notes, "notes_error": problem}
+        _, report = import_q1_inputs(ledger, entries, q1["settings"], load=load, now=now,
                                      backup_dir=backup_dir, active=context.active, listed=listed, base=context.base,
                                      unfitted=context.unfitted)
     skipped = list((issued or {}).get("q1_skipped", ()))
@@ -481,7 +497,8 @@ def q1_step(
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
-                            active=context.active, settings=payload_settings(q1), base=context.base)
+                            active=context.active, settings=payload_settings(q1), base=context.base,
+                            start=counted_from(data_dir))
     counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
                                    gate_error=(q1 or {}).get("gate_error", "")))
     status = {
@@ -492,6 +509,7 @@ def q1_step(
         **({"q1_statuses_recorded": report.statuses} if report.statuses else {}),
         "q1_inputs_repaired": report.repaired, "q1_inputs_repriced": report.repriced, "q1_input_issues": len(report.issues) + len(skipped), **counts,
     }
+    status.update(notes)
     if context.index is not None:
         status["q1_core_through"] = context.boxes_through
     if issued is not None:

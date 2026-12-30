@@ -13,22 +13,26 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, bets_store, line_value
+from nba_win_estimator import app_inputs, bets_store, line_value, odds_step
 from nba_win_estimator.app import (
     coupons,
     demo_bets,
+    market_rows,
     notes,
     portfolio,
     proposal,
     real_chance,
     runs,
     summary,
+    tonight_picks,
     ui,
 )
 from nba_win_estimator.app.coupons import (
     ASK,
     OPEN,
     POSTPONED,
+    WINNER_NAME,
+    WINNER_SIDES,
     Coupon,
     CouponError,
     Leg,
@@ -38,6 +42,7 @@ from nba_win_estimator.app.summary import CURRENCY, LOST, REFUNDED, WON
 from nba_win_estimator.bets_store import BetsError, Change
 from nba_win_estimator.closing_lines import MIN_DATES, READ_BLOCKS
 from nba_win_estimator.current_data import utc_datetime
+from nba_win_estimator.market_values import WINNER
 from nba_win_estimator.v40_daily_view import WARSAW
 
 TONIGHT, ADD, PORTFOLIO, COUPONS = "Tonight", "Add a coupon", "Portfolio", "My coupons"
@@ -48,6 +53,7 @@ INK = "#e8e6e1" if DARK else "#2b2a27"
 GRID = "#8b8881"
 PAID = "#e0834a" if DARK else "#b0591f"
 CHART_HEIGHT = 280
+CHOICES = "summary_choices"  # What the page Summary keeps of its own choices.
 CARDS = 3  # Proposed coupons side by side.
 TABLE_ROWS, TABLE_HEIGHT = 8, 560
 SINGLE, DOUBLE = "Single", "Double"
@@ -136,16 +142,18 @@ def _fill(coupon: Coupon) -> None:
     _set_legs(coupon.legs, coupon.stake, coupon.payout)
 
 
-def _set_legs(legs: Sequence[Leg], stake: int, payout: int) -> None:
+def _set_legs(legs: Sequence[Leg], stake: int | None = None, payout: int | None = None) -> None:
     st.session_state[_key("shape")] = DOUBLE if len(legs) > 1 else SINGLE
     for number, leg in enumerate(legs, 1):
         st.session_state[_key(f"date_{number}")] = date.fromisoformat(leg.game_date)
         st.session_state[_key(f"game_{number}")] = leg.fixture_id
         st.session_state[_key(f"market_{number}")] = leg.market
         st.session_state[_line_key(number, leg.fixture_id, leg.market) + "_side"] = leg.side
-        st.session_state[_line_key(number, leg.fixture_id, leg.market) + "_line"] = leg.line
-    st.session_state[_key("stake")] = stake / 100
-    st.session_state[_key("payout")] = payout / 100
+        if leg.market != WINNER:
+            st.session_state[_line_key(number, leg.fixture_id, leg.market) + "_line"] = leg.line
+    if stake is not None and payout is not None:
+        st.session_state[_key("stake")] = stake / 100
+        st.session_state[_key("payout")] = payout / 100
     st.session_state[OPEN_TAB] = ADD
 
 
@@ -223,6 +231,17 @@ account = portfolio.read_account(entries, scores)
 wallet = portfolio.picture(account, today, now=now)
 values = line_value.load()
 default_odds = app_inputs.default_odds(current.data_dir)
+typed_entries, unreadable = ui.market_entries(current)
+if unreadable:
+    st.warning(f"Your own odds cannot be read, so the default odds count. {unreadable}", icon=":material/warning:")
+my_odds, usual_lines = market_rows.odds_for_lines(book.lines, typed_entries)
+
+
+def _evening(choices: proposal.Choices | None = None) -> proposal.Evening:
+    """The proposal for tonight, with the odds I typed and the day from which closing lines count."""
+    start = odds_step.NEVER if unreadable else odds_step.start_date(typed_entries)
+    return proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices, start=start, my_odds=my_odds, usual=usual_lines)
+
 
 if notice := st.session_state.pop(NOTICE, None):
     st.success(notice, icon=":material/check_circle:")
@@ -287,6 +306,16 @@ def _fill_bet(body: dict) -> None:
     _set_legs([coupons.leg_of(leg) for leg in body["legs"]], body["stake"], body["payout"])
 
 
+def _fill_pick(line: summary.Line) -> None:
+    """Open the form with one of tonight's picks; the stake and the payout stay empty."""
+    _new_form()
+    _set_legs([Leg(line.fixture_id, line.game_date, line.away, line.home, line.market, line.side, line.line, line.tipoff)])
+
+
+def _to_portfolio() -> None:
+    st.session_state[OPEN_TAB] = PORTFOLIO
+
+
 def _bet_card(bet: proposal.Bet, number: int) -> None:
     with st.container(border=True, height="stretch"):
         kind = "Double" if len(bet.picks) > 1 else "Single"
@@ -312,13 +341,53 @@ def _cards(bets: Sequence[proposal.Bet]) -> None:
                     _bet_card(bets[number], number)
 
 
+def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) -> None:
+    """The A and B picks of the choice on the page, each with the button that opens the form."""
+    st.markdown("## Tonight's picks")
+    if not chosen:
+        st.markdown("None of tonight's lines has grade A or B.")
+        return
+    for place, row in enumerate(chosen):
+        line = row.line
+        typed = my_odds.get(line.key)
+        with st.container(border=True):
+            left, middle, right = st.columns([5, 4, 3], vertical_alignment="center")
+            with left:
+                st.markdown(f"**{_whole(line.market_pick)}**, grade **{line.grade}**  \n{_whole(line.game)}, "
+                            f"{line.tipoff.astimezone(WARSAW):%H:%M}")
+            with middle:
+                st.markdown(f"My line {_whole(f'**{line.line:.1f}** at {typed or line.odds:.2f}')}{'' if typed else ' (default odds)'}  \n"
+                            f"Our number {'–' if row.number is None else f'**{row.number:.1f}**'}")
+            with right:
+                st.button("I bet this", key=f"bets_pick_{place}", on_click=_fill_pick, args=(line,), width="stretch",
+                          icon=":material/receipt_long:", disabled=bool(row.closed), help=row.closed or None)
+            if row.players:
+                st.caption(f":material/person_alert: {row.players}.")
+            if row.closed or (row.pick and row.pick.decision == proposal.HAVE):
+                st.caption(f"{row.closed or proposal.HAVE}.")
+
+
+def _same_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) -> None:
+    """Whether Summary names the same picks, and why a proposed coupon may hold another one."""
+    choices = st.session_state.get(CHOICES)
+    view = summary.View(choices["strategy"], choices["stakes"], choices["team"], choices["product"]) if choices else summary.View()
+    st.caption(tonight_picks.difference_text(shown.choices.mode, view))
+    listed = {(row.line.key, row.line.side) for row in chosen}
+    if any((pick.line.key, pick.line.side) not in listed for bet in shown.bets for pick in bet.picks):
+        st.caption("The proposed coupon holds another pick than this list: it goes by the real chance first, and the list by the grade "
+                   "and the cautious EV.")
+
+
 def _picks_table(shown: proposal.Evening) -> None:
-    st.subheader("Why this answer")
     st.caption("Tonight's A and B picks. The real chance comes from how your earlier lines moved before tipoff and from a second "
                "bookmaker, not from the model's own EV.")
+    if shown.equal:
+        st.markdown("Every pick starts at 50% until closing lines or a second bookmaker show more.")
     st.table(pd.DataFrame([{
         "Pick": f"{_whole(pick.line.game)}  \n**{_whole(pick.line.market_pick)}**", "Grade": f"**{pick.line.grade}**",
-        "Real chance": f"**{summary.percent(pick.chance.p)}**", "Needed": summary.percent(pick.needed),
+        **({} if shown.equal else {"Real chance": f"**{summary.percent(pick.chance.p)}**"}),
+        "Odds": f"{pick.line.odds:.2f}" + ("" if pick.line.key in my_odds and not pick.chance.book else " (default)"),
+        "Needed": summary.percent(pick.needed),
         "Second line": proposal.second_text(pick) or "–",
         "Decision": pick.decision + (f"  \n{pick.players}." if pick.players else ""),
     } for pick in shown.picks]), hide_index=True, border="horizontal", alt="Tonight's A and B picks with their chance and decision")
@@ -329,7 +398,7 @@ def _second_box(shown: proposal.Evening) -> None:
     picks = [pick for pick in shown.picks if proposal.can_type(pick)]
     if not picks:
         return
-    st.subheader("A second bookmaker (optional)")
+    st.markdown("#### A second bookmaker (optional)")
     st.caption("Check another bookmaker only for these picks, and only if you want to. The page names the better line. An empty "
                "field changes nothing. A gap counts only when both lines were typed at most 10 minutes apart.")
     known = bets_store.setting(entries, proposal.BOOKMAKER, "")
@@ -430,7 +499,7 @@ def _need(points: float) -> str:
 
 
 def _distance_box(shown: proposal.Evening) -> None:
-    st.subheader("How close is a confirmed edge?")
+    st.markdown("#### How close is a confirmed edge?")
     st.caption("How far the lines moved your way between your entry and tipoff, on average, at the cautious end of the 99% range. "
                "The bar is full at the move that your real odds need. Each group is read at 100, 200, 300… lines with a closing line.")
     for column, row in zip(st.columns(3, gap="medium"), proposal.distances(shown, values, default_odds), strict=True):
@@ -457,42 +526,56 @@ def _distance_box(shown: proposal.Evening) -> None:
                            f"{real_chance.COVERAGE:.0%}.")
 
 
-def _tonight() -> None:
-    with st.container():
-        top, money = st.columns([5, 3], gap="large")
-        choices = _choices_box()
-        shown = proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices)
-        _keep(shown)
-        with top:
-            st.caption(f"{today:%A} {summary.day_text(today)}")
-            st.markdown(f"## {shown.headline}")
-            st.markdown(shown.reason)
-        with money:
-            left, right = st.columns(2)
-            with left:
-                st.metric("Capital", _whole_pln(shown.money.capital) if shown.money.capital is not None else "–")
-                st.caption(f"confirmed on {summary.day_text(coupons.nba_date(shown.money.confirmed.at))}, with the results since"
-                           if shown.money.confirmed else "Confirm your balance on the tab Portfolio first: nothing is proposed "
-                                                         "without it.")
-            with right:
-                st.metric("Left this week", _whole_pln(shown.money.week_left) if shown.money.capital is not None else "–")
-                if shown.money.capital is not None:
-                    st.caption(f"of {_whole_pln(shown.money.week_limit)} ({shown.money.weekly_share:.0%}), until {summary.day_text(shown.money.week[1])}")
+def _money_box(shown: proposal.Evening) -> None:
+    if shown.money.capital is None:
+        st.button("Start with your balance", key="bets_start", on_click=_to_portfolio, icon=":material/account_balance_wallet:",
+                  help="Confirm the money at your bookmakers on the tab Portfolio. A stake can be counted only from it.")
+        return
+    left, right = st.columns(2)
+    with left:
+        st.metric("Capital", _whole_pln(shown.money.capital))
+        st.caption(f"confirmed on {summary.day_text(coupons.nba_date(shown.money.confirmed.at))}, with the results since")
+    with right:
+        st.metric("Left this week", _whole_pln(shown.money.week_left))
+        st.caption(f"of {_whole_pln(shown.money.week_limit)} ({shown.money.weekly_share:.0%}), until {summary.day_text(shown.money.week[1])}")
     if portfolio.confirmation_due(account, now) and account.started:
         st.info("A new week has begun: confirm your balance on the tab Portfolio. Stakes are counted from it.",
                 icon=":material/event_repeat:")
-    if shown.bets:
-        st.subheader("Proposed coupons" if len(shown.bets) > 1 else "Proposed coupon")
-        _cards(shown.bets)
-    elif shown.fun:
-        st.subheader(f"Fun plan, {shown.fun_placed + 1} of {proposal.FUN_PER_WEEK} this week")
-        _cards([shown.fun])
-    elif shown.fun_block:
-        st.caption(f"The fun plan offers nothing: {shown.fun_block}.")
-    if shown.picks:
-        _picks_table(shown)
-        _second_box(shown)
-    _distance_box(shown)
+
+
+def _tonight() -> None:
+    with st.container():  # Written after the choices below it, which it needs.
+        top = st.container()
+        choices = _choices_box()
+        shown = _evening(choices)
+        _keep(shown)
+        with top:
+            st.caption(f"{today:%A} {summary.day_text(today)}")
+            if shown.bets:
+                st.markdown(f"## {shown.headline}")
+                st.markdown(shown.reason)
+                _cards(shown.bets)
+            chosen = tonight_picks.rows(book, choices.mode, now, shown, tonight_picks.numbers(_rows("market_journal"), _rows("q1_journal")))
+            if shown.state in (proposal.NO_GAMES, proposal.NO_LINES):
+                st.markdown(f"## {shown.headline}")
+                st.markdown(shown.reason)
+            else:
+                _tonights_picks(shown, chosen)
+                if not shown.bets and shown.picks:
+                    st.markdown(shown.advice)
+                if chosen:
+                    _same_picks(shown, chosen)
+            if shown.fun:
+                st.subheader(f"Fun plan, {shown.fun_placed + 1} of {proposal.FUN_PER_WEEK} this week")
+                _cards([shown.fun])
+            elif shown.fun_block:
+                st.caption(f"The fun plan offers nothing: {shown.fun_block}.")
+            _money_box(shown)
+    with st.expander("How the stake is decided", key="bets_how", icon=":material/calculate:"):
+        if shown.picks:
+            _picks_table(shown)
+            _second_box(shown)
+        _distance_box(shown)
 
 
 if tonight_tab.open:
@@ -533,11 +616,19 @@ def _leg_fields(number: int, double: bool, first_day: date, dates: Sequence[date
             chosen = st.selectbox("Game", list(games), index=None, format_func=label, key=_key(f"game_{number}"),
                                   placeholder="Choose a game", **KEEP)
         with right:
-            market = st.selectbox("Market", list(summary.MARKET), format_func=lambda key: summary.MARKET[key].label,
+            market = st.selectbox("Market", [*summary.MARKET, WINNER],
+                                  format_func=lambda key: WINNER_NAME if key == WINNER else summary.MARKET[key].label,
                                   key=_key(f"market_{number}"), **KEEP)
         if chosen is None:
             return None
         game = games[chosen]
+        if market == WINNER:
+            teams = dict(zip(WINNER_SIDES, (game.home, game.away), strict=True))
+            side = st.segmented_control("Team that wins", list(teams), format_func=teams.get, key=_line_key(number, chosen, market) + "_side",
+                                        **KEEP)
+            st.caption("Settled from the final score, overtime included. It is a test: it uses the same balance, but stands in a row of "
+                       "its own and in no rate, proposal or simulation.")
+            return Leg(chosen, day.isoformat(), game.away, game.home, market, side or "", coupons.WINNER_LINE, game.tipoff)
         stored = next((line for line in book.lines if line.key == (chosen, day.isoformat(), market)), None)
         base = _line_key(number, chosen, market)
         for name, value in (("_side", stored.side if stored else None), ("_line", stored.line if stored else None)):
@@ -582,7 +673,7 @@ def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout:
         st.markdown("**Before you save**")
         paid, pays = coupons.grosz(stake), coupons.grosz(payout)
         ready = bool(paid and pays and pays > paid > 0)
-        chance = proposal.coupon_chance(legs, shown, values, book.lines, default_odds, pays / paid if ready else None)\
+        chance = proposal.coupon_chance(legs, shown, values, usual_lines, default_odds, pays / paid if ready else None)\
             if legs and not missing else None
         st.metric("Real odds", f"{pays / paid:.2f}" if ready else "–", help="The payout divided by the stake.")
         st.metric("It must win at least", summary.percent(paid / pays) if ready else "–",
@@ -648,7 +739,7 @@ if add_tab.open:
             legs = chosen
             missing = (2 if shape == DOUBLE else 1) - len(legs)
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
-            evening = proposal.evening(book, clv_rows, entries, scores, now, values)
+            evening = _evening()
             with aside:
                 _before_you_save(legs, missing, stake, payout, evening, editing)
             with fields:
@@ -718,7 +809,7 @@ def _group_table(groups: list[portfolio.Group]) -> None:
         "Coupons": f"**{group.label}**", "Settled": str(group.all.settled), "Won": f"{group.all.won} of {group.all.decided}",
         "Needed": summary.percent(group.all.needed), f"Per 100 {CURRENCY} bet": per_100(group.all),
         "Profit": _coloured(group.all.profit), "Profit without those added later": _coloured(group.in_time.profit),
-        "Reading": summary.VERDICTS[group.reading.state] if group.reading.read_at else
+        "Reading": "None: a test" if group.name == portfolio.TEST else summary.VERDICTS[group.reading.state] if group.reading.read_at else
                    f"Too early: {group.all.settled} of {summary.READ_EVERY}",
     } for group in groups]), hide_index=True, border="horizontal", alt="Your coupons beside the program's picks")
 
@@ -831,7 +922,7 @@ def _portfolio() -> None:
         st.caption(f"How it was at the end of {summary.day_text(day)}, from everything you have entered by now.")
     if shown.added_later:
         st.caption(f"{summary.plural(shown.added_later, 'coupon')} of these {'was' if shown.added_later == 1 else 'were'} added later.")
-    result = portfolio.tally(shown.coupons)
+    result, tests = portfolio.tally(portfolio.proven(shown.coupons)), [one for one in shown.coupons if one.coupon.winner]
     st.metric("Balance", _plain(shown.balance))
     st.markdown(_balance_sentence(shown))
     columns = st.columns(4)
@@ -850,6 +941,10 @@ def _portfolio() -> None:
         st.caption(f"of {_plain(shown.week_limit)} ({shown.weekly_share:.0%} of capital), "
                    f"{summary.day_text(shown.week[0])} to {summary.day_text(shown.week[1])}" if shown.capital is not None
                    else "confirm a balance first")
+    if tests:
+        st.caption(f"The balance and the profit hold {_money(sum(one.profit for one in tests if one.done))} from "
+                   f"{summary.plural(len(tests), 'coupon')} of {WINNER_NAME}. Won, needed, the profit per 100 {CURRENCY} and the biggest "
+                   "drop leave them out.")
     if result.doubles:
         st.caption(f"Won and needed mix singles with {summary.plural(result.doubles, 'double')}; the table below keeps them apart.")
     if days := portfolio.history(account, day):
@@ -860,7 +955,7 @@ def _portfolio() -> None:
                if one.coupon.night <= day]
     if shown.coupons or skipped:
         st.subheader("You and the program")
-        starts = proposal.starts([*shown.coupons, *skipped], entries, book.lines, default_odds)
+        starts = proposal.starts([*shown.coupons, *skipped], entries, usual_lines, default_odds)
         _group_table(portfolio.compare(shown.coupons, skipped, starts))
         st.caption(f"The page compares a group with luck only from {summary.READ_EVERY} settled coupons, then at every further "
                    f"{summary.READ_EVERY}. Luck means a 50% chance for every bet, and less when the odds before tax are above "
@@ -890,7 +985,7 @@ def _balance_sentence(shown: portfolio.Picture) -> str:
 
 
 def _range_box(shown: portfolio.Picture) -> None:
-    found = portfolio.season_range(shown, proposal.starts(shown.coupons, entries, book.lines, default_odds))
+    found = portfolio.season_range(shown, proposal.starts(shown.coupons, entries, usual_lines, default_odds))
     with st.container(border=True):
         st.markdown(f"**Where this may end on {summary.day_text(portfolio.season_end(shown.day))}**")
         if found is None:
@@ -928,7 +1023,7 @@ def _coupon_table(rows: list[Settled]) -> None:
     st.table(pd.DataFrame([{
         "Date": one.coupon.night.isoformat().replace("-", "\u2011"),
         "Coupon": "  \n".join(f"{_whole(leg.game)}, {_whole(leg.pick)}" for leg in one.coupon.legs),
-        "Chosen by": coupons.ORIGINS[one.coupon.origin], "Stake": _whole(_plain(one.coupon.stake)),
+        "Chosen by": WINNER_NAME if one.coupon.winner else coupons.ORIGINS[one.coupon.origin], "Stake": _whole(_plain(one.coupon.stake)),
         "Real odds": f"{one.coupon.odds:.2f}", "Result": _result_text(one),
         "Profit": _coloured(one.profit) if one.done else "–", "Marks": ", ".join(one.coupon.marks),
     } for one in rows]), hide_index=True, border="horizontal", alt="Your coupons, newest first",

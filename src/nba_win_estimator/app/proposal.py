@@ -19,6 +19,7 @@ from datetime import date, datetime
 from .. import bets_store
 from ..bets_store import Change, Entry
 from ..line_value import LineValue
+from ..market_values import WINNER
 from ..q1_market import CONFIRMED
 from . import portfolio
 from .coupons import (
@@ -284,6 +285,19 @@ class Evening:
                                                    "and the tax makes the bar even higher.")
 
     @property
+    def advice(self) -> str:
+        """The one line under tonight's picks when no coupon is proposed."""
+        if self.placed or {pick.decision for pick in self.picks} & {NO_CAPITAL, USED_UP, TOO_SMALL, ONE_A_DAY, TAXED}:
+            return f"**Suggested stake: 0 PLN.** {self.reason}"
+        return ("**Suggested stake: 0 PLN.** The model has not yet proven an edge over the bookmaker, so these picks are the model's "
+                "opinion, not a reason to bet.")
+
+    @property
+    def equal(self) -> bool:
+        """Whether every pick still stands at the starting value."""
+        return all(abs(pick.chance.p - EVEN) < 1e-9 for pick in self.picks)
+
+    @property
     def _taxed(self) -> str:
         """Why picks that pay only before the tax give no double."""
         if self.placed or any(pick.pays for pick in self.picks):
@@ -295,7 +309,7 @@ class Evening:
         return "A pick has an edge before the tax, but not after it, and there is no second one for a double."
 
 
-def _players(line: Line, book: Book) -> str:
+def players_of(line: Line, book: Book) -> str:
     """The players whose status the grade of a line depends on, from the stored notes."""
     flags, found = book.flags.get(line.fixture_id) or {}, []
     if MARKET[line.market].product != "full":
@@ -335,11 +349,15 @@ def known_at(account: Account, moment: datetime) -> Account:
 
 def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], scores: Scores, now: datetime,
             values: Mapping[str, LineValue], *, choices: Choices | None = None, night: date | None = None,
-            lines: Iterable[Line] | None = None) -> Evening:
+            lines: Iterable[Line] | None = None, start: date | None = None,
+            my_odds: Mapping[tuple[str, str, str], float] | None = None, usual: Iterable[Line] = ()) -> Evening:
     """The proposal for an NBA date from what was known at ``now``.
 
     Closing lines, results and my own entries from after ``now`` are left out, whatever the exports hold by today.
-    ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then.
+    ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then. ``start`` is
+    the first NBA date whose lines enter a reading of closing lines (docs/METHODOLOGY.md). ``my_odds`` are the real odds
+    that I typed for the picked side of a line, by line; without them the stored default odds count. ``usual`` holds the
+    lines with the odds of two equal sides: a pick whose typed odds are higher starts below one half, as in the form.
     """
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
@@ -347,11 +365,12 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     account = known_at(portfolio.read_account(entries, scores), now)
     money = portfolio.picture(account, night, now=now)
     closed, seconds = read_closed(clv_rows, now), read_seconds(entries, now)
-    states = group_states(closed, entries, now)
+    states = group_states([line for line in closed if start is None or line.game_date >= start.isoformat()], entries, now)
     shares = learn(pairs(seconds, closed), entries, now)
     day = night.isoformat()
     mine = [line for line in (book.lines if lines is None else lines) if line.game_date == day and line.stored <= now
             and not line.known_off]
+    equal = {line.key: line.odds for line in usual}
     games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)} | {line.fixture_id for line in mine}
     entered = len(mine) + sum(row.game_date == day for row in book.uncounted)
     picks = []
@@ -360,8 +379,13 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
             continue
         group = GROUP[line.market]
         chance = chance_of(line, states[group], seconds, shares, values[group])
-        picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or NO_EDGE, _players(line, book)))
-    tonight = [one for one in account.coupons if any(leg.game_date == day for leg in one.coupon.legs)]
+        if not chance.book and (typed := (my_odds or {}).get(line.key)):  # Those of another bookmaker's line are not known.
+            begins = start_chance([equal.get(line.key, line.odds)], typed)
+            chance = replace(chance, p=max(0.0, chance.p + begins - EVEN))
+            line = replace(line, odds=typed)
+        picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or NO_EDGE, players_of(line, book)))
+    # A bet on the winner is a test: it neither blocks a pick nor counts as one.
+    tonight = [one for one in portfolio.proven(account.coupons) if any(leg.game_date == day for leg in one.coupon.legs)]
     picks, bets = _choose(picks, tonight, choices, money)
     placed = sum(one.coupon.origin == PROGRAM for one in tonight)
     fun = fun_nights(account, entries)
@@ -540,6 +564,9 @@ def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> tuple[Coupon, str]:
     are worth taking. The fun plan has no lowest odds. A coupon placed after a tipoff, or without a stored proposal, is
     my own choice. The numbers shown for its picks are kept in every case.
     """
+    if coupon.winner:
+        return replace(coupon, legs=tuple(replace(leg, origin=OWN, shown={}) for leg in coupon.legs), proposal={}), \
+            "A bet on the winner is a test. It stands in a row of its own and in no other count."
     found = in_force(entries, coupon.night, coupon.placed_at)
     late = coupon.first_tipoff is not None and coupon.placed_at >= coupon.first_tipoff
     if found is None or late:
@@ -616,8 +643,10 @@ def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue],
 
 
 def coupon_chance(legs: Sequence[Leg], shown: Evening, values: Mapping[str, LineValue], lines: Iterable[Line],
-                  default_odds: Mapping[str, float], odds: float | None) -> float:
-    """The chance of the coupon I am typing at its real odds, payout divided by stake; None while they are not typed."""
+                  default_odds: Mapping[str, float], odds: float | None) -> float | None:
+    """The chance of the coupon I am typing at its real odds, payout divided by stake. None with a bet on the winner."""
+    if any(leg.market == WINNER for leg in legs):
+        return None
     lines = list(lines)
     start = EVEN if odds is None else start_chance([usual_odds(leg, lines, default_odds) for leg in legs],
                                                    odds / shown.choices.keeps)

@@ -26,6 +26,7 @@ from .coupons import (
     OPEN,
     OWN,
     PROGRAM,
+    WINNER_NAME,
     CouponError,
     Scores,
     Settled,
@@ -322,6 +323,11 @@ class Tally:
         return 100 * self.profit / self.staked if self.staked else None
 
 
+def proven(coupons: Iterable[Settled]) -> tuple[Settled, ...]:
+    """The coupons without a bet on the winner, which is a test: only these enter rates, readings and simulations."""
+    return tuple(one for one in coupons if not one.coupon.winner)
+
+
 def tally(coupons: Iterable[Settled]) -> Tally:
     done = sorted((one for one in coupons if one.done), key=_result_order)
     decided = [one for one in done if one.decided]
@@ -372,6 +378,7 @@ def read_group(coupons: Iterable[Settled], starts: Mapping[str, float]) -> Readi
 SKIPPED = "skipped"
 GROUP_NAMES = {PROGRAM: "The program's picks you bet", OWN: "Your own choices", FUN: "Fun plan",
                SKIPPED: "The program's picks you skipped, on paper"}
+TEST = "winner"  # Coupons with a bet on the winner: a test in a row of its own.
 SHAPES = {False: "singles", True: "doubles"}
 
 
@@ -385,6 +392,8 @@ class Group:
 
     @property
     def label(self) -> str:
+        if self.name == TEST:
+            return WINNER_NAME + (": doubles" if self.double else "")
         return f"{GROUP_NAMES[self.name]}: {SHAPES[self.double]}"
 
 
@@ -396,12 +405,12 @@ def compare(coupons: Iterable[Settled], skipped: Iterable[Settled], starts: Mapp
     """
     parts: dict[tuple[str, bool], list[Settled]] = {(name, False): [] for name in (PROGRAM, OWN, SKIPPED)}
     for one in coupons:
-        parts.setdefault((one.coupon.origin, one.coupon.double), []).append(one)
+        parts.setdefault((TEST if one.coupon.winner else one.coupon.origin, one.coupon.double), []).append(one)
     for one in skipped:
         parts.setdefault((SKIPPED, one.coupon.double), []).append(one)
-    order = list(GROUP_NAMES)
+    order = [*GROUP_NAMES, TEST]
     return [Group(name, double, tally(members), tally(one for one in members if not one.coupon.late),
-                  read_group(members, starts))
+                  Reading() if name == TEST else read_group(members, starts))
             for (name, double), members in sorted(parts.items(), key=lambda row: (order.index(row[0][0]), row[0][1]))]
 
 
@@ -466,10 +475,11 @@ def season_range(shown: Picture, starts: Mapping[str, float]) -> SeasonRange | N
     coupons are drawn from the recent ones with replacement. Open coupons are played out too. None below 5 recent ones.
     """
     end = season_end(shown.day)
-    recent = [one for one in shown.coupons if shown.day - timedelta(days=RECENT_DAYS) < one.coupon.night <= shown.day]
+    mine = proven(shown.coupons)
+    recent = [one for one in mine if shown.day - timedelta(days=RECENT_DAYS) < one.coupon.night <= shown.day]
     if len(recent) < MIN_RECENT or shown.day >= end:
         return None
-    first = min(one.coupon.night for one in shown.coupons)
+    first = min(one.coupon.night for one in mine)
     span = min(RECENT_DAYS, max(7, (shown.day - first).days + 1))
     further = round(len(recent) / span * (end - shown.day).days)
     rng = np.random.default_rng(RANGE_SEED)
@@ -478,7 +488,7 @@ def season_range(shown: Picture, starts: Mapping[str, float]) -> SeasonRange | N
     total = np.full(RANGE_TRIALS, float(shown.balance))
     drawn = rng.integers(len(recent), size=(RANGE_TRIALS, further))
     total += (np.where(rng.random(drawn.shape) < chance[drawn], payout[drawn], 0.0) - stake[drawn]).sum(axis=1)
-    for one in shown.coupons:
+    for one in mine:
         if not one.done:
             left = sum(result.state != WON for result in one.result.legs) or len(one.coupon.legs)
             total += np.where(rng.random(RANGE_TRIALS) < starts[one.coupon.key] ** left, one.coupon.payout, 0.0) - one.coupon.stake

@@ -18,6 +18,7 @@ from pathlib import Path
 from . import app_inputs, control_panel, run_state
 from .balldontlie import API_KEY_ENV
 from .members import RECIPES
+from .odds_source import KEY_ENV as ODDS_KEY_ENV
 
 CONFIRMED = tuple(app_inputs.CONFIRMATION_WORDS)  # full, model, model-q1
 # The options of update_forecasts.ps1, which PowerShell matched without regard to case.
@@ -145,14 +146,18 @@ def _check_source(data_dir: Path) -> bool:
 
 
 def user_api_key() -> str | None:
-    """BALLDONTLIE_API_KEY from the Windows user environment, for programs started before it was set."""
+    return user_variable(API_KEY_ENV)
+
+
+def user_variable(name: str) -> str | None:
+    """A key from the Windows user environment, for programs started before it was set."""
     if os.name != "nt":
         return None
     import winreg
 
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-            value, kind = winreg.QueryValueEx(key, API_KEY_ENV)
+            value, kind = winreg.QueryValueEx(key, name)
     except OSError:
         return None
     return (winreg.ExpandEnvironmentStrings(value) if kind == winreg.REG_EXPAND_SZ else str(value)) or None
@@ -194,15 +199,17 @@ def _run_panel(arguments: list[str], data_dir: Path) -> int:
 def run(options: argparse.Namespace) -> int:
     data_dir = _data_dir(options.data_dir)
     new = _check_source(data_dir)
-    own_key = os.environ.get(API_KEY_ENV)
+    own = {name: os.environ.get(name) for name in (API_KEY_ENV, ODDS_KEY_ENV)}
     try:
         with run_state.exclusive_lock(run_state.lock_path(data_dir)):
             _report_leftovers(data_dir)
             if new:
                 app_inputs.write_source(data_dir)
                 print(f"New data folder: the input source is the app ({app_inputs.inputs_dir(data_dir)}).")
-            if not own_key and (key := user_api_key()):
+            if not own[API_KEY_ENV] and (key := user_api_key()):
                 os.environ[API_KEY_ENV] = key
+            if not own[ODDS_KEY_ENV] and (key := user_variable(ODDS_KEY_ENV)):
+                os.environ[ODDS_KEY_ENV] = key
             operation = run_state.MENU if options.menu else options.operation
             arguments = [operation, "--data-dir", str(data_dir)]
             arguments += ["--date", options.date] if options.date else []
@@ -220,10 +227,11 @@ def run(options: argparse.Namespace) -> int:
     except run_state.LockHeld:
         raise LauncherError(_busy(data_dir)) from None
     finally:
-        if own_key is None:
-            os.environ.pop(API_KEY_ENV, None)
-        else:
-            os.environ[API_KEY_ENV] = own_key
+        for name, value in own.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
     if code:
         print("Operation failed. See the status above.", file=sys.stderr)
     return code

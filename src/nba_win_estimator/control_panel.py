@@ -15,9 +15,10 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from shutil import copy2, rmtree
+from urllib.parse import quote_plus
 from zipfile import BadZipFile
 
-from . import app_inputs, bets_store, matchups_store
+from . import app_inputs, bets_store, market_store, matchups_store
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -60,13 +61,16 @@ from .model_registry import (
     rollback_model,
     train_challenger,
 )
+from .odds_source import KEY_ENV as ODDS_KEY_ENV
+from .odds_step import check as check_odds_source
 from .q1_comparison import gate_settings
 from .q1_market import q1_settings
+from .rare import write_views as write_rare_views
 from .source_state import estimate_full_requests, read_catalogue
 from .training_games import ConfirmationNeeded
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
-from .v41_market import market_settings, market_step
+from .v41_market import counted_from, market_settings, market_step
 
 OPERATIONS = {
     "daily": "Daily Update",
@@ -88,6 +92,7 @@ OPERATIONS = {
     "train-q1": "Train Q1 Challenger",
     "evaluate-q1": "Evaluate Q1 Models",
     "model-q1": "Change Active Q1 Model",
+    "odds-check": "Check Closing Line Source",
 }
 ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
 MARKET_OPERATIONS = {"market"}
@@ -212,7 +217,7 @@ def evaluate_q1(data_dir: Path, day: date, q1: dict | None, *, now: datetime | N
     context = _q1_context(data_dir, day, moment)
     counts = write_q1_views(output, snapshot, now=moment, load=registry_loader(data_dir), core=stored_core(output),
                             message=context.message, active=context.active, settings=payload_settings(q1),
-                            base=context.base)
+                            base=context.base, start=counted_from(data_dir))
     gate = (q1 or {}).get("gate") or GateSettings()
     counts.update(write_comparison(output, snapshot, data_dir, now=moment, gate=gate))
     return {**counts, "q1_model": context.model.model_version if context.model else "",
@@ -286,6 +291,7 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
     result = q1_step(data_dir, output, context, q1=q1, observations=(), games=(), issued=None, now=moment,
                      backup_dir=data_dir / "backups")
     result.update(matchups_step(data_dir, output, build=False))  # Newly typed statuses change the player forecasts.
+    result.update(write_rare_views(data_dir, output))
     message = (f'{result["q1_inputs_recorded"]} Q1 input revisions recorded, {result["q1_input_issues"]} input '
                f'issues, {result["q1_settled_lines"]} settled Q1 lines')
     return message + _failed_steps(result), result
@@ -325,7 +331,7 @@ def backup_bundle(data_dir: Path) -> Path:
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
     NBA date and the manual scores. A data directory without data/inputs is backed up without them, and one without
-    data/bets/bets.sqlite3 or data/matchups/matchups.sqlite3 without that file. Every registered model file is
+    data/bets/bets.sqlite3, data/matchups/matchups.sqlite3 or data/market/market.sqlite3 without that file. Every registered model file is
     compared with its registered checksum; the receipt lists what is missing or damaged under ``problems``, a private
     file that could not be copied too, and everything else is saved all the same. If a step fails, the new folder is
     removed again, so every folder this writes has a receipt.
@@ -348,7 +354,8 @@ def backup_bundle(data_dir: Path) -> Path:
             copied.append(target)
         problems = []
         for source, store in ((bets_store.bets_path(data_dir), bets_store),
-                              (matchups_store.store_path(data_dir), matchups_store)):
+                              (matchups_store.store_path(data_dir), matchups_store),
+                              (market_store.store_path(data_dir), market_store)):
             if not source.is_file():
                 continue
             target = backup / source.relative_to(data_dir)
@@ -396,8 +403,10 @@ def _backup(data_dir: Path) -> tuple[str, dict]:
 
 
 def _scrub(message: str) -> str:
-    key = os.environ.get(API_KEY_ENV, "").strip()
-    return message.replace(key, "[redacted]") if key else message
+    for name in (API_KEY_ENV, ODDS_KEY_ENV):
+        if key := os.environ.get(name, "").strip():
+            message = message.replace(key, "[redacted]").replace(quote_plus(key), "[redacted]")
+    return message
 
 
 def _record(output: Path, label: str, status: str, message: str, usage: RequestUsage,
@@ -421,7 +430,9 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     if details:
         if "q1_inputs_recorded" in details:  # A finished Q1 step: an earlier failure is over.
             values.pop("q1_error", None)
-        values.update(details)
+        for name in FAILED_STEPS if label == OPERATIONS["daily"] else ("rare_error",) if "rare_written" in details else ():
+            values.pop(name, None)  # This run did these steps again, so an earlier failure is over.
+        values.update({name: value for name, value in details.items() if name != "rare_written"})
     if label in DATA_REFRESH_OPERATIONS:
         values["refresh_stale"] = status == "Error" or bool(details and details.get("message"))
     if details or label in DATA_REFRESH_OPERATIONS:
@@ -520,7 +531,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     print(f"{status} | {text} | API requests {usage.attempts}")
 
 
-FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error", "matchups_error")  # Steps that fail without stopping an update.
+FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error", "matchups_error", "notes_error", "odds_error",
+                "rare_error")  # Steps that fail without stopping an update.
 
 
 def _failed_steps(result: Mapping) -> str:
@@ -551,6 +563,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         settings["q1"] = q1
     output = data_dir / CURRENT_OUTPUT
     ledger = output / "forecast_ledger.sqlite3"
+    if operation == "odds-check":
+        return check_odds_source(data_dir, output)
     if operation in Q1_OPERATIONS:
         return _q1_operation(data_dir, operation, day, q1, controls, confirmed=confirmed)
     if operation in MARKET_OPERATIONS:
@@ -559,6 +573,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         if market.get("error"):
             raise ValueError(market["error"])
         result = market_step(data_dir, output, market, backup_dir=data_dir / "backups")
+        result.update(write_rare_views(data_dir, output))
         write_daily_ensemble_view(output, read_snapshot(ledger))
         message = (f'{result["market_lines_recorded"]} market line revisions recorded, '
                    f'{result["market_line_issues"]} line issues, {result["settled_market_lines"]} settled lines')
@@ -603,6 +618,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         if result.get("ensemble_candidate_problem"):
             message += ". Candidate: " + result["ensemble_candidate_problem"]
         message += _failed_steps(result)
+        for text in (*result.get("roster_ended", ()), result.get("odds_message")):
+            message = f"{message.rstrip('.')}. {text}" if text else message
         if result.get("market_error"):
             message += ". " + result["market_error"]
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):
@@ -749,7 +766,8 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
-                  "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", *FAILED_STEPS)
+                  "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", "odds_check_failed",
+                  *FAILED_STEPS)
         status = "Review" if any(details.get(key) for key in review) else "Success"
         if app_inputs.open_confirmation(data_dir, operation):  # Answered: this operation has ended without it.
             _write_json(output / app_inputs.CONFIRMATION_FILE, {"format": app_inputs.FORMAT, "operation": ""})

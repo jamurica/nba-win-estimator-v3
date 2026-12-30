@@ -2,6 +2,7 @@
 
 import random
 from collections import defaultdict
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -355,6 +356,25 @@ def test_the_comparison_keeps_singles_doubles_and_late_coupons_apart(world):
     doubles = groups[OWN, True]
     assert (doubles.all.settled, doubles.in_time.settled) == (2, 1) and doubles.label == "Your own choices: doubles"
     assert groups[OWN, False].all.settled == 0 and groups[OWN, False].reading.state == portfolio.TOO_EARLY
+
+
+def test_a_bet_on_the_winner_is_in_the_money_and_in_no_rate_or_simulation(world):
+    money = _many(world, 40, wins=20)
+    money.pay("m", 1000, at("2026-11-01"))
+    before = money.on("2026-12-10")
+    leg = replace(world.leg(139, "2026-12-10"), market="winner", side="HOME")
+    money.coupon("test", [leg], 100, 900, placed=at("2026-12-10", "18:00"))
+    shown = money.on("2026-12-10")
+    staked = sum(one.coupon.stake for one in shown.coupons if one.coupon.winner)
+    assert staked == 10_000 and shown.week_used == before.week_used + staked and shown.balance != before.balance
+    assert portfolio.tally(portfolio.proven(shown.coupons)) == portfolio.tally(before.coupons)
+    groups = {(group.name, group.double): group for group in portfolio.compare(shown.coupons, (), EVEN)}
+    assert groups[OWN, False] == {(one.name, one.double): one for one in portfolio.compare(before.coupons, (), EVEN)}[OWN, False]
+    row = groups[portfolio.TEST, False]
+    assert (row.label, row.all.settled, row.reading.read_at) == ("Winner (test)", 1, 0)
+    first, again = portfolio.season_range(before, EVEN), portfolio.season_range(shown, EVEN)
+    assert again.coupons == first.coupons and again.recent == first.recent
+    assert again.middle - first.middle == pytest.approx(shown.balance - before.balance, abs=1)
 
 
 def test_there_is_no_verdict_below_100_settled_coupons(world):

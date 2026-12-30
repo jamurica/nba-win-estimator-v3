@@ -10,7 +10,8 @@ a measured rate.
 
 A long absence is a player who was in the core five on the date of the first game he missed, has missed at least ten
 consecutive games of the team in this season and last played for this team (the returns of docs/AVAILABILITY_PROTOCOL.md).
-He is never a missing core player. Before his first game back every Q1 line of the game is graded PASS.
+He is never a missing core player. Before his first game back every Q1 line of the game is graded PASS when he averaged at
+least 24 minutes over his last ten appearances before the absence (since 2026-12-30; before that always).
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -24,14 +25,18 @@ from .v41_market import counts_for, wilson_interval
 
 LIST_SIZE = 8
 RETURN_GAMES = 10
+PRESELECT_FROM = 2  # Missed games in a row from which a listed player starts as Out (status_rules_study).
+CAP_MINUTES = 24.0  # Average minutes before a long absence from which the first game back caps the Q1 lines at PASS.
 AVAILABLE, UNCERTAIN, OUT = "Available", "Uncertain", "Out"
 STATUSES = (AVAILABLE, UNCERTAIN, OUT)
 CORE, ROTATION, LONG_ABSENCE = "core", "rotation", "long_absence"
 GROUPS = (CORE, ROTATION, LONG_ABSENCE)
 GROUP_LABELS = {CORE: "Core five", ROTATION: "Players six to eight", LONG_ABSENCE: "Long absences"}
 SIDES = ("home", "away")
+RETURNS = ("returning", "light_returns")  # First games back that cap the Q1 lines at PASS, and those that do not.
 MAX_LISTED = 20  # The eight and the long absences of one team; more is not a player list.
 NAME_LIMIT = 100
+NOTE_LIMIT = 200
 WITHDRAWN = "Withdrawn"  # Never typed: the record of a player whose team got a plain 0, 1 or 2+ instead.
 RETURN_UNKNOWN = "unknown"  # Stored for a long absence that left the list without a date of the first game back.
 
@@ -104,6 +109,24 @@ def long_absences(index: CoreIndex, team: str, season: int, before: date) -> lis
     return sorted(found, key=lambda item: (item.returned_on is not None, -item.missed_games, item.name))
 
 
+def missed_in_a_row(index: CoreIndex, team: str, season: int, before: date, athlete: str) -> int:
+    """The latest games of the team in this season, one after another, that the player missed."""
+    missed = 0
+    for box in reversed([box for box in index.team_games.get(team, []) if box.season_end_year == season
+                         and box.game_date < before]):
+        if athlete in box.minutes():
+            break
+        missed += 1
+    return missed
+
+
+def minutes_before(index: CoreIndex, athlete: str, day: date, games: int = 10) -> float:
+    """Average minutes of the player's last ten appearances before ``day``, for whatever team."""
+    played = [index.boxes[(game, team)].minutes()[athlete]
+              for when, game, team in index.appearances.get(athlete, ()) if when < day][-games:]
+    return sum(played) / len(played) if played else 0.0
+
+
 def listed_players(index: CoreIndex, team: str, season: int, before: date) -> list[dict]:
     """The eight players by minutes and then the long absences of one team, as the player-list export holds them."""
     eight = index.core(team, season, before, LIST_SIZE)
@@ -111,19 +134,37 @@ def listed_players(index: CoreIndex, team: str, season: int, before: date) -> li
               "window_end": eight.window_end.isoformat() if eight.window_end else "", "core_source": eight.source}
     rows = [{**shared, "rank": player.rank, "athlete_id": player.athlete_id, "athlete_name": player.name,
              "player_group": CORE if player.rank <= CORE_SIZE else ROTATION,
-             "window_minutes": round(player.window_minutes, 1), "window_games": player.window_games}
+             "window_minutes": round(player.window_minutes, 1), "window_games": player.window_games,
+             "missed_last": missed_in_a_row(index, team, season, before, player.athlete_id)}
             for player in eight.players]
     rows += [{**shared, "rank": len(eight.players) + place, "athlete_id": item.athlete_id, "athlete_name": item.name,
               "player_group": LONG_ABSENCE, "missed_games": item.missed_games,
               "first_missed": item.first_missed.isoformat(),
-              "returned_on": item.returned_on.isoformat() if item.returned_on else ""}
+              "returned_on": item.returned_on.isoformat() if item.returned_on else "",
+              "minutes_before": round(minutes_before(index, item.athlete_id, item.first_missed), 1)}
              for place, item in enumerate(long_absences(index, team, season, before), start=1)]
     return rows
 
 
-def default_status(player: Mapping) -> str:
+def base_status(player: Mapping) -> str:
     """Out for a long absence until his first game back, Available for everybody else."""
     return OUT if player.get("player_group") == LONG_ABSENCE and not player.get("returned_on") else AVAILABLE
+
+
+def missed_last(player: Mapping) -> int:
+    """How many of his team's latest games a listed player missed in a row; 0 in lists from before v5.7.0."""
+    return _whole(player.get("missed_last")) or 0
+
+
+def preselected(player: Mapping) -> bool:
+    """A listed player who missed the last two games or more starts as Out: 69% of the core five and 70% of the eight
+    missed the next one too (docs/METHODOLOGY.md). It counts only once the team is saved."""
+    return player.get("player_group") != LONG_ABSENCE and missed_last(player) >= PRESELECT_FROM
+
+
+def default_status(player: Mapping) -> str:
+    """The status a player starts with: a roster change in force first, then a long absence, then missed games."""
+    return player.get("roster_status") or (OUT if preselected(player) else base_status(player))
 
 
 # --- Typed statuses -------------------------------------------------------------------------------------------------
@@ -177,6 +218,14 @@ def clean_players(rows: object, side: str) -> list[dict]:
             if missed is None or missed < RETURN_GAMES:
                 raise ValueError(f"{name} has no long absence")
             player.update(missed_games=missed, returned_on=str(row.get("returned_on") or "") or None)
+            if row.get("minutes_before") not in (None, ""):
+                player["minutes_before"] = float(row["minutes_before"])
+        elif missed_last(row):
+            player["missed_last"] = missed_last(row)
+        if row.get("roster_status"):
+            if row["roster_status"] not in (OUT, UNCERTAIN):
+                raise ValueError(f"The roster change of {name} must make him Out or Uncertain")
+            player.update(roster_status=row["roster_status"], roster=str(row.get("roster") or "")[:NOTE_LIMIT])
         players.append({**player, "clicked": status != default_status(player)})
     if len({player_key(player) for player in players}) != len(players) or len(players) > MAX_LISTED:
         raise ValueError(f"{label} must name each player once")
@@ -200,6 +249,13 @@ def returning(players: Iterable[Mapping]) -> list[Mapping]:
             and not player.get("returned_on") and not player.get("over")]
 
 
+def light_return(player: Mapping) -> bool:
+    """Whether his first game back caps nothing: he averaged less than 24 minutes before the absence. Without that
+    number, in a list from before v5.7.0, the cap stays."""
+    minutes = player.get("minutes_before")
+    return minutes not in (None, "") and float(minutes) < CAP_MINUTES  # type: ignore[arg-type]
+
+
 def back_already(players: Iterable[Mapping]) -> list[Mapping]:
     """Long absences who have played again but are not yet among the eight: a note, never a price."""
     return [player for player in players if player.get("player_group") == LONG_ABSENCE and player.get("returned_on")]
@@ -220,7 +276,9 @@ def refreshed(players: Iterable[Mapping], listed: Iterable[Mapping] | None) -> l
                 player["over"] = True
             else:
                 player.update(missed_games=_whole(row.get("missed_games")) or player.get("missed_games"),
-                              returned_on=row.get("returned_on") or None)
+                              returned_on=row.get("returned_on") or None,
+                              **({"minutes_before": float(row["minutes_before"])}
+                                 if row.get("minutes_before") not in (None, "") else {}))
         output.append(player)
     return output
 
@@ -252,29 +310,38 @@ def case_players(players: Iterable[Mapping]) -> dict:
     """The players of one team that open cases or return: empty when there are none."""
     players = list(players)
     uncertain = [_person(player) for player in with_status(players, UNCERTAIN)]
-    back = [{**_person(player), "missed_games": player["missed_games"], "status": player["status"]}
+    back = [{**_person(player), "missed_games": player["missed_games"], "status": player["status"],
+             **({"minutes_before": player["minutes_before"]} if light_return(player) else {})}
             for player in returning(players)]
     return {**({"uncertain": uncertain, "out": len(core_out(players))} if uncertain else {}),
-            **({"returning": back} if back else {})}
+            **({"returning": [row for row in back if "minutes_before" not in row]}
+               if any("minutes_before" not in row for row in back) else {}),
+            **({"light_returns": [row for row in back if "minutes_before" in row]}
+               if any("minutes_before" in row for row in back) else {})}
 
 
 def kept_players(stored: Mapping, listed: Iterable[Mapping] | None) -> dict:
     """The stored case players of a team whose flag was left blank, without a player who has come back since."""
-    listed, held = None if listed is None else list(listed), []
-    for player in stored.get("returning", ()):
-        now = refreshed([{"player_group": LONG_ABSENCE, **player}], listed)
-        if returning(now):
-            held.append({**player, "missed_games": now[0]["missed_games"]})
-    return {**{key: value for key, value in stored.items() if key != "returning"},
-            **({"returning": held} if held else {})}
+    listed = None if listed is None else list(listed)
+    output = {key: value for key, value in stored.items() if key not in RETURNS}
+    for name in RETURNS:
+        held = []
+        for player in stored.get(name, ()):
+            now = refreshed([{"player_group": LONG_ABSENCE, **player}], listed)
+            if returning(now):
+                held.append({**player, "missed_games": now[0]["missed_games"]})
+        if held:
+            output[name] = held
+    return output
 
 
 def same_cases(first: Mapping | None, second: Mapping | None) -> bool:
     """Whether two inputs price and read alike, beside the flags and lines. A player stored by name is still the same
     player when a newer list gives his ID."""
     for side in SIDES:
-        for name in ("uncertain", "returning"):
-            ours, theirs = (list((stored or {}).get(side, {}).get(name, ())) for stored in (first, second))
+        for group in (("uncertain",), RETURNS):  # A return that caps and one that does not are the same news.
+            ours, theirs = ([player for name in group for player in (stored or {}).get(side, {}).get(name, ())]
+                            for stored in (first, second))
             if len(ours) != len(theirs):
                 return False
             for player in ours:
@@ -292,8 +359,20 @@ def uncertain_names(stored: Mapping | None) -> str:
     return names(player for side in SIDES for player in (stored or {}).get(side, {}).get("uncertain", ()))
 
 
+def light_text(stored: Mapping | None) -> str:
+    """The first games back that cap nothing, as a note, or an empty text."""
+    return "; ".join(f"{player['athlete_name']} returns after {player['missed_games']} missed games ({player['minutes_before']:.0f} "
+                     "min per game before, no PASS)"
+                     for side in SIDES for player in (stored or {}).get(side, {}).get("light_returns", ()))
+
+
+def return_notes(stored: Mapping | None) -> str:
+    """Every first game back, whether it caps the Q1 lines or not."""
+    return "; ".join(filter(None, (return_text(stored), light_text(stored))))
+
+
 def return_text(stored: Mapping | None) -> str:
-    """"NAME returns after N missed games" for each player back for the first time, or an empty text."""
+    """"NAME returns after N missed games" for each first game back that caps the Q1 lines at PASS, or an empty text."""
     return "; ".join(f"{player['athlete_name']} returns after {player['missed_games']} missed games"
                      for side in SIDES for player in (stored or {}).get(side, {}).get("returning", ()))
 

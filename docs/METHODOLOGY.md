@@ -706,6 +706,23 @@ Both lists use only games on earlier NBA dates.
 
 A status is **Available** (the default), **Uncertain** or **Out**. GTD, Doubtful and Questionable mean Uncertain; Probable counts as Available. A long absence is Out by default until the first game back.
 
+**Changed on 2026-12-30 (v5.7.0), before the first use: missed games and roster changes.**
+
+1. *Missed the last games.* A listed player who missed his team's last two games or more starts as Out. After one missed game he is only marked. The rule was fixed before the count: start as Out from the number of missed games after which at least 60% also miss the next one. Counted on the local seasons 2019-20 to 2026-27, only with games before the date:
+
+   | Missed in a row | Core five, missed the next game too | The eight |
+   |---|---:|---:|
+   | 1 | 50.6% of 4,698 | 52.5% of 8,680 |
+   | 2 | **68.6%** of 1,662 (66.3 to 70.8) | **70.3%** of 3,870 |
+   | 3 | 77.7% of 654 | 78.1% of 2,190 |
+   | 4 or more | 84.9% of 239 | 82.8% of 1,892 |
+
+   This start counts only after the team has been saved, so a team that nobody checked keeps no flag.
+2. *Roster changes.* An entry *Traded*, *Out for the season*, *Out until a date* or *Waived* sets the player to Out in every game from its date on, as soon as it is saved. The team still has to be confirmed as checked. A status chosen in one game wins for that game. The order is: the status chosen in the game, the roster entry, the long absence, the missed games. *Out until a date* ends as Uncertain. A game that has started keeps what it had.
+3. *What stays.* Who belongs to the core five and to the eight, and what a flag means. A core player who was traded still counts as missing until the minutes rule drops him, because the offsets were measured that way on past seasons, trades included. A player who joined adds nothing: he is a note until he has played.
+
+The study is `python -m nba_win_estimator.status_rules_study`.
+
 The flag of a team is the number of its core five who are Out: 0, 1 or 2+. The offsets were fitted on the number of missing core-five players, so no other status enters a price: those of players six to eight are stored for later research, and a long absence never counts as a missing core player.
 
 ### Cases
@@ -727,6 +744,16 @@ The groups are those of the list the statuses were saved with. When the core fiv
 ### First game back
 
 A player of the group Long absences who is Available or Uncertain for his first game back caps every Q1 line of that game at PASS, with the reason *NAME returns after N missed games*. No number changes. The full-game total keeps its tier and shows the same words as a warning. From the second game on there is only a note.
+
+**Changed on 2026-12-30 (v5.7.0), for lines stored from this version on.** The cap applies only when the player averaged at least 24 minutes over his last 10 appearances before the absence. For the others the grade stays and the return is a note. The limit was fixed before the count. A list from an earlier version does not hold these minutes, so there the cap stays. On the local seasons:
+
+| | At least 24 minutes before | Fewer |
+|---|---:|---:|
+| Returns, 2019-20 to 2026-27 | 266 | 38 |
+| Minutes in the first game back, mean and median | 23.1 and 23.0 | 16.3 and 16.0 |
+| Q1 error of his team's points, 2021-22 to 2025-26 | 4.87 (188 returns) | 4.06 (26 returns) |
+
+In ordinary games the same error is 4.68 (5,914 team-games). The lighter group minus ordinary games is −0.62 points (−2.08 to 1.01), and for the Q1 total −0.31 (−2.19 to 1.77). So the lighter group shows no larger error, which was the condition for the new rule. It is small: 26 games cannot exclude an error up to about a point larger.
 
 No points are added for a return. The Stage 8a study, run by the [availability protocol](AVAILABILITY_PROTOCOL.md), found no stable error of the ensemble in such games (120 and 57 team-games), and its correction by player value overshot.
 
@@ -780,7 +807,21 @@ A line's return depends on the result of each game, which is mostly noise. Sever
 
 ### Records
 
-Closing lines are typed in the app from tipoff until 7 days after it, and refused outside that window. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A closing line belongs to the game by its date and teams, so a new tipoff on the same date keeps it. A typed value equal to the latest revision is unchanged, however long ago it was stored; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
+Closing lines are typed in the app from tipoff until 7 days after it, or fetched by Daily Update in the same window ([below](#closing-lines-from-a-source)), and refused outside it. Import Market Lines, and Daily Update with it, records them in the append-only journal table `closing_lines` (journal schema 5): one row per fixture, market and revision, with the line, source `manual`, the recording time in UTC and the fixture identity. A closing line belongs to the game by its date and teams, so a new tipoff on the same date keeps it. A typed value equal to the latest revision is unchanged, however long ago it was stored; a new value is a new revision, and CLV uses the latest one. The priced-line rules are unchanged: a line typed after tipoff is still stored as late and PASS and is left out.
+
+### Closing lines from a source
+
+*Added on 2026-12-30 (v5.7.0), before the first value was stored.* Daily Update can fetch the closing lines by itself from [OddsPapi](https://oddspapi-v4.mintlify.site/en/docs/). It is off until a read-only check has passed and the maintainer switches it on.
+
+- **Reference bookmaker: Pinnacle** (`pinnacle+30`), the sharpest market that the source covers. It was fixed before the first value and is never chosen by results. The line of the maintainer's own bookmaker is stored beside it as a description and is never read.
+- **Which price.** The last prices of both sides that were set before the real tipoff, or before the planned one when the source does not know the real one. A price from the tipoff or later is live and never used. A line counts only while both sides could be bet. A market whose last price was taken down more than 60 minutes before the tipoff has no closing line.
+- **The main line** is the one whose two odds are closest to each other, among the lines that could be bet until the last minute.
+- **Which game.** Both teams, the date in US Eastern time and a tipoff within 3 hours must agree, and exactly one game may fit. In any doubt nothing is taken.
+- **Which games are asked for.** Those that tipped off within the last 7 days and have a priced line without a closing line, A and B first, then the oldest, on at most three days each. An answer that is missing or unreadable for one game leaves the others alone. While the file that holds the start date cannot be read, no line enters a reading. 50 requests of the month stay in reserve.
+- A closing line typed by hand wins and is never replaced. Each row stores its source, bookmaker, price time and both odds.
+- Handicap and winner prices of the same answer go to `data/market/market.sqlite3`. They are used only by the [trial records](RARE_SITUATIONS_PROTOCOL.md).
+
+**Start of counting.** *Changed on 2026-12-30 (v5.7.0), when no closing line had been recorded and no result had been seen.* The readings below and those of [My bets](#real-chance) ask for a closing line of at least 80% of the A and B lines or start at the first hundred. Lines from the months without any closing line would refuse them for good. So once the automatic step is switched on, only lines from the next NBA date on count, for all three groups of My bets and for the pre-registered reading. The date is stored at the first switch-on and never moved, also when the step is switched off and on again. Without a start date every line counts, as before. The 80%, the 100 lines and the intervals stay. The other rows of the table describe all lines, as before.
 
 ### Evaluation
 
@@ -829,7 +870,8 @@ Every other row is descriptive. With 4 markets, 3 rules, 4 segments and 2 data s
 
 ### Limitations
 
-- The closing lines are typed by hand from one bookmaker, so they carry entry errors and that bookmaker's own margin and timing. The recording time is stored but not modelled, and nothing checks that a value is the true last pregame line.
+- A fetched closing line is that of another bookmaker than the one of the priced line. A constant difference between the two would enter the CLV of every line in the same direction as the side it favours.
+- The closing lines typed by hand come from one bookmaker, so they carry entry errors and that bookmaker's own margin and timing. The recording time is stored but not modelled, and nothing checks that a value is the true last pregame line.
 - Lines are stored at the default odds, and no odds are recorded for the closing line. CLV is therefore in points, not in probability or price; a move across a frequent total, such as from 219.5 to 220.5, counts the same as any other one-point move.
 - Q1 lines are fewer and their markets thinner, so their CLV is noisier.
 - A positive CLV shows agreement with later market movement, not profit. A line that beats the close still loses money if the bookmaker's margin is larger than the edge.
@@ -840,7 +882,7 @@ The page My bets says what is worth betting tonight and keeps the coupons that w
 
 ### Real chance
 
-The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides:
+The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides (for typed odds see below):
 
 `chance = 0.5 + d × move`
 
@@ -855,7 +897,11 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 - For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
 - Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
 
-Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
+*Changed on 2026-12-30 (v5.7.0):* when both odds of the priced line were typed on Inputs, the usual odds are those that two equal sides would have at the same margin, `2 / (1/over + 1/under)`.
+
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals use the same start when I typed the odds of the picked side for that very line; at the stored default odds they start at 0.5. The numbers stored with a coupon are those of the proposal.
+
+*Changed on 2026-12-30 (v5.7.0):* before, no real odds were known when a proposal was made. With typed odds a start of 0.5 would propose a side only because the bookmaker gives it less than one half: at 2.20 against 1.65 its chance without the margin is 42.9%. The start is never above 0.5, so this rule only removes or lowers bets. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 

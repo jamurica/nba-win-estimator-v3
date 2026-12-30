@@ -10,7 +10,9 @@ from nba_win_estimator import (
     closing_lines,
     line_value,
     matchups_store,
+    odds_step,
     promised,
+    rare,
 )
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.input_wizard import number
@@ -21,9 +23,9 @@ from nba_win_estimator.matchups_live import MIN_EVALUATED
 from nba_win_estimator.player_status import MIN_PLAYERS
 
 current = ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, kept, clv, win, comparison, history, player_tab = st.tabs(
+market, q1, kept, clv, win, comparison, history, player_tab, winner_tab, rare_tab = st.tabs(
     ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History",
-     "Players"])
+     "Players", "Winner (Test)", "Rare situations"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -226,6 +228,9 @@ with clv:
     if ui.available(evaluation):
         primary = next((row for row in evaluation.rows if row.get("primary") == "Yes"), None)
         st.info(f"{_primary_text(primary)}\n\n{_needed_text()}", icon=":material/flag:")
+        if start := odds_step.start_date(ui.market_entries(current)[0]):
+            st.caption(f"The reading counts the A and B lines from NBA date **{start}**, the first date after the automatic closing lines "
+                       "were switched on. The tables below describe every line.")
         left, middle, right = st.columns(3)
         with left:
             status = _choice("Data status", evaluation.rows, "data_status", "Fresh", key="clv_status")
@@ -372,3 +377,78 @@ with player_tab:
                    + "The last forecast saved before each tipoff, for players who played. A smaller error is better. A "
                      "player with fewer than five games this season has the average of his last 82 games instead. In a "
                      "game with an uncertain teammate the case where he plays counts. No betting rule follows from this.")
+
+with winner_tab:
+    st.markdown("**Is our win chance better than the bookmaker's?** A test without stakes, apart from every other count of the program.")
+    summary = ui.table("winner_evaluation")
+    if ui.available(summary):
+        chances = ui.rows_where(summary, part="chances")
+        every = number(next((row.get("games") for row in chances if row.get("version") == rare.ALL), None)) or 0
+        st.metric("Finished games with the odds of both teams", f"{every:.0f}", width="content")
+        ui.show(chances, {
+            "version": "Games", "games": "Count", "our_log_loss": "Log loss, ours", "book_log_loss": "Log loss, bookmaker",
+            "log_loss_difference": "Ours less bookmaker", "log_loss_low": "99% low", "log_loss_high": "99% high", "our_brier": "Brier, ours",
+            "book_brier": "Brier, bookmaker", "brier_difference": "Ours less bookmaker, Brier", "brier_low": "Brier 99% low",
+            "brier_high": "Brier 99% high", "note": "Note",
+        }, formats={"games": ui.COUNT, **{name: "%.4f" for name in ("our_log_loss", "book_log_loss", "our_brier", "book_brier")},
+                    **{name: "%+.4f" for name in ("log_loss_difference", "log_loss_low", "log_loss_high", "brier_difference", "brier_low",
+                                                  "brier_high")}},
+            key="winner_chances", alt="Log loss and Brier score of our chance and the bookmaker's on the same games")
+        st.caption("Lower is better, so a negative difference favours our chance. Both use what was known before tipoff: the last ensemble "
+                   "forecast and your last odds, with the margin removed. The 99% interval is the wider of two, by NBA date and by 14-day "
+                   "block; it needs 20 dates and 3 blocks.")
+        st.markdown("**The paper record**: one unit on every side with that EV, at your last odds before tipoff")
+        ui.show(ui.rows_where(summary, part="paper"), {
+            "row": "Sides", "version": "Games", "bets": "Bets", "won": "Won", "our_chance": "Our chance", "book_chance": "Bookmaker's chance",
+            "real_share": "Really won", "profit": "Profit, units", "mean_profit": "Profit per unit", "note": "Note",
+        }, formats={"bets": ui.COUNT, "won": ui.COUNT, "our_chance": ui.PROBABILITY, "book_chance": ui.PROBABILITY,
+                    "real_share": ui.PROBABILITY, "profit": "%+.2f", "mean_profit": "%+.3f"},
+            key="winner_paper", alt="The paper record of the winner test by EV and by Clean and Check games")
+        st.caption(f"No conclusion below {rare.WINNER_GAMES} games, for each version apart. Clean games had none of the known reasons why our "
+                   "forecast may be wrong. In older data only about one game in six was Clean.")
+    games = ui.table("winner_games")
+    if ui.available(games, quiet=True):
+        with st.expander(f"Winner test by game ({len(games.rows)})"):
+            ui.show(games.rows, {
+                "game_date": "NBA date", "matchup": "Game", "home_odds": "Odds home", "away_odds": "Odds away", "home_chance": "Our chance home",
+                "book_home_chance": "Bookmaker's chance home", "ev_home": "EV home", "ev_away": "EV away", "verdict": "Our error?",
+                "reasons": "Why", "winner": "Winner", "closing_home_odds": "Closing odds home", "closing_away_odds": "Closing odds away",
+            }, formats={"home_odds": ui.ODDS, "away_odds": ui.ODDS, "home_chance": ui.PROBABILITY, "book_home_chance": ui.PROBABILITY,
+                        "ev_home": "%+.3f", "ev_away": "%+.3f", "closing_home_odds": ui.ODDS, "closing_away_odds": ui.ODDS},
+                key="winner_games")
+
+with rare_tab:
+    st.markdown("**Three rare situations, recorded without stakes.** The rules were fixed before the first case and are never tuned.")
+    st.markdown("- **R1**: your total is at least 1.5 points from the market line; the side it favours at your odds.\n"
+                "- **R2**: the same for the handicap.\n"
+                f"- **R3**: the winner at odds of {rare.LONG_ODDS:.2f} or more while our fair odds are {rare.FAIR_ODDS:.2f} or less.")
+    summary = ui.table("rare_evaluation")
+    if ui.available(summary):
+        def _reading(row: dict) -> str:
+            text, low, high = row.get("reading") or "", number(row.get("reading_low")), number(row.get("reading_high"))
+            count, following = number(row.get("reading_cases")) or 0, number(row.get("next_reading_cases")) or 0
+            if count:
+                interval = f", {low:+.2f} to {high:+.2f}" if low is not None and high is not None else ""
+                return f"{text} at {count:.0f} cases{interval}; next at {following:.0f}"
+            return f"{text}: {number(row.get('with_close')) or 0:.0f} of {following:.0f} cases with a closing value"
+
+        ui.show([{**row, "reading": _reading(row)} for row in summary.rows], {
+            "rule": "Rule", "name": "Situation", "cases": "Cases", "won": "Won", "lost": "Lost", "push": "Push", "needed": "Needed",
+            "mean_profit": "Profit per unit", "with_close": "With closing value", "mean_movement": "Movement toward the side", "unit": "In",
+            "reading": "Reading", "open": "Open", "not_checked": "Not checked",
+        }, formats={**{name: ui.COUNT for name in ("cases", "won", "lost", "push", "with_close", "open", "not_checked")},
+                    "needed": ui.PROBABILITY, "mean_profit": "%+.3f", "mean_movement": "%+.2f"},
+            key="rare_summary", alt="Cases, results and the movement of the closing line for each rare situation")
+        st.caption(f"The conclusion comes only from the movement of the closing line toward the side, read at {rare.READ_EVERY}, "
+                   f"{2 * rare.READ_EVERY}, {3 * rare.READ_EVERY}... cases. Because three rules are tested, the interval is wider: 99.67% instead "
+                   "of 99%, the wider of the one by NBA date and the one by 14-day block. Without closing values there are only counts. A rule "
+                   "never becomes a proposal by itself.")
+    found = ui.table("rare_cases")
+    if ui.available(found, quiet=True):
+        with st.expander(f"The cases ({len(found.rows)})"):
+            ui.show(found.rows, {
+                "rule": "Rule", "game_date": "NBA date", "matchup": "Game", "side": "Side", "my_line": "Your line", "market_line": "Market line",
+                "odds": "Odds", "default_odds": "Default odds", "fair_odds": "Our fair odds", "state": "State", "result": "Result",
+                "profit": "Profit", "closing": "Closing value", "movement": "Movement",
+            }, formats={"my_line": ui.POINTS, "market_line": ui.POINTS, "odds": ui.ODDS, "fair_odds": ui.ODDS, "profit": "%+.2f",
+                        "closing": "%.1f", "movement": "%+.1f"}, key="rare_cases")

@@ -14,10 +14,11 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 
 | ✓ | Task | Page | Operation |
 |---|---|---|---|
+| ☐ | Read the evening list: it names only what is still missing | Today, Operations | – |
 | ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
 | ☐ | Check the slate banner and that no row says *Stale* | Today | – |
 | ☐ | Enter the total lines, Q1 lines and the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
-| ☐ | After tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
+| ☐ | Only while the automatic closing lines are off or failed: after tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
 | ☐ | If you bet: record every coupon you placed, winners and losers alike | My bets | – |
 
@@ -29,6 +30,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Check freshness, completeness and open conflicts | Data status | – |
 | ☐ | Read the settled lines, Q1 lines, CLV and calibration | Evaluation | – |
 | ☐ | Read Training Readiness, the promotion gates, the ensemble gate and the drift warnings | Data status, Models | – |
+| ☐ | Read the roster changes in force and end those that are over | Inputs → Roster changes | – |
 | ☐ | If you bet: confirm the balance on Sunday | My bets → Portfolio | – |
 | ☐ | Make a backup | Operations | 9 Backup Database |
 
@@ -47,7 +49,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ✓ | Task | When | Operation |
 |---|---|---|---|
 | ☐ | Make sure the code knows the new season's calendar | Before opening night | Code update (section 5) |
-| ☐ | Back up, then check the API key | Preseason | 9, 11 |
+| ☐ | Back up, then check the API key and the closing line source | Preseason | 9, 11, Check Closing Line Source |
 | ☐ | Expect wide intervals and *Preliminary* rows | Opening weeks | – |
 | ☐ | Expect no Q1 forecasts for play-in and playoff games | From the play-in | – |
 | ☐ | Refit and archive (a methodology decision) | Offseason | 6, 12, 13, 16, 17 |
@@ -64,7 +66,7 @@ The full routine, with screenshots, is in the app guide: [The daily routine](USE
 3. **Inputs**, game by game: mark who is *Out* or *Uncertain*, tick **Absences checked** for each team, enter the total line and Q1 lines, **Save and next**. GTD, Questionable and Doubtful all mean *Uncertain*.
 4. **Import now**. *Not imported yet* should be empty afterwards.
 5. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
-6. After tipoff, enter the closing lines and **Import now** again. You have 7 days.
+6. Closing lines: with the [automatic step](#the-closing-line-source) on, Daily Update fetches them. Otherwise enter them after tipoff and **Import now** again. You have 7 days.
 7. **Matchups**, if you want the players: the forecasts are saved by Daily Update and again by **Import now**.
 8. Next day, Daily Update settles yesterday's games. Anything without a result appears on **Results**.
 
@@ -346,6 +348,23 @@ The player forecasts come from one file per season, `data/matchups/model/player-
 - **What it needs.** The stored player box scores of the earlier seasons, `data/q1/`. If a season is missing, nothing is built, the page names the season, and Daily Update stays Success.
 - **Next season.** The settings, the spread of each statistic, the statistics with a range and the chances of a blowout are fixed in the code (`matchups_player_model.py`, `matchups_live.py`) with the numbers of the study. A new season needs the study run again, which is a methodology decision and a code update. Until then Matchups saves nothing for the new season.
 
+### The closing line source
+
+The step is off until you switch it on. What you do once:
+
+1. Create a free account at <https://oddspapi.io> and copy the key.
+2. Save it as a Windows user variable. In PowerShell: `[Environment]::SetEnvironmentVariable('ODDSPAPI_API_KEY', (Read-Host 'Key'), 'User')`. Then close the app and start it again.
+3. Operations → Maintenance → **Check Closing Line Source**. It uses at most 5 requests and says what it found.
+4. Settings → **Closing lines by themselves**: your own bookmaker if you like, the switch, Save.
+
+What to know:
+
+- The free plan has 250 requests a month, counted anew on the first day of the month. A normal month needs about 30: one per Daily Update that has games to ask for. The price history itself is not counted.
+- The count is read from the source before anything is asked. The step stops 50 requests before the limit and says how many games are left.
+- A game is asked for on at most three days, within 7 days of its tipoff. Then the status line of the update names it once, and you can still type its lines.
+- If a later check fails, the step is off until a check passes again. The start date and the stored lines stay.
+- **Never** change the reference bookmaker because of a result. It is fixed in the code (`REFERENCE` in `odds_source.py`), and another one is a methodology decision. [Closing lines from a source](METHODOLOGY.md#closing-lines-from-a-source)
+
 ## 5. Season calendar
 
 The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 2026-12-11, last regular-season day 2027-04-11, play-in from 2027-04-13, playoffs from 2027-04-17. Daily Update accepts today or tomorrow from opening night through 2027-07-01 and refuses other dates with *Select today or tomorrow on the verified NBA Eastern calendar*.
@@ -430,6 +449,9 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *Not written, because another program has it open: …* | Another program, often Excel, holds an export file. The operation tried again for a few seconds and at its end. Forecasts, lines and results are in the journal; only this file still shows the earlier state | Close the file there, then run the operation again |
 | *Backup saved … but it is not complete* | A registered model file is missing or damaged in `data/models/v32` | Copy the named file back from an earlier backup, then run **9 Backup Database** again. The forecasts of that model stay unavailable until then |
 | *Backup saved … but it is not complete* and *bets/bets.sqlite3: not saved* | The file of My bets is damaged or busy. Everything else is in the backup | Run **9 Backup Database** again. If it repeats, restore the bets file from an earlier backup: [My bets only](#my-bets-only) |
+| The status line says that closing lines were not fetched | Only this last step failed; the message ends with the reason. The forecasts are complete | Nothing at first: the next Daily Update tries again within 7 days. If it repeats, see [The closing line source](#the-closing-line-source) |
+| The evening list says that an entry of **Roster changes** ended | The player was marked Out and played | Check the entry on Inputs → Roster changes; enter it again if it was the box score of another game |
+| *Backup saved … but it is not complete* and *market/market.sqlite3: not saved* | The file with your odds, market lines, marks and roster changes is damaged or busy | Run **9 Backup Database** again. If it repeats, move the file aside and copy the one of an earlier backup back, as for [My bets only](#my-bets-only) with the folder `market` |
 | My bets says *The bets file is busy* | Another tab, a backup or a sync program holds the file for a moment. Nothing was saved | Wait a few seconds and save again |
 | My bets says *The bets file … could not be used* | The file was cut off or changed by another program. Nothing is written to it any more | [My bets only](#my-bets-only) |
 | My bets says *… was written by a newer version of the app* | You went back to older code | Return to the newer code. The file is left as it is |
@@ -485,7 +507,7 @@ The same entry lets the finished season pass its check next summer (*Season … 
 
 | Backup | When | Where | Contains |
 |---|---|---|---|
-| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); `bets/bets.sqlite3`, your coupons, payments and confirmed balances, if you use My bets; `matchups/matchups.sqlite3`, the saved player forecasts and your player lines; and `receipt.json` with the SHA-256 of every file |
+| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); `bets/bets.sqlite3`, your coupons, payments and confirmed balances, if you use My bets; `matchups/matchups.sqlite3`, the saved player forecasts and your player lines; from v5.7.0 `market/market.sqlite3`, your odds, market lines, marks and roster changes; and `receipt.json` with the SHA-256 of every file |
 | Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code. `pre_statuses` is the journal before its first player status; going back to v5.2.1 does not need it |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
@@ -516,11 +538,13 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    Move-Item "$data\inputs" "$aside\inputs"
    if (Test-Path "$data\bets") { Copy-Item "$data\bets" "$aside\bets" -Recurse }
    if (Test-Path "$data\matchups") { Copy-Item "$data\matchups" "$aside\matchups" -Recurse }
+   if (Test-Path "$data\market") { Copy-Item "$data\market" "$aside\market" -Recurse }
    $restoreBets = $false   # $true also takes My bets back to the backup
    $restoreMatchups = $false   # $true also takes the player forecasts and lines back
+   $restoreMarket = $false   # $true also takes your odds, market lines, marks and roster changes back
    ```
 
-   **My bets** has a file of its own, `data/bets/bets.sqlite3`. It does not depend on the journal, so restoring the journal is no reason to lose the coupons you typed since. Leave `$restoreBets` at `$false` unless the bets file itself is damaged. The same holds for `data/matchups/matchups.sqlite3` and `$restoreMatchups`.
+   **My bets** has a file of its own, `data/bets/bets.sqlite3`. It does not depend on the journal, so restoring the journal is no reason to lose the coupons you typed since. Leave `$restoreBets` at `$false` unless the bets file itself is damaged. The same holds for `data/matchups/matchups.sqlite3` and `$restoreMatchups`, and for `data/market/market.sqlite3` and `$restoreMarket`.
 
    The journal moves together with a `forecast_ledger.sqlite3-journal`, if there is one. **Never leave that file beside a restored journal**: SQLite would play it into the restored file and bring back the state you are replacing. The test showed exactly that. Moved together, the pair stays consistent and can be opened later.
 4. **Copy the backup back:**
@@ -541,6 +565,11 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
        New-Item -ItemType Directory -Force "$data\matchups" | Out-Null
        Copy-Item "$backup\matchups\matchups.sqlite3" "$data\matchups"
    }
+   if ($restoreMarket -and (Test-Path "$backup\market\market.sqlite3")) {
+       Remove-Item "$data\market\market.sqlite3*"   # a copy is in $aside
+       New-Item -ItemType Directory -Force "$data\market" | Out-Null
+       Copy-Item "$backup\market\market.sqlite3" "$data\market"
+   }
    ```
 
    Model files trained after the backup stay in `data/models/v32/artifacts` but are not in the restored `registry.json`, so they are neither listed nor used. Leave them. Without `data/inputs` no operation runs, because no input source is chosen; that is why an older backup takes the current inputs back.
@@ -551,6 +580,7 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
    foreach ($file in $receipt.sha256.PSObject.Properties) {
        if ($file.Name -like 'bets/*' -and -not $restoreBets) { continue }   # you kept the present one
        if ($file.Name -like 'matchups/*' -and -not $restoreMatchups) { continue }
+       if ($file.Name -like 'market/*' -and -not $restoreMarket) { continue }
        $restored = if ($file.Name -like 'forecast_ledger.sqlite3/*') { "$data\exports\current\forecast_ledger.sqlite3" }
                    else { Join-Path $data $file.Name }
        $hash = if (Test-Path -LiteralPath $restored) { (Get-FileHash -LiteralPath $restored -Algorithm SHA256).Hash.ToLower() } else { 'missing' }
@@ -578,6 +608,17 @@ Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
 $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
+
+### Going back from v5.7.0 to v5.6.0
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.6.0 (`6cbdaf9`), and start the app again. The journal, the models and every file keep their format. v5.6.0 does not read `data/market`, leaves it as it is and does not copy it in **9 Backup Database**, so copy that folder yourself first. While it runs:
+
+- your odds, market lines, marks and roster changes have no effect, so a player who is out for the season has to be marked Out in every game;
+- no closing line is fetched. Those already stored stay and count there too, but without the start date: the 80% rule then looks at all old A and B lines;
+- a coupon on the winner shows as *Full game: Over 0.5* and stays open. Do not settle it by hand there. v5.7.0 shows and settles it again;
+- a return after a long absence caps every Q1 line at PASS again, for new lines.
+
+To return: close the app, `git switch main`, and run Daily Update.
 
 ### Going back from v5.6.0 to v5.5.0
 
@@ -677,6 +718,7 @@ Keep them until you are sure you will not go back. Lines, flags and settings tha
 - `data/inputs/`: what you entered;
 - `data/bets/`: your coupons, payments and confirmed balances. They exist nowhere else;
 - `data/matchups/matchups.sqlite3`: your player lines and the player forecasts as they were before each game. They cannot be made again;
+- `data/market/market.sqlite3`: your odds, market lines, marks, roster changes and the start date of the closing-line counts. They exist nowhere else;
 - `data/backups/`, above all the `pre_*` journal copies.
 
 ## 8. Reference
@@ -687,7 +729,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 
 | # | Operation | Code | What it does | API | Typical duration | Start | When |
 |---:|---|---|---|---|---|---|---|
-| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared | About 1 request | 10–25 s | One click, today or tomorrow | Every day |
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared. When switched on, it then fetches closing lines from OddsPapi | About 1 request, and about 1 counted request to OddsPapi | 10–25 s | One click, today or tomorrow | Every day |
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
@@ -695,7 +737,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 6 | Train New Model | `train` | Trains a v3.2 Ridge candidate | None | Not logged | Step: optional reason | Training threshold reached |
 | 7 | Evaluate Models | `evaluate` | Offline comparison of rating variants and refit policies under `data/exports/v32` | None | Not logged | One click | Review due |
 | 8 | Change Active Model | `model` | Activates a Ridge candidate that passes the promotion gate, or an ensemble Candidate whose gate passed; `ROLLBACK`; `ROLLBACK SHADOW`; `ROLLBACK SHADOW WITHOUT Q1` | None | Not logged | Model, reason, CONFIRM | Gate passes |
-| 9 | Backup Database | `backup` | Verified copy of the journal, models, inputs, My bets and Matchups, with checksums | None | Under 1 s | One click | Weekly and before changes |
+| 9 | Backup Database | `backup` | Verified copy of the journal, models, inputs, My bets, Matchups and the market file, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
 | 11 | Check API Key | `key` | Says whether the key is set; no request | None | Instant | One click | Key problems, new season |
 | 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: recipe, optional reason, a tick when games are left out or a Candidate is replaced | Ensemble threshold reached; back up first; one verdict per season |
@@ -705,6 +747,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline*, a tick when results were corrected | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
+| – | Check Closing Line Source | `odds-check` | Asks OddsPapi whether it has the finished games, tipoff times, markets and bookmakers the program needs; writes nothing to the journal | At most 5 requests to OddsPapi | A few seconds | One click | Before the automatic step is switched on, and when it keeps failing |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
 
 "Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd`; Full Data Refresh asks for FULL in the console.
@@ -724,6 +767,8 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings. Append-only: a correction is a new revision. Written only by the app's pages My bets and Settings, never by an operation. Private; made with the first thing you save |
 | `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. It grows by about 30 KB for each saved version of a game, so to some tens of MB in a season. Written by Daily Update, by Import Q1 Inputs and by the page |
 | `data/matchups/model/` | The player model of the season, `player-model-<season>-*.npz`, and its unfinished steps while it is being built. It can be built again from the box scores |
+| `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
+| `data/exports/current/winner_evaluation.csv`, `winner_games.csv`, `rare_evaluation.csv`, `rare_cases.csv`, `season_players.csv`, `games_ahead.csv` | The winner test, the rare situations, the players of the season by team and the next dates with games. From v5.7.0 |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
 | `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
 | `data/backups/` | Backups (section 7) |
@@ -764,6 +809,8 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Q1 | Q1 promotion minimum games (N) | 300 | 100–5000 |
 | Q1 | Q1 non-inferiority margin (M) | 0.05 points | 0.01–0.50 |
 | Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
+| Closing lines by themselves | Fetch closing lines in Daily Update | Off | On only after the check has passed. Kept in the market file |
+| Closing lines by themselves | Your own bookmaker | None | None, STS, Superbet, Fortuna. A description only |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
@@ -790,6 +837,13 @@ New line revisions store the odds and thresholds in force when they are imported
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
 | My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage), with the interval of the CLV reading; and at 100, 200, 300… pairs, with a two-sided 99% interval of 2,000 resamples of whole games, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
+| Start as Out after missed games | From 2 games in a row; 1 is only a mark |
+| PASS after a long absence | At least 24 minutes per game over the last 10 appearances before an absence of 10 games or more; otherwise a note |
+| Line radar | From 1.5 points between your line and the market line, at most 10 minutes apart; both checked from 3 points |
+| Odds pair to look at again | Implied chances that add up to less than 1.00 or more than 1.15 |
+| Winner test | Rows EV > 0 and EV ≥ 10%; Clean and Check apart; no conclusion below 300 games each |
+| Rare situations | R1 and R2 from 1.5 points, R3 odds ≥ 5.00 with our fair odds ≤ 3.50; read at 50, 100, 150… cases with a closing value, 99.67% interval, at least 20 dates and 3 blocks |
+| Closing lines from the source | Games of the last 7 days, at most 20 per run and 3 days per game; 50 requests a month in reserve; the last price before the real tipoff, not older than 60 minutes |
 | Matchups, player forecasts | From 20 expected minutes and 10 games; the model is built in at most 40 s per Daily Update; no conclusion on Evaluation below 500 player-games; first reading of the player lines at 100 pairs |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
@@ -803,7 +857,12 @@ New line revisions store the odds and thresholds in force when they are imported
 - **Possible lineups** (Inputs, Today → Game detail): an uncertain core player plays or does not. The stored forecast is the case where he plays, a convention and not a measured rate. The grade uses the worst case. [Player statuses in Q1 prices](METHODOLOGY.md#player-statuses-in-q1-prices)
 - **Withdrawn** (Today → Game detail): a flag 0, 1 or 2+ was typed over the statuses of the team. They count nowhere from then on.
 - **depends on NAME**: the grade would be higher if the uncertain player certainly played.
-- **NAME returns after N missed games**: the first game back after a long absence. Every Q1 line of the game is PASS; the full-game total keeps its grade with a warning.
+- **NAME returns after N missed games**: the first game back after a long absence of a player who averaged at least 24 minutes before it. Every Q1 line of the game is PASS; the full-game total keeps its grade with a warning.
+- **PASS (over)**: no bet. The model leans to the over, not clearly enough for a grade.
+- **EV at your odds**: the cautious EV of the stored signal at the odds you typed. The grade stays that of the default odds.
+- **Clean and Check** (Today → Winner, Game detail): whether one of the known reasons holds why our forecast may be wrong. Clean is no recommendation.
+- **Suggested stake: 0 PLN** (My bets): no edge is confirmed. It is the normal answer, not an error.
+- **Out by the missed games, not touched by you**: the default after two missed games. It counts only once the team is saved as checked.
 - **Current bias missing** means fewer than 30 settled games in the last 30 NBA dates; the season prior prices the line alone. Normal in the opening weeks.
 - **Fair odds** are 1 / P of the issued win probability, with no bookmaker margin and no recalibration. In 2025–26 the probability was over-confident at the extremes: where it gave the home team 0.90 to 1.00, the home team won 0.82 of those games. **Fair odds for big favourites are too short.** The reliability chart on Evaluation → Win probability shows the live picture.
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)

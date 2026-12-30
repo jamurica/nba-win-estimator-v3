@@ -1,4 +1,4 @@
-"""Settings: training, total-line pricing, Q1 pricing and the Q1 gate, the links of the app and my weekly limit.
+"""Settings: training, pricing, the Q1 gate, the links of the app, my weekly limit and the closing lines by themselves.
 
 Each block is saved on its own with the validators the control panel applies; a blank field uses the default. The
 weekly limit of My bets is kept in the bets file, because versions before that page would drop it from the settings.
@@ -9,7 +9,13 @@ from collections.abc import Mapping
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs, bets_store
+from nba_win_estimator import (
+    app_inputs,
+    bets_store,
+    market_store,
+    odds_source,
+    odds_step,
+)
 from nba_win_estimator.app import notes, portfolio, ui
 from nba_win_estimator.bias_pricing import CREDIBLE_LEVEL, MIN_GAMES
 from nba_win_estimator.current_data import SUPPORTED_SEASON
@@ -182,4 +188,44 @@ with st.form("settings_form_bets", border=True):
             ui.errors_box("Nothing was saved", [str(error)])
         else:
             st.session_state["settings_notice"] = f"The weekly limit is {percent:g}% of the capital."
+            st.rerun()
+
+with st.container(border=True):
+    st.subheader("Closing lines by themselves")
+    entries, problem = ui.market_entries(current)
+    if problem:
+        st.error(problem)
+    st.markdown("After its forecasts, Daily Update can fetch the closing lines of finished games from OddsPapi, a free source, up to 7 days "
+                f"after tipoff. The number that counts is always that of **{odds_source.REFERENCE_NAME}**; a line you typed yourself wins. "
+                "The switch opens only after the check of the source has passed.")
+    checked, on = odds_step.check_of(entries), odds_step.switched_on(entries)
+    if not checked:
+        st.info("1. Create a free account at OddsPapi.\n2. Save the key as the Windows user variable `" + odds_source.KEY_ENV + "`.\n"
+                "3. Run **Check Closing Line Source** on Operations, under Maintenance.", title="Not checked yet", icon=":material/key:")
+    else:
+        (st.success if checked.get("passed") else st.warning)(
+            "\n".join(f"- {line}" for line in checked.get("lines", ())),
+            title=f"The check of {str(checked.get('at_utc') or '')[:10]} {'passed' if checked.get('passed') else 'did not pass'}")
+    locked = not state.writable or bool(problem)
+    book = str(market_store.setting(entries, odds_step.OWN_BOOK, "") or "")
+    chosen = st.selectbox("Your own bookmaker, stored beside it as a description", list(odds_source.OWN_BOOKS),
+                          index=list(odds_source.OWN_BOOKS).index(book) if book in odds_source.OWN_BOOKS else 0,
+                          format_func=odds_source.OWN_BOOKS.get, key="setting_closing_book", disabled=locked, width=420)
+    wanted = st.toggle("Fetch closing lines in Daily Update", value=on, key="setting_closing_switch",
+                       disabled=locked or not (checked.get("passed") or on))
+    start = odds_step.start_date(entries)
+    if start:
+        st.caption(f"Closing lines count from NBA date **{start}**. This date was stored when the step was first switched on and never moves.")
+    else:
+        st.caption("When you switch it on for the first time, counting starts on the next NBA date, for My bets and for the reading on "
+                   "Evaluation. That date is stored once and never moves.")
+    if st.button("Save the closing lines settings", type="primary", icon=":material/save:", key="setting_closing_save", disabled=locked):
+        try:
+            changes = [market_store.setting_change(entries, odds_step.OWN_BOOK, chosen)] if chosen != book else []
+            changes += odds_step.switch_changes(entries, wanted, ui.now()) if wanted != on else []
+            market_store.save(market_store.store_path(current.data_dir), changes, now=ui.now())
+        except (market_store.MarketError, OSError) as error:
+            ui.errors_box("Nothing was saved", [str(error)])
+        else:
+            st.session_state["settings_notice"] = f"Saved. Daily Update {'fetches' if wanted else 'does not fetch'} closing lines."
             st.rerun()
