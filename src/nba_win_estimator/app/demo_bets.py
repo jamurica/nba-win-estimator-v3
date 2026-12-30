@@ -16,6 +16,7 @@ from .. import bets_store
 from ..bets_store import Change, Entry
 from ..current_data import LEAGUE_ZONE
 from ..freshness import FRESH_DATA
+from ..market_values import WINNER
 from ..v40_daily_view import WARSAW
 from . import portfolio, proposal
 from .coupons import (
@@ -23,6 +24,7 @@ from .coupons import (
     OWN,
     PROGRAM,
     REFUNDED,
+    WINNER_LINE,
     Coupon,
     Leg,
     Scores,
@@ -196,7 +198,9 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
         elif action < 0.70 and graded:
             leg, _, odds, stored = graded[0]
             coupon(leg, 800, odds, stored + timedelta(minutes=30), origin=FUN)
-    # A double of my own, taxed, and a coupon on the game that was not played.
+    # A test on the winner, settled from the final score, and a double of my own, taxed, and a coupon on the game that was not played.
+    tested = next(row for row in lines[nights[-9]] if row[0].market == "full")
+    coupon(replace(tested[0], market=WINNER, side="AWAY", line=WINNER_LINE), 400, 3.1, tested[3] + timedelta(hours=1), origin=OWN)
     pair = [row for row in lines[nights[-12]] if row[0].market == "full"][:2]
     coupon([row[0] for row in pair], 500, 1.85 ** 2 * 0.88, pair[-1][3] + timedelta(hours=1), origin=OWN)
     game = scores.fixtures[POSTPONED]

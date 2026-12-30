@@ -5,15 +5,15 @@ import Streamlit.
 """
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .. import game_notes, market_values, rare, roster
 from ..game_notes import Side
-from ..market_store import IDENTITY, Entry
+from ..market_store import IDENTITY, OWN, Entry
 from ..market_values import FULL, HANDICAP, SIDES, Gap, Own, Values
 from ..player_status import WITHDRAWN
-from .summary import _poland
+from .summary import Line, _poland
 from .today_rows import NO_VALUE, number, signed_ev
 
 TEAM_SIDES = ("away", "home")
@@ -83,6 +83,35 @@ def price_cells(price: MyPrice | None) -> dict[str, str]:
     note = "" if price.typed else f" (typed for {price.other_line:.1f})" if price.other_line is not None else " (default)"
     return {"Your odds": f"{price.odds:.2f}{note}", "EV at your odds": NO_VALUE if price.ev is None else signed_ev(price.ev),
             "Wins needed": f"{price.needed:.1%}"}
+
+
+def odds_for_lines(lines: Iterable[Line], entries: Iterable[Entry]) -> tuple[dict[tuple, float], list[Line]]:
+    """For My bets: my odds for the picked side of every line, and the lines with their usual odds.
+
+    The usual odds are those both sides would have if they were equal, from a pair I typed for that very line; without a
+    pair the stored default stays. Only odds that were typed before the tipoff count.
+    """
+    held: dict[str, list[Entry]] = {}
+    for entry in entries:
+        if entry.kind == OWN:
+            held.setdefault("|".join(entry.key.split("|")[:4]), []).append(entry)
+    mine, usual, read = {}, [], {}
+    for line in lines:
+        name = f"{line.fixture_id}|{line.game_date}|{line.away}|{line.home}"
+        if name not in held:
+            usual.append(line)
+            continue
+        if name not in read:
+            read[name] = market_values.read_values(market_values.before(held[name], line.tipoff)).own
+        own = read[name].get(f"{name}|{line.market}")
+        if own is None or own.line is None or abs(own.line - line.line) >= SMALL:
+            usual.append(line)
+            continue
+        if odds := own.odds(line.side):
+            mine[line.key] = odds
+        both = market_values.implied_sum(own.first, own.second)
+        usual.append(replace(line, odds=2 / both) if both else line)
+    return mine, usual
 
 
 # --- The reasons -----------------------------------------------------------------------------------------------

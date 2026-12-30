@@ -57,7 +57,8 @@ def test_everything_wrong_with_a_coupon_is_said_at_once(world):
 @pytest.mark.parametrize(("change", "message"), [
     ({"fixture_id": "bdl:77"}, "game from the list"), ({"game_date": "2027-01-11"}, "game from the list"),
     ({"home": "LAL"}, "game from the list"), ({"line": 220.3}, "multiple of 0.5"), ({"line": None}, "line"),
-    ({"side": "BOTH"}, "Over or Under"), ({"market": "winner"}, "market")])
+    ({"side": "BOTH"}, "Over or Under"), ({"market": "moneyline"}, "market"),
+    ({"market": "winner"}, "team that wins")])
 def test_an_unknown_game_market_side_or_line_is_refused(world, change, message):
     from dataclasses import replace
 
@@ -345,3 +346,55 @@ def test_the_game_of_a_saved_coupon_is_accepted_when_the_exports_have_moved_it(w
     other = [replace(made.legs[0], fixture_id="bdl:77")]
     with pytest.raises(coupons.CouponError, match="choose a game"):
         make_coupon("c", other, 12, 20, NOON, estimated=False, scores=world.scores, now=now, saved=made.legs)
+
+
+# --- The winner --------------------------------------------------------------------------------------------------
+
+
+def winner(world, number: int, side: str):
+    return replace(world.leg(number, DAY), market="winner", side=side, line=0.5)
+
+
+@pytest.mark.parametrize(("away", "home"), [(101, 99), (99, 101), (120, 119), (88, 131)])
+def test_a_winner_bet_follows_the_final_score_with_overtime(world, away, home):
+    """The stored final holds overtime, whatever the score was after four quarters."""
+    bets = Bets(world)
+    bets.coupon("away", [winner(world, 0, "AWAY")], 10, 25, placed=NOON)
+    bets.coupon("home", [winner(world, 0, "HOME")], 10, 15, placed=NOON)
+    assert settled(bets, "away").result.state == OPEN
+    world.game(0, DAY, "19:00", state="final", final=(home, away))
+    won, lost = ("away", "home") if away > home else ("home", "away")
+    assert settled(bets, won).result.state == WON and settled(bets, won).profit == {"away": 1500, "home": 500}[won]
+    assert settled(bets, lost).result.state == LOST and settled(bets, lost).profit == -1000
+
+
+def test_a_winner_bet_on_a_postponed_game_waits_for_me_and_a_corrected_score_counts(world):
+    bets = Bets(world)
+    bets.coupon("c", [winner(world, 0, "HOME")], 10, 25, placed=NOON)
+    world.game(0, DAY, "19:00", state="postponed")
+    assert settled(bets).result.state == POSTPONED
+    world.game(0, DAY, "19:00", state="final", final=(100, 110))
+    assert settled(bets).result.state == LOST
+    world.game(0, DAY, "19:00", state="final", final=(112, 110))
+    assert settled(bets).result.state == WON
+
+
+def test_a_double_with_a_winner_needs_both_and_counts_as_a_test(world):
+    bets = Bets(world)
+    made = bets.coupon("c", [winner(world, 0, "HOME"), world.leg(1, DAY, line=200.5)], 10, 40, placed=NOON)
+    assert made.winner and made.double and made.legs[0].pick.startswith("Winner: ")
+    world.game(0, DAY, "19:00", state="final", final=(112, 100))
+    assert settled(bets).result.state == OPEN
+    world.game(1, DAY, "20:30", state="final", final=(112, 100))
+    assert settled(bets).result.state == WON
+    with pytest.raises(CouponError, match="Two bets from one game"):
+        make_coupon("d", [winner(world, 2, "HOME"), world.leg(2, DAY)], 10, 40, NOON, estimated=False, scores=world.scores, now=NOON)
+
+
+def test_an_older_version_reads_a_winner_bet_as_an_open_total(world):
+    """What v5.6.0 looks at: the old fields hold a known market and a game that no export has, and the pick is beside them."""
+    body = Bets(world).coupon("c", [winner(world, 0, "AWAY")], 10, 25, placed=NOON).body()["legs"][0]
+    assert (body["market"], body["side"], body["line"], body["fixture_id"]) == ("full", "OVER", 0.5, f"winner:{world.leg(0, DAY).fixture_id}")
+    old = coupons.leg_of({name: value for name, value in body.items() if name != "winner"})
+    world.game(0, DAY, "19:00", state="final", final=(100, 110))
+    assert coupons.leg_result(old, world.scores).state == OPEN and coupons.leg_of(body).side == "AWAY"

@@ -10,7 +10,15 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator.app import notes, summary, today_rows, ui
+from nba_win_estimator import bets_store
+from nba_win_estimator.app import (
+    notes,
+    proposal,
+    summary,
+    today_rows,
+    tonight_picks,
+    ui,
+)
 from nba_win_estimator.app.summary import (
     ALL_TEAMS,
     CURRENCY,
@@ -276,6 +284,15 @@ tonight, results, strategies, bets = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BE
 saved["tab"] = st.session_state[OPEN_TAB]
 
 
+def _my_bets_mode() -> str:
+    """The choice for this evening on My bets; its main rule when nothing is chosen or the file cannot be read."""
+    try:
+        entries = bets_store.read(bets_store.bets_path(current.data_dir), read_only=current.demo)
+    except bets_store.BetsError:
+        return proposal.PER_GAME
+    return proposal.read_choices(entries, today).mode
+
+
 def _nothing_settled() -> None:
     if no_stake:
         st.info("Every stake is 0, so there is no bet. Set a stake above.", icon=":material/payments:")
@@ -336,6 +353,7 @@ if tonight.open:
                        f"them. {notes.CAUTIOUS_EV_TEXT}")
             if any(row.line.older_method for row in night.rows):
                 st.caption(OLDER_TEXT)
+            st.caption(tonight_picks.difference_text(_my_bets_mode(), view))
         if night.uncounted:
             st.caption("Stored lines that are not bets here: " + "; ".join(
                 f"{row.away} @ {row.home}, {summary.MARKET[row.market].short} ({row.reason})" for row in night.uncounted)

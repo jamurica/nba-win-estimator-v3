@@ -7,7 +7,7 @@ from bets_world import at
 from chance_world import poland, season
 from test_app_my_bets_page import MAIN, SUN, Page, button, fine, page, texts, widget
 
-from nba_win_estimator import bets_store
+from nba_win_estimator import bets_store, market_store, market_values
 from nba_win_estimator.app import coupons, portfolio, proposal, runs
 from nba_win_estimator.app.demo import write_demo
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV
@@ -17,6 +17,9 @@ from nba_win_estimator.v41_market import JOURNAL_COLUMNS
 
 AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
 assert page  # The fixture of the other file.
+
+
+PICKS = "Tonight's picks"
 
 
 def lines(page: Page, *rows, clv=()) -> None:
@@ -56,7 +59,9 @@ def test_it_opens_first_and_says_when_nothing_is_entered(page):
     page.write()
     app = show(page)
     assert app.session_state["bets_tab"] == "Tonight" and headline(app) == "No lines for tonight yet"
-    assert "Enter tonight's lines on the Inputs page" in texts(app) and "Confirm your balance" in texts(app)
+    assert "Enter tonight's lines on the Inputs page" in texts(app) 
+    app.button(key="bets_start").click()
+    assert fine(app.run()).session_state["bets_tab"] == "Portfolio" and "Start with the money you have" in texts(app)
     page.world.fixtures.clear()
     page.write()
     assert headline(show(page)) == "No games tonight"
@@ -67,11 +72,12 @@ def test_without_an_edge_the_answer_is_nothing_and_is_stored_once(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "C"))
     app = show(page)
-    assert headline(app) == "Bet nothing tonight" and "so the right stake is 0 PLN" in texts(app)
+    assert headline(app) == PICKS and "**Suggested stake: 0 PLN.** The model has not yet proven an edge" in texts(app)
     assert [one.proto.text for one in app.get("progress")] == [f"0.0 of {points} points" for points in ("1.9", "0.9", "0.7")]
     assert {one.label: one.value.replace("\u00a0", " ") for one in app.metric} == {"Capital": "1 000 PLN", "Left this week": "50 PLN"}
     shown = app.table[0].value
-    assert list(shown["Real chance"]) == ["**50.0%**"] and list(shown["Needed"]) == ["54.1%"] and list(shown["Decision"]) == ["No edge"]
+    assert "Real chance" not in shown and "Every pick starts at 50% until closing lines" in texts(app)
+    assert list(shown["Needed"]) == ["54.1%"] and list(shown["Decision"]) == ["No edge"]
     fine(app.run())
     stored, = kinds(page, bets_store.PROPOSAL)
     assert stored.key == SUN and stored.body["bets"] == [] and stored.body["capital"] == 100_000
@@ -82,7 +88,7 @@ def test_a_reading_on_too_few_dates_is_named_and_gives_no_bet(page):
     start = date.fromordinal(date(2026, 12, 1).toordinal() // 14 * 14)  # 20 dates in two blocks of 14 days.
     lines(page, (2, "OVER", 224.5, "A"), clv=season(100, 3.0, first=start, per_day=5))
     app = show(page)
-    assert headline(app) == "Bet nothing tonight"
+    assert headline(app) == PICKS
     assert "Too few dates at 100 lines: a reading needs 20 NBA dates and 3 blocks of 14 days" in texts(app)
 
 
@@ -188,7 +194,7 @@ def test_the_fun_plan_offers_one_coupon_with_its_cost(page):
     app = show(page)
     app.toggle(key="bets_fun_0").set_value(True)
     fine(app.run())
-    assert headline(app) == "Bet nothing tonight" and "Fun plan, 1 of 3 this week" in texts(app)
+    assert headline(app) == PICKS and "Fun plan, 1 of 3 this week" in texts(app)
     assert "Average cost: **0.75 PLN** at a 50% chance" in texts(app) and "Skip it below" not in texts(app)
     button(app, "I placed this coupon").click()
     fine(app.run())
@@ -214,13 +220,13 @@ def test_a_second_line_counts_only_when_both_were_looked_at_together(page):
     fine(app.run())
     saved, = kinds(page, bets_store.LINE)
     assert (saved.body["book"], saved.body["line"], saved.body["my_line"]) == ("Betbook", 226.5, 224.5)
-    assert "not typed within 10 minutes" in texts(app) and app.table[0].value["Real chance"][0] == "**50.0%**"
+    assert "not typed within 10 minutes" in texts(app) and "Real chance" not in app.table[0].value
     button(app, "Both are still right: 224.5 and 226.5").click()
     fine(app.run())
     assert "Keep your line, it is better" in texts(app) and app.table[0].value["Real chance"][0] == "**52.2%**"
     second(app).set_value(None)
     fine(app.run())
-    assert kinds(page, bets_store.LINE)[-1].body["removed"] and app.table[0].value["Real chance"][0] == "**50.0%**"
+    assert kinds(page, bets_store.LINE)[-1].body["removed"] and "Real chance" not in app.table[0].value
 
 
 def test_my_line_is_confirmed_first_and_a_large_gap_asks_for_a_second_look(page):
@@ -234,7 +240,7 @@ def test_my_line_is_confirmed_first_and_a_large_gap_asks_for_a_second_look(page)
     fine(app.run())
     second(app).set_value(220.5)
     fine(app.run())
-    assert "4 apart: check both lines again first" in texts(app) and app.table[0].value["Real chance"][0] == "**50.0%**"
+    assert "4 apart: check both lines again first" in texts(app) and "Real chance" not in app.table[0].value
     button(app, "I checked both: 224.5 and 220.5").click()
     fine(app.run())
     assert "Take the line of Betbook, 220.5" in texts(app) and app.table[0].value["Real chance"][0] == "**54.4%**"
@@ -258,7 +264,7 @@ def test_nothing_is_stored_while_an_operation_writes_the_exports(page, monkeypat
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"))
     monkeypatch.setattr(runs, "busy_reason", lambda data_dir: "Daily Update is running.")
-    assert headline(show(page)) == "Bet nothing tonight" and not kinds(page, bets_store.PROPOSAL)
+    assert headline(show(page)) == PICKS and not kinds(page, bets_store.PROPOSAL)
 
 
 def test_a_busy_file_is_named_and_the_answer_still_shown(page, monkeypatch):
@@ -274,7 +280,7 @@ def test_a_busy_file_is_named_and_the_answer_still_shown(page, monkeypatch):
 
     monkeypatch.setattr(bets_store, "save", busy)
     app = show(page)
-    assert headline(app) == "Bet nothing tonight" and "The bets file is busy" in texts(app)
+    assert headline(app) == PICKS and "The bets file is busy" in texts(app)
 
 
 @pytest.fixture
@@ -290,7 +296,7 @@ def test_the_demo_shows_both_examples_on_every_tab_and_saves_nothing(demo):
     path = bets_store.bets_path(demo)
     before = path.read_bytes()
     app = AppTest.from_file(str(MAIN), default_timeout=60).run().switch_page("app_pages/my_bets.py").run()
-    assert headline(fine(app)) == "Bet nothing tonight"
+    assert headline(fine(app)) == PICKS
     app.button_group(key="bets_example").set_value("edge")
     assert headline(fine(app.run())) == "2 singles tonight"
     app.button(key="bets_place_0").click()
@@ -302,7 +308,7 @@ def test_the_demo_shows_both_examples_on_every_tab_and_saves_nothing(demo):
     app.toggle(key="bets_fun_0").set_value(True)
     app.button_group(key="bets_example").set_value("none")
     fine(app.run())
-    assert headline(app) == "Bet nothing tonight" and "Fun plan, 1 of 3 this week" in texts(app)
+    assert headline(app) == PICKS and "Fun plan, 1 of 3 this week" in texts(app)
     for tab, needle in (("Add a coupon", "Copy it from the coupon"), ("Portfolio", "You and the program"),
                         ("My coupons", "coupons, newest first")):
         app.session_state["bets_tab"] = tab
@@ -319,3 +325,91 @@ def test_the_demo_is_the_same_every_time_and_keeps_an_existing_file(demo, tmp_pa
     bets_store.bets_path(tmp_path / "again").write_bytes(b"mine")
     write_demo(tmp_path / "again")
     assert bets_store.bets_path(tmp_path / "again").read_bytes() == b"mine"
+
+
+# --- Tonight's picks, my own odds and the winner -----------------------------------------------------------------
+
+
+def typed(page: Page, market: str, line: float, first: float | None, second: float | None) -> None:
+    """My own odds for the game SUN, number 2, typed an hour before now."""
+    game = next(row for row in page.world.fixtures if row["fixture_id"] == "bdl:2")
+    body = {"line": line, "first": first, "second": second}
+    path = market_store.store_path(page.folder)
+    change = market_values.own_change(market_store.read_or_empty(path), {name: game[name] for name in market_store.IDENTITY},
+                                      market, *body.values())
+    market_store.save(path, [change], now=at(SUN) - timedelta(hours=1))
+
+
+def test_i_bet_this_opens_the_form_with_an_empty_stake(page):
+    lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "B"))
+    app = show(page)
+    assert len([one for one in app.button if one.label == "I bet this"]) == 2
+    app.button(key="bets_pick_1").click()
+    fine(app.run())
+    assert app.session_state["bets_tab"] == "Add a coupon"
+    assert widget(app, "selectbox", "_game_1").value == "bdl:3" and widget(app, "number_input", "_full_line").value == 215.5
+    assert widget(app, "number_input", "_stake").value is None
+
+
+def test_a_started_game_cannot_be_bet_and_best_per_day_names_one(page):
+    lines(page, (2, "OVER", 224.5, "B"), (3, "UNDER", 215.5, "A"))
+    page.moment = at(SUN, "16:00")
+    app = show(page)
+    assert [one.disabled for one in app.button if one.label == "I bet this"] == [True, False]
+    app.button_group(key=f"bets_mode_{SUN}_0").set_value("day")
+    fine(app.run())
+    assert [one.disabled for one in app.button if one.label == "I bet this"] == [False]
+    assert "Summary is set to Best per game and My bets to Best per day" in texts(app)
+
+
+def test_summary_and_my_bets_name_the_same_picks_for_the_same_choice(page):
+    lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "B"))
+    app = show(page)
+    mine = [one.value for one in app.markdown if one.value.startswith("**Full\u00a0game:")]
+    app.switch_page("app_pages/summary.py").run()
+    app.session_state["summary_tab"] = "Tonight"
+    fine(app.run())
+    table = app.table[0].value
+    assert list(table["Your bet"]) == ["**100\u00a0PLN**"] * 2 and len(mine) == 2
+    plain = " ".join(mine).replace("\u00a0", " ")
+    assert all(pick.replace("\u00a0", " ").split(" at ")[0] in plain for pick in table["Pick"])
+    assert "Summary and My bets name the same picks" in texts(app)
+
+
+def test_my_typed_odds_replace_the_default_in_the_proposal(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"), clv=season(100, 3.0))
+    typed(page, "full", 224.5, 1.70, 2.05)
+    app = show(page)
+    assert headline(app) == PICKS and "**224.5** at 1.70" in texts(app).replace("\u00a0", " ")
+    assert list(app.table[0].value["Needed"]) == ["58.8%"] and list(app.table[0].value["Odds"]) == ["1.70"]
+    typed(page, "full", 224.5, 2.10, 1.70)
+    app = show(page)
+    assert headline(app) == "One single tonight" and list(app.table[0].value["Needed"]) == ["51.3%"]  # 2.10 counts as 1.95.
+    bet, = kinds(page, bets_store.PROPOSAL)[-1].body["bets"]
+    assert bet["odds"] == 2.10 and bet["legs"][0]["shown"]["odds"] == 2.10
+    typed(page, "full", 223.5, 1.60, 2.20)  # For another line than the priced one: the default counts.
+    assert list(show(page).table[0].value["Odds"]) == ["1.85 (default)"]
+
+
+def test_a_winner_coupon_is_typed_and_stands_apart(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    app = page.tab(show(page), "Add a coupon")
+    widget(app, "selectbox", "_game_1").set_value("bdl:2")
+    widget(app, "selectbox", "_market_1").set_value("winner")
+    fine(app.run())
+    next(one for one in app.button_group if one.key.endswith("_winner_side")).set_value("AWAY")
+    widget(app, "number_input", "_stake").set_value(10)
+    widget(app, "number_input", "_payout").set_value(31)
+    fine(app.run())
+    assert "A bet on the winner is a test" in texts(app)
+    assert next(one.value for one in app.metric if one.label == "Real chance now") == "–"
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    one, = coupons.read_coupons(page.bets.entries)
+    assert one.winner and one.legs[0].pick == f"Winner: {one.legs[0].away}" and one.origin == coupons.OWN
+    app = page.tab(app, "Portfolio")
+    row = app.table[0].value.set_index("Coupons").loc["**Winner (test)**"]
+    assert row["Reading"] == "None: a test"
+    assert proposal.HAVE not in texts(page.tab(app, "Tonight"))  # A test blocks no pick.
