@@ -62,6 +62,8 @@ def test_committed_reference_and_limit():
     assert (body["games"], round(body["mean"], 4), round(body["sd"], 4)) == (7214, 0.626, 0.3699)
     assert log_loss_check(_snapshot(0), LIVE, as_of=AS_OF)["limit"] == pytest.approx(
         body["mean"] + Z * body["sd"] / 10)
+    # The two numbers of the protocol: a two-sided 99% limit, which for 100 games is a log loss of 0.721.
+    assert Z == 2.576 and round(body["mean"] + 2.576 * body["sd"] / 10, 3) == 0.721
     assert drift_warnings.REFERENCE_FILE.name == "drift_reference.json"
 
 
@@ -78,6 +80,19 @@ def test_log_loss_states():
     assert coin["first_game"] == "2026-10-26" and coin["model_version"] == LIVE
     wrong = log_loss_check(_snapshot(WINDOW, p=0.3), LIVE, as_of=AS_OF)
     assert wrong["state"] == WARNING and wrong["value"] == pytest.approx(-math.log(0.3))
+
+
+def test_a_note_comes_before_the_warning_when_the_model_is_worse_than_a_coin_flip():
+    def check(p, games=WINDOW):
+        return log_loss_check(_snapshot(games, p=p), LIVE, as_of=AS_OF)
+
+    limit = check(0.5)["limit"]
+    assert check(0.5)["note"] == "" == check(0.52)["note"]  # Exactly a coin flip, and better.
+    worse = check(math.exp(-0.700))
+    assert worse["state"] == WITHIN and "0.7000" in worse["note"] and "0.6931" in worse["note"] and "0.721" in worse["note"]
+    assert check(math.exp(-(limit - 1e-6)))["note"] and check(math.exp(-(limit - 1e-6)))["state"] == WITHIN
+    assert check(math.exp(-(limit + 1e-6)))["state"] == WARNING and check(math.exp(-(limit + 1e-6)))["note"] == ""
+    assert not check(0.3, WINDOW - 1).get("note")  # Never from a window that is not full.
 
 
 def test_the_count_starts_again_when_the_version_changed():
@@ -111,6 +126,12 @@ def test_total_bias_against_zero_with_the_earlier_seasons_spread():
     centred = total_bias_check(_snapshot(WINDOW), as_of=AS_OF)
     assert centred["state"] == WITHIN and centred["value"] == pytest.approx(0.0)
     assert centred["limit"] == pytest.approx(Z * math.sqrt(prior.variance))  # Identical errors: SE 0.
+    # The limit also allows for the error of the median itself: here a bias between the two limits is no warning.
+    noisy = _snapshot(WINDOW)
+    for index, forecast in enumerate(noisy.forecasts):
+        forecast["projected_total"] += (index % 8 - 3.5) * 12 - 1.05 * centred["limit"]
+    wide = total_bias_check(noisy, as_of=AS_OF)
+    assert centred["limit"] < wide["value"] < wide["limit"] and wide["state"] == WITHIN
     off = total_bias_check(_snapshot(WINDOW, total_error=25.0), as_of=AS_OF)
     assert off["state"] == WARNING and off["value"] == pytest.approx(25.0)
 

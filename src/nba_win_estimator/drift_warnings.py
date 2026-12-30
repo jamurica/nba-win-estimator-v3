@@ -11,6 +11,9 @@ Two checks are written to drift_warnings.csv in every Daily Update:
   at least 30 games), against zero, with the season-to-season spread of earlier seasons and the median's own standard
   error: it warns when |b| > 2.576 x sqrt(v0 + SE^2).
 
+The log-loss limit, about 0.721, lies above the 0.693 of a coin flip. Since 2026-12-28 the row carries a note while the
+value is worse than 0.693 and not above the limit. The note is information; the pre-registered limit is unchanged.
+
 The total MAE alarm of the study was dropped: it never fired there, so it is too insensitive to be useful.
 """
 
@@ -31,10 +34,11 @@ REFERENCE_FILE = Path(__file__).with_name("drift_reference.json")
 DRIFT_FILE = "drift_warnings.csv"
 DRIFT_COLUMNS = (
     "check", "state", "value", "limit", "games", "needed", "first_game", "last_game", "model_version", "reference",
-    "explanation", "as_of_utc",
+    "explanation", "note", "as_of_utc",
 )
 Z = 2.576
 WINDOW = 100
+COIN_FLIP = math.log(2)  # The log loss of saying 50% before every game, about 0.693.
 CLIP = 1e-6
 WARNING, WITHIN, NOT_ENOUGH = "Warning", "Within limits", "Not enough games"
 LOG_LOSS, TOTAL_BIAS = "Log loss (last 100 games)", "Total bias (last 30 NBA dates)"
@@ -46,6 +50,10 @@ EXPLAIN = {
                  "off by more than ordinary season-to-season drift. The stored line prices already allow for bias; "
                  "nothing changes by itself."),
 }
+
+COIN_FLIP_NOTE = ("The mean log loss of the last {window} games is {value:.4f}. That is worse than a coin flip: 50% for every "
+                  "game gives {coin:.4f}. This is information, given before the warning at {limit:.3f}, which is unchanged. "
+                  "Nothing changes by itself.")
 
 
 @cache
@@ -104,7 +112,9 @@ def log_loss_check(snapshot: LedgerSnapshot, version: str | None, *, as_of: date
         return _row(LOG_LOSS, NOT_ENOUGH, as_of=as_of, games=len(pairs), **common)
     recent = pairs[-WINDOW:]
     value = sum(_loss(final, forecast) for final, forecast in recent) / WINDOW
-    return _row(LOG_LOSS, WARNING if value > limit else WITHIN, as_of=as_of, value=value, games=WINDOW,
+    note = COIN_FLIP_NOTE.format(window=WINDOW, value=value, coin=COIN_FLIP, limit=limit) \
+        if COIN_FLIP + 1e-9 < value <= limit else ""
+    return _row(LOG_LOSS, WARNING if value > limit else WITHIN, as_of=as_of, value=value, games=WINDOW, note=note,
                 first_game=recent[0][0]["game_date"], last_game=recent[-1][0]["game_date"], **common)
 
 

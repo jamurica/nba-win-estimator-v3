@@ -105,7 +105,7 @@ else:
     } for row in queue], index=[row["fixture_key"] for row in queue])  # Typed scores follow the games.
     for column in ("Home score", "Away score"):
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    score = st.column_config.NumberColumn(min_value=0, max_value=MANUAL_MAX_SCORE, step=1, format="%d")
+    score = st.column_config.NumberColumn(min_value=1, max_value=MANUAL_MAX_SCORE, step=1, format="%d")
     edited = st.data_editor(frame, key=key, hide_index=True, num_rows="fixed", width="stretch",
                             column_config={"Home score": score, "Away score": score,
                                            "Recorded score": st.column_config.TextColumn(help="Home–away")},
@@ -151,7 +151,7 @@ else:
             ui.errors_box("Import Manual Results did not start", problems)
         else:
             st.rerun()
-    st.caption(f"Enter whole scores from 0 to {MANUAL_MAX_SCORE}; a tie is refused. Clear both scores of a row to "
+    st.caption(f"Enter whole scores from 1 to {MANUAL_MAX_SCORE}; a tie is refused. Clear both scores of a row to "
                "remove it. Open conflicts are settled with Resolve Result Conflict on the Operations page.")
 if orphans:
     st.warning(f"{len(orphans)} saved scores belong to games the results queue no longer lists. They are not "

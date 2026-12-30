@@ -33,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         from streamlit.web import cli
     except ImportError:
-        print("The app needs the optional app dependencies: pip install -e .[app]", file=sys.stderr)
+        print("The app needs the optional app dependencies: pip install -e .[app,ensemble]", file=sys.stderr)
         return 2
     if args.demo:
         from .demo import write_demo

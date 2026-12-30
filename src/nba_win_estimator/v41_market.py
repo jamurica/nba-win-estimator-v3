@@ -242,12 +242,17 @@ def _prospective(row: Mapping) -> bool:
             and bool(row.get("tipoff_utc")) and _moment(row) < utc_datetime(row["tipoff_utc"]))
 
 
-def paired_forecasts(forecasts: Iterable[dict], fixture: Mapping, before: datetime) -> dict[str, dict]:
-    """Return the latest ensemble forecast issued before ``before`` with its components and champion."""
+def paired_forecasts(forecasts: Iterable[dict], fixture: Mapping, before: datetime,
+                     version: str | None = None) -> dict[str, dict]:
+    """Return the latest ensemble forecast issued before ``before`` with its components and champion.
+
+    With ``version`` only the forecasts of that ensemble count (``model_registry.pricing_base``).
+    """
     identity = _identity(fixture)
     issued = [row for row in forecasts if row["fixture_id"] == fixture["fixture_id"] and _prospective(row)
               and _identity(row) == identity and _moment(row) < before]
-    ensembles = [row for row in issued if row.get("variant") == "ensemble"]
+    ensembles = [row for row in issued if row.get("variant") == "ensemble"
+                 and (version is None or row.get("ensemble_model_version") == version)]
     if not ensembles:
         return {}
     ensemble = max(ensembles, key=lambda row: (_moment(row), row["forecast_id"]))
@@ -260,6 +265,15 @@ def paired_forecasts(forecasts: Iterable[dict], fixture: Mapping, before: dateti
     if champions:
         bundle["Champion"] = max(champions, key=lambda row: (_moment(row), row["forecast_id"]))
     return bundle
+
+
+def update_first(active: str | None) -> str:
+    """Why a typed line is not stored when only an ensemble that is no longer Active has a forecast for its game."""
+    if not active:
+        return "No ensemble is Active, so no forecast can price this game. The entry is not stored"
+    return (f"Run Daily Update first: the Active ensemble {active} has no forecast for this game yet. The entry stays on "
+            "the Inputs page, and the update stores and prices it. If you still see this after an update, that update could "
+            "not forecast the game with this ensemble: its status says why")
 
 
 def _priced_model(load: ModelLoader, ensemble: Mapping) -> tuple[Any, str]:
@@ -370,9 +384,13 @@ def _latest_lines(lines: Iterable[dict]) -> dict[str, dict]:
 
 def plan_import(
     snapshot: LedgerSnapshot, entries: Iterable[Mapping], settings: MarketSettings, *,
-    recorded_at: datetime, load: ModelLoader,
+    recorded_at: datetime, load: ModelLoader, active: str | None = None,
 ) -> tuple[list[dict], list[dict], MarketImport]:
-    """Validate typed lines and return new revisions with their signals; existing rows never change."""
+    """Validate typed lines and return new revisions with their signals; existing rows never change.
+
+    ``active`` is the ensemble that may price them (``model_registry.pricing_base``). A line for which only another
+    ensemble has a forecast is an issue and is not stored: the next Daily Update issues the forecast and imports it.
+    """
     stamp = utc_text(recorded_at)
     submitted = [row for row in entries if row.get("line") not in (None, "") or row.get("entry_error")]
     counts = Counter(row.get("fixture_id") for row in submitted)
@@ -420,7 +438,10 @@ def plan_import(
                 "notes": str(entry.get("notes") or "").strip()[:500],
             }
             row["line_id"] = fingerprint(row)
-            bundle = paired_forecasts(issued.get(identifier, ()), fixture, recorded_at)
+            bundle = paired_forecasts(issued.get(identifier, ()), fixture, recorded_at, active)
+            if not bundle and not late and not (same and (reason is None or previous["late"])) \
+                    and paired_forecasts(issued.get(identifier, ()), fixture, recorded_at):
+                raise ValueError(update_first(active))
             signal = price_line(row, bundle, load, settings, posterior=lambda: book.posterior(ENSEMBLE),
                                 stale=freshness.is_stale(bundle.get("ensemble")))
             if same:
@@ -443,13 +464,14 @@ def plan_import(
 
 def import_market_lines(
     ledger: Path, entries: Iterable[Mapping], settings: MarketSettings, *, load: ModelLoader,
-    now: datetime | None = None, backup_dir: Path | None = None,
+    now: datetime | None = None, backup_dir: Path | None = None, active: str | None = None,
 ) -> tuple[LedgerSnapshot, MarketImport]:
     """Append new line revisions in one transaction, after every forecast already issued."""
     recorded_at = now or datetime.now(UTC)
     entries = list(entries)
     return append_market_records(
-        ledger, lambda snapshot: plan_import(snapshot, entries, settings, recorded_at=recorded_at, load=load),
+        ledger, lambda snapshot: plan_import(snapshot, entries, settings, recorded_at=recorded_at, load=load,
+                                             active=active),
         now=recorded_at, backup_dir=backup_dir,
     )
 
@@ -822,8 +844,9 @@ def _round_half(value: float) -> float:
 
 
 def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
-                settings: MarketSettings = MarketSettings()) -> list[dict]:
-    """Alternative lines around the fair line of each upcoming fixture. Display only, never graded."""
+                settings: MarketSettings = MarketSettings(), active: str | None = None) -> list[dict]:
+    """Alternative lines around the fair line of each upcoming fixture, priced with the forecast that would price a new
+    line. Display only, never graded."""
     latest = {fixture_id: item.line for fixture_id, item in _display(settle(snapshot)).items()}
     issued = _by_fixture(snapshot.forecasts)
     freshness = FreshnessIndex(snapshot)
@@ -833,7 +856,8 @@ def ladder_rows(snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
         tipoff = fixture.get("tipoff_utc")
         if not tipoff or utc_datetime(tipoff) <= now or fixture.get("fixture_state") in INACTIVE_STATES:
             continue
-        bundle = paired_forecasts(issued.get(fixture["fixture_id"], ()), fixture, now + timedelta(microseconds=1))
+        bundle = paired_forecasts(issued.get(fixture["fixture_id"], ()), fixture, now + timedelta(microseconds=1),
+                                  active)
         ensemble = bundle.get("ensemble")
         if ensemble is None or freshness.is_stale(ensemble):
             continue
@@ -1021,17 +1045,20 @@ def write_t2_views(output: Path, snapshot: LedgerSnapshot, settled: list[Settled
 
 
 def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
-                       settings: MarketSettings = MarketSettings()) -> dict:
+                       settings: MarketSettings = MarketSettings(), active: str | None = None) -> dict:
     """Write the market exports, with the closing-line views, and return the counts shown on the Control Panel."""
     from .closing_lines import write_clv_views
+    from .promised import write_promised
 
     settled = settle(snapshot)
     write_csv(output / JOURNAL_FILE, JOURNAL_COLUMNS, journal_rows(settled))
     write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(settled, as_of=now))
     write_csv(output / CALIBRATION_FILE, CALIBRATION_COLUMNS, calibration_rows(settled, as_of=now))
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
-    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings))
+    write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings,
+                                                                active=active))
     clv = write_clv_views(output, snapshot, now=now)
+    write_promised(output, snapshot, now=now)
     try:
         write_t2_views(output, snapshot, settled, now=now, load=load)
     except (ValueError, KeyError, TypeError, ArithmeticError) as error:
@@ -1058,14 +1085,16 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
     """
     from .closing_lines import ClosingImport, import_closing_lines
     from .forecast_ledger import read_snapshot
+    from .model_registry import pricing_base
 
     moment = now or datetime.now(UTC)
+    active = pricing_base(data_dir, moment.astimezone(LEAGUE_ZONE).date(), as_of=moment)
     ledger = output / "forecast_ledger.sqlite3"
     load = registry_loader(data_dir)
     report = MarketImport()
     settings = (market or {}).get("settings") or MarketSettings()
     if market is None:
-        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load)
+        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load, active=active)
         return {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0, **counts}
     closing = ClosingImport()
     if market.get("closing"):
@@ -1075,10 +1104,10 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
         snapshot = read_snapshot(ledger, now=moment)
     else:
         snapshot, report = import_market_lines(ledger, market.get("entries", ()), market["settings"], load=load,
-                                               now=moment, backup_dir=backup_dir)
+                                               now=moment, backup_dir=backup_dir, active=active)
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
               [{**row, "as_of_utc": utc_text(moment)} for row in (*report.issues, *closing.issues)])
-    counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings)
+    counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings, active=active)
     return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
             "market_lines_repriced": report.repriced, "market_line_issues": len(report.issues),
             "closing_lines_recorded": closing.recorded, "closing_line_issues": len(closing.issues), **counts}

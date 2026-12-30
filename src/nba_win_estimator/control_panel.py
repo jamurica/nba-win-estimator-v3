@@ -50,6 +50,7 @@ from .model_registry import (
     REGISTRY_DIR,
     activate_ensemble,
     activate_model,
+    ensemble_names,
     has_q1_for_base,
     promotion_gate_rows,
     registered_files,
@@ -61,6 +62,7 @@ from .model_registry import (
 from .q1_comparison import gate_settings
 from .q1_market import q1_settings
 from .source_state import estimate_full_requests, read_catalogue
+from .training_games import ConfirmationNeeded
 from .v40_daily_view import write_daily_ensemble_view
 from .v40_live import mark_slate_stale
 from .v41_market import market_settings, market_step
@@ -175,12 +177,15 @@ def _q1_context(data_dir: Path, day: date, moment: datetime):
         active_q1,
         load_q1_challenger,
         load_q1_model,
+        pricing_base,
     )
-    from .q1_live import Q1Context
+    from .q1_live import Q1Context, unfitted
 
     context = Q1Context()
     try:
+        context.base = pricing_base(data_dir, day, as_of=moment)  # First: it holds also when the model file is damaged.
         context.model = load_q1_model(data_dir, day, as_of=moment)
+        context.unfitted = unfitted(context.model, context.base)
     except (OSError, ValueError):
         context.messages.append("The registered Q1 model could not be verified.")
     try:
@@ -205,7 +210,8 @@ def evaluate_q1(data_dir: Path, day: date, q1: dict | None, *, now: datetime | N
     snapshot = read_snapshot(output / "forecast_ledger.sqlite3", now=moment)
     context = _q1_context(data_dir, day, moment)
     counts = write_q1_views(output, snapshot, now=moment, load=registry_loader(data_dir), core=stored_core(output),
-                            message=context.message, active=context.active, settings=payload_settings(q1))
+                            message=context.message, active=context.active, settings=payload_settings(q1),
+                            base=context.base)
     gate = (q1 or {}).get("gate") or GateSettings()
     counts.update(write_comparison(output, snapshot, data_dir, now=moment, gate=gate))
     return {**counts, "q1_model": context.model.model_version if context.model else "",
@@ -237,7 +243,8 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
         from .q1_operational import fit_from_data
 
         fitted = fit_from_data(data_dir, reason=_q1_reason(q1_controls, controls, "Operational Q1 fit"),
-                               download=not controls.get("_offline"))
+                               download=not controls.get("_offline"),
+                               accepted=str(q1_controls.get("accept") or controls.get("accept") or ""))
         _write_q1_registry(data_dir)
         sources = ", ".join(f"{name} {games}" for name, games in fitted["residual_sources"].items())
         message = (f'{fitted["model_version"]} registered with {fitted["games"]} games through '
@@ -245,7 +252,9 @@ def _q1_operation(data_dir: Path, operation: str, day: date, q1: dict | None, co
         if fitted["skipped_sources"]:
             message += ". Not priced: " + ", ".join(fitted["skipped_sources"])
         revision = (fitted.get("replay") or {}).get("revision")
-        if revision and revision["changed_games"]:
+        if fitted.get("confirmed"):
+            message += f'. Confirmed: {". ".join(fitted["confirmed"])}'
+        elif revision and revision["changed_games"]:
             message += (f'. Later box-score revisions move {revision["changed_games"]} of {revision["games"]} ensemble '
                         f'totals, by at most {revision["max_abs_total"]:.4f} points')
         return message + ". Run Daily Update to issue Q1 forecasts with it.", {"q1_model": fitted["model_version"]}
@@ -404,6 +413,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     prior = output / "control_details.json"
     values = json.loads(prior.read_bytes()) if prior.is_file() else {}
     if details:
+        if "q1_inputs_recorded" in details:  # A finished Q1 step: an earlier failure is over.
+            values.pop("q1_error", None)
         values.update(details)
     if label in DATA_REFRESH_OPERATIONS:
         values["refresh_stale"] = status == "Error" or bool(details and details.get("message"))
@@ -446,10 +457,13 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         summary["Games To Check"] = "; ".join(values["game_warnings"])
     if values.get("game_notes"):
         summary["Games Changed"] = "; ".join(values["game_notes"])
-    if values.get("ensemble_status") or values.get("ensemble_candidate"):
+    # Up to v5.4.0 the name of the Active ensemble was kept under "ensemble_candidate".
+    active_ensemble = values.get("active_ensemble", values.get("ensemble_candidate"))
+    if values.get("ensemble_status") or active_ensemble:
         summary.update({
             "Ensemble Status": values.get("ensemble_status"),
-            "Ensemble Candidate": values.get("ensemble_candidate"),
+            "Active Ensemble": active_ensemble or "None",
+            "Ensemble Candidate": values.get("gate_candidate"),
             "Ensemble Forecasts On Slate": values.get("ensemble_forecasts"),
             "Fallback Games On Slate": values.get("ensemble_fallback_games"),
             "Team Box Scores Through NBA Date": values.get("advanced_through_nba_date"),
@@ -611,7 +625,9 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         champion = next(row["model_version"] for row in current if row["is_active"])
         if operation == "train-ensemble":
             notice = train_ensemble(data_dir, day, window_seasons=settings["window_seasons"],
-                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE))
+                                    recipe=str(controls.get("recipe") or DEFAULT_RECIPE),
+                                    reason=_scrub(str(controls.get("reason") or "")).strip(),
+                                    accepted=str(controls.get("accept") or ""))
             evaluate_ensemble(data_dir, champion=champion)
         else:
             notice = evaluate_ensemble(data_dir, champion=champion)
@@ -625,11 +641,11 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             notice = f"Active ensemble restored to {version}" if version else "No Active ensemble after rollback"
             if version and without_q1 and not has_q1_for_base(data_dir, version):
                 notice += ". Q1 has no forecasts and no prices until 16 Fit Q1 Model fits a B0 on this base"
-            details.update(ensemble_candidate=version or "", ensemble_status=notice)
+            details.update(ensemble_status=notice)
         elif ENSEMBLE_VERSION.fullmatch(model_id):
             activate_ensemble(data_dir, model_id, day, approved=confirmed, reason=reason)
             notice = f"{model_id} is the Active ensemble for future forecasts"
-            details.update(ensemble_candidate=model_id, ensemble_status=notice)
+            details.update(ensemble_status=notice)
         elif model_id.upper() == "ROLLBACK":
             rollback_model(data_dir, approved=confirmed, reason=reason)
             notice = "Model selection updated for future forecasts"
@@ -644,7 +660,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             candidate = train_challenger(
                 data_dir, games, training_cutoff=cutoff, start_season=settings["start_season"],
                 end_season=settings["end_season"], window_seasons=settings["window_seasons"],
-                elo_variant=settings["elo_variant"], reason="Manual candidate training", provenance=provenance,
+                elo_variant=settings["elo_variant"], provenance=provenance,
+                reason=_scrub(str(controls.get("reason") or "")).strip() or "Manual candidate training",
             )
             samples = candidate["training"]["observations"]
             notice = f'{candidate["model_version"]} registered with {samples} training games'
@@ -669,7 +686,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
     write_csv(output / PROMOTION_GATE_FILE, PROMOTION_GATE_COLUMNS, promotion_gate_rows(
         data_dir, forecasts=journal.forecasts, results=journal.results, as_of=datetime.now(UTC)))
     return notice, {
-        **details, "model": next(row for row in registry if row["is_active"]),
+        **details, **ensemble_names(registry), "model": next(row for row in registry if row["is_active"]),
         "latest_training": max(registry, key=lambda row: row.get("trained_at_utc") or ""),
     }
 
@@ -718,12 +735,18 @@ def run_operation(data_dir: Path, operation: str, *, day: date, controls: dict,
                 OPERATIONS[operation] in DATA_REFRESH_OPERATIONS
             ) else None
             message = str(error) if expected else f"Unexpected error, {type(error).__name__}: {error}"
+            if isinstance(error, ConfirmationNeeded):
+                _write_json(output / app_inputs.CONFIRMATION_FILE, {
+                    "format": app_inputs.FORMAT, "operation": operation, "code": error.code, "lines": error.lines,
+                    "asked_at_utc": utc_text(datetime.now(UTC))})
             _record(output, OPERATIONS[operation], "Error", message, usage, started, details, held)
             return 1
         review = ("message", "conflicts", "manual_issues", "learning_notice", "ensemble_fallback_games",
                   "market_line_issues", "closing_line_issues", "q1_input_issues", "q1_conflicts", "q1_error",
                   "team_box_stale", "ensemble_candidate_problem", "game_warnings", "backup_problems", *FAILED_STEPS)
         status = "Review" if any(details.get(key) for key in review) else "Success"
+        if app_inputs.open_confirmation(data_dir, operation):  # Answered: this operation has ended without it.
+            _write_json(output / app_inputs.CONFIRMATION_FILE, {"format": app_inputs.FORMAT, "operation": ""})
         _record(output, OPERATIONS[operation], status, message, usage, started, details, held)
     return 0
 
@@ -756,6 +779,8 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
     parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
     parser.add_argument("--recipe", choices=tuple(RECIPES),
                         help="Members of a new ensemble: five (M1-M4 and M5b, the default) or four (M1-M4)")
+    parser.add_argument("--reason", help="Why a model is trained, for the model registry")
+    parser.add_argument("--accept", help="The code of the list the last run showed, to confirm it")
     args = parser.parse_args(argv)
     try:
         if app_inputs.input_source(args.data_dir) != app_inputs.APP:
@@ -772,6 +797,7 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
         controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
         controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
+        controls.update({key: value for key, value in (("reason", args.reason), ("accept", args.accept)) if value})
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
         if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):

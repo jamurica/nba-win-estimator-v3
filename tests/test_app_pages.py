@@ -186,13 +186,84 @@ def test_closing_line_value_reads_only_the_pre_registered_row(demo):
         "Total", "As recorded", "Fresh", "A+B")
     assert primary["reading"] == "Too early"  # Fewer than 100 lines with a closing line.
     info = "\n".join(str(element.value) for element in app.info)
-    assert "**Too early**" in info and "pre-registered" in info and "NBA dates" in info
+    assert f"**Too early**: {primary['with_close']} of 100 lines" in info and "pre-registered" in info and "99% interval" in info
+    assert "at your default odds of 1.85 a bet on a total pays from a mean CLV of about +1.8 points" in info
     shown = next(frame.value for frame in app.dataframe if "Mean CLV (points)" in frame.value.columns)
     assert list(shown["Segment"]) == ["A", "B", "A+B", "PASS"]
     assert set(shown.loc[shown["Segment"] != "A+B", "Reading"].fillna("")) == {""}
     assert shown["Resampled by"].iloc[2] == "NBA dates"
     lines = next(frame.value for frame in app.dataframe if "CLV, robust bias" in frame.value.columns)
     assert (lines["Game"] == "GSW @ LAL").any()
+
+
+def _primary_row(monkeypatch, change):
+    """The Evaluation page with other values in the primary row of the closing line export."""
+    from nba_win_estimator.app import data
+
+    real = data.read_csv
+
+    def changed(path, *args, **kwargs):
+        table = real(path, *args, **kwargs)
+        for row in table.rows:
+            if row.get("primary") == "Yes":
+                change(row)
+        return table
+
+    monkeypatch.setattr(data, "read_csv", changed)
+    return "\n".join(str(element.value) for element in _render("evaluation").info)
+
+
+def test_the_evaluation_page_shows_the_last_reading_and_when_the_next_one_is_due(demo, monkeypatch):
+    read = {"reading": "Edge indicated", "with_close": "131", "reading_lines": "100", "next_reading_lines": "200",
+            "reading_at_utc": "2027-03-04T01:30:00+00:00", "reading_mean_clv": "0.52", "reading_low99": "0.1",
+            "reading_high99": "0.94"}
+    info = _primary_row(monkeypatch, lambda row: row.update(read))
+    assert ("**Edge indicated**, read at 100 lines on 2027-03-04: mean CLV +0.52 points, 99% +0.10 to +0.94. The next reading "
+            "is at 200 lines, there are 131 now.") in info
+
+
+def test_the_evaluation_page_says_when_a_reading_had_too_few_dates(demo, monkeypatch):
+    few = {"reading": "Too few dates", "with_close": "104", "reading_lines": "100", "next_reading_lines": "200",
+           "reading_at_utc": "2026-11-12T01:30:00+00:00", "reading_mean_clv": "0.52", "reading_low99": "", "reading_high99": ""}
+    info = _primary_row(monkeypatch, lambda row: row.update(few))
+    assert "**Too few dates**, read at 100 lines on 2026-11-12: mean CLV +0.52 points, no interval yet." in info
+    assert "needs at least 20 dates and 3 blocks" in info
+
+
+def test_the_evaluation_page_sets_the_promise_beside_the_result(demo):
+    app = _render("evaluation")
+    shown = next(frame.value for frame in app.dataframe if "Promised win rate" in frame.value.columns)
+    assert list(shown["Market"]) == ["Total", "Q1 total", "Q1 home", "Q1 away"]
+    assert all(note.startswith("No conclusion: ") for note in shown["Note"])
+    assert "no price or grade follows from it" in _texts(app)
+
+
+def test_the_models_page_shows_the_note_of_the_log_loss_row(demo, monkeypatch):
+    from nba_win_estimator.app import data
+
+    real = data.read_csv
+
+    def changed(path, *args, **kwargs):
+        table = real(path, *args, **kwargs)
+        for row in table.rows:
+            if row.get("check") == "Log loss (last 100 games)":
+                row.update(state="Within limits", note="Worse than a coin flip.")
+        return table
+
+    monkeypatch.setattr(data, "read_csv", changed)
+    app = _render("models")
+    assert "**Log loss (last 100 games): note.** Worse than a coin flip." in [str(element.value) for element in app.info]
+    assert not any("log loss" in str(element.value).lower() for element in app.warning)
+
+
+def test_an_export_of_an_earlier_version_shows_no_reading(demo, monkeypatch):
+    def older(row):
+        row.update(reading="Edge indicated", with_close="131")
+        for name in [name for name in row if name.startswith(("reading_", "next_reading"))]:
+            del row[name]
+
+    info = _primary_row(monkeypatch, older)
+    assert "**Edge indicated**" not in info and "It appears here after the next run." in info
 
 
 @pytest.mark.parametrize("page", PAGES)

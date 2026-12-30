@@ -16,6 +16,7 @@ from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
 from nba_win_estimator.members import DEFAULT_RECIPE, RECIPES
 from nba_win_estimator.source_state import estimate_full_requests, read_catalogue
+from nba_win_estimator.training_games import SEASON_RULE
 
 DIRECT = {
     "Imports": ("market", "q1"),
@@ -36,7 +37,8 @@ DESCRIPTIONS = {
     "manual": "Records the scores saved on the Results page.",
     "market": "Records the total lines saved on the Inputs page.",
     "q1": "Records the flags and Q1 lines saved on the Inputs page.",
-    "evaluate": "Compares the active model with the candidates on settled games.",
+    "evaluate": "Runs the offline study of rating variants and refit rules on past seasons. No page shows it, and no model "
+                "changes.",
     "evaluate-ensemble": "Compares the ensemble with its member models on settled games.",
     "evaluate-q1": "Runs the Q1 promotion gate with the gate settings.",
     "rebuild": "Rebuilds the team ratings from the verified results.",
@@ -47,7 +49,8 @@ DESCRIPTIONS = {
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
     "train-ensemble": "Trains a new ensemble and registers it as the Candidate. It can take a long time and never "
                       "becomes active by itself.",
-    "fit-q1": "Fits the Q1 model on the stored Q1 history.",
+    "fit-q1": "Fits the Q1 model on the stored Q1 history. First it replays the ensemble on the results it was trained "
+              "on.",
     "train-q1": "Trains a Q1 Challenger. It never becomes active by itself.",
     "force": "Downloads the results of a date range again from the API.",
     "resolve": "Settles an open result conflict with the score of the source you choose.",
@@ -85,6 +88,56 @@ def _active(value: object) -> bool:
     return str(value) in ("1", "True", "true")
 
 
+def _bullets(lines) -> str:
+    return "\n".join(f"- {line}" for line in lines)
+
+
+def _training_step(current, values: dict[str, str]) -> bool:
+    """What a training started now would use, leave out and replace. True when nothing here stops the start."""
+    st.caption(SEASON_RULE)
+    if current.demo:
+        return False
+    check, problem = ui.training_preview(current)
+    if check is None:
+        st.warning(f"The last date of the training data cannot be shown: {problem}. The operation checks it again and "
+                   "says why when it stops.")
+        return True
+    st.markdown(f"**Training data through {check.span.through}**")
+    window = app_inputs.load_settings(current.data_dir)["training"]
+    if window.get("window") == "Rolling":
+        st.warning(f"The Settings page says Rolling, {window.get('rolling_seasons') or 4} seasons. This training follows it "
+                   "too. An Expanding window uses every season since 2018–19.", title="Rolling window")
+    if check.span.waiting:
+        st.warning(f"{check.span.reason}\n\n{_bullets(check.span.waiting)}\n\nRun Daily Update first. Settle what is "
+                   "left on the Results page, or with Resolve Result Conflict.", title="The training stops early")
+        with st.expander(f"Finished games left out: {len(check.span.left_out)}", expanded=len(check.span.left_out) <= 10):
+            st.markdown(_bullets(check.span.left_out) or "None.")
+    if check.refused:
+        st.error(check.refused, title="No other Candidate in this season")
+        return False
+    if check.replaces:
+        ask = " Enter the technical reason below." if check.technical else ""
+        st.warning(f"{check.replaces}.{ask}", title="This replaces a Candidate")
+        if check.technical and not values.get("reason"):
+            return False
+    if check.code:
+        if not st.checkbox("I have read this and want to train now", key=f"dialog_accept_{check.code}"):
+            return False
+        values["accept"] = check.code
+    return True
+
+
+def _corrected_step(current, values: dict[str, str]) -> None:
+    """The corrected games the last Q1 fit stopped with, to be confirmed for the next one."""
+    asked = app_inputs.open_confirmation(current.data_dir, "fit-q1")
+    if asked:
+        st.warning(f"{_bullets(asked['lines'])}\n\nThe ensemble stays as it was trained. The Q1 model is fitted on the "
+                   "results of today.", title="Results were corrected after the training")
+        if st.checkbox("I confirm these corrected games", key=f"dialog_accept_{asked['code']}"):
+            values["accept"] = asked["code"]
+        st.caption("Without the tick the operation compares the results again and stops with the present list.")
+
+
 @st.dialog("Start an operation", width="large")
 def operation_dialog(operation: str) -> None:
     current = ui.paths()
@@ -106,9 +159,15 @@ def operation_dialog(operation: str) -> None:
             values["recipe"] = st.radio("Recipe", tuple(RECIPES), format_func=notes.RECIPE_LABELS.get,
                                         index=tuple(RECIPES).index(DEFAULT_RECIPE), key="dialog_recipe")
             st.caption(notes.RECIPE_TEXT)
+        below = st.container()
         reason = _reason(f"dialog_reason_{operation}", required=False)
         if reason:
             values["reason"] = reason
+        with below:
+            if operation == "train-ensemble":
+                ready = _training_step(current, values) and ready
+            elif operation == "fit-q1":
+                _corrected_step(current, values)
     elif operation == "force":
         today = ui.league_today()
         left, right = st.columns(2)

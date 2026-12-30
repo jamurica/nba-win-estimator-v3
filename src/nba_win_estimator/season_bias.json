@@ -1,5 +1,5 @@
 {
- "definition": "median of actual minus forecast, season-ahead refits on strictly earlier NBA dates",
+ "definition": "median of actual minus forecast, season-ahead refits on strictly earlier NBA dates; the absence offsets of the b0_offsets families are those of one Q1 model for every season",
  "se": "larger of 1.2533 x sd / sqrt(n) and a bootstrap of the median on independent games",
  "ensemble": {
   "version": "v40-ensemble-20250413-462ab9a096eaaffe",

@@ -31,7 +31,7 @@ The app listens on 127.0.0.1 only. It writes `data/inputs`, your coupons in `dat
 
 **B0** is the league's first-quarter (Q1) share of game points times the ensemble's home and away points, the baseline that no dedicated Q1 model beat in the research phase. **B0 + offsets** shifts it for missing core players (0, 1 or 2+ per team). When a core player is uncertain, a Q1 line is graded by the worst of the possible lineups. Typed Q1 lines get probabilities, expected value and a provisional label from the active Q1 model.
 
-A standalone Ridge **Challenger** runs in shadow beside B0. It keeps Q1 forecasts independent of the full-game ensemble; it was not more accurate in research. A non-inferiority gate on common prospective games decides whether it may become the active model, and only after you confirm it. Run **Fit Q1 Model** and **Train Q1 Challenger** once before the first Daily Update and again after each new ensemble version or Champion change. [Q1 methodology](docs/METHODOLOGY.md#q1-points-estimator-v10)
+A standalone Ridge **Challenger** runs in shadow beside B0. It keeps Q1 forecasts independent of the full-game ensemble; it was not more accurate in research. A non-inferiority gate on common prospective games decides whether it may become the active model, and only after you confirm it. Run **Fit Q1 Model** and **Train Q1 Challenger** once before the first Daily Update. Run **Fit Q1 Model** again once a new ensemble may be activated, after a rollback and after a Champion change. Do not train the Challenger again for a new ensemble: only the newest one counts, and its 16-week comparison would start again. [Q1 methodology](docs/METHODOLOGY.md#q1-points-estimator-v10)
 
 ## Market totals evaluation
 

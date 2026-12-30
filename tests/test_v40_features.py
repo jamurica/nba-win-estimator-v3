@@ -84,3 +84,35 @@ def test_missing_new_team_stats_age_out_readiness_without_imputing_a_target():
     assert rows[-1].features["home_advanced_gap"] == 3
     assert rows[-1].features["away_advanced_games"] == 3
     assert build_matrix(games)[-1].features["league_pace_48"] is None
+
+
+# --- Single inputs, computed by hand -------------------------------------------------------------------------------
+
+
+def test_back_to_back_means_the_day_before_and_nothing_else():
+    games = [_game(0, offset=0), _game(1, offset=1), _game(2, offset=3), _game(3, offset=6)]
+    rows = build_features(games)
+    assert [row.features["home_back_to_back"] for row in rows] == [None, 1, 0, 0]
+    assert [row.features["away_back_to_back"] for row in build_matrix(games)] == [None, 1, 0, 0]
+
+
+def test_the_defensive_rating_counts_the_points_per_possession_of_the_opponent():
+    """The two teams do not have the same number of possessions, so the wrong divisor would show."""
+    games = [_game(0), _game(1)]
+    pair = _box(games[0])
+    fast = replace(pair, away=replace(pair.away, fga=pair.away.fga + 8))
+    own, other = fast.home.estimated_possessions, fast.away.estimated_possessions
+    assert other > own + 5
+    row = build_matrix(games, {games[0].game_id: fast})[1].features
+    assert row["home_def_rating_season"] == pytest.approx(100 * 106 / other)
+    assert row["home_off_rating_season"] == pytest.approx(100 * 110 / own)
+    assert row["away_def_rating_season"] == pytest.approx(100 * 110 / own)
+
+
+def test_the_form_average_weights_the_newest_game_with_two_elevenths():
+    games = [_game(0, home=100), _game(1, home=122), _game(2, home=100), _game(3)]
+    rows = build_matrix(games)
+    assert rows[0].features["home_ewma_points_for"] is None and rows[1].features["home_ewma_points_for"] == 100
+    second = 122 * 2 / 11 + 100 * 9 / 11
+    assert rows[2].features["home_ewma_points_for"] == pytest.approx(second)  # 104, a span of 10 games.
+    assert rows[3].features["home_ewma_points_for"] == pytest.approx(100 * 2 / 11 + second * 9 / 11)

@@ -61,6 +61,8 @@ class Q1Context:
     model: Q1Model | None = None
     challenger: "Q1Challenger | None" = None
     active: str = ACTIVE_B0
+    base: str | None = None  # The ensemble whose Q1 forecasts may price a new line (model_registry.pricing_base).
+    unfitted: str = ""  # Why no Q1 forecast can rest on that ensemble yet: no Q1 model is fitted on it.
     advanced: Any = None
     messages: list[str] = field(default_factory=list)
     labels: dict = field(default_factory=dict)
@@ -72,6 +74,14 @@ class Q1Context:
     @property
     def message(self) -> str:
         return " ".join(self.messages)
+
+
+def unfitted(model, base: str | None) -> str:
+    """What a new Q1 line waits for when the Active ensemble has no Q1 model of its own, for example after a rollback
+    without Q1. A Daily Update alone cannot help there."""
+    return "" if model is not None or not base else (
+        f"Run 16 Fit Q1 Model and then Daily Update first: no Q1 model is fitted on the Active ensemble {base}. The entry "
+        "is not stored and stays on the Inputs page")
 
 
 def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: datetime, online: bool) -> Q1Context:
@@ -86,6 +96,7 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
         any_q1_model,
         load_q1_challenger,
         load_q1_model,
+        pricing_base,
     )
     from .q1_absence import CoreIndex
     from .q1_data import download_player_boxes, load_player_boxes, q1_labels
@@ -94,7 +105,9 @@ def open_q1(data_dir: Path, day, history: Sequence[Game], advanced, *, as_of: da
     context = Q1Context()
     try:
         base = active_q1_base(data_dir, day, as_of=as_of)
+        context.base = pricing_base(data_dir, day, as_of=as_of)
         context.model = load_q1_model(data_dir, day, as_of=as_of)
+        context.unfitted = unfitted(context.model, context.base)
         missing = None
         if context.model is None:
             missing = NO_BASE_MODEL.format(version=base) if base and any_q1_model(data_dir, day, as_of=as_of) \
@@ -453,7 +466,8 @@ def q1_step(
         report.issues.append({"fixture_id": "", "row": "", "message": q1["error"]})
     elif q1 is not None:
         _, report = import_q1_inputs(ledger, q1.get("entries", ()), q1["settings"], load=load, now=now,
-                                     backup_dir=backup_dir, active=context.active, listed=listed)
+                                     backup_dir=backup_dir, active=context.active, listed=listed, base=context.base,
+                                     unfitted=context.unfitted)
     skipped = list((issued or {}).get("q1_skipped", ()))
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS, [
         {**row, "as_of_utc": utc_text(now)} for row in [*report.issues, *skipped]])
@@ -467,7 +481,7 @@ def q1_step(
         if not (output / CORE_FILE).is_file():
             write_csv(output / CORE_FILE, CORE_COLUMNS, [])
     counts = write_q1_views(output, snapshot, now=now, load=load, core=names, message=context.message,
-                            active=context.active, settings=payload_settings(q1))
+                            active=context.active, settings=payload_settings(q1), base=context.base)
     counts.update(write_comparison(output, snapshot, data_dir, now=now, gate=(q1 or {}).get("gate"),
                                    gate_error=(q1 or {}).get("gate_error", "")))
     status = {

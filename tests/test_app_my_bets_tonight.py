@@ -1,6 +1,6 @@
 """The tab Tonight: what it says, what it stores, the second bookmaker, and the two examples of the Demo."""
 
-from datetime import timedelta
+from datetime import date, timedelta
 
 import pytest
 from bets_world import at
@@ -77,6 +77,15 @@ def test_without_an_edge_the_answer_is_nothing_and_is_stored_once(page):
     assert stored.key == SUN and stored.body["bets"] == [] and stored.body["capital"] == 100_000
 
 
+def test_a_reading_on_too_few_dates_is_named_and_gives_no_bet(page):
+    capital(page, 1000)
+    start = date.fromordinal(date(2026, 12, 1).toordinal() // 14 * 14)  # 20 dates in two blocks of 14 days.
+    lines(page, (2, "OVER", 224.5, "A"), clv=season(100, 3.0, first=start, per_day=5))
+    app = show(page)
+    assert headline(app) == "Bet nothing tonight"
+    assert "Too few dates at 100 lines: a reading needs 20 NBA dates and 3 blocks of 14 days" in texts(app)
+
+
 def test_a_confirmed_edge_is_proposed_and_opens_the_filled_form(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "B"), clv=season(100, 3.0))
@@ -92,11 +101,11 @@ def test_a_confirmed_edge_is_proposed_and_opens_the_filled_form(page):
     fine(app.run())
     one, = coupons.read_coupons(page.bets.entries)
     assert one.origin == coupons.PROGRAM and one.legs[0].shown["decision"] == proposal.BET
-    assert one.stake == kinds(page, bets_store.PROPOSAL)[0].body["bets"][0]["stake"] == 1200
+    assert one.stake == kinds(page, bets_store.PROPOSAL)[0].body["bets"][0]["stake"] == 1000
     app = page.tab(app, "Tonight")
     assert headline(app) == "One single tonight"
     assert proposal.HAVE in list(app.table[0].value["Decision"])
-    assert "38 PLN" in next(one.value for one in app.metric if one.label == "Left this week").replace("\u00a0", " ")
+    assert "40 PLN" in next(one.value for one in app.metric if one.label == "Left this week").replace("\u00a0", " ")
 
 
 def test_my_choices_are_saved_and_remembered(page):

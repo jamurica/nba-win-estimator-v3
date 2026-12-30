@@ -994,6 +994,41 @@ def read_snapshot(ledger: Path, *, now: datetime | None = None) -> LedgerSnapsho
         return _snapshot(connection, utc_text(now or datetime.now(UTC)))
 
 
+def accepted_in_time(
+    ledger: Path, results: Iterable[Mapping], deadlines: Mapping[str, datetime], *, now: datetime,
+) -> set[str]:
+    """The games among ``deadlines`` that had an accepted result at their own moment, all of them before ``now``.
+
+    ``results`` holds the results accepted now. A game that has one had it at its moment as well when the journal
+    shows no new score, no decision and no read without a final score since then, and it had none when its first score
+    came later. Only the other games need the journal as it was at that moment.
+    """
+    stamp = utc_text(now)
+    with closing(_read_only(ledger)) as connection, connection:
+        connection.execute("BEGIN")
+        current = {row["fixture_id"]: row for row in results}
+        scores = {key: (first, last) for key, first, last in connection.execute(
+            "SELECT fixture_id, MIN(observed_at), MAX(observed_at) FROM results WHERE observed_at <= ? "
+            "GROUP BY fixture_id", (stamp,))}
+        unfinished = dict(connection.execute(
+            "SELECT fixture_id, MAX(observed_at) FROM fixture_observations WHERE observed_at <= ? "
+            "AND json_extract(payload, '$.fixture_state') IS NOT 'final' GROUP BY fixture_id", (stamp,)))
+        found, views = set(), {}
+        for fixture_id, deadline in deadlines.items():
+            moment, row = utc_text(deadline), current.get(fixture_id)
+            if fixture_id not in scores or scores[fixture_id][0] > moment:
+                continue
+            if row is not None and scores[fixture_id][1] <= moment and not row["resolved_conflict_id"] \
+                    and unfinished.get(fixture_id, "") < row["observed_at_utc"]:
+                found.add(fixture_id)
+                continue
+            if moment not in views:
+                views[moment] = {item["fixture_id"] for item in _snapshot(connection, moment).results}
+            if fixture_id in views[moment]:
+                found.add(fixture_id)
+    return found
+
+
 def settle_results(
     ledger: Path, *, observations: Iterable[GameObservation] = (),
     manual_entries: Iterable[Mapping] = (), now: datetime, backup_dir: Path | None = None,

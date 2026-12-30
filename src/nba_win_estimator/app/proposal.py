@@ -579,6 +579,27 @@ def start_chance(usual: Sequence[float], odds: float) -> float:
     return EVEN * min(1.0, equal / odds) ** (1 / len(usual))
 
 
+def starts(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable[Line],
+           default_odds: Mapping[str, float]) -> dict[str, float]:
+    """Where each bet of my stored coupons started, by coupon: the rule of the form, without any gain of the line.
+
+    The tax is the one chosen when the coupon was typed, or when the proposal of a coupon on paper was shown.
+    """
+    taxes = [entry for entry in entries if entry.kind == bets_store.SETTING and entry.key == TAX]
+    stored: dict[tuple, Line] = {}
+    for line in lines:
+        stored.setdefault(line.key, line)
+    found = {}
+    for one in coupons:
+        coupon = one.coupon
+        typed = coupon.entered_at or coupon.placed_at
+        tax = next((entry.body["value"] for entry in reversed(taxes) if entry.recorded_at <= typed), NO_TAX)
+        usual = [usual_odds(leg, filter(None, [stored.get((leg.fixture_id, leg.game_date, leg.market))]), default_odds)
+                 for leg in coupon.legs]
+        found[coupon.key] = start_chance(usual, coupon.odds / KEEPS[tax])
+    return found
+
+
 def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue], start: float = EVEN) -> float:
     """The chance of a bet I am typing: its start, with what the line of tonight's pick gains or loses.
 

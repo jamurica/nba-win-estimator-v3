@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .daily_forecast import CURRENT_OUTPUT, history_for_learning, load_frozen_model
+from .daily_forecast import CURRENT_OUTPUT, learning_games, load_frozen_model
 from .forecast_ledger import read_snapshot, write_csv
 from .members import (
     DEFAULT_RECIPE,
@@ -94,22 +94,31 @@ def check_closed_games(history: Sequence["Game"]) -> list[str]:
 
 
 def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = None,
-                   recipe: str = DEFAULT_RECIPE) -> str:
-    """Train with five members (M1-M4 and M5b), or with four when that recipe is chosen."""
+                   recipe: str = DEFAULT_RECIPE, reason: str = "", accepted: str = "") -> str:
+    """Train with five members (M1-M4 and M5b), or with four when that recipe is chosen.
+
+    First it prints the last date it uses, the games it leaves out and why. Leaving games out, or replacing a Candidate
+    that is still counting, needs ``accepted``: the code of what was shown. ``reason`` goes to the registry.
+    """
+    from .training_games import check_training, training_check, without_boxes
     from .v40_data import download_releases, load_advanced
     from .v40_experiment import fit_run
     from .v40_features import build_matrix
 
     members = recipe_members(recipe)
     print(recipe_notice(recipe), flush=True)
-    history, _, provenance = history_for_learning(data_dir)
-    history = [game for game in history if game.game_date < day]
+    found = learning_games(data_dir)
+    check_training(training_check(data_dir, found), accepted=accepted, reason=reason)
+    history, provenance = [game for game in found.games if game.game_date < day], found.provenance
     if STRENGTH_MEMBER in members:
         provenance = {**provenance, "corrected_closed_games": check_closed_games(history)}
     download_releases(data_dir, {game.season_end_year for game in history})
     data = load_advanced(data_dir, history)
     if not data.games:
         raise ValueError("Training requires verified team box scores and game durations")
+    if waiting := without_boxes(data.summary["seasons"], history):
+        print(f"Finished games of this season without team box scores ({len(waiting)}), used with their score only: "
+              f"{'; '.join(waiting)}.", flush=True)
     baseline = load_frozen_model(data_dir)
     now = datetime.now(UTC)
     protocol = ensemble_protocol(data_dir)
@@ -121,9 +130,10 @@ def train_ensemble(data_dir: Path, day: date, *, window_seasons: int | None = No
             train_window_seasons=window_seasons if periodic else None, provenance={
                 **provenance, "team_boxscores": data.summary["snapshots"], "coverage": data.summary["seasons"],
             })
-    candidate = register_run(data_dir, output, reason=f"{protocol} shadow candidate")
+    candidate = register_run(data_dir, output, reason=reason or f"{protocol} shadow candidate")
     write_total_calibration_view(data_dir / CURRENT_OUTPUT, data_dir / TOTAL_CALIBRATION_RESEARCH)
-    return (f"Registered {candidate.model_version} ({recipe_label(candidate.members)}) for shadow forecasts. "
+    return (f"Registered {candidate.model_version} ({recipe_label(candidate.members)}) for shadow forecasts, trained on "
+            f"games through {max(game.game_date for game in history)}. "
             f"Report in {output.relative_to(data_dir)}")
 
 

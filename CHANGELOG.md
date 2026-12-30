@@ -1,5 +1,20 @@
 # Changelog
 
+## v5.5.0: Ready for the February training
+
+- **Train Ensemble Candidate shows what it uses.** Before it starts: the last date of the training data, the games without a result and the finished games left out because of them. With such games it needs a confirmation. The reason typed for operations 6 and 12 is kept in the registry.
+- **Corrected results no longer block Fit Q1 Model or an activation.** The ensemble is replayed on the results it was trained on. Up to five corrected games are named with their effect and need a confirmation; more, or a missing or added game, stops the operation. A game that lost its result is named.
+- **One verdict per season.** Another Candidate can be trained in the same season only when the first one failed for a technical reason before its verdict. [Amendment of 2026-12-28](docs/ENSEMBLE_GATE_PROTOCOL.md)
+- **The gate counts what its protocol says:** the last forecast before the real start of a game, no result after 72 hours, and the games of the first day. A loss that is not a finite number never passes.
+- **After an activation or a rollback only the Active ensemble prices new lines,** on totals, on Q1 and in every possible lineup. Until it has forecast a game, the import says *Run Daily Update first* and stores nothing. Stored prices stay.
+- **Closing line value is read only at 100, 200, 300… lines.** The reading uses the wider of two 99% intervals, one with NBA dates and one with 14-day blocks as groups, and needs 20 dates and 3 blocks. In simulated seasons without an edge it says *Edge indicated* in 0.3 to 6.5% of cases. *My bets* uses the same interval, so its stakes start later. The page also says how many points a bet needs at the default odds. [Dated change](docs/METHODOLOGY.md#pre-registered-reading)
+- **New tab *Promised and real*** on Evaluation, and the export `promised_results.csv`: the win rate that A and B prices promised, the real one and the count, by market. No conclusion below 100 lines.
+- **A note on Models** when the log loss of the last 100 games is worse than a coin flip. The pre-registered limit is unchanged.
+- **My bets, Portfolio:** the end of the season and the comparison with luck start each bet at the chance of the coupon form.
+- **Data status** names the Active ensemble and the Candidate, and a repaired Q1 step clears its error.
+- New tests for the rules that change a number or a verdict. Corrected sentences in the guides and in the app.
+- Without a Candidate, forecasts, prices, grades and journal rows are identical to v5.4.0.
+
 ## v5.4.0: My bets
 
 - **New page: My bets.** It says what is worth betting tonight, which is usually nothing, and keeps the coupons you really placed, their results and your balance. It changes no forecast, price, grade, journal row or existing export.

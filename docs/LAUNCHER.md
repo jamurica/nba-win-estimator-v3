@@ -18,6 +18,8 @@ $env:PYTHONPATH = 'src'
 | `--date YYYY-MM-DD` | The NBA Eastern date: today or tomorrow |
 | `--offline` | Fit Q1 models from the box-score snapshots already saved |
 | `--recipe five` or `four` | Only with `train-ensemble`: the members of the new ensemble, M1–M4 and M5b (`five`, the default) or M1–M4 (`four`). The menu trains five. Every training first prints its recipe and the command for four |
+| `--reason TEXT` | Only with `train` and `train-ensemble`: why, for the model registry. A second Candidate in one season needs the technical reason here |
+| `--accept CODE` | Only with `train-ensemble` and `fit-q1`: confirms the list that the last run showed, with the code it printed. Another list needs another code. For `train-ensemble` these are the games left out of the training, or the Candidate that would be replaced; for `fit-q1` the final scores corrected after the training |
 | `--request FILE`, `--confirm` | Used by the app: the values of one run, and that the typed word was checked |
 
 `update_forecasts.cmd` passes its own options on after `--menu`. The option names of the PowerShell script (`-Operation`, `-GameDate`, `-DataDirectory`, `-Offline`, `-Menu`, `-Request`, `-Confirm`) still work, in any case.

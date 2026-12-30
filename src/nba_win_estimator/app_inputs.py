@@ -40,10 +40,10 @@ SOURCES = (WORKBOOK, APP)
 # The settings of each block, and the values an operation takes from its per-run request.
 TRAINING_KEYS = ("start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family",
                  "review_after", "train_after", "auto_train")
-OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflict_id", "conflict_preference")
+OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflict_id", "conflict_preference", "accept")
 MARKET_KEYS = ("odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level")
 Q1_KEYS = ("odds", "a_ev", "b_ev", "require_confirmed", "bias_min_games", "credible_level", "min_games", "margin")
-Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference")
+Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference", "accept")
 APP_KEYS = ("injury_report_url",)
 SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS, "app": APP_KEYS}
 # The NBA's injury report page; the season pages of official.nba.com redirect to it. A setting can replace it.
@@ -77,11 +77,14 @@ REQUEST_FIELDS = {
     "resolve": ("target", "conflict_id", "conflict_preference", "reason"),
     "full": (),
     "train": ("reason",),
-    "train-ensemble": ("reason", "recipe"),
-    "fit-q1": ("reason",),
+    "train-ensemble": ("reason", "recipe", "accept"),
+    "fit-q1": ("reason", "accept"),
     "train-q1": ("reason",),
 }
 CONFIRMATION_WORDS = {"full": "FULL", "model": "CONFIRM", "model-q1": "CONFIRM"}
+# ``accept`` is the code of a list the operation showed (training_games), so it confirms that list and no other.
+ACCEPT_CODE = re.compile(r"[0-9a-f]{8}")
+CONFIRMATION_FILE = "confirmation.json"  # The list the last operation stopped with, for its step in the app.
 ENSEMBLE_ID = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
 FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
@@ -253,6 +256,22 @@ def _same(saved: Mapping, fixture: Mapping) -> bool:
 
 def empty_settings() -> dict:
     return {block: dict.fromkeys(keys) for block, keys in SETTING_BLOCKS.items()}
+
+
+def default_odds(data_dir: Path) -> dict[str, float]:
+    """The odds a line gets when I type none, for a full game and for a first quarter, as Settings say.
+
+    Settings that cannot be read give the program's own defaults; the page Settings reports the damage.
+    """
+    from .q1_market import Q1Settings
+    from .v41_market import MarketSettings
+
+    try:
+        saved = load_settings(data_dir)
+    except ValueError:
+        saved = {"market": {}, "q1": {}}
+    return {"full": float(saved["market"].get("odds") or MarketSettings().odds),
+            "q1": float(saved["q1"].get("odds") or Q1Settings().odds)}
 
 
 def load_settings(data_dir: Path) -> dict:
@@ -689,6 +708,17 @@ def read_request(path: Path) -> dict:
     return value
 
 
+def open_confirmation(data_dir: Path, operation: str) -> dict:
+    """What the last run of ``operation`` asked to confirm: ``code`` and ``lines``. Empty when nothing is open."""
+    try:
+        record = _read_json(exports_dir(data_dir) / CONFIRMATION_FILE) or {}
+    except ValueError:
+        return {}
+    good = record.get("operation") == operation and ACCEPT_CODE.fullmatch(str(record.get("code") or "")) \
+        and isinstance(record.get("lines"), list)
+    return record if good else {}
+
+
 def _registered(data_dir: Path, file: str) -> list[dict]:
     return _csv_rows(exports_dir(data_dir) / file)
 
@@ -719,6 +749,8 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
         errors.append("Enter a reason")
     if "recipe" in values and operation == "train-ensemble" and values["recipe"] not in RECIPES:
         errors.append("Select the five-member or the four-member recipe")
+    if "accept" in values and operation in ("train-ensemble", "fit-q1") and not ACCEPT_CODE.fullmatch(values["accept"]):
+        errors.append("The code of the confirmed list has eight characters, 0 to 9 and a to f")
     today = today or datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
     if operation == "force":
         try:
@@ -733,11 +765,17 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
     if operation == "model":
         model = values.get("model_id", "")
         # An ensemble can be chosen only while its gate passed (Eligible); a Ridge candidate while it is not active.
-        known = {row["model_version"] for row in _registered(data_dir, "model_registry.csv")
-                 if row.get("model_version") and str(row.get("is_active")) not in ("1", "True", "true")
+        registered = [row for row in _registered(data_dir, "model_registry.csv") if row.get("model_version")]
+        known = {row["model_version"] for row in registered
+                 if str(row.get("is_active")) not in ("1", "True", "true")
                  and (row.get("status") == "Eligible" if ENSEMBLE_ID.fullmatch(row["model_version"])
                       else row.get("status") != "Active ensemble")}
-        if model not in known and model not in FULL_ROLLBACK:
+        status = next((row.get("status") for row in registered if row["model_version"] == model), None)
+        if ENSEMBLE_ID.fullmatch(model) and status is not None and status != "Eligible":
+            errors.append("This ensemble is Active already" if status == "Active ensemble" else
+                          f"{model} cannot be activated: its status is {status}. Only a Candidate whose gate passed "
+                          "can be activated, and only once: after a rollback a new Candidate is needed")
+        elif model not in known and model not in FULL_ROLLBACK:
             errors.append("Select a registered model that is not active, ROLLBACK, ROLLBACK SHADOW or "
                           "ROLLBACK SHADOW WITHOUT Q1")
     if operation == "model-q1":

@@ -15,7 +15,7 @@ For the weekly checks, the model lifecycle, the season calendar, backups and wha
 The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install them once into the project environment, and again after an upgrade that raises the version:
 
 ```powershell
-.venv\Scripts\python -m pip install -e ".[app]"
+.venv\Scripts\python -m pip install -e ".[app,ensemble]"
 ```
 
 ## Start and stop
@@ -157,9 +157,13 @@ Rows with fewer than 30 settled games are marked *Preliminary*.
 
 ![The Q1 tab of the Evaluation page, Demo data, with the record of the uncertain players](user-guide-assets/app-evaluation-players.png)
 
-In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble, on games completed before it was trained; the ensemble gate uses only live forecasts after registration.
+In **Model comparison** and the ensemble total PIT table, a *Source* column tells live forecasts apart from rows marked *Training backtest, not gate evidence*. Those come from the training run of an ensemble that kept a period apart, as the first one of December 2026 did. An ensemble trained with 12 Train Ensemble Candidate is fitted on every completed game, so it has no such rows. The ensemble gate uses only live forecasts after registration.
 
 ![Total lines on the Evaluation page, Demo data, with the T2 comparison under the main table](user-guide-assets/app-evaluation-lines.png)
+
+The **Promised and real** tab shows, for the lines graded A or B that won or lost, the average win rate their prices promised, the real win rate and the number of lines, by market. Pushes are counted apart. Below 100 lines the row says *No conclusion*. Later, a promise above the whole 95% range of the real rate means that the prices promise too much. The table describes: no price or grade follows from it. [Promised against real](METHODOLOGY.md#promised-against-real)
+
+![Promised and real win rates on the Demo data](user-guide-assets/app-evaluation-promised.png)
 
 The **Closing line value** tab compares each priced line with its closing line (see [Closing lines](#closing-lines)). CLV is closing minus our line for OVER and our line minus closing for UNDER, in points: positive means the market moved our way after we priced. Lines with no closing line are counted, not scored. The filters choose the data status, the pricing method and the market; the table has one row per model-signal segment (A, B, A+B, PASS) with:
 
@@ -167,7 +171,14 @@ The **Closing line value** tab compares each priced line with its closing line (
 - the mean CLV with a 95% interval, and what the interval resampled: whole 14-day blocks once there are 8 of them, otherwise whole NBA dates from 20 dates on, otherwise no interval;
 - the shares of positive (with a 95% interval), zero and negative CLV, all out of the lines with a closing line.
 
-Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. Below 100 lines with a closing line it reads *Too early*; from 100 it reads *Edge indicated* when the whole interval is above zero, otherwise *No edge indicated*. The blue box states it. Every other row is descriptive, because reading many rows would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
+Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data came in. The blue box states it:
+
+- It is read only at 100, 200, 300… lines with a closing line. Until the first hundred it says *Too early*, with the count so far. Between two readings the last one stays, with its date, its mean, its 99% interval and the count at which the next one is due.
+- It says *Edge indicated* when the whole 99% interval is above zero, otherwise *No edge indicated*. That interval is the wider of two: one treats the lines of an NBA date as one group, the other the lines of a 14-day block. It is not the 95% interval of the table.
+- *Too few dates* means that the lines came from fewer than 20 NBA dates or 3 blocks of 14 days. That can happen at the first hundred. It is no edge; the next hundred is the next chance.
+- **What a bet needs** is the mean CLV from which a bet on a total pays at your default odds, about +1.8 points at 1.85 and before tax. A smaller edge can be real and still lose money.
+
+The figures in the table follow every import and only describe. Every other row is descriptive too, because reading many rows, or one row every day, would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
 
 ![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
 
@@ -186,14 +197,14 @@ The v3 total forecast has one input, the teams' prior scoring total. In a season
 - *Counting*: the Candidate collects games. The verdict reads *Too early*, and no metric of the Candidate is shown. If the last update could not journal the Candidate, for example because M5b failed, a warning says so with the reason. Those games do not count, unless an earlier update of the day journaled them. The warning stays until an update with forecasts journals the Candidate again.
 - *Eligible*: the gate passed. 8 Change Active Model can activate the Candidate once 16 Fit Q1 Model has fitted Q1 on its base (**Q1 ready** = 1).
 - *Failed*: the gate failed, with the reasons. The Active stays and the Candidate is no longer journaled.
-- *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one is needed.
+- *No longer valid*: the gate passed, but the Active ensemble changed afterwards ("Pass no longer valid: the Active ensemble changed"). The Candidate is no longer journaled and cannot be activated; a new one can be trained next season.
 - *No Candidate*: none is registered. 12 Train Ensemble Candidate registers one.
 
-After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. Before it, no metric from the Candidate's live forecasts is shown anywhere. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
+After the verdict the table shows its evidence: the Candidate-minus-Active differences in log loss and total MAE, the upper ends of their 95% intervals against the limits +0.010 and +0.30, and the log losses of the Candidate and Elo. The verdict is made once and never recomputed. Before it, no metric from the Candidate's live forecasts is shown anywhere. Daily Update writes this box, so after 8 Change Active Model or 16 Fit Q1 Model it shows the new state from the next update on. [Ensemble activation gate protocol](ENSEMBLE_GATE_PROTOCOL.md)
 
 **Drift warnings** has two checks, each *Warning*, *Within limits* or *Not enough games*:
 
-- **Log loss (last 100 games):** the mean log loss of the Active ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the Active version's own forecasts issued while it was Active count, so the count starts again after each activation or rollback.
+- **Log loss (last 100 games):** the mean log loss of the Active ensemble's home-win probability over its last 100 settled games, against the study seasons 2020–21 to 2025–26 (0.626) plus 2.576 standard errors of a 100-game mean, about 0.721. Only the Active version's own forecasts issued while it was Active count, so the count starts again after each activation or rollback. That limit lies above a coin flip, whose log loss is 0.693. An information note therefore appears earlier, when the mean of the same 100 games is worse than 0.693. A good model shows it by chance about 3 or 4 times in 100.
 - **Total bias (last 30 NBA dates):** the median of actual minus forecast total, against zero, allowing for ordinary season-to-season drift and the median's own uncertainty. It needs 30 games.
 
 They are warnings only: nothing changes by itself, and the data status is not affected.
@@ -227,7 +238,7 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
 - **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
 - **Why this answer** lists tonight's A and B picks: the real chance, the chance needed at your odds, the second line and the decision. The **real chance** of a pick is 50%, because the odds stored with your lines stand for two equal sides, until one of two things shows an edge: your earlier lines were clearly better than the closing lines, or a second bookmaker shows that your line is off. The model's own EV is not used, because past tests found no edge in it.
-- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed.
+- **How close is a confirmed edge?** shows for the full game, the Q1 total and the Q1 total of one team how far the lines moved your way, at the cautious end, and how much your odds need. A group is read only at 100, 200, 300… lines with a closing line, so **enter the closing lines**: without them nothing can ever be confirmed. The cautious end is the low end of the same 99% interval as in the reading under **Evaluation → Closing line value**. *Too few dates* under a group means that its last reading counts as 0 points.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
 
 ![My bets with a confirmed edge, a fictional example of the Demo](user-guide-assets/app-bets-edge.png)
@@ -256,8 +267,8 @@ The page has four tabs. It never changes a forecast, a price, a grade or the jou
 - **As of the end of NBA date** shows the portfolio as it was then, from everything you have entered by now. A line says how many coupons were added later.
 - **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
 - **A result changed after you confirmed a balance** appears after a corrected score or a new result by hand. Look at the new difference and press *Save the new difference*. Another entry never accepts it along the way, and if that entry changes the same balance, the page shows both together and asks.
-- **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons, and the last profit column leaves out the coupons added later, because one remembers winners more easily.
-- **Where this may end** simulates the rest of the season at your recent pace, stakes and odds with a 50% chance per bet. It is not a forecast.
+- **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons. It compares each group with luck: a 50% chance for every bet, and less when its odds before tax are above your usual ones, by the same rule as on the tab *Add a coupon*. The last profit column leaves out the coupons added later, because one remembers winners more easily.
+- **Where this may end** simulates the rest of the season at your recent pace, stakes and odds, without any edge: each bet has a 50% chance, or less when its odds are above your usual ones. High odds therefore no longer make the end of the season look better. It is not a forecast.
 
 **My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. It counts from the date you give; the page offers the date of the last game, or today when a game was postponed. An amount you typed is there again when you open the coupon. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
 
@@ -404,7 +415,7 @@ The closing line is **the last pregame line, the one offered just before tipoff,
 
 The Evaluation page turns them into [closing line value](#view).
 
-**Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 0 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
+**Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 1 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
 **Settings** has five blocks:
 
@@ -458,15 +469,21 @@ Two of the one-click operations, as their help says:
 
 The steps ask for:
 
-- **Train New Model, Train Ensemble Candidate:** an optional reason. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate; it replaces an earlier Candidate, whose count is lost.
+- **Train New Model, Train Ensemble Candidate:** an optional reason, which the model registry keeps. A new candidate never becomes active by itself. A new ensemble is registered as the Candidate.
+  - Before Train Ensemble Candidate starts, the step shows **Training data through** with the last date it would use. A training stops before the first game without an accepted result. When there is such a game, the step names it with its reason, lists the finished games that would be left out, and starts only after you tick *I have read this and want to train now*. It is better to run Daily Update first and to settle what is left, on Results or with Resolve Result Conflict.
+  - **One Candidate per season gets a verdict.** Another one can be trained in the same season only when the first one failed for a technical reason before its verdict. The step then says which Candidate is replaced for good, asks for the technical reason and needs the tick. After a verdict it refuses, and says so. A Candidate of an earlier season that is still counting, or passed and was not activated, is replaced only after the tick too.
+  - When Settings have a Rolling window, the step says so: that setting shapes this training too.
   - Train Ensemble Candidate also asks for the **Recipe**: *Five members: M1–M4 and M5b (default)* or *Four members: M1–M4*. Choose four only when M5b has a problem. The recipe cannot be changed after training. The run log starts with the recipe that is trained. With five members it also names up to 5 finished games whose score was corrected since M5b was fitted. If there are more, or a finished game is missing or was added, training stops before it begins and names them. [What to do then](MAINTENANCE_GUIDE.md#6-if--then-)
 - **Fit Q1 Model, Train Q1 Challenger:** an optional reason and *Offline*, which uses the stored data only.
+  - When final scores were corrected after the ensemble was trained, Fit Q1 Model stops and names them with their effect. Open the step again: it shows the same list, and with *I confirm these corrected games* the operation goes on. More than five corrected games, or a missing or added one, stop it for good until the data is checked.
 - **Force API Refresh:** a start and an end date, the end no later than today. If the start is after the last date already read, the dates between are read too.
 - **Resolve Result Conflict:** an open conflict, the source whose score to keep, and a reason.
 - **Full Data Refresh:** shows the estimated number of API requests and minutes, then asks you to type FULL.
 - **Change Active Model, Change Active Q1 Model:** a model from the registry that is not active, or a rollback, and a reason. The step shows the promotion gate evidence of the last evaluation and asks you to type CONFIRM. The operation applies the gate again and refuses a model that does not pass.
   - For an ensemble, Change Active Model shows the ensemble gate instead. Only a Candidate whose gate passed (*Eligible*) is offered, and it can be activated only after 16 Fit Q1 Model has fitted Q1 on its base. The step lists the other ensembles it does not offer, with their state.
   - `ROLLBACK SHADOW` restores the previous Active ensemble and the Q1 model of its base. If that Q1 model does not exist, the operation stops with a notice. `ROLLBACK SHADOW WITHOUT Q1` rolls back anyway, and Q1 then has no forecasts and no prices until 16 Fit Q1 Model fits one.
+  - A rollback is final for the ensemble it removes: that ensemble cannot be activated again.
+  - After an activation or a rollback run **Daily Update** before you type new lines. Until then a new line of a game that the new Active has not forecast yet is not priced and not stored: the import says *Run Daily Update first*. What you typed stays in the saved inputs, and Daily Update imports it. Prices already stored stay as they are.
 
 Every value is checked before anything starts:
 
@@ -491,7 +508,7 @@ Saving inputs is refused as well until the run ends.
 
 ![Operations page on the Demo data](user-guide-assets/app-operations.png)
 
-![The step of Train Ensemble Candidate with the recipe, on the Demo data](user-guide-assets/app-operations-recipe.png)
+![The step of Train Ensemble Candidate with invented games: the last date of the training data and the games left out](user-guide-assets/app-operations-recipe.png)
 
 **After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
@@ -527,7 +544,7 @@ Every file is written whole, through a temporary file, so an interrupted save le
 
 ## Older exports
 
-The app shows whatever the last run wrote. If an export is older than the current code, a page says it lacks some newer columns; they appear after the next Daily Update. If a file does not exist yet, the page says which operation writes it.
+The app shows whatever the last run wrote. If an export is older than the current code, a page says it lacks some newer columns; they appear after the next Daily Update. If a file does not exist yet, the page says so and names the file. Daily Update writes every export.
 
 ## Troubleshooting
 
@@ -554,4 +571,4 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | Console says "start it from the app" | The operation needs values from the app | Start it on Operations |
 | A run shows *Ended unexpectedly* | Its process disappeared, for example after a restart | Read its log under `data/app/runs`, then start the operation again |
 | *Left by an interrupted run* | A crash, a restart or a closed console cut an operation off | Read what the box says about each file, then run the operation again. Never delete `forecast_ledger.sqlite3-journal` |
-| A page says an export "is not there yet" | The operation that writes it has not run yet | Run the operation it names |
+| A page says an export "is not there yet" | No operation has written it yet | Run Daily Update |

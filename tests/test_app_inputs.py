@@ -47,6 +47,7 @@ def data_dir(tmp_path):
               [{"model_version": "v3", "status": "Benchmark", "is_active": 1},
                {"model_version": "synthetic-candidate", "status": "Candidate", "is_active": 0},
                {"model_version": "synthetic-active-ensemble", "status": "Active ensemble", "is_active": 0},
+               {"model_version": "v40-ensemble-20261217-0000000000000001", "status": "Active ensemble", "is_active": 0},
                {"model_version": "v40-ensemble-20261218-0000000000000002", "status": "Candidate", "is_active": 0},
                {"model_version": "v40-ensemble-20261219-0000000000000003", "status": "Eligible", "is_active": 0}])
     write_csv(out / "q1_model_registry.csv", ("model_version", "is_active"),
@@ -175,10 +176,10 @@ def test_results_reuse_the_manual_score_checks(data_dir):
 # returned, written out, so that a change of the app's store cannot change them unnoticed.
 CONTROL_FIELDS = {"start_season", "end_season", "window", "rolling_seasons", "elo_variant", "model_family", "review_after",
                   "train_after", "auto_train", "model_id", "reason", "refresh_start", "refresh_end", "conflict_id",
-                  "conflict_preference"}
+                  "conflict_preference", "accept"}
 MARKET_CONTROLS = {"odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level"}
 Q1_CONTROLS = {"odds", "a_ev", "b_ev", "require_confirmed", "conflict_id", "conflict_preference", "min_games", "margin",
-               "model_id", "reason", "bias_min_games", "credible_level"}
+               "model_id", "reason", "bias_min_games", "credible_level", "accept"}
 MARKET_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "line", "notes", "row"}
 Q1_ENTRY = {"fixture_id", "game_date", "away_team_id", "home_team_id", "home_missing", "away_missing", "total_line",
             "home_line", "away_line", "notes", "row"}
@@ -236,6 +237,10 @@ def test_a_request_fills_the_operation_keys_of_the_right_block(data_dir):
     ({"operation": "model", "values": {"model_id": "v3", "reason": "x"}}, "registered model"),
     ({"operation": "model", "values": {"model_id": "synthetic-active-ensemble", "reason": "x"}}, "registered model"),
     ({"operation": "model", "values": {"model_id": "v40-ensemble-20261218-0000000000000002", "reason": "x"}},
+     "its status is Candidate. Only a Candidate whose gate passed can be activated, and only once"),
+    ({"operation": "model", "values": {"model_id": "v40-ensemble-20261217-0000000000000001", "reason": "x"}},
+     "Active already"),
+    ({"operation": "model", "values": {"model_id": "v40-ensemble-20261220-0000000000000009", "reason": "x"}},
      "registered model"),
     ({"operation": "model", "values": {"model_id": "synthetic-candidate", "reason": ""}}, "Enter a reason"),
     ({"operation": "model", "values": {"model_id": "ROLLBACK", "reason": "r" * 501}}, "at most 500"),

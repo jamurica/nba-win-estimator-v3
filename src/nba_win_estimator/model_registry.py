@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -481,6 +482,26 @@ def gate_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "tup
     return model, roles
 
 
+def season_candidates(data_dir: Path, season: int, *, as_of: datetime) -> list[dict]:
+    """The gated ensembles registered or judged in one season, oldest first, each with its verdict or None.
+
+    A Candidate that went on counting into the next season gets the verdict of that season.
+    """
+    from .total_shrink import season_of
+
+    def within(moment: datetime) -> bool:
+        return moment <= as_of and season_of(moment.astimezone(LEAGUE_ZONE).date()) == season
+
+    manifest = _read_manifest(data_dir / REGISTRY_DIR)
+    entries = _ensemble_entries(manifest)
+    verdicts = _gate_verdicts(manifest, entries)
+    rows = [{"model_version": version, "registered_at_utc": entry["registered_at_utc"],
+             "verdict": verdicts.get(version)} for version, entry in entries.items() if _gated(entry)]
+    return sorted((row for row in rows if within(utc_datetime(row["registered_at_utc"])) or (
+        row["verdict"] and within(utc_datetime(row["verdict"]["evaluated_at_utc"])))),
+        key=lambda row: (row["registered_at_utc"], row["model_version"]))
+
+
 def ensemble_versions(data_dir: Path) -> tuple[str, ...]:
     """List every registered ensemble version, including rolled-back ones, without loading artifacts."""
     return tuple(sorted(_ensemble_entries(_read_manifest(data_dir / REGISTRY_DIR))))
@@ -556,6 +577,10 @@ def record_gate_verdict(data_dir: Path, slate_date: date, version: str, evidence
             raise ValueError("Only the counting Candidate gets one gate verdict")
         if evidence.get("active_model_version", roles.active) != roles.active:
             raise ValueError("The gate evidence was measured against another Active ensemble")
+        numbers = [value for value in evidence.values() for value in (value if isinstance(value, list) else [value])
+                   if isinstance(value, float)]
+        if not all(map(math.isfinite, numbers)):
+            raise ValueError("The gate evidence holds a number that is not finite, so no verdict is recorded")
         row = {**dict(evidence), "passed": bool(evidence["passed"]), "active_model_version": roles.active,
                "evaluated_at_utc": utc_text(moment)}
         verdicts[version] = row
@@ -748,6 +773,16 @@ def _q1_rule(data_dir: Path, slate_date: date, as_of: datetime) -> tuple[bool, s
 def active_q1_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str | None:
     """The base a Q1 model must have: the Active ensemble from the first decision under the protocol, else None."""
     return _q1_rule(data_dir, slate_date, as_of)[1]
+
+
+def pricing_base(data_dir: Path, slate_date: date, *, as_of: datetime) -> str | None:
+    """The ensemble whose forecasts may price a new line, for the total and for Q1.
+
+    None until the first activation or rollback under the protocol: the newest forecast prices, as before. From then
+    on only the Active ensemble prices, whatever another version issued later; empty when none is Active.
+    """
+    by_base, base, _ = _q1_rule(data_dir, slate_date, as_of)
+    return (base or "") if by_base else None
 
 
 def any_q1_model(data_dir: Path, slate_date: date, *, as_of: datetime) -> bool:
@@ -1170,6 +1205,14 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
             )
         rows.append(row)
     return rows
+
+
+def ensemble_names(registry: Iterable[Mapping]) -> dict[str, str]:
+    """The Active ensemble and the Candidate with its status in the registry rows, for Data status."""
+    versions = {row["status"]: row["model_version"] for row in registry if ENSEMBLE_VERSION.fullmatch(row["model_version"])}
+    candidate = next((f"{versions[status]} ({status})" for status in ("Candidate", "Eligible", "Failed", NO_LONGER_VALID)
+                      if status in versions), "None")
+    return {"active_ensemble": versions.get("Active ensemble", ""), "gate_candidate": candidate}
 
 
 def promotion_gate_rows(

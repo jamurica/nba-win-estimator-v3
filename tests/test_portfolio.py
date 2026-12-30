@@ -1,6 +1,7 @@
 """My money: the balance, Sunday confirmations, forgotten coupons, the weekly limit, the comparison and the range."""
 
 import random
+from collections import defaultdict
 from datetime import date, timedelta
 
 import pytest
@@ -13,6 +14,9 @@ from nba_win_estimator.app.portfolio import CORRECTION, PAYMENT
 from nba_win_estimator.bets_store import BALANCE, MONEY, Change
 
 SAT, SUN, MON = "2027-01-09", "2027-01-10", "2027-01-11"  # 10 January 2027 is a Sunday.
+
+
+EVEN = defaultdict(lambda: 0.5)  # Every bet starts at 50%.
 
 
 class Money(Bets):
@@ -345,7 +349,7 @@ def test_the_comparison_keeps_singles_doubles_and_late_coupons_apart(world):
     mixed = [world.leg(100, day, origin=PROGRAM), world.leg(101, "2026-11-02")]
     money.coupon("mixed", mixed, 10, 34, placed=at(day, "18:00"))
     paper = money.now(now).coupons[:1]
-    groups = {(group.name, group.double): group for group in portfolio.compare(money.now(now).coupons, paper)}
+    groups = {(group.name, group.double): group for group in portfolio.compare(money.now(now).coupons, paper, EVEN)}
     assert set(groups) == {(PROGRAM, False), (OWN, False), (OWN, True), (FUN, False), (portfolio.SKIPPED, False)}
     assert groups[PROGRAM, False].all.settled == 3 and groups[PROGRAM, False].all.profit == 2 * 850 - 1000
     doubles = groups[OWN, True]
@@ -356,20 +360,49 @@ def test_the_comparison_keeps_singles_doubles_and_late_coupons_apart(world):
 def test_there_is_no_verdict_below_100_settled_coupons(world):
     money = _many(world, 99, wins=99)
     shown = money.now(at("2027-05-01"))
-    assert portfolio.read_group(shown.coupons) == portfolio.Reading()
+    assert portfolio.read_group(shown.coupons, EVEN) == portfolio.Reading()
     money = _many(world, 100, wins=100)
-    assert portfolio.read_group(money.now(at("2027-05-01")).coupons) == portfolio.Reading(portfolio.BETTER, 100)
+    assert portfolio.read_group(money.now(at("2027-05-01")).coupons, EVEN) == portfolio.Reading(portfolio.BETTER, 100)
 
 
 @pytest.mark.parametrize(("wins", "state"), [(50, portfolio.INSIDE), (30, portfolio.WORSE), (70, portfolio.BETTER)])
 def test_the_verdict_compares_with_coin_flips(world, wins, state):
     money = _many(world, 100, wins=wins)
-    assert portfolio.read_group(money.now(at("2027-05-01")).coupons).state == state
+    assert portfolio.read_group(money.now(at("2027-05-01")).coupons, EVEN).state == state
 
 
 def test_the_verdict_stays_between_two_readings(world):
     money = _many(world, 150, wins=70)
-    assert portfolio.read_group(money.now(at("2027-05-01")).coupons) == portfolio.Reading(portfolio.BETTER, 100)
+    assert portfolio.read_group(money.now(at("2027-05-01")).coupons, EVEN) == portfolio.Reading(portfolio.BETTER, 100)
+
+
+def test_high_odds_are_compared_with_the_chance_they_stand_for(world):
+    # Bets at 3.70 that win as often as such odds say, about 25 of 100. At an even chance that would look bad.
+    money = _many(world, 100, wins=25, payout=37)
+    shown = money.now(at("2027-05-01")).coupons
+    fair = {one.coupon.key: 0.25 for one in shown}
+    assert portfolio.read_group(shown, EVEN).state == portfolio.WORSE
+    assert portfolio.read_group(shown, fair).state == portfolio.INSIDE
+    # Won 45 times, which is far more than 25: with an even chance for every bet this would pass for luck.
+    money = _many(World(), 100, wins=45, payout=37)
+    shown = money.now(at("2027-05-01")).coupons
+    assert portfolio.read_group(shown, EVEN).state == portfolio.INSIDE
+    assert portfolio.read_group(shown, fair).state == portfolio.BETTER
+
+
+def test_a_double_uses_the_chance_of_its_bets_twice(world):
+    money = Money(world)
+    for number in range(100):
+        first, second = (date(2026, 11, 1) + timedelta(days=number + more) for more in (0, 1))
+        for place, day in enumerate((first, second)):
+            world.game(1000 + 2 * number + place, day.isoformat(), final=(120, 110))
+        side = "OVER" if number < 16 else "UNDER"
+        money.coupon(f"d{number:03}", [world.leg(1000 + 2 * number, first.isoformat(), side=side),
+                                       world.leg(1001 + 2 * number, second.isoformat(), side=side)], 10, 62.5,
+                     placed=at(first.isoformat(), "18:00"))
+    shown = money.now(at("2027-05-01")).coupons
+    assert portfolio.read_group(shown, defaultdict(lambda: 0.4)).state == portfolio.INSIDE  # 16 of 100 is 0.4 x 0.4.
+    assert portfolio.read_group(shown, defaultdict(lambda: 0.2)).state == portfolio.BETTER  # 4 of 100 are expected.
 
 
 # --- The chart and the range -----------------------------------------------------------------------------------
@@ -391,7 +424,7 @@ def test_the_season_range_is_fixed_and_needs_a_few_recent_coupons(world):
     money = _many(world, 40, wins=20)
     money.pay("m", 1000, at("2026-11-01"))
     shown = money.on("2026-12-10")
-    first, again = portfolio.season_range(shown), portfolio.season_range(shown)
+    first, again = portfolio.season_range(shown, EVEN), portfolio.season_range(shown, EVEN)
     assert first == again and first.end == portfolio.season_end(shown.day) == date(2027, 4, 11) and first.recent == 28
     further = (first.end - date(2026, 12, 10)).days
     assert first.coupons == further  # One a day.
@@ -399,7 +432,23 @@ def test_the_season_range_is_fixed_and_needs_a_few_recent_coupons(world):
     sd = 0.5 * 1850 * further ** 0.5
     assert first.middle == pytest.approx(mean, abs=0.15 * sd)
     assert first.low == pytest.approx(mean - 1.645 * sd, abs=0.2 * sd) and first.high == pytest.approx(mean + 1.645 * sd, abs=0.2 * sd)
-    assert portfolio.season_range(portfolio.picture(portfolio.read_account((), world.scores), date(2026, 12, 10))) is None
+    assert portfolio.season_range(portfolio.picture(portfolio.read_account((), world.scores), date(2026, 12, 10)), EVEN) is None
+
+
+def test_the_season_range_uses_the_start_of_every_bet_also_of_open_ones(world):
+    money = _many(world, 40, wins=20)
+    money.pay("m", 5000, at("2026-11-01"))
+    world.game(500, "2026-12-11")
+    shown = money.on("2026-12-10")
+    low = {one.coupon.key: 0.3 for one in shown.coupons}
+    even, less = portfolio.season_range(shown, EVEN), portfolio.season_range(shown, low)
+    assert even.middle - less.middle == pytest.approx(0.2 * 1850 * even.coupons, rel=0.06)
+    # A coupon for tomorrow is not one of the recent ones, so it counts once.
+    money.coupon("open", [world.leg(500, "2026-12-11")], 1000, 4000, placed=at("2026-12-10", "12:00"))
+    shown = money.on("2026-12-10")
+    never = {one.coupon.key: 0.5 if one.done else 0.0 for one in shown.coupons}
+    always = {one.coupon.key: 0.5 if one.done else 1.0 for one in shown.coupons}
+    assert portfolio.season_range(shown, always).middle - portfolio.season_range(shown, never).middle == 400_000
 
 
 def test_the_season_of_a_date_ends_with_its_own_regular_season():
@@ -411,7 +460,7 @@ def test_the_season_of_a_date_ends_with_its_own_regular_season():
 def test_the_range_never_falls_below_zero(world):
     money = _many(world, 40, wins=0, stake=100, payout=185)
     money.pay("m", 4000, at("2026-11-01"))
-    assert portfolio.season_range(money.on("2026-12-10")).low == 0
+    assert portfolio.season_range(money.on("2026-12-10"), EVEN).low == 0
 
 
 # --- Random histories against a plain recount ------------------------------------------------------------------

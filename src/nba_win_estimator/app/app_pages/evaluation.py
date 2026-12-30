@@ -5,15 +5,16 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import closing_lines
+from nba_win_estimator import app_inputs, closing_lines, line_value, promised
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.input_wizard import number
+from nba_win_estimator.app.real_chance import needed_move
 from nba_win_estimator.bias_pricing import CASES_METHOD, METHOD_LABELS
 from nba_win_estimator.player_status import MIN_PLAYERS
 
-ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, clv, win, comparison, history = st.tabs(
-    ["Total lines", "Q1", "Closing line value", "Win probability", "Model comparison", "History"])
+current = ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
+market, q1, kept, clv, win, comparison, history = st.tabs(
+    ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -153,6 +154,22 @@ with q1:
                    f"{MIN_PLAYERS} settled players; until then there is no conclusion. The main case of a Q1 price "
                    "assumes that an uncertain player plays. This record will show whether that is right.")
 
+with kept:
+    table = ui.table("promised_results")
+    if ui.available(table):
+        st.markdown("**Did A and B lines win as often as their prices promised?**")
+        ui.show(table.rows, {
+            "market": "Market", "lines": "Won or lost", "pushes": "Pushes", "promised_rate": "Promised win rate",
+            "real_rate": "Real win rate", "real_low95": "Real, 95% low", "real_high95": "Real, 95% high",
+            "difference": "Real less promised", "note": "Note",
+        }, formats={"lines": ui.COUNT, "pushes": ui.COUNT, "promised_rate": ui.PROBABILITY, "real_rate": ui.PROBABILITY,
+                    "real_low95": ui.PROBABILITY, "real_high95": ui.PROBABILITY, "difference": ui.PROBABILITY},
+            key="promised_results", alt="The win rate that A and B lines promised, and the real one, by market")
+        st.caption(f"Settled A and B lines from fresh forecasts, as recorded, without pushes. The promised rate is the mean "
+                   f"chance the stored prices gave to their side. Below {promised.MIN_LINES} lines there is no conclusion. "
+                   "Later, a promise above the whole 95% range means that the prices promise too much. The table only "
+                   "describes: no price or grade follows from it.")
+
 CLV_COLUMNS = {
     "segment": "Segment", "lines": "Lines", "with_close": "With closing line", "without_close": "No closing line",
     "mean_clv": "Mean CLV (points)", "mean_clv_low95": "95% low", "mean_clv_high95": "95% high",
@@ -166,18 +183,30 @@ CLV_FORMATS = {"mean_clv": "%+.2f", "mean_clv_low95": "%+.2f", "mean_clv_high95"
 
 
 def _primary_text(row: dict | None) -> str:
-    """The pre-registered reading in one sentence, from the export's primary row."""
-    rule = (f"The one pre-registered reading is Total, As recorded, Fresh, A+B: it reads Edge indicated when the "
-            f"95% interval of the mean CLV is above zero, from {closing_lines.PRIMARY_MIN_LINES} lines with a closing "
-            "line. Every other row describes; reading many rows would find edges by chance.")
-    if not row:
-        return rule + " No primary row is exported yet."
-    low, high, mean = (number(row.get(name)) for name in ("mean_clv_low95", "mean_clv_high95", "mean_clv"))
-    interval = (f", 95% {low:+.2f} to {high:+.2f} by {row.get('interval_unit')}" if low is not None and high is not None
-                else ", no interval yet")
-    mean_text = f"mean CLV {mean:+.2f} points{interval}" if mean is not None else "no CLV yet"
-    return (f"**{row.get('reading') or '–'}**: {number(row.get('with_close')) or 0:.0f} lines with a closing line, "
-            f"{mean_text}. " + rule)
+    """The pre-registered reading, from the export's primary row."""
+    every = closing_lines.READ_EVERY
+    rule = (f"The one pre-registered reading is Total, As recorded, Fresh, A+B. It is made only at {every}, {2 * every}, "
+            f"{3 * every}... lines with a closing line and stays until the next one. It says Edge indicated when the whole "
+            "99% interval of the mean CLV is above zero. That interval is the wider of two, one by NBA dates and one by "
+            f"14-day blocks, and needs at least {closing_lines.MIN_DATES} dates and {closing_lines.READ_BLOCKS} blocks.")
+    if not row or row.get("next_reading_lines") in (None, ""):
+        return rule + " It appears here after the next run."
+    now, upcoming = number(row.get("with_close")) or 0, number(row["next_reading_lines"])
+    if not number(row.get("reading_lines")):
+        return f"**{row['reading']}**: {now:.0f} of {upcoming:.0f} lines with a closing line. {rule}"
+    low, high = number(row.get("reading_low99")), number(row.get("reading_high99"))
+    interval = f"99% {low:+.2f} to {high:+.2f}" if low is not None and high is not None else "no interval yet"
+    return (f"**{row['reading']}**, read at {number(row['reading_lines']):.0f} lines on {row['reading_at_utc'][:10]}: mean "
+            f"CLV {number(row['reading_mean_clv']):+.2f} points, {interval}. The next reading is at {upcoming:.0f} lines, "
+            f"there are {now:.0f} now. {rule}")
+
+
+def _needed_text() -> str:
+    """How far the closing line has to move my way before a bet at my default odds pays."""
+    odds = app_inputs.default_odds(current.data_dir)["full"]
+    points = needed_move(odds, line_value.load()[line_value.FULL])
+    return (f"**What a bet needs:** at your default odds of {odds:.2f} a bet on a total pays from a mean CLV of about "
+            f"{points:+.1f} points, before tax. A smaller edge can be real and still lose money.")
 
 
 with clv:
@@ -187,7 +216,7 @@ with clv:
     evaluation = ui.table("clv_evaluation")
     if ui.available(evaluation):
         primary = next((row for row in evaluation.rows if row.get("primary") == "Yes"), None)
-        st.info(_primary_text(primary), icon=":material/flag:")
+        st.info(f"{_primary_text(primary)}\n\n{_needed_text()}", icon=":material/flag:")
         left, middle, right = st.columns(3)
         with left:
             status = _choice("Data status", evaluation.rows, "data_status", "Fresh", key="clv_status")
@@ -197,7 +226,8 @@ with clv:
             market_name = _choice("Market", evaluation.rows, "market", "Total", key="clv_market")
         rows = ui.rows_where(evaluation, data_status=status, method=method, market=market_name)
         ui.show(rows, CLV_COLUMNS, formats=CLV_FORMATS, key="clv_eval")
-        st.caption("The mean CLV interval resamples whole 14-day blocks once there are 8 of them, otherwise whole "
+        st.caption("These figures follow every import and only describe: many rows, looked at every day, show edges by "
+                   "chance. Their 95% interval resamples whole 14-day blocks once there are 8 of them, otherwise whole "
                    "NBA dates from 20 dates; below that there is no interval. Positive, at zero and negative "
                    "share the same count: every line with a closing line.")
     lines = ui.table("clv_lines")

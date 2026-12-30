@@ -28,6 +28,7 @@ from nba_win_estimator import (
 )
 from nba_win_estimator import team_strength as ts
 from nba_win_estimator.bias_pricing import Posterior
+from nba_win_estimator.daily_forecast import LearningGames
 from nba_win_estimator.data import Game
 from nba_win_estimator.features import FeatureRow, Fixture
 from nba_win_estimator.forecast_ledger import (
@@ -219,7 +220,7 @@ def test_a_missing_or_added_finished_game_stops_a_five_member_training_before_it
     def reached(*args, **kwargs):
         raise Reached
 
-    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (changed, None, {}))
+    monkeypatch.setattr(v40_workflow, "learning_games", lambda data_dir: LearningGames(changed, [], [], {}))
     monkeypatch.setattr(v40_data, "download_releases", reached)
     day = date(2027, 2, 20)
     with pytest.raises(ValueError, match="Missing now \\(1\\)" if change == "missing" else "Added since the fit \\(1\\)"):
@@ -235,7 +236,7 @@ def test_the_recipe_and_the_way_to_four_members_are_printed_before_anything_else
     def stop(data_dir):
         raise RuntimeError("the history")
 
-    monkeypatch.setattr(v40_workflow, "history_for_learning", stop)
+    monkeypatch.setattr(v40_workflow, "learning_games", stop)
     with pytest.raises(RuntimeError, match="the history"):
         v40_workflow.train_ensemble(tmp_path, DAY, **({} if recipe == "five" else {"recipe": recipe}))
     first, second = capsys.readouterr().out.splitlines()
@@ -245,6 +246,30 @@ def test_the_recipe_and_the_way_to_four_members_are_printed_before_anything_else
 
 
 # --- Leakage, dates and unusual games ------------------------------------------------------------------------------
+
+
+def test_operation_12_hands_m5b_every_finished_game(monkeypatch, tmp_path):
+    """M5b replays all games, also those M1 to M4 leave out, so it must not get the games with box scores only."""
+    class Stop(Exception):
+        pass
+
+    def fit_run(rows, games, baseline, output, *, history, members, **options):
+        raise Stop(history, games, members)
+
+    matched = {"g1": "box scores"}
+    monkeypatch.setattr(v40_workflow, "learning_games", lambda data_dir: LearningGames(GAMES, [], [], {}))
+    monkeypatch.setattr(v40_workflow, "check_closed_games", lambda history: [])
+    monkeypatch.setattr("nba_win_estimator.v40_data.download_releases", lambda *args, **options: None)
+    monkeypatch.setattr("nba_win_estimator.v40_data.load_advanced", lambda data_dir, history: SimpleNamespace(
+        games=matched, summary={"seasons": {}, "snapshots": {}}))
+    monkeypatch.setattr(v40_workflow, "load_frozen_model", lambda data_dir: SimpleNamespace(elo_config="E0"))
+    monkeypatch.setattr(v40_workflow, "ensemble_protocol", lambda data_dir: "v40-periodic")
+    monkeypatch.setattr("nba_win_estimator.v40_features.build_matrix", lambda history, games, config: [])
+    monkeypatch.setattr(v40_experiment, "fit_run", fit_run)
+    with pytest.raises(Stop) as stopped:
+        v40_workflow.train_ensemble(tmp_path, date(2027, 2, 15), recipe="five")
+    history, games, members = stopped.value.args
+    assert history == GAMES and games is matched and STRENGTH_MEMBER in members
 
 
 def test_a_fixture_gets_the_forecast_its_finished_game_gets_in_the_replay():
@@ -411,6 +436,10 @@ def test_a_five_member_ensemble_never_forecasts_with_four(monkeypatch):
     monkeypatch.setattr(StrengthMember, "forecasts", lambda *args: {})
     with pytest.raises(StrengthError, match="no forecast for 1 of 1"):
         ensemble.predict_many(inputs, history)
+    monkeypatch.setattr(StrengthMember, "forecasts", lambda self, history, fixtures: {
+        fixture.game_id: SimpleNamespace(home=float("nan"), away=105.0) for fixture in fixtures})
+    with pytest.raises(StrengthError, match="no forecast for some of 1"):
+        ensemble.predict_many(inputs, history)
 
 
 # --- Training ------------------------------------------------------------------------------------------------------
@@ -438,6 +467,11 @@ def test_training_adds_m5b_to_the_same_windows_and_leaves_m1_to_m4_as_they_were(
     assert summaries[0]["calibration"]["from"] == summaries[1]["calibration"]["from"]
     assert summaries[0]["fusion"]["folds"] == summaries[1]["fusion"]["folds"]
     assert five.metadata["strength"]["window_fit_seasons"] == {"2025": list(range(2019, 2025))}
+    # The invented seasons are not the closed seasons the parameters were fitted on, and the artifact says so.
+    assert five.metadata["strength"]["same_closed_games_as_the_fit"] is False
+    monkeypatch.setattr(v40_experiment, "closed_games_sha256", lambda games: MEMBER.body["closed_games_sha256"])
+    same = _train(monkeypatch, tmp_path, rows, labels, "same", members=KNOWN_MEMBERS, history=history)
+    assert same.metadata["strength"]["same_closed_games_as_the_fit"] is True
     with (tmp_path / "five" / "model_comparison.csv").open(encoding="utf-8", newline="") as stream:
         assert {STRENGTH_MEMBER, *BASE_MEMBERS, "ensemble"} <= {row["variant"] for row in csv.DictReader(stream)}
 
@@ -476,6 +510,23 @@ def test_the_q1_replay_of_a_five_member_base_uses_only_earlier_results(tmp_path,
     assert not np.array_equal(before, points(lambda game: game.game_date < start))
     with pytest.raises(StrengthError):
         q1_experiment.v4_points(five, chosen)
+
+
+def test_the_q1_experiment_hands_m5b_the_finished_games(monkeypatch):
+    class Stop(Exception):
+        pass
+
+    def points(ensemble, rows, history=None):
+        raise Stop(history)
+
+    monkeypatch.setattr(q1_experiment, "_evaluation_rows", lambda inputs: [])
+    monkeypatch.setattr(q1_experiment, "q1_targets", lambda rows, labels: None)
+    monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: None)
+    monkeypatch.setattr(q1_experiment, "v4_points", points)
+    inputs = SimpleNamespace(labels={}, history=["every finished game"], frozen=None, calibration_start=None)
+    with pytest.raises(Stop) as stopped:
+        q1_experiment.holdout(inputs, {}, None)
+    assert stopped.value.args[0] is inputs.history
 
 
 def test_training_with_m5b_needs_the_finished_games(tmp_path, monkeypatch):

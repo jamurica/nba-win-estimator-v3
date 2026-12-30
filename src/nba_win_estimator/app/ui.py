@@ -4,6 +4,7 @@ The helpers select, rename and format columns. They never derive a forecast, a m
 exports.
 """
 
+import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -14,7 +15,10 @@ import streamlit as st
 
 from .. import app_inputs, run_state
 from ..current_data import LEAGUE_ZONE
+from ..daily_forecast import CURRENT_OUTPUT, learning_games
+from ..model_registry import REGISTRY_DIR
 from ..total_shrink import setting as shrink_setting
+from ..training_games import TrainingCheck, training_check
 from ..v41_market import SMALL_SAMPLE
 from . import data, notes, runs
 from .paths import AppPaths, from_environment
@@ -199,6 +203,23 @@ def now() -> datetime:
 
 def league_today() -> date:
     return datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
+
+
+@st.cache_data(show_spinner="Reading the stored results", ttl=300)
+def _training_check(data_dir: str, day: date, stamps: tuple):
+    path = Path(data_dir)
+    return training_check(path, learning_games(path))
+
+
+def training_preview(current: AppPaths) -> tuple[TrainingCheck | None, str]:
+    """What 12 Train Ensemble Candidate would use now, or None and why that cannot be told."""
+    output = current.data_dir / CURRENT_OUTPUT
+    files = (output / "forecast_ledger.sqlite3", output / "operations_log.json",
+             current.data_dir / REGISTRY_DIR / "registry.json")
+    try:
+        return _training_check(str(current.data_dir), league_today(), tuple(stamp(path) for path in files)), ""
+    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        return None, str(error) or type(error).__name__
 
 
 def leftovers_box(current: AppPaths) -> None:

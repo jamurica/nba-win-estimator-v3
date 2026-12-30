@@ -68,6 +68,7 @@ from .game_problems import (
     AskLater,
     before_gap,
     complete_season,
+    game_name,
     known_games,
     provider_answer,
     review_games,
@@ -81,6 +82,7 @@ from .model_registry import (
     PROMOTION_GATE_COLUMNS,
     PROMOTION_GATE_FILE,
     REGISTRY_COLUMNS,
+    ensemble_names,
     load_models,
     model_input_audit,
     promotion_gate_rows,
@@ -392,16 +394,24 @@ def _questions(cache: Path, fresh: GameSnapshot | None):
     return ask
 
 
-def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
-    """Replay verified scores for training without obtaining or issuing a forecast.
+@dataclass(frozen=True, slots=True)
+class LearningGames:
+    """The finished games of the NBA dates before today, cut at the first game without an accepted result."""
 
-    Training stops before the first game without an accepted result.
-    """
-    output = data_dir / CURRENT_OUTPUT
-    now = datetime.now(UTC)
-    day = now.astimezone(LEAGUE_ZONE).date()
-    sources, _ = _get_sources(data_dir, output, day, "offline", None)
-    ledger = read_snapshot(output / "forecast_ledger.sqlite3", now=now)
+    games: list[Game]  # What a training uses.
+    left_out: list[Game]  # Finished games from the date of the first such game on.
+    waiting: list[tuple[date, str]]  # Each game without an accepted result: its date, its name and why.
+    provenance: dict
+
+    @property
+    def through(self) -> date:
+        return max(game.game_date for game in self.games)
+
+
+def finished_games(
+    data_dir: Path, sources: VerifiedSources, ledger: LedgerSnapshot, day: date,
+) -> tuple[list[Game], list[tuple[date, str]]]:
+    """Every game before ``day`` with a result the sources and the journal agree on, and the games without one."""
     listed = {row.fixture.game_id: row for row in sources.season.rows}
     by_id = {game.game_id: game for game in _completed(listed.values())}
     for row in ledger.fixtures:
@@ -415,27 +425,58 @@ def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
             row["home_team_id"], row["away_team_id"], row["home_score"], row["away_score"],
             bool(row["neutral_site"]), row["stage"], row["stage"],
         )
-    for row in ledger.conflicts:
-        by_id.pop(row["fixture_id"], None)
+    disputed = {row["fixture_id"] for row in ledger.conflicts}
+    for fixture_id in disputed:
+        by_id.pop(fixture_id, None)
     counted = {meeting(row): row["fixture_id"] for row in ledger.results}  # One meeting never counts under two IDs.
     by_id = {key: game for key, game in by_id.items() if counted.get(
         (game.game_date.isoformat(), frozenset({game.home_team_id, game.away_team_id})), key) == key}
     settled = {(game.game_date, frozenset({game.home_team_id, game.away_team_id})) for game in by_id.values()}
-    gaps = [
-        *(date.fromisoformat(row["game_date"]) for row in unsettled(ledger, day) if row["fixture_id"] not in by_id),
-        *(row.fixture.game_date for row in listed.values() if row.fixture.game_date < day
-          and row.state not in INACTIVE_STATES and matchup(row) not in settled),
-        *(bad.day for bad in sources.season.unreadable.values() if not bad.foreign and bad.fixture_id not in by_id
-          and bad.meeting not in settled),
-    ]
-    history = before_gap(_archive(data_dir) + _completed(sources.closed) + [
+
+    def why(fixture_id: str) -> str:
+        return "an open result conflict" if fixture_id in disputed else "no accepted final score"
+
+    waiting = {bad.name: (bad.day, "the provider's entry cannot be read") for bad in sources.season.unreadable.values()
+               if not bad.foreign and bad.fixture_id not in by_id and bad.meeting not in settled}
+    for row in listed.values():
+        game = row.fixture
+        if game.game_date < day and row.state not in INACTIVE_STATES and matchup(row) not in settled:
+            waiting[game_name(game.home_team_id, game.away_team_id, game.game_date)] = game.game_date, why(game.game_id)
+    for row in unsettled(ledger, day):
+        if row["fixture_id"] not in by_id:
+            waiting[game_name(row["home_team_id"], row["away_team_id"], row["game_date"])] = (
+                date.fromisoformat(row["game_date"]), why(row["fixture_id"]))
+    games = _archive(data_dir) + _completed(sources.closed) + [
         game for game in by_id.values() if game.game_date < day
-    ], gaps)
-    return history, max(game.game_date for game in history), {
+    ]
+    return games, sorted((when, f"{name}: {reason}") for name, (when, reason) in waiting.items())
+
+
+def learning_games(data_dir: Path) -> LearningGames:
+    """Replay verified scores for training without obtaining or issuing a forecast.
+
+    Training stops before the first game without an accepted result.
+    """
+    output = data_dir / CURRENT_OUTPUT
+    now = datetime.now(UTC)
+    day = now.astimezone(LEAGUE_ZONE).date()
+    sources, _ = _get_sources(data_dir, output, day, "offline", None)
+    ledger = read_snapshot(output / "forecast_ledger.sqlite3", now=now)
+    finished, waiting = finished_games(data_dir, sources, ledger, day)
+    waiting = [item for item in waiting if item[0] < day]
+    games = before_gap(finished, (when for when, _ in waiting))
+    used = {game.game_id for game in games}
+    return LearningGames(games, [game for game in finished if game.game_id not in used], waiting, {
         "archive_sha256": SNAPSHOT_SHA256,
         "source_manifests": manifest_references(sources.snapshots),
         "result_ids": [row["result_id"] for row in ledger.results if row["game_date"] < day.isoformat()],
-    }
+    })
+
+
+def history_for_learning(data_dir: Path) -> tuple[list[Game], date, dict]:
+    """The games of ``learning_games`` that a training uses, their last date and where they come from."""
+    found = learning_games(data_dir)
+    return found.games, found.through, found.provenance
 
 
 def run_pipeline(
@@ -640,6 +681,7 @@ def run_pipeline(
             # Warnings only: a failed check leaves its file empty and never stops the update.
             write_csv(output / DRIFT_FILE, DRIFT_COLUMNS, [])
             status["drift_error"] = f"The drift warnings were not computed. {error}"
+        status.update(ensemble_names(registry))
         status.update(_gate_status(data_dir, output, snapshot, day, ensemble_slate,
                                    forecasting=fresh is not None and not reason, frozen=frozen))
         write_comparison_view(output, snapshot, champion=model.model_version,
@@ -650,7 +692,7 @@ def run_pipeline(
             new_games = sum(cutoff < game.game_date < day and game.stage == "regular"
                             and not game.neutral_site for game in eligible_history)
             status.update(
-                ensemble_candidate=ensemble_slate.candidate.model_version, ensemble_training_cutoff=cutoff.isoformat(),
+                ensemble_training_cutoff=cutoff.isoformat(),
                 ensemble_new_eligible_games=new_games,
                 ensemble_training_readiness=(
                     "Candidate training threshold reached" if new_games >= settings.get("train_after", 400) else
@@ -680,11 +722,13 @@ def _gate_status(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: da
     try:
         status.update(gate_step(data_dir, output, snapshot, day, now=datetime.now(UTC),
                                 problem=problem if problem or forecasting else None))
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
         status["ensemble_gate_error"] = f"The ensemble gate was not evaluated, so Models shows the earlier count. {error}"
     if "ensemble_gate_verdict" in status:
         # This update exported the registry before the verdict, and activation reads the Candidate's status from it.
-        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry_rows(data_dir, frozen_v3=frozen))
+        registry = registry_rows(data_dir, frozen_v3=frozen)
+        write_csv(output / "model_registry.csv", REGISTRY_COLUMNS, registry)
+        status.update(ensemble_names(registry))
     if problem:
         status["ensemble_candidate_problem"] = problem
     return status

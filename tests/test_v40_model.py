@@ -127,3 +127,17 @@ def test_m3_rejects_mismatched_labels_with_genuine_frame_types():
     labels[rows[0].game.game_id] = ObservedPossessions(90, 1.8, 1.5)
     with pytest.raises(ValueError, match="agree with the corresponding final scores"):
         BaseModel.fit("M3", rows, labels, 10)
+
+
+def test_the_sigmoid_probability_is_the_logistic_curve_of_the_normal_one():
+    generator = np.random.default_rng(2)
+    margins = generator.normal(0, 8, 400)
+    predicted = np.column_stack([110 + margins / 2, 110 - margins / 2])
+    actual = np.column_stack([np.round(110 + margins / 2 + generator.normal(0, 9, 400)) + 0.5,
+                              np.round(110 - margins / 2 + generator.normal(0, 9, 400))])
+    fitted = ScoreCalibration.fit(predicted, actual, "sigmoid")
+    normal = fitted.probabilities(np.array([-9.0, 0.0, 4.0]), method="normal")
+    link = fitted.sigmoid
+    expected = 1 / (1 + np.exp(-(link.intercept + link.slope * np.log(normal / (1 - normal)))))
+    assert fitted.probabilities(np.array([-9.0, 0.0, 4.0])) == pytest.approx(expected)
+    assert np.abs(expected - normal).max() > 1e-3

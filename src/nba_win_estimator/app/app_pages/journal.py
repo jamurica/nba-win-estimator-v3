@@ -10,7 +10,7 @@ forecasts, market, q1, results = st.tabs(["Forecasts", "Total lines", "Q1", "Res
 
 with forecasts:
     detail = st.toggle("Every saved forecast", value=False,
-                       help="Off: one Champion forecast per fixture, chosen as in the V40 Forecast Journal sheet.")
+                       help="Off: one Champion forecast per fixture: the settled one first, then the earliest issued.")
     journal = ui.table("journal" if detail else "journal_summary")
     if ui.available(journal):
         dates = sorted({row["game_date"] for row in journal.rows if row.get("game_date")}, reverse=True)

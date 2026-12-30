@@ -36,10 +36,9 @@ from nba_win_estimator.app.coupons import (
 )
 from nba_win_estimator.app.summary import CURRENCY, LOST, REFUNDED, WON
 from nba_win_estimator.bets_store import BetsError, Change
+from nba_win_estimator.closing_lines import MIN_DATES, READ_BLOCKS
 from nba_win_estimator.current_data import utc_datetime
-from nba_win_estimator.q1_market import Q1Settings
 from nba_win_estimator.v40_daily_view import WARSAW
-from nba_win_estimator.v41_market import MarketSettings
 
 TONIGHT, ADD, PORTFOLIO, COUPONS = "Tonight", "Add a coupon", "Portfolio", "My coupons"
 OPEN_TAB, KEPT_TAB, FORM, NOTICE = "bets_tab", "bets_open_tab", "bets_form", "bets_notice"
@@ -223,12 +222,7 @@ clv_rows = _rows("clv_lines")
 account = portfolio.read_account(entries, scores)
 wallet = portfolio.picture(account, today, now=now)
 values = line_value.load()
-try:
-    saved_odds = app_inputs.load_settings(current.data_dir)
-except ValueError:
-    saved_odds = {"market": {}, "q1": {}}
-default_odds = {"full": float(saved_odds["market"].get("odds") or MarketSettings().odds),
-                "q1": float(saved_odds["q1"].get("odds") or Q1Settings().odds)}
+default_odds = app_inputs.default_odds(current.data_dir)
 
 if notice := st.session_state.pop(NOTICE, None):
     st.success(notice, icon=":material/check_circle:")
@@ -455,6 +449,9 @@ def _distance_box(shown: proposal.Evening) -> None:
             if state.refused and (state.reading is None or state.reading.lines < max(state.refused)):
                 st.caption(f":material/warning: Not read at {max(state.refused)}: fewer than {real_chance.COVERAGE:.0%} of the lines had a "
                            "closing line.")
+            elif state.reading is not None and state.reading.low is None:
+                st.caption(f":material/warning: Too few dates at {state.reading.lines} lines: a reading needs {MIN_DATES} NBA dates "
+                           f"and {READ_BLOCKS} blocks of 14 days, so it counts as 0 points.")
             elif state.coverage is not None and state.coverage < real_chance.COVERAGE:
                 st.caption(f":material/warning: {summary.percent(state.coverage)} of the lines got a closing line; a reading needs "
                            f"{real_chance.COVERAGE:.0%}.")
@@ -863,9 +860,11 @@ def _portfolio() -> None:
                if one.coupon.night <= day]
     if shown.coupons or skipped:
         st.subheader("You and the program")
-        _group_table(portfolio.compare(shown.coupons, skipped))
-        st.caption(f"The page compares a group only from {summary.READ_EVERY} settled coupons, then at every further "
-                   f"{summary.READ_EVERY}. Refunds are in no rate. People remember winners more easily, so the table also shows the "
+        starts = proposal.starts([*shown.coupons, *skipped], entries, book.lines, default_odds)
+        _group_table(portfolio.compare(shown.coupons, skipped, starts))
+        st.caption(f"The page compares a group with luck only from {summary.READ_EVERY} settled coupons, then at every further "
+                   f"{summary.READ_EVERY}. Luck means a 50% chance for every bet, and less when the odds before tax are above "
+                   "your usual ones, because the bookmaker then gives your side less. Refunds are in no rate. People remember winners more easily, so the table also shows the "
                    "profit without the coupons added later.")
     if not past:
         _outdated_box()
@@ -891,7 +890,7 @@ def _balance_sentence(shown: portfolio.Picture) -> str:
 
 
 def _range_box(shown: portfolio.Picture) -> None:
-    found = portfolio.season_range(shown)
+    found = portfolio.season_range(shown, proposal.starts(shown.coupons, entries, book.lines, default_odds))
     with st.container(border=True):
         st.markdown(f"**Where this may end on {summary.day_text(portfolio.season_end(shown.day))}**")
         if found is None:
@@ -899,8 +898,9 @@ def _range_box(shown: portfolio.Picture) -> None:
             return
         st.markdown(f"### {_plain(found.low)} to {_plain(found.high)}")
         st.markdown(f"Nine times out of ten, if you go on as in the last {portfolio.RECENT_DAYS} days, about "
-                    f"{summary.plural(found.coupons, 'more coupon')} at your stakes and real odds, and every bet has a 50% chance. The "
-                    f"middle of the range is {_plain(found.middle)}. A simulation, not a forecast.")
+                    f"{summary.plural(found.coupons, 'more coupon')} at your stakes and real odds, and no bet has an edge: its "
+                    "chance is 50%, or less when its odds are above your usual ones. The middle of the range is "
+                    f"{_plain(found.middle)}. A simulation, not a forecast.")
 
 
 if portfolio_tab.open:

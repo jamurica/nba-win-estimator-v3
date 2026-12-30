@@ -100,7 +100,7 @@ What the status of a run means:
 
 The Evaluation page reports results that are mostly chance in the short run. Read them with these rules:
 
-- **Small samples.** A row with fewer than 30 settled games or lines is marked *Preliminary*. Calibration bins and ECE appear only from 100. The CLV reading needs 100 lines with a closing line.
+- **Small samples.** A row with fewer than 30 settled games or lines is marked *Preliminary*. Calibration bins and ECE appear only from 100. The CLV reading is made only at 100, 200, 300… lines with a closing line.
 - **95% intervals.** The hit rate carries a Wilson 95% interval. Its width at a 50% hit rate is roughly:
 
   | Settled lines | Hit rate interval |
@@ -112,13 +112,14 @@ The Evaluation page reports results that are mostly chance in the short run. Rea
 
   Breaking even needs 1 / odds: 54.1% at the default odds of 1.85, 52.4% at 1.91. Until the whole interval sits above that, a positive return is not evidence of an edge.
 - **Many rows.** Model-signal segments, windows, markets, flag groups and pricing rules make close to 100 rows. Some will look good by chance. Only the gates (section 4) and the one pre-registered CLV row are decision rules.
-- **CLV.** Read only **Total, As recorded, Fresh, A+B**. Below 100 lines with a closing line it says *Too early*. [Closing line value](METHODOLOGY.md#closing-line-value)
+- **CLV.** Read only the blue box: **Total, As recorded, Fresh, A+B**, at 100, 200, 300… lines with a closing line, with the 99% interval. Before the first hundred it says *Too early*; between two readings the last one stays. *Too few dates* at the first hundred is normal and means no edge. The daily figures in the table describe. *Edge indicated* is not enough for a bet to pay: the box also says how many points that takes at your default odds. [Closing line value](METHODOLOGY.md#closing-line-value)
 - **Summary page.** It shows the same settled lines as money. Only one view gets a verdict: *Best per game*, stakes of 100, 100 and 0 PLN, all teams, all markets, the whole season, read at 100, 200, 300 and so on settled bets against coin flips (z = 2.576). It is not a gate: no model, price or grade follows from it. [Summary](USER_GUIDE_APP.md#view)
 - **Stale rows** are reported apart from the headline rows. Many stale rows mean the box-score source was late on many days.
 
 | Tab | Normal | Worth a closer look |
 |---|---|---|
 | Total lines, Q1 | Hit rates near 50% with wide intervals; ensemble MAE above the line's MAE; log loss of T2 and of the stored price near the coin flip's 0.693 | Many `late` or `identity` counts: lines typed after tipoff, or fixtures that moved |
+| Promised and real | *No conclusion* below 100 lines per market; after that a real rate near 50% and a promise above it, as in past tests | A promise far above the whole 95% range of the real rate: do not bet on the model signal |
 | Closing line value | *Too early*, then a mean near zero | Many priced lines without a closing line |
 | Win probability | Reliability points near the diagonal, over-confident at the extremes | A large gap in the middle bins once there are hundreds of games |
 | Model comparison | Small differences between versions | A large unexplained jump between versions: report it before acting |
@@ -129,7 +130,7 @@ Models → **Drift warnings** has two checks. They are warnings only: nothing ch
 
 | Check | Normal | Warning | What to do |
 |---|---|---|---|
-| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of an Active ensemble, then *Within limits* | The Active ensemble's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the Active version issued while it was Active count; the count starts again after each activation or rollback. Candidate forecasts never count |
+| **Log loss (last 100 games)** | *Not enough games* for the first 100 settled games of an Active ensemble, then *Within limits* | The Active ensemble's mean log loss over its last 100 games is above 0.626 + 2.576 × 0.370 / 10 ≈ 0.721 | Check the inputs (stale box scores, conflicts). If it stays, a retraining decision is due (section 4). Only forecasts of the Active version issued while it was Active count; the count starts again after each activation or rollback. Candidate forecasts never count. An information note appears earlier, while the mean is worse than a coin flip (0.693) and not above the limit. One note is no alarm: a good model shows it in 3 or 4 of 100 windows. If it stays for weeks, look at the inputs first |
 | **Total bias (last 30 NBA dates)** | *Within limits* | The median total error is further from zero than 2.576 × √(v0 + SE²), where v0 is the season-to-season variance of earlier seasons in `season_bias.json` | The line prices already allow for bias. Note it; check the bias prior in the offseason (section 5) |
 
 The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 to 2025–26) is committed in `src/nba_win_estimator/drift_reference.json` with its provenance. A total MAE alarm is not used: in the Stage 10 study it never fired, so it is too insensitive to be useful.
@@ -161,7 +162,7 @@ No model becomes active by itself. Every change needs a passing gate, a reason a
 | New Champion worse in the Learning monitor | Restore the previous Champion | 8 with `ROLLBACK` | Reason and CONFIRM |
 | **Ensemble Training Readiness: Candidate training threshold reached**, or lines show *Retrain candidate for O/U* | Back up, then train an ensemble. It is registered as the Candidate; the Active keeps pricing | 9 → 12 Train Ensemble Candidate → 13 | Step, optional reason |
 | **Ensemble gate: Pass** (Models, state *Eligible*) | Fit Q1 on the Candidate's base, activate the Candidate, then Daily Update | 16 Fit Q1 Model → 8 Change Active Model → 1 | Reason and CONFIRM |
-| **Ensemble gate: Fail** | Nothing changes: the Active stays and the Candidate stops being journaled. Training again is a methodology decision | – | – |
+| **Ensemble gate: Fail** | Nothing changes: the Active stays and the Candidate stops being journaled. The next one can be trained in the next season | – | – |
 | The Champion changed | Refit the Q1 model, then Daily Update | 16 Fit Q1 Model → 1 | Step, optional reason |
 | Q1 Status says `Refit the Q1 model for <version>` | Same as above | 16 → 1 | Step |
 | The newly activated ensemble behaves worse | Return to the previous Active ensemble and its Q1 model | 8 with `ROLLBACK SHADOW` (or `ROLLBACK SHADOW WITHOUT Q1`, see below) | Reason and CONFIRM |
@@ -209,24 +210,30 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 
 1. **Signal.** Data status → **Ensemble Training Readiness** counts new eligible games since the ensemble's training cutoff with the same two thresholds. A line status *Retrain candidate for O/U* means the paired forecast came from an older artifact without total residuals.
 2. **Back up.** **9 Backup Database** before the first **12** under v4.9.0; see [Going back to older code](#going-back-to-older-code).
-3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The step asks for the **Recipe**: five members (M1–M4 and M5b, the default) or four (M1–M4). The Training block on Settings applies to M1–M4: a rolling window needs 2 to 8 seasons. M5b keeps its fixed parameters. The run log starts with the recipe and with how to choose four members. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
+3. **Train.** **12 Train Ensemble Candidate** (about 6 minutes on the maintainer's PC). It registers the new ensemble as the **Candidate** and refreshes the comparison. The step asks for the **Recipe**: five members (M1–M4 and M5b, the default) or four (M1–M4). The Training block on Settings applies to M1–M4: a rolling window needs 2 to 8 seasons. M5b keeps its fixed parameters. Before it starts, the step shows **Training data through** with the last date it would use, and, if there are any, the games without an accepted result and the finished games left out because of them. Then it starts only after your tick. The reason you type is kept in the registry. The run log starts with the recipe and with how to choose four members. Nothing changes for the forecasts: the Active ensemble keeps pricing the total lines and Q1.
 4. **Counting.** From the next Daily Update the Candidate is journaled beside the Active, one row per game. Models → **Ensemble gate** shows the progress: common games against 300 and NBA dates against 20. No metric from the Candidate's live forecasts is shown before the verdict.
 5. **Verdict.** Daily Update evaluates the gate once, on the first 300 common settled games with fresh forecasts of both, extended to the end of that NBA date and to at least 20 NBA dates. It passes when the upper ends of the 95% intervals (bootstrap by NBA date) of the Candidate-minus-Active differences are at most **+0.010 log loss** and **+0.30 points total MAE**, and the Candidate's log loss is not above Elo's. The verdict is frozen in the registry and never recomputed. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted, so they never hold the verdict back.
 6. **If it passed** (state *Eligible*): **16 Fit Q1 Model** fits B0 on the Active base and on the Candidate base. Then **8 Change Active Model**: choose the Candidate, give a reason, type CONFIRM. Activation is refused without a B0 on the Candidate's base. Then run Daily Update; the new Active prices from that update on, and Q1 uses the B0 of its base.
-7. **If it failed** (state *Failed*): the Active stays and the Candidate is no longer journaled. Whether to train again is a methodology decision. A failed Candidate is never reopened.
-8. **If the Active changed after a pass** (state *No longer valid*, "Pass no longer valid: the Active ensemble changed"): a pass counts only against the Active it was measured against. The Candidate is no longer journaled and cannot be activated; train a new one.
+7. **If it failed** (state *Failed*): the Active stays and the Candidate is no longer journaled. A failed Candidate is never reopened, and the next one can be trained in the next season.
+8. **If the Active changed after a pass** (state *No longer valid*, "Pass no longer valid: the Active ensemble changed"): a pass counts only against the Active it was measured against. The Candidate is no longer journaled and cannot be activated. The next one can be trained in the next season.
 
-**One Candidate at a time.** Training another ensemble supersedes the Candidate and its count starts again. An activation or rollback of the Active also restarts the count of a Candidate that is still counting.
+**One verdict per season.** One Candidate per season gets a verdict, Pass or Fail. After it **12** refuses to train another ensemble until the next season. Before it, another one can be trained only when the first one failed for a technical reason, for example because M5b fails again and again. **12** then asks for that reason and for your confirmation: the first Candidate is replaced for good and the count starts again at zero. An ensemble that is just as good as the Active passes three times in four, so with several tries some ensemble would pass by luck. An activation or rollback of the Active also restarts the count of a Candidate that is still counting.
+
+**Corrected results.** **16** checks each ensemble on the results it was trained on. A final score corrected after the training does not block it: up to five such games are named with their effect and need your confirmation. More, or a missing or added game, stop it with a clear message.
+
+**What counts.** A game counts with the newest forecasts issued before it really began. A game without a result 72 hours after its tipoff is dropped for good, also when the result comes later. If the computer is off for more than 72 hours, the last game day before the break is therefore lost for the count.
 
 **Which Q1 model is used.** Until the first activation or rollback under v4.9.0, Q1 keeps the earlier rule: the newest B0, whatever its base, so the upgrade changes no Q1 forecast. A B0 fitted on a Candidate's base is never used before that Candidate is activated, even when 16 fitted it last. From the first activation or rollback on, Q1 uses only the newest B0 fitted on the Active ensemble. When 16 fits both bases in one run, the Candidate's B0 is timed one second earlier, so the order is unambiguous.
 
-**Training backtest rows.** Evaluation → Model comparison and the ensemble total PIT show the training run's retrospective rows of a new ensemble from the day it is registered, marked *Training backtest, not gate evidence*. They come from games completed before training and are written once; the gate uses only the live forecasts after registration.
+**Training backtest rows.** Evaluation → Model comparison and the ensemble total PIT have rows marked *Training backtest, not gate evidence*. They belong to the first ensemble of December 2026, whose training kept a period apart. An ensemble trained with **12** is fitted on every completed game, so it has no such rows: nothing is missing when they do not appear. The gate uses only the live forecasts after registration.
 
 **How long it takes.** At about seven regular-season games a day the sample needs about six weeks. In the simulation every sample held 300 to 313 games on 37 to 44 NBA dates. For 2026–27, whose regular season ends on 2027-04-11, train a Candidate **by about 2027-02-24** if it is to be judged this season. Only regular-season games at a home venue count; a Candidate still counting at the end of the regular season waits for the next one.
 
 **How often an equal Candidate passes.** In the simulation on 2020–21 to 2024–25 an ensemble as good as the Active passed 76% of the time; 6.6% failed only because of the Elo condition. A Candidate worse by 0.0034 log loss, or by 0.12 points of total MAE, passed half the time. A failed gate is therefore not proof that the Candidate is worse.
 
-**Rollback.** **8 Change Active Model** with `ROLLBACK SHADOW` restores the Active that preceded the last activation, and Q1 follows with the newest B0 of that base. If no B0 on that base exists, the rollback is refused with a notice. `ROLLBACK SHADOW WITHOUT Q1` then rolls back anyway: Q1 has no forecasts and no prices until **16 Fit Q1 Model** fits a B0 on that base. A Q1 model of another base is never used. Before the first activation under v4.9.0, `ROLLBACK SHADOW` keeps its earlier meaning: the shadow returns to the previous registered ensemble.
+**After an activation or a rollback** run **1 Daily Update** before new lines. Only forecasts of the present Active ensemble price a new line. Until it has forecast a game, a new line of that game is not stored, and the import says *Run Daily Update first*. The typed line stays in the saved inputs and Daily Update imports it. Prices already stored stay.
+
+**Rollback.** A rollback is final for the ensemble it removes: it cannot be activated again, and because of the rule above no other one can be activated in that season. **8 Change Active Model** with `ROLLBACK SHADOW` restores the Active that preceded the last activation, and Q1 follows with the newest B0 of that base. If no B0 on that base exists, the rollback is refused with a notice. `ROLLBACK SHADOW WITHOUT Q1` then rolls back anyway: Q1 has no forecasts and no prices until **16 Fit Q1 Model** fits a B0 on that base. A Q1 model of another base is never used. Before the first activation under v4.9.0, `ROLLBACK SHADOW` keeps its earlier meaning: the shadow returns to the previous registered ensemble.
 
 **If M5b fails.** Only a five-member ensemble needs M5b.
 
@@ -244,7 +251,9 @@ Before training:
 |---|---|---|
 | ☐ | Choose the day: **by 2027-02-24**. The All-Star break, 19 to 24 February, has no games, so training in it costs none | From 25 February to the end on 2027-04-11 the schedule has 352 games; the gate needs 300 that count. An earlier day leaves more room for lost games |
 | ☐ | Run **1 Daily Update** first | `Success`, *Team Box Score Freshness* is `Fresh`, no open conflict and no missing result |
-| ☐ | Models → Ensemble gate: no Candidate is *Counting* | Training replaces a counting Candidate and its count is lost |
+| ☐ | Models → Ensemble gate: no Candidate is *Counting* | Training replaces a counting Candidate for good, and only for a technical reason |
+| ☐ | Settings → Training: the window is **Expanding** | A Rolling window shapes this training too. The step of **12** warns about it |
+| ☐ | Open the step of **12** and read *Training data through* | The last NBA date with games, 2027-02-18 when you train in the break. No list of games without a result. If there is one, settle those games first |
 | ☐ | **9 Backup Database**, then copy the new folder to another drive | A new folder in `data/backups` with `receipt.json` |
 
 Train:
@@ -256,7 +265,7 @@ Train:
 | ☐ | Read `Finished games corrected since M5b was fitted` if the log shows it | At most 5 old games were corrected; the log names them. The parameters of M5b stay as they are and the training is valid |
 | ☐ | If it says `Training stopped before it began` | More than 5 old games were corrected, or one is missing or was added. No Candidate was registered. See [If … then …](#6-if--then-) |
 
-Choose **four members** only if training with five fails, or M5b fails again and again in the first days. Then train again with four members by 2027-02-24, so that its count can still finish. A four-member Candidate replaces the five-member one.
+Choose **four members** only if training with five fails, or M5b fails again and again in the first days. Then train again with four members by 2027-02-24, so that its count can still finish. A four-member Candidate replaces the five-member one, so the step asks for the technical reason: write what failed. Once a Candidate has its verdict, no other one can be trained this season.
 
 In the next days:
 
@@ -332,7 +341,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **NBA Cup final** | A neutral site: no home advantage, no Q1 forecast, outside the evaluation cohort | Nothing |
 | **Trade deadline** | The models see teams, not players. Ratings and form follow a traded roster only as games are played. The listed players come from each team's last 10 games, so they catch up after a few games. A traded player leaves the list of his old team after his first game for the new one | Check the listed players on Inputs before marking them. No model change for the deadline alone |
 | **All-Star break** | Several days without games. Daily Update succeeds with no forecasts | Nothing. A good moment for a backup and a look at Evaluation |
-| **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one is treated as a normal home game | Report it; the calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
+| **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one does not stop Daily Update: it is forecast as a normal home game, with a home advantage that does not exist | Report an unknown one at once, best before Daily Update issues its forecasts: a stored forecast stays as it is. The calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
 | **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
 | **Play-in and playoffs** | Full-game forecasts and total lines continue. **No Q1 forecasts or Q1 lines**: Q1 covers regular-season games at a home venue only. Model comparisons, readiness and gates count regular-season games at a home venue only | Keep running Daily Update. Expect the gates and readiness to stand still |
 | **Offseason** | No games. The current code stops after 2027-07-01 | See the list below |
@@ -381,9 +390,9 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *Timed out waiting for a BALLDONTLIE cache lock* | Another operation held the update lock for 20 minutes | Wait for that operation, then retry |
 | *BALLDONTLIE key is missing* or *Set a valid BALLDONTLIE_API_KEY* | The Windows user variable `BALLDONTLIE_API_KEY` is not set | Set it, restart the app, run **11 Check API Key**. Operation 11 checks only that the key is set, with no request |
 | HTTP 401 | The key is wrong or expired | Check the key at the provider |
-| HTTP 429, or *cooldown exceeds the automatic retry limit* | Too many requests. Requests are spaced at least 15 seconds apart and retried up to 3 times, waiting at most 120 seconds | Wait a few minutes. Close other programs that use the same key. Check **HTTP 429** in the operation log |
+| HTTP 429; *Games rate limit persisted after bounded retries*; *Retry-After exceeds the automatic retry limit*; *cooldown exceeds the automatic retry limit* | Too many requests. Requests are spaced at least 15 seconds apart and retried up to 3 times, waiting at most 120 seconds | Wait a few minutes. Close other programs that use the same key. Check **HTTP 429** in the operation log |
 | A game was **postponed** or canceled | Postponed, canceled and abandoned games never hold back the other games. New lines for them are refused (*Fixture is postponed or canceled*) | Nothing. Forecasts and lines for the original date are not graded against a result on another date; the game gets new forecasts on its new date |
-| A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again; for the last two run 12 or 16 first |
+| A line has **no probabilities** | Its status says why: *Stale team box scores*, *No eligible ensemble forecast*, *Retrain candidate for O/U* or *Refit the Q1 model for …* | Run Daily Update before tipoff and import again. For *Refit the Q1 model for …* run **16 Fit Q1 Model** first. *Retrain candidate for O/U* means that the Active ensemble is too old to price totals. A training does not help before tipoff: a new ensemble is only a Candidate and prices nothing until it is activated |
 | A **Q1 line stays in PASS** with probabilities | **Price only confirmed flags** is On and a flag is blank | Tick **Absences checked** for both teams, save, Import now |
 | A Q1 line is PASS and says *NAME returns after N missed games* | A player of **Long absences** is marked *Available* or *Uncertain* for his first game back. No model knows about the return | Nothing, or mark him *Out* if the return is cancelled |
 | A Q1 grade is lower and says *depends on NAME* | The grade holds only if the uncertain player plays | Set his status when you know it, save, Import now |
@@ -414,8 +423,17 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | *M5b could not be computed … No ensemble forecast was issued* on Today | The Active ensemble has five members and M5b failed; the Champion fallback is shown | Run Daily Update again. If it stays, `ROLLBACK SHADOW` with 8 |
 | Activation refused: *Fit Q1 Model (16) has not fitted a B0 on the Candidate yet* | No B0 was fitted on the Candidate's base | **16 Fit Q1 Model**, then 8 again |
 | Activation refused: *The Candidate is Counting* or *… Failed* | Only an Eligible Candidate can be activated | Wait for the verdict; a failed Candidate stays inactive |
-| Activation refused: *Pass no longer valid: the Active ensemble changed* | The Active changed after the verdict | Train a new Candidate (12) |
-| Rollback refused: *… Enter ROLLBACK SHADOW WITHOUT Q1 …* | No B0 exists on the base of the ensemble to restore | Run **16** after the rollback, or roll back with `ROLLBACK SHADOW WITHOUT Q1` and accept that Q1 is unpriced until 16 has run |
+| Activation refused: *Pass no longer valid: the Active ensemble changed* | The Active changed after the verdict | Nothing this season. The next Candidate can be trained in the next one |
+| Activation refused: *… only once: after a rollback a new Candidate is needed* | The ensemble was Active before and was rolled back | Nothing this season. A rollback is final |
+| `Training not started: it needs your confirmation` after 12 | A finished game has no accepted result, so the training would stop before it, or a counting Candidate would be replaced. The message names everything | Run Daily Update. Settle what is left on Results or with **10**, run Daily Update once more and train again. Or tick the confirmation in the step; in the console repeat the command with `--accept` and the code shown |
+| `Training not started. … already has the verdict of this season` after 12 | One Candidate per season gets a verdict | Wait for the next season |
+| `Q1 fit not started: results were corrected after the training` after 16 | Up to five final scores were corrected since the ensemble was trained. They are named with their effect | Compare them with the official results. Then open the step of **16** again and tick *I confirm these corrected games*; in the console `--accept` and the code shown |
+| `Q1 fit not started: … from before the training … no accepted result now` after 16 | A score of an earlier date is open again: a result conflict, or a final the provider withdrew. Every later game waits for it | Settle the named game on Results or with **10 Resolve Result Conflict**, run Daily Update and start **16** again |
+| `Q1 fit stopped before anything was registered: the results differ too much` after 16 | More than five corrected games, or a missing or added one | Check the named games and repair wrong data with **3 Force API Refresh** for their dates. If the source really changed so much, activation is a methodology decision |
+| *Run Daily Update first* for a line, after an activation or rollback | The present Active ensemble has not forecast that game yet. The line was not stored | **1 Daily Update**. It issues the forecast and imports the typed line. If the message stays after the update, that update could not forecast the game with this ensemble; its status says why |
+| *Run 16 Fit Q1 Model and then Daily Update first* for a Q1 line | The Active ensemble has no Q1 model, for example after `ROLLBACK SHADOW WITHOUT Q1`. The line was not stored | **16 Fit Q1 Model**, then **1 Daily Update** |
+| *No verdict: the loss of N of M games is not a finite number …* | A fault in a stored forecast, not a result of the gate | The Candidate keeps its state and there is no verdict. Keep the run log and report it |
+| Rollback refused: *… Enter ROLLBACK SHADOW WITHOUT Q1 …* | No B0 exists on the base of the ensemble to restore | Roll back with `ROLLBACK SHADOW WITHOUT Q1`, then run **16 Fit Q1 Model** and Daily Update. Q1 has no forecasts and no prices until then. Running 16 before the rollback does not help: it does not fit the base of the ensemble to restore |
 | Q1 says *No Q1 B0 model is fitted on the Active ensemble …* | A rollback without Q1, or a registry restored without that B0 | **16 Fit Q1 Model** → 1 |
 
 ### A neutral-site game changes
@@ -534,6 +552,16 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.5.0 to v5.4.0
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.4.0 (`c2c5f97`), and start the app again. The journal, the models and `data/bets` keep their format, and v5.4.0 ignores the new columns and `promised_results.csv`. To return to v5.5.0: close the app, `git switch main`, and run Daily Update.
+
+What v5.4.0 does differently, so do not use it on such a day:
+
+- **After an activation or a rollback** it can price a new line from a forecast of the other ensemble. Run Daily Update before you enter lines.
+- **A score corrected after a training** stops 16 Fit Q1 Model. Do not run 12, 16 or 8 with it.
+- **Closing line value** is read after every import with the 95% interval, and My bets uses the narrower interval. Do not act on an edge that only v5.4.0 shows.
+
 ### Going back from v5.4.0 to a version without My bets
 
 Nothing has to be restored. Close the app, run `git switch --detach` with the release commit of v5.3.0 (`8f449e7`), and start the app again. Versions 4.9.1 and 5.0.0 to 5.3.0 do not read `data/bets`, leave it as it is and do not copy it in **9 Backup Database**. Before you go back, copy the folder `data/bets` yourself. After you return to v5.4.0, the page goes on with the same file, and coupons for the days in between can be added with *Add a coupon*.
@@ -638,11 +666,11 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 9 | Backup Database | `backup` | Verified copy of the journal, models, inputs and My bets, with checksums | None | Under 1 s | One click | Weekly and before changes |
 | 10 | Resolve Result Conflict | `resolve` | Records which source's score to keep, full game or Q1 | None | Not logged | Conflict, source, reason | Open conflict |
 | 11 | Check API Key | `key` | Says whether the key is set; no request | None | Instant | One click | Key problems, new season |
-| 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: recipe, optional reason | Ensemble threshold reached; back up first |
+| 12 | Train Ensemble Candidate | `train-ensemble` | Trains an ensemble and registers it as the Candidate (never Active), then evaluates | None | About 6 min | Step: recipe, optional reason, a tick when games are left out or a Candidate is replaced | Ensemble threshold reached; back up first; one verdict per season |
 | 13 | Evaluate Ensemble Models | `evaluate-ensemble` | Refreshes the ensemble comparison | None | Not logged | One click | Monthly, after 12 |
 | 14 | Import Market Lines | `market` | Records total lines and closing lines | None | 1–2 s | One click (part of Import now) | After entering lines |
 | 15 | Import Q1 Inputs | `q1` | Records flags, player statuses and Q1 lines, re-issues B0 + offsets and the Challenger | None | 1–2 s | One click (part of Import now) | After entering flags |
-| 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline* | Eligible Candidate, rollback or new Champion |
+| 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline*, a tick when results were corrected | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
@@ -715,17 +743,18 @@ New line revisions store the odds and thresholds in force when they are imported
 | Q1 gate calendar blocks | 8 blocks of 14 days |
 | *Preliminary* mark | Fewer than 30 settled games or lines |
 | Calibration bins and ECE | From 100 |
-| CLV reading | From 100 lines with a closing line |
+| CLV reading | At 100, 200, 300… lines with a closing line; the wider of two 99% intervals, by NBA dates and by 14-day blocks; at least 20 dates and 3 blocks |
 | Current bias window | Last 30 NBA dates |
 | Closing line entry | From tipoff to 7 days after |
 | Rolling windows | Last 30, 100 and 300 |
 | API request spacing | At least 15 s; up to 3 attempts; Retry-After up to 120 s |
 | Update lock wait | 20 minutes |
 | T2 weight w | 0.03 for 2026–27 (`total_shrink.json`); refit once a year by hand |
-| Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576) |
+| Drift warning, log loss | Last 100 games of the Active version issued while Active; above ≈ 0.721 (z = 2.576); an information note above 0.693 |
+| Promised and real | No conclusion below 100 lines with a win or a loss per market |
 | My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
-| My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage) and at 100, 200, 300… pairs; two-sided 99% intervals, 2,000 resamples, seed 2027 |
+| My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage), with the interval of the CLV reading; and at 100, 200, 300… pairs, with a two-sided 99% interval of 2,000 resamples of whole games, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
@@ -745,7 +774,7 @@ New line revisions store the odds and thresholds in force when they are imported
 - **Stale** (*Stale team box scores*): the box scores behind an ensemble forecast did not reach the latest completed NBA date. The forecast is shown and journaled, no line is priced with it, and evaluations report it apart. [Data freshness](METHODOLOGY.md#data-freshness)
 - **Fallback**: only the Champion issued a forecast for the game; the ensemble was unavailable.
 - **Ensemble gate** (Models): *Counting* while the Candidate collects its 300 games, *Eligible* after a pass, *Failed* after a fail, *No longer valid* when the Active changed after a pass, *No Candidate* when none is registered. *Too early* means no verdict yet; no metric from the Candidate's live forecasts is shown before it.
-- **Training backtest, not gate evidence** (Evaluation): a row of the training run's retrospective comparison or PIT, on games completed before training. It is not part of the gate.
+- **Training backtest, not gate evidence** (Evaluation): a row of a training run's retrospective comparison or PIT, on games completed before training. It is not part of the gate. An ensemble trained with **12** has none.
 - **Preliminary**: fewer than 30 settled games; treat the rates as preliminary.
 - **Late**: a line or input recorded at or after tipoff. It is stored, priced as PASS and left out of evaluation.
 - **Imputed** (historical replay, *Total input*): a team had no scoring history yet, so the v3 total input used the training median.

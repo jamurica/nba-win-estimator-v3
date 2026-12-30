@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from season_world import ACTIVE, CANDIDATE, SeasonWorld
 
 from nba_win_estimator import daily_forecast, ensemble_gate, model_registry
 from nba_win_estimator.app_inputs import request_errors
-from nba_win_estimator.daily_forecast import CURRENT_OUTPUT
+from nba_win_estimator.daily_forecast import CURRENT_OUTPUT, LearningGames
 from nba_win_estimator.ensemble_gate import (
     DROP_AFTER,
     GATE_FILE,
@@ -28,6 +29,7 @@ from nba_win_estimator.ensemble_gate import (
 )
 from nba_win_estimator.forecast_ledger import (
     LedgerSnapshot,
+    accepted_in_time,
     read_snapshot,
     utc_text,
     write_csv,
@@ -232,6 +234,37 @@ def test_bootstrap_resamples_whole_dates_and_is_reproducible():
     assert constant == pytest.approx((1.0, 1.0))
 
 
+def test_the_verdict_reads_the_upper_end_of_a_95_percent_interval():
+    days, spread = _days([1] * 400), np.where(np.arange(400) % 2, 1.0, -1.0)  # A standard error of 1 / 20 = 0.05.
+    low, high = date_bootstrap(days, spread)[0]
+    assert (low, high) == pytest.approx((-1.96 * 0.05, 1.96 * 0.05), rel=0.06)  # The 90% bound would be 1.645 x 0.05.
+    # 1.8 standard errors below the limit: a 95% interval refuses this Candidate, a 90% interval would pass it.
+    level, elo, errors = np.full(400, 0.6), np.full(400, 0.9), np.full(400, 14.0)
+    step = LOG_LOSS_LIMIT / 4
+    worse = gate_verdict(days, level, level + LOG_LOSS_LIMIT - 1.8 * step + step * 20 * spread, elo, errors, errors)
+    assert not worse["passed"] and worse["log_loss_difference"] == pytest.approx(LOG_LOSS_LIMIT - 1.8 * step)
+    better = gate_verdict(days, level, level + LOG_LOSS_LIMIT - 2.2 * step + step * 20 * spread, elo, errors, errors)
+    assert better["passed"]
+    step = TOTAL_MAE_LIMIT / 4
+    worse = gate_verdict(days, level, level, elo, errors, errors + TOTAL_MAE_LIMIT - 1.8 * step + step * 20 * spread)
+    assert not worse["passed"] and "total-MAE" in worse["reasons"][0]
+
+
+def test_the_verdict_waits_for_a_game_of_the_sample_without_a_result():
+    start = date(2026, 12, 20)
+    plan = [(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)]
+    # One game on the last date of the sample is still open, another one after it.
+    last, after = start + timedelta(days=29), start + timedelta(days=30)
+    begun = datetime.combine(last, datetime.min.time(), UTC) + timedelta(days=1, hours=12)
+    waiting = gate_games(_snapshot([*plan, (last, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun)
+    counts, evidence = evaluate(waiting)
+    assert evidence is None and (counts["pending_games"], counts["common_games"]) == (1, 310)
+    dropped = gate_games(_snapshot([*plan, (last, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun + timedelta(days=3))
+    assert evaluate(dropped)[1]["games"] == 300 and evaluate(dropped)[0]["dropped_games"] == 1
+    later = gate_games(_snapshot([*plan, (after, "scheduled", True)]), LEGACY, FIRST, NOW, now=begun)
+    assert evaluate(later)[1]["games"] == 300  # Only games up to the last date of the sample hold it back.
+
+
 def test_verdict_passes_an_equal_candidate_and_fails_each_condition():
     days = _days([10] * 30)
     rng = np.random.default_rng(3)
@@ -246,6 +279,35 @@ def test_verdict_passes_an_equal_candidate_and_fails_each_condition():
     assert not wide["passed"] and "total-MAE" in wide["reasons"][0]
     elo_only = gate_verdict(days, active, active, active - 0.01, errors, errors)
     assert not elo_only["passed"] and elo_only["reasons"] == [elo_only["reasons"][0]] and "Elo" in elo_only["reasons"][0]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("place", range(5))
+def test_a_loss_that_is_not_a_finite_number_never_passes(value, place):
+    days = _days([10] * 30)
+    series = [np.full(300, 0.6), np.full(300, 0.55), np.full(300, 0.7), np.full(300, 14.0), np.full(300, 13.0)]
+    assert gate_verdict(days, *series)["passed"]
+    series[place] = np.where(np.arange(300) == 7, value, series[place])
+    with np.errstate(invalid="ignore"):
+        verdict = gate_verdict(days, *series)
+    assert not verdict["passed"] and verdict["reasons"] != ["passed"]
+
+
+@pytest.mark.parametrize(("rows", "field"), [
+    ("forecasts", "p_selected_home"), ("forecasts", "p_elo"), ("forecasts", "projected_total"),
+    ("candidate_forecasts", "p_selected_home"), ("candidate_forecasts", "projected_total")])
+def test_a_missing_number_gives_no_verdict_and_names_the_game(registry, tmp_path, rows, field):
+    registry.add(FIRST, NOW)
+    start = date(2026, 12, 20)
+    snapshot = _snapshot([(start + timedelta(days=i), "final", True) for i in range(31) for _ in range(10)])
+    getattr(snapshot, rows)[7][field] = float("nan")
+    moment = datetime(2027, 1, 25, tzinfo=UTC)
+    with pytest.raises(ValueError, match=r"No verdict: the loss of 1 of 300 games is not a finite number "
+                                         r"\(NYK @ BOS \(2026-12-20\)\)"):
+        gate_step(registry.path, tmp_path, snapshot, DAY, now=moment)
+    assert ensemble_roles(registry.path, DAY, as_of=moment).state == "Counting"  # The Candidate has no verdict.
+    with pytest.raises(ValueError, match="not finite"):
+        record_gate_verdict(registry.path, DAY, FIRST, {**PASSED, "log_loss_interval": [0.0, float("nan")]}, as_of=moment)
 
 
 def _row(fixture, day, tipoff, issued, *, version, role="ensemble", p=0.6, total=220.0, fresh=True):
@@ -285,10 +347,97 @@ def test_postponed_moved_and_late_games_are_dropped_and_counted():
     assert not gate_games(snapshot, LEGACY, FIRST, datetime(2027, 1, 7, tzinfo=UTC), now=tip)
 
 
+def test_a_game_that_begins_early_counts_with_the_forecasts_made_before_it():
+    day, tip = date(2027, 1, 5), datetime(2027, 1, 5, 23, tzinfo=UTC)
+    snapshot = _snapshot([(day, "final", True)])
+    for rows, version, role in ((snapshot.forecasts, LEGACY, "ensemble"), (snapshot.candidate_forecasts, FIRST, "candidate")):
+        rows.append({**_row("g0", day, tip, tip - timedelta(minutes=10), version=version, role=role, p=0.9),
+                     "forecast_id": f"late-{role}"})
+    after = tip + timedelta(hours=5)
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)
+    assert game.status == "common" and game.active["p_selected_home"] == game.candidate["p_selected_home"] == 0.9
+    snapshot.results[0]["tipoff_utc"] = (tip - timedelta(minutes=30)).isoformat()
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)  # The last forecasts came 20 minutes after the start.
+    assert game.status == "common" and (game.active["p_selected_home"], game.candidate["p_selected_home"]) == (0.6, 0.62)
+    snapshot.results[0]["tipoff_utc"] = (tip - timedelta(hours=4)).isoformat()
+    game, = gate_games(snapshot, LEGACY, FIRST, NOW, now=after)
+    assert game.status == "dropped"  # No forecast was made before it began.
+
+
+def test_a_forecast_repeated_by_the_first_update_after_the_start_counts():
+    day, tip = date(2027, 1, 5), datetime(2027, 1, 5, 23, tzinfo=UTC)
+    start = tip - timedelta(hours=2)
+    snapshot = _snapshot([(day, "final", True)])
+    active, candidate = snapshot.forecasts[0], snapshot.candidate_forecasts[0]
+    candidate["generated_at_utc"] = (start + timedelta(minutes=30)).isoformat()
+    same = {"input_sha256": "a" * 64, "schedule_revision_sha256": "b" * 64}
+    active.update(same)
+    candidate.update(same)
+    game, = gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+    assert game.status == "common" and game.active is active
+    for key in same:  # Another input or schedule entry: the Active's forecast is from before the start only.
+        candidate[key] = "c" * 64
+        assert not gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+        candidate[key] = same[key]
+    candidate["generated_at_utc"] = active["generated_at_utc"]
+    assert not gate_games(snapshot, LEGACY, FIRST, start, now=tip + timedelta(hours=5))
+
+
 def replace_fixture(snapshot, fixture_id, **changes):
     fixtures = [{**row, **changes} if row["fixture_id"] == fixture_id else row for row in snapshot.fixtures]
     return LedgerSnapshot(snapshot.forecasts, snapshot.results, fixtures, [],
                           candidate_forecasts=snapshot.candidate_forecasts)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return SeasonWorld(tmp_path, monkeypatch)
+
+
+def _statuses(world):
+    now = datetime.fromisoformat(world.clock.moment.isoformat())
+    return {game.fixture_id: game.status for game in gate_games(
+        world.journal, ACTIVE, CANDIDATE, datetime(2027, 1, 5, 12, tzinfo=UTC), now=now,
+        ledger=world.exports / "forecast_ledger.sqlite3")}
+
+
+@pytest.mark.parametrize(("arrives", "status"), [("2027-01-08", "common"), ("2027-01-09", "dropped")])
+def test_a_result_that_comes_after_72_hours_does_not_bring_a_game_back(world, arrives, status):
+    """The updates run at 17:00, 65 to 67 hours after the tip-off on the third day and 89 to 91 on the fourth."""
+    game, *others = world.slate("2027-01-05")
+    world.daily("2027-01-05")
+    game.fields = {"status_state": "in_progress", "home_team_score": 90, "visitor_team_score": 88}
+    for day in ("2027-01-06", "2027-01-07", "2027-01-08", "2027-01-09", "2027-01-10"):
+        game.fields = {} if day >= arrives else game.fields
+        world.daily(day)
+        found = _statuses(world)
+        assert found[f"bdl:{game.number}"] == ("pending" if day < arrives and day < "2027-01-09" else status)
+        assert all(found[f"bdl:{other.number}"] == "common" for other in others)
+    assert world.table("ensemble_gate.csv")[0]["dropped_games"] == str(int(status == "dropped"))
+
+
+def test_a_result_in_dispute_at_72_hours_is_no_accepted_result(world):
+    disputed, corrected, *_ = world.slate("2027-01-05")
+    for day in ("2027-01-05", "2027-01-06"):
+        world.daily(day)
+    ledger, key = world.exports / "forecast_ledger.sqlite3", f"bdl:{disputed.number}"
+    deadline = disputed.tip + DROP_AFTER
+    # A corrected score was accepted all along; a final that was taken back at 72 hours was not.
+    row = world.row(corrected)
+    corrected.fields = {"home_team_score": row["home_team_score"] + 1, "home_q4": row["home_q4"] + 1}
+    disputed.fields = {"status_state": "in_progress"}
+    for day in ("2027-01-07", "2027-01-08", "2027-01-09"):
+        disputed.fields = {} if day == "2027-01-09" else disputed.fields
+        world.daily(day)
+    assert key in {row["fixture_id"] for row in world.journal.results}
+    now = datetime(2027, 1, 10, tzinfo=UTC)
+    games = {f"bdl:{game.number}": game.tip + DROP_AFTER for game in world.slate("2027-01-05")}
+    results = world.journal.results
+    assert set(games) - accepted_in_time(ledger, results, games, now=now) == {key}
+    for moment in (deadline, deadline - timedelta(days=2, hours=12), deadline + timedelta(days=1)):
+        assert (key in accepted_in_time(ledger, results, {key: moment}, now=now)) == (
+            key in {row["fixture_id"] for row in read_snapshot(ledger, now=moment).results})
+    assert _statuses(world)[key] == "dropped" and _statuses(world)[f"bdl:{corrected.number}"] == "common"
 
 
 def test_the_verdict_waits_for_pending_games_up_to_the_sample_date():
@@ -376,6 +525,7 @@ def test_the_app_can_activate_the_candidate_right_after_the_update_that_gave_the
     assert request_errors(tmp_path, ask)
     status = daily_forecast._gate_status(tmp_path, output, games, DAY, SimpleNamespace(gate_message=""), forecasting=True)
     assert status["ensemble_gate_verdict"] == "Pass"
+    assert (status["active_ensemble"], status["gate_candidate"]) == (LEGACY, f"{FIRST} (Eligible)")
     assert request_errors(tmp_path, ask) == []
 
 
@@ -501,7 +651,12 @@ def test_a_rollback_under_the_protocol_switches_q1_to_the_base_rule(registry, mo
 
 
 def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch):
-    from nba_win_estimator import q1_experiment, q1_operational, v40_model
+    from nba_win_estimator import (
+        q1_experiment,
+        q1_operational,
+        training_games,
+        v40_model,
+    )
 
     frozen = SimpleNamespace(elo_config="E0", parameters_sha256="f" * 64)
     row = SimpleNamespace(game=SimpleNamespace(game_id="g1", game_date=date(2026, 12, 10), season_end_year=2027))
@@ -512,7 +667,10 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     fits = []
     monkeypatch.setattr(q1_experiment, "prepare", lambda *args, **kwargs: inputs)
     monkeypatch.setattr(q1_experiment, "recorded_replay", lambda *args: {"identical": True})
-    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history: np.zeros((len(rows), 2)))
+    monkeypatch.setattr(training_games, "results_of_training", lambda *args: training_games.TrainedResults([]))
+    given = []
+    monkeypatch.setattr(q1_experiment, "v4_points", lambda ensemble, rows, history=None: (
+        given.append(history), np.zeros((len(rows), 2)))[1])
     monkeypatch.setattr(q1_experiment, "v3_points", lambda frozen, rows: np.zeros((len(rows), 2)))
     monkeypatch.setattr(v40_model, "eligible", lambda row: True)
     monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
@@ -536,6 +694,8 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     result = q1_operational.fit_from_data(tmp_path, download=False, now=moment)
     assert fits == [(LEGACY, moment), (FIRST, moment - timedelta(seconds=1))]
     assert result["candidate_fit"]["model_version"] == "q1-2"
+    # M5b replays every finished game, so the replay of both ensembles gets all of them and not only the rows.
+    assert len(given) == 2 and all(history is inputs.history for history in given)
 
 
 def test_a_pass_counts_only_against_the_active_it_was_measured_against(registry, tmp_path):
@@ -615,7 +775,7 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
              SimpleNamespace(game_date=day, season_end_year=2027),
              SimpleNamespace(game_date=day + timedelta(days=1), season_end_year=2027)]
     seen, written = {}, []
-    monkeypatch.setattr(v40_workflow, "history_for_learning", lambda data_dir: (games, day, {}))
+    monkeypatch.setattr(v40_workflow, "learning_games", lambda data_dir: LearningGames(games, [], [], {}))
     monkeypatch.setattr(v40_workflow, "load_frozen_model", lambda data_dir: SimpleNamespace(elo_config="E0"))
     monkeypatch.setattr(v40_workflow, "ensemble_protocol", lambda data_dir: "v40-fixed")
     monkeypatch.setattr(v40_data, "download_releases", lambda *args, **kwargs: None)
@@ -624,14 +784,15 @@ def test_training_backtests_use_only_games_before_the_training_date_and_are_writ
     monkeypatch.setattr(v40_features, "build_matrix", lambda history, labels, config: seen.setdefault("history", history))
     monkeypatch.setattr(v40_experiment, "fit_run", lambda *args, **kwargs: seen.update(kwargs))
     monkeypatch.setattr(v40_workflow, "check_closed_games", lambda history: ["a corrected game"])
-    monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(run) or
+    monkeypatch.setattr(v40_workflow, "register_run", lambda data_dir, run, *, reason: written.append(reason) or
                         SimpleNamespace(model_version=FIRST, members=seen["members"]))
     monkeypatch.setattr(v40_workflow, "write_total_calibration_view", lambda *args: None)
     assert "(5 members: M1–M4 and M5b)" in v40_workflow.train_ensemble(tmp_path, day)
     assert seen["provenance"]["corrected_closed_games"] == ["a corrected game"]
     assert [game.game_date for game in seen["history"]] == [day - timedelta(days=1)]
     assert len(written) == 1
-    assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four")
+    assert "(4 members: M1–M4)" in v40_workflow.train_ensemble(tmp_path, day, recipe="four", reason="A new season")
+    assert written == ["v40-fixed shadow candidate", "A new season"]  # A typed reason reaches the registry.
     assert "corrected_closed_games" not in seen["provenance"]
     with pytest.raises(ValueError, match="recipe"):
         v40_workflow.train_ensemble(tmp_path, day, recipe="six")

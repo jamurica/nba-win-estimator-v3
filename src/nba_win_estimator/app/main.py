@@ -89,7 +89,7 @@ navigation = st.navigation({
               "Tonight's proposal, the coupons you really placed and your balance."),
         _page("journal", "Journal", ":material/menu_book:", "Every issued forecast and its result."),
         _page("evaluation", "Evaluation", ":material/analytics:",
-              "Live quality, calibration, market benchmarks and the historical replay."),
+              "Settled lines, closing line value, calibration, model comparison and the historical replay."),
         _page("models", "Models", ":material/model_training:", "The model registry and the promotion gates."),
         _page("teams", "Teams", ":material/groups:", "Elo ratings by date."),
         _page("status", "Data status", ":material/monitor_heart:",

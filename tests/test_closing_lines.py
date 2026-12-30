@@ -1,9 +1,13 @@
 """Closing lines: the append-only journal table (schema 5), the closing-line import and closing line value (CLV)."""
 
+import math
 import sqlite3
+import statistics
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from nba_win_estimator import closing_lines as cl
@@ -173,6 +177,16 @@ def test_a_priced_line_typed_after_tipoff_is_still_stored_late_and_left_out_of_c
     assert signals[0]["tier"] == "PASS" and signals[0]["tier_reason"] == "Recorded at or after tipoff"
     late = LedgerSnapshot([], [], snapshot.fixtures, [], lines, signals)
     assert cl.clv_cases(late) == []
+    # That line has no price. A priced one typed late, for a total or for Q1, stays out just the same.
+    fixture = _fixture(1, DAY)
+    tip = datetime.fromisoformat(fixture["tipoff_utc"])
+    priced = {"total": {"status": "Priced", "line": 54.5, "side": "OVER", "tier": "A", "method": METHOD}}
+    closings = [_close(fixture, "total", 222.5), _close(fixture, "q1_total", 55.5)]
+    for moment, count in ((tip - timedelta(minutes=1), 2), (tip + timedelta(minutes=1), 0)):
+        typed = _snapshot([(fixture, 220.5, "OVER", "A", {})], closings, [(fixture, priced)])
+        for row in (*typed.market_lines, *typed.q1_inputs):
+            row.update(recorded_at_utc=utc_text(moment), late=moment >= tip)
+        assert len(cl.clv_cases(typed)) == count
 
 
 # --- CLV ---------------------------------------------------------------------------------------------------------
@@ -285,12 +299,18 @@ def test_methods_tiers_markets_and_stale_lines_are_kept_apart():
 
 
 def _cases(values, days, *, tier="A", market="total"):
+    """Lines of 220.5 priced OVER; each closing line is entered at its tipoff."""
     output = []
     for index, (value, day) in enumerate(zip(values, days, strict=True)):
         fixture = _fixture(index, day)
         output.append(cl.Case(fixture, market, utc_datetime(fixture["tipoff_utc"]), 220.5, fixture["tipoff_utc"],
-                              False, {"As recorded": ("OVER", tier)}, {"line": 220.5 + value, "revision": 1}))
+                              False, {"As recorded": ("OVER", tier)}, (_revision(fixture, value),)))
     return output
+
+
+def _revision(fixture, value, revision=1, *, after=timedelta(0)):
+    return {"line": 220.5 + value, "revision": revision,
+            "recorded_at_utc": utc_text(utc_datetime(fixture["tipoff_utc"]) + after)}
 
 
 def _primary(rows):
@@ -306,6 +326,84 @@ def test_the_interval_resamples_blocks_or_nba_dates_and_needs_twenty_dates():
     assert blocks["unit"] == "14-day blocks" and blocks["groups"] >= 8 and blocks["low"] == blocks["high"] == 1.0
 
 
+def _by_hand(values, keys, quantile):
+    """One of the two intervals of a reading, step by step: the ends of mean ± quantile × standard error between groups."""
+    mean, groups = sum(values) / len(values), {}
+    for key, value in zip(keys, values, strict=True):
+        groups.setdefault(key, []).append(value)
+    count = len(groups)
+    squares = sum((sum(members) - mean * len(members)) ** 2 for members in groups.values())
+    reach = quantile * math.sqrt(count / (count - 1) * squares) / len(values)
+    return mean - reach, mean + reach
+
+
+def _season(random, dates, *, fortnight=0.0):
+    """Lines of unequal nights; ``fortnight`` is the spread that all lines of a 14-day block share."""
+    values, days = [], []
+    for index in range(dates):
+        day = date(2026, 10, 21) + timedelta(days=index)
+        shared = fortnight * math.sin(1.7 * (day.toordinal() // 14))
+        for _ in range(int(random.integers(1, 9))):
+            values.append(round(2 * (0.4 + shared + random.normal(0, 2))) / 2)
+            days.append(day)
+    return values, days
+
+
+# t(0.995) from a printed table, by the number of groups.
+T_995 = {3: 9.9248, 4: 5.8409, 5: 4.6041, 6: 4.0321, 20: 2.8609, 30: 2.7564, 41: 2.7045, 61: 2.6603}
+
+
+@pytest.mark.parametrize(("dates", "fortnight"), [(30, 0.0), (41, 0.0), (61, 0.0), (41, 3.0), (61, 3.0)])
+def test_a_reading_takes_the_wider_of_the_intervals_by_dates_and_by_blocks(dates, fortnight):
+    wider_blocks = set()
+    for seed in range(20):
+        values, days = _season(np.random.default_rng(seed), dates, fortnight=fortnight)
+        blocks = [day.toordinal() // 14 for day in days]
+        by_date = _by_hand(values, days, T_995[dates])
+        by_block = _by_hand(values, blocks, T_995[len(set(blocks))])
+        found = cl.reading_interval(values, days)
+        assert found["low"] == pytest.approx(min(by_date[0], by_block[0]), abs=1e-3)
+        assert found["high"] == pytest.approx(max(by_date[1], by_block[1]), abs=1e-3)
+        for low, high in (by_date, by_block):  # Never narrower than either of the two.
+            assert found["low"] <= low + 1e-3 and found["high"] >= high - 1e-3
+        wider_blocks.add(by_block[0] < by_date[0])
+    assert True in wider_blocks and (fortnight > 0 or False in wider_blocks)
+
+
+def test_equal_groups_give_the_textbook_interval_of_their_means():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)  # The first day of a block.
+    random, days, values = np.random.default_rng(4), [], []
+    for index in range(56):  # Four full blocks, three lines every day.
+        days += [start + timedelta(days=index)] * 3
+        values += random.normal(0.3 + index // 14, 1.0, 3).tolist()
+    means = [statistics.mean(values[first:first + 42]) for first in range(0, 168, 42)]
+    reach = T_995[4] * statistics.stdev(means) / math.sqrt(4)
+    found = cl.reading_interval(values, days)
+    assert (found["low"], found["high"]) == pytest.approx(
+        (statistics.mean(means) - reach, statistics.mean(means) + reach), abs=1e-3)
+
+
+def test_a_reading_needs_twenty_dates_and_three_blocks():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)
+
+    def found(offsets):
+        return cl.reading_interval([1.0 + index % 2 for index, _ in enumerate(offsets)],
+                                   [start + timedelta(days=day) for day in offsets])
+
+    assert found([]) is None
+    assert found([*range(18), 28] * 6) is None  # Three blocks, but 19 dates.
+    assert found([*range(20)] * 5) is None and found([*range(28)] * 4) is None  # Enough dates in two blocks.
+    assert found([*range(19), 28] * 5) is not None  # 20 dates and three blocks.
+
+
+def test_a_hundred_lines_on_too_few_dates_say_so_and_give_no_edge():
+    start = date.fromordinal(date(2026, 10, 21).toordinal() // 14 * 14)
+    days = [start + timedelta(days=index // 5) for index in range(100)]  # 20 dates in two blocks.
+    row = _primary(cl.evaluation_rows(_cases([1.0, 2.0] * 50, days), as_of=TIP))
+    assert row["reading"] == "Too few dates" and row["reading_lines"] == 100 and row["next_reading_lines"] == 200
+    assert row["reading_mean_clv"] == 1.5 and row["reading_low99"] is None and row["reading_high99"] is None
+
+
 def test_only_the_primary_row_reads_and_it_needs_one_hundred_lines():
     start = date(2026, 10, 21)
     days = [start + timedelta(days=index // 3) for index in range(99)]
@@ -318,14 +416,75 @@ def test_only_the_primary_row_reads_and_it_needs_one_hundred_lines():
 
     days = [start + timedelta(days=index // 4) for index in range(120)]  # 30 NBA dates, under 8 blocks.
     edge = _primary(cl.evaluation_rows(_cases([1.0, 2.0, 0.0, 1.5] * 30, days), as_of=TIP))
-    assert edge["reading"] == "Edge indicated" and edge["interval_unit"] == "NBA dates" and edge["mean_clv_low95"] > 0
+    assert edge["reading"] == "Edge indicated" and edge["interval_unit"] == "NBA dates" and edge["reading_low99"] > 0
     flat = _primary(cl.evaluation_rows(_cases([1.0, -1.0, 0.5, -0.5, 0.25] * 24, days), as_of=TIP))
-    assert flat["reading"] == "No edge indicated" and flat["mean_clv_low95"] < 0 < flat["mean_clv_high95"]
+    assert flat["reading"] == "No edge indicated" and flat["reading_low99"] < 0 < flat["reading_high99"]
     few = _primary(cl.evaluation_rows(_cases([1.0] * 120, [start] * 120), as_of=TIP))
-    assert few["reading"] == "No edge indicated" and few["mean_clv_low95"] is None
+    assert few["reading"] == "Too few dates" and few["mean_clv_low95"] is None
     assert "No interval below 20 NBA dates" in few["sample_note"]
     q1 = cl.evaluation_rows(_cases([1.0, 2.0, 0.0, 1.5] * 30, days, market="q1_total"), as_of=TIP)
     assert next(row for row in q1 if row["market"] == "Q1 total" and row["segment"] == "A+B")["reading"] == ""
+
+
+def _days(count, per_day=4):
+    return [date(2026, 10, 21) + timedelta(days=index // per_day) for index in range(count)]
+
+
+def test_the_reading_is_made_at_each_hundred_lines_and_stays_in_between():
+    values = [1.0, 2.0, 0.0, 1.5] * 25 + [-3.0] * 100
+    names = ("reading", "reading_lines", "next_reading_lines", "reading_at_utc", "reading_mean_clv", "reading_low99")
+    states = {count: {name: _primary(cl.evaluation_rows(_cases(values[:count], _days(count)), as_of=TIP)).get(name)
+                      for name in names} for count in (99, 100, 101, 199, 200)}
+    assert (states[99]["reading"], states[99]["reading_lines"], states[99]["next_reading_lines"]) == ("Too early", 0, 100)
+    assert states[99]["reading_at_utc"] is None
+    assert states[100]["reading"] == "Edge indicated" and states[100]["reading_mean_clv"] == 1.125
+    assert states[100] == states[101] == states[199]  # 99 lines that lost to the close do not change it yet.
+    assert states[199]["next_reading_lines"] == 200
+    assert (states[200]["reading"], states[200]["reading_lines"]) == ("No edge indicated", 200)
+    assert states[200]["reading_mean_clv"] == pytest.approx((1.125 - 3) / 2)
+    today = _primary(cl.evaluation_rows(_cases(values[:199], _days(199)), as_of=TIP))
+    assert today["with_close"] == 199 and today["mean_clv"] < 0  # The daily figures go on.
+
+
+def test_the_reading_uses_the_two_sided_99_percent_interval():
+    # A mean about 2.2 standard errors above zero: the 95% interval clears zero, the 99% interval does not.
+    random = np.random.default_rng(3)
+    noise = random.normal(size=100)
+    values = (noise - noise.mean()) / noise.std() + 0.22
+    row = _primary(cl.evaluation_rows(_cases(values.tolist(), _days(100, 2)), as_of=TIP))
+    assert row["mean_clv_low95"] > 0 > row["reading_low99"] and row["reading"] == "No edge indicated"
+    expected = cl.reading_interval(values.tolist(), _days(100, 2))
+    assert (row["reading_low99"], row["reading_high99"]) == pytest.approx((expected["low"], expected["high"]))
+
+
+def test_the_reading_takes_the_lines_in_the_order_their_closing_lines_were_entered():
+    cases = _cases([1.0] * 101, _days(101))
+    late = replace(cases[0], history=(_revision(cases[0].fixture, -200.0, after=timedelta(days=60)),))
+    row = _primary(cl.evaluation_rows([late, *cases[1:]], as_of=TIP))
+    assert row["reading_mean_clv"] == 1.0 and row["mean_clv"] < 0  # The late one waits for the next reading.
+    assert row["reading_at_utc"] == cases[100].history[0]["recorded_at_utc"]
+
+
+def test_a_closing_line_corrected_after_a_reading_enters_at_the_next_one():
+    def row(count, after):
+        cases = _cases([1.0] * count, _days(count))
+        first = cases[0]
+        cases[0] = replace(first, history=(*first.history, _revision(first.fixture, 51.0, 2, after=after)))
+        return _primary(cl.evaluation_rows(cases, as_of=TIP))
+
+    assert row(100, timedelta(days=60))["reading_mean_clv"] == 1.0  # Corrected after the reading.
+    assert row(100, timedelta(days=60))["mean_clv"] == 1.5
+    assert row(100, timedelta(days=3))["reading_mean_clv"] == 1.5  # Corrected before it.
+    assert row(200, timedelta(days=30))["reading_mean_clv"] == 1.25
+
+
+def test_the_history_of_a_closing_line_holds_its_revisions_in_order_and_only_of_this_meeting():
+    game = _fixture(1, DAY)
+    other = {**game, "game_date": (DAY - timedelta(days=5)).isoformat()}
+    snapshot = _snapshot([(game, 220.5, "OVER", "A", {})], [
+        _close(game, "total", 223.5, revision=3), _close(other, "total", 210.5), _close(game, "total", 222.5, revision=2)])
+    case, = cl.clv_cases(snapshot)
+    assert [row["line"] for row in case.history] == [222.5, 223.5] and case.closing["line"] == 223.5
 
 
 def test_the_closing_listing_keeps_priced_games_until_seven_days_after_tipoff():

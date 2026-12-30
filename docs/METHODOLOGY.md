@@ -64,7 +64,7 @@ Replaying the exported coefficients reproduced all six outputs for each of the 1
 
 The original v3 fit is the live baseline. Every update replays eligible final scores from 2018–19 to the current season. Following the v3 rules, Elo carries across seasons with shrinkage toward 1,500. Recent form, scoring and rest start fresh each season. Play-in, playoff and NBA Cup championship scores update the state, and neutral games receive zero Elo home advantage. Pregame values use only completed games with an earlier NBA league date. Scheduled fixtures have separate identities and carry no outcome. The UTC feature cutoff records the end of the source extraction that supplied the prior-date results.
 
-The updater stores forecast IDs, league date, schedule revision, source and model fingerprints, generation time and projections in SQLite before writing the workbook export. It verifies a scheduled status and issuance before the reported tipoff. A repeated issuance with the same fixture revision, model and inputs reuses the saved projection. Final scores and subsequent corrections are appended as independent observations. Live metrics use the earliest forecast for the matching fixture, league date, home/away identities and active model that precedes the final observation's tipoff timestamp. Coverage denominators are observed finals since the first update with a usable tipoff. Live evaluation begins when a result arrives.
+The updater stores forecast IDs, league date, schedule revision, source and model fingerprints, generation time and projections in SQLite before writing the exports that the app reads. It verifies a scheduled status and issuance before the reported tipoff. A repeated issuance with the same fixture revision, model and inputs reuses the saved projection. Final scores and subsequent corrections are appended as independent observations. Live metrics use the earliest forecast for the matching fixture, league date, home/away identities and active model that precedes the final observation's tipoff timestamp. Coverage denominators are observed finals since the first update with a usable tipoff. Live evaluation begins when a result arrives.
 
 ## v3.1 expanded score experiment
 
@@ -172,7 +172,7 @@ From v4.5, `daily_ensemble_forecasts.csv` also carries values that the v4.0 work
 - `forecast_data_status`: `Fresh` or `Stale` for the team box scores behind the ensemble forecast, from the journal; blank for a Champion fallback row.
 - `m5b_*`: the values of M5b. These columns come last and exist only when a five-member ensemble issued a forecast (from v5.1.0).
 
-`forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by the rule of the Forecast Journal sheet. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
+`forecast_journal_summary.csv` keeps one Champion forecast per fixture, chosen by a fixed rule. A settled forecast comes first, then one whose fixture was not revised, then the earliest issued.
 
 ### M5b in the ensemble
 
@@ -195,7 +195,7 @@ M5b is the model of the [team-strength study](TEAM_STRENGTH_PROTOCOL.md): a Kalm
 
 From v4.9.0 a newly trained ensemble is registered as a **Candidate** and never goes live by itself ([protocol](ENSEMBLE_GATE_PROTOCOL.md)). The **Active** ensemble, initially the one the earlier rule selected, keeps issuing the ensemble forecasts that price total lines and feed Q1. Daily Update also journals one Candidate row per game, with the same history, schedule and box scores, under `forecast_role` *candidate*; every reader of ensemble forecasts selects the Active version and never a Candidate row.
 
-The gate is evaluated once, on the first 300 common settled regular-season games at a home venue with fresh forecasts of both versions issued before tipoff, extended to the end of that NBA date and to at least 20 NBA dates. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted. For the per-game Candidate-minus-Active differences in log loss (probabilities clipped at 1e-6) and absolute total error, a paired bootstrap that resamples NBA dates (2,000 resamples, seed 2027) gives two-sided 95% percentile intervals. The Candidate passes when both upper ends are at most +0.010 and +0.30 points and its log loss on the sample is not above Elo's. The verdict and its evidence are frozen in the registry; no metric from the Candidate's live forecasts is exported before it (the training run's retrospective rows, on games completed before registration, are shown as *Training backtest, not gate evidence*). A verdict counts only against the Active it was measured against: if the Active changes after a pass, the pass is no longer valid and a new Candidate is needed; a failed Candidate is never reopened. Activation needs a valid pass, a dated reason, a typed confirmation and a Q1 B0 fitted on the Candidate's base. Until the first activation or rollback under the protocol, Q1 keeps the earlier rule (the newest B0) but never uses a B0 fitted on the base of an ensemble that has not been Active; from then on Q1 uses the newest B0 of the Active base.
+The gate is evaluated once, on the first 300 common settled regular-season games at a home venue with fresh forecasts of both versions issued before tipoff, extended to the end of that NBA date and to at least 20 NBA dates. Postponed, cancelled or moved games, and games without a result 72 hours after tipoff, are dropped and counted. For the per-game Candidate-minus-Active differences in log loss (probabilities clipped at 1e-6) and absolute total error, a paired bootstrap that resamples NBA dates (2,000 resamples, seed 2027) gives two-sided 95% percentile intervals. The Candidate passes when both upper ends are at most +0.010 and +0.30 points and its log loss on the sample is not above Elo's. The verdict and its evidence are frozen in the registry; no metric from the Candidate's live forecasts is exported before it (the training run's retrospective rows, on games completed before registration, are shown as *Training backtest, not gate evidence*; an ensemble trained with operation 12 has none, because every completed game is used to fit it). A loss that is not a finite number never passes: the update reports it as a fault and gives no verdict. One Candidate per season gets a verdict; another can be trained in the same season only when the first one failed for a technical reason before its verdict, and that reason is stored ([amendment of 2026-12-28](ENSEMBLE_GATE_PROTOCOL.md#amendment-2026-12-28-what-counts-one-verdict-per-season-corrected-results)). A verdict counts only against the Active it was measured against: if the Active changes after a pass, the pass is no longer valid and a new Candidate is needed; a failed Candidate is never reopened. Activation needs a valid pass, a dated reason, a typed confirmation and a Q1 B0 fitted on the Candidate's base. Until the first activation or rollback under the protocol, Q1 keeps the earlier rule (the newest B0) but never uses a B0 fitted on the base of an ensemble that has not been Active; from then on Q1 uses the newest B0 of the Active base.
 
 A simulation on the development seasons 2020–21 to 2024–25 (two recipes, their per-game difference centred per season) passed an equal Candidate in 76% of 604 starts; 6.6% failed only on the Elo condition. A degradation of +0.0034 log loss or +0.12 points of total MAE passed half the time. The date bootstrap was conservative for log loss and too narrow for total MAE (spread of non-overlapping sample means 0.54 and 1.33 times the bootstrap standard error).
 
@@ -222,7 +222,7 @@ A stored line belongs to a game by its date and teams, and the game's present ti
 - A new tipoff on the same date keeps the line. If the game began before the line was recorded, the line does not count. If the tipoff moved back after a line was stored as late, the next import before the new tipoff records the line again, in time; the late revision stays as it was stored.
 - A game on a new date is a new entry. The old line, flags and closing lines do not count for it, not even for a blank cell, and the same values can be recorded again, with reason `new`. Lines of the old date are counted under *Fixture date, teams or tipoff changed*.
 
-The signal pairs a revision with the latest ensemble forecast for the same fixture identity issued before the line was recorded. It also uses the M1–M4 forecasts from the same ensemble version and issuance, and the latest Champion forecast issued at or before that time. The probabilities come from the ensemble calibration of the paired forecast's own artifact, after its checksum is verified. Suppose the latest revision has no probabilities and an O/U-capable forecast now exists before tipoff. The next import then stores the unchanged line as a new revision with reason `repaired`.
+The signal pairs a revision with the latest forecast of the **Active** ensemble for the same fixture identity issued before the line was recorded. After an activation or a rollback a forecast of the ensemble that is no longer Active prices no new line. When the new Active has no forecast of the game yet, nothing is stored as priced: the import names the game and says to run Daily Update first. The next Daily Update issues that forecast and then prices the line. Prices stored before the change stay, and evaluation still counts the latest valid revision. The same holds for Q1 lines, their cases of uncertain players, and the ladders. It also uses the M1–M4 forecasts from the same ensemble version and issuance, and the latest Champion forecast issued at or before that time. The probabilities come from the ensemble calibration of the paired forecast's own artifact, after its checksum is verified. Suppose the latest revision has no probabilities and an O/U-capable forecast now exists before tipoff. The next import then stores the unchanged line as a new revision with reason `repaired`.
 
 ### Signals and tiers
 
@@ -275,6 +275,8 @@ Every Daily Update writes `drift_warnings.csv` (study question A5). Both checks 
 
 - **Log loss.** The mean log loss of the Active ensemble version's home-win probability over its last 100 settled games, each game with the version's newest fresh forecast before tipoff. Only forecasts of the Active version issued while it was Active count, so the count restarts after each activation or rollback; Candidate forecasts never count. It warns above `R + 2.576 · sd / √100`, where `R = 0.626` and `sd = 0.370` are the mean and per-game standard deviation of the issued log loss over 7,214 games of the season-ahead refits for 2020–21 to 2025–26 (`drift_reference.json`).
 - **Total bias.** The median total error over the last 30 NBA dates with at least 30 games, as in [line pricing](#line-pricing-under-an-uncertain-bias), against zero. It warns when `|b| > 2.576 · √(v0 + SE²)`, where `v0` is the variance of the season prior from the season-bias rows before the current season and `SE` the median's standard error.
+
+The log-loss limit, about 0.721, lies above ln 2 ≈ 0.693, the log loss of saying 50% before every game. Since 2026-12-28 the row also carries a note while the mean over the same 100 games is above 0.693 and not above the limit. The note is information only. The pre-registered limit, its window and its states are unchanged. In a stretch of ordinary games a model as good as in the study seasons shows the note now and then: its 100-game mean has a standard error of 0.037, so it passes 0.693 by chance in about 3 or 4 of 100 windows.
 
 A total MAE alarm was dropped: it never fired in the study.
 
@@ -486,13 +488,13 @@ The market evaluation reports each window, market (all, total, team) and flag gr
 
 ## Q1 Points Estimator v1.0
 
-The Q1 Points Estimator separates Q1 points from the full-game workbook. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. Q1 settings, flags, lines, model selections and Q1 conflict decisions come from the app; up to v4.9.1 they could come from the Q1 workbook.
+The Q1 Points Estimator treats Q1 points apart from the full game. It keeps B0 and B0 + offsets as defined in Phase B and adds a standalone Challenger, a prospective comparison of all three models, and a gate for changing the active Q1 model. The population, settlement and evaluation rules of Phase B are unchanged. Q1 settings, flags, lines, model selections and Q1 conflict decisions come from the app; up to v4.9.1 they could come from the Q1 workbook.
 
 ### Challenger
 
 The Challenger is the Phase A ridge model on the `both_abs_bucket` feature set: the full-game context and strength features, the shrunk Q1 scoring and Q1-share features, and the four missing-core bucket terms (own team 1 or 2+, opponent 1 or 2+). It predicts home and away Q1 points from the stacked home-attack and away-attack perspectives. It does not scale a full-game forecast, so a new ensemble version or Champion does not invalidate it.
 
-**The Challenger exists for independence from the full-game ensemble, not because it was better.** In the Phase A report, its total MAE difference against B0 was −0.015 points, 95% CI [−0.036, +0.006]. A second, standalone Q1 model keeps Q1 forecasts available if the ensemble changes or fails, and its prospective record shows whether it can replace B0.
+**The Challenger exists for independence from the full-game ensemble, not because it was better.** In the Phase A report, its MAE difference against B0 was −0.015 points for the score of a team, 95% CI [−0.036, +0.006], and −0.000 for the total, 95% CI [−0.033, +0.038]. A second, standalone Q1 model keeps Q1 forecasts available if the ensemble changes or fails, and its prospective record shows whether it can replace B0.
 
 - **Selection.** Alpha is chosen from the Phase A grid (1, 10, 100, 1000) by the Phase A metric, the mean of home and away Q1 MAE, on the Phase A development folds: expanding fits tested on 2022–23 and 2023–24, using only games before the first 2024–25 NBA date. The fit stops unless the selected alpha equals the frozen Phase A selection (1000). Q1 state shrinkage keeps the fixed Phase A pseudo-games.
 - **Final fit.** All eligible labelled games through the latest completed NBA date, with the selected alpha. The training buckets are the Phase A rule: core players without positive minutes in the target game.
@@ -551,7 +553,7 @@ The rule applies separately to each model family and target. Families:
 The Q1 targets are the total, home and away. Errors are actual minus forecast, so a positive bias means more points than forecast.
 
 1. **Shape.** `r0 = r − median(r)`, where `r` are the calibration residuals of the matching cohort, as before. The calibration window supplies the shape only, never the location.
-2. **Prior.** Refits on strictly earlier NBA dates, with frozen settings, predict each season from 2020-21. For each season `k` this gives a median error `m_k` and its standard error `e_k`. `e_k` is the larger of `1.2533 · sd / √n` and a bootstrap of the median. With `K` seasons:
+2. **Prior.** Refits on strictly earlier NBA dates, with frozen settings, predict each season from 2020-21. One part is not earlier: the families B0 + offsets take their absence offsets from one registered Q1 model for all seasons, although it was fitted on games of those seasons too. A separate calculation with offsets fitted only on earlier dates moved the bias by at most 0.02 points. For each season `k` this gives a median error `m_k` and its standard error `e_k`. `e_k` is the larger of `1.2533 · sd / √n` and a bootstrap of the median. With `K` seasons:
    - prior mean: `μ0 = mean(m_k)`;
    - sampling variance: `σ² = mean(e_k²)`;
    - drift between seasons, by the method of moments and never negative: `τ² = max(0, var(m_k) − σ²)`;
@@ -619,7 +621,7 @@ The box-score release can lag the verified final scores. A forecast built then m
 
 - **Expected date.** For each slate, it is the latest earlier NBA date with a completed game in the score history.
 - **Fresh or stale.** The team box-score snapshot is fresh when every completed game on that date has a verified team-box match. Otherwise the snapshot is stale.
-- **Issuing.** Stale forecasts are still issued and journaled, with the expected date and the missing games. Daily Update and the Control Panels warn.
+- **Issuing.** Stale forecasts are still issued and journaled, with the expected date and the missing games. Daily Update and the app warn.
 - **Pricing.** A line paired with a stale forecast gets the status `Stale team box scores`, no probabilities and PASS. The next Daily Update with fresh box scores issues a new forecast, and the `repaired` path prices the unchanged line.
 - **Older forecasts.** Forecasts stored before these fields existed are classified by their stored box-score date. A Q1 forecast takes the status of the ensemble forecast it was issued with.
 
@@ -629,7 +631,9 @@ Headline evaluation rows use fresh forecasts only. Stale ones are counted beside
 
 ### Ensemble replay before a Q1 fit
 
-Operation `16` **Fit Q1 Model** first replays the active ensemble's calibration block and stops unless the stored residuals are reproduced within 1e-6 points. The box-score release revises old games, so the replay uses the box-score snapshots recorded in the ensemble artifact. The Q1 fit itself uses the current files, and the report shows how far they move the ensemble totals of the same games. On 2026-12-20, the recorded replay matched 291 games exactly, and later revisions moved 11 totals by at most 0.0043 points. An artifact without recorded snapshots is checked on the current files.
+Operation `16` **Fit Q1 Model** first replays the calibration block of each ensemble it fits on, and stops unless the stored residuals are reproduced within 1e-6 points. Box scores and results are corrected later, so the replay uses both as they were at the training. The box-score snapshots are recorded in the ensemble artifact. The results are read from the journal as it was then, because the journal only appends, and the result numbers stored in the artifact prove that it is the same journal. An earlier version replayed on the results of today, so one corrected final score blocked the operation and with it the activation.
+
+The operation then compares the results of today with those of the training, up to its last date. Up to five corrected games are allowed: they are named with their effect on the calibration totals and need a confirmation. More than five, or a game that is missing or was added, stops the operation before anything is registered. The same limit holds for M5b. The ensemble stays as it was trained; the Q1 model is fitted on the results of today. The Q1 fit itself uses the current files, and the report shows how far they move the ensemble totals of the same games. On 2026-12-20, the recorded replay matched 291 games exactly, and later revisions moved 11 totals by at most 0.0043 points. An artifact without recorded snapshots is checked on the current files.
 
 ### Limitations
 
@@ -696,6 +700,16 @@ No points are added for a return. The Stage 8a study, run by the [availability p
 - A player who comes back for one game and is lost again counts as returned. His next comeback is an ordinary game unless he misses 10 more games in a row.
 - Early in a season the core five come from the season before. The group then also holds players who left the league or were released: they last played for this team.
 
+## Promised against real
+
+A price says how often its side should win. `promised_results.csv` sets that beside what happened, for the lines graded A or B, one row per market (Total, Q1 total, Q1 home, Q1 away):
+
+- **Lines.** Those the market evaluations count: the latest valid revision before tipoff, priced from a fresh forecast, with the side and grade as recorded, and with a win or a loss. Pushes are counted apart and are in no rate.
+- **Promised.** The mean chance of the side without a push, `P(side) / (P(over) + P(under))`.
+- **Real.** Wins divided by wins and losses, with a Wilson 95% interval.
+
+Below 100 lines the row says *No conclusion*. The table is computed after every import and describes. It is not a pre-registered reading, and no price, grade or model follows from it.
+
 ## Closing line value
 
 Closing line value (CLV) measures whether the market moved toward our side after we priced a line. It is a check of the priced lines, not a model and not a source of tiers.
@@ -727,14 +741,40 @@ The export `clv_evaluation.csv` reports, for each data status (Fresh, Stale), ma
 - the mean CLV with a 95% interval;
 - the share of positive CLV with a 95% Wilson interval, and the shares at zero and negative. All three share one denominator: the lines with a closing line.
 
-The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. For the Q1 markets, Robust bias v1 with player cases joins them from the first line with an uncertain or a returning player on; the rows of the total do not change. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
+The interval resamples whole groups of lines, 2,000 times with seed 2027, and takes the 2.5% and 97.5% quantiles of the resampled mean. It uses 14-day blocks when the lines span at least 8 of them, as `block_se` does; otherwise whole NBA dates when there are at least 20; otherwise no interval is given. The unit used is reported in each row. This 95% interval only describes; the [reading](#pre-registered-reading) uses another one. As recorded uses the side and tier each line was stored with. Robust bias v1 and Calibration median cover the lines whose signal stores both prices, so they are compared on the same lines. For the Q1 markets, Robust bias v1 with player cases joins them from the first line with an uncertain or a returning player on; the rows of the total do not change. Lines priced from stale forecasts have rows of their own, with data status Stale. `clv_lines.csv` lists every priced line with its closing line and the CLV of each rule.
 
 ### Pre-registered reading
 
 Only one row is read: **market Total, tier rule As recorded, Fresh, segment A+B**. It was chosen before any closing line was recorded.
 
-- Below 100 lines with a closing line it reads *Too early*.
-- From 100, it reads *Edge indicated* when the lower end of the 95% interval of the mean CLV is above zero, and *No edge indicated* otherwise, including when no interval can be computed.
+- It is read only at 100, 200, 300… lines with a closing line. Before the first hundred it says *Too early*. Between two readings the last one stays.
+- A reading takes the first 100, 200, 300… lines in the order in which their closing lines were first entered, with the closing lines stored at the moment the last of them was entered. It can therefore be recomputed from the journal at any time. A closing line corrected later enters at the next reading.
+- It says *Edge indicated* when the whole two-sided 99% interval of the mean CLV, defined below, is above zero, and *No edge indicated* otherwise. Without at least 20 NBA dates and 3 blocks of 14 days there is no interval. It then says *Too few dates*, which is no edge either.
+
+**The interval of a reading.** Two intervals are computed from the same *N* lines with mean *m*: one with NBA dates as groups, one with 14-day blocks. With *G* groups, *n<sub>g</sub>* lines in group *g* and *S<sub>g</sub>* the sum of their CLV:
+
+`SE = sqrt(G / (G − 1) × Σ (S_g − m × n_g)²) / N`, and the interval is `m ± t(0.995, G − 1) × SE`.
+
+The low end of the reading is the lower of the two low ends, and its high end the higher of the two high ends. Lines of one date depend on each other. Neighbouring dates may too, which only the blocks can see. The blocks are few, and the *t* quantile with *G* − 1 degrees of freedom allows for that. Evaluation and [My bets](#real-chance) use the same function.
+
+`clv_evaluation.csv` holds the reading in the primary row: its lines, time, mean and interval, and the count at which the next one is due. The daily mean and its 95% interval follow every import and only describe.
+
+**Changed on 2026-12-28 and 2026-12-29 (v5.5.0; v5.4.0 read otherwise).** Both changes were made before any reading of 100 lines: the copy of the journal checked on 2026-12-28 held none.
+
+1. *2026-12-28: when it is read.* Up to v5.4.0 the row was read after every import, from 100 lines on, with the 95% interval. In simulated seasons without any edge *Edge indicated* appeared in 14 to 20% of the seasons, because the interval was looked at every day. Since then it is read only at each full hundred, with a 99% interval.
+2. *2026-12-29: which interval.* The 99% interval was first taken from the bootstrap of the daily figures. With 8 to 12 blocks that interval is too narrow, and with whole dates it takes neighbouring dates as independent. The rule above replaces it.
+
+Share of simulated seasons without an edge in which *Edge indicated* appears at some reading. 1,200 seasons per case, 165 dates, about 5 lines per date, line moves with a standard deviation of 2 points, and an effect shared by the lines of one date of 0.5 or 1.0 points:
+
+| Correlation of neighbouring dates | Bootstrap, blocks from 8 on (2026-12-28) | Bootstrap, whole dates only | This rule |
+|---|---:|---:|---:|
+| 0 | 6.6 to 6.8% | 3.2% | 0.3 to 0.8% |
+| 0.5 | 9.4 to 13.0% | 7.3 to 12.2% | 1.9 to 2.3% |
+| 0.8 | 16.8 to 26.1% | 18.5 to 31.2% | 4.8 to 6.5% |
+
+The price is that a small edge is found less often. Within a season a true mean CLV of +0.3 points is found in 23 to 73% of cases (55 to 92% with the bootstrap of 2026-12-28), and one of +0.6 in 57 to 100% (85 to 100%). One of +1.0 is found in 92 to 100%, and one of +1.8, which a bet on a total needs, in every simulated season. The first reading often falls on too few dates: in about a third of the simulated seasons.
+
+**What a bet needs.** *Edge indicated* does not mean that a bet pays. At odds *o* it pays from a chance of 1 / *o*, so the mean CLV has to reach (1 / *o* − 0.5) / *d* points, with *d* = 0.022 for the full-game total ([Points into chance](#real-chance)). At the default odds of 1.85 that is about 1.8 points, before tax. The Evaluation page shows the number for the odds in Settings next to the reading.
 
 Every other row is descriptive. With 4 markets, 3 rules, 4 segments and 2 data statuses there are close to 100 rows, so some would show an apparent edge by chance alone.
 
@@ -766,16 +806,16 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 - For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
 - Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
 
-Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal.
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 
 - A group is read only at 100, 200, 300… lines with a closing line, in the order in which the closing lines were entered. Of the group's lines whose 7 days for a closing line are over, at least 80% must have one; otherwise that reading is refused and the next hundred is the next chance. Between two readings the last one stays in force.
-- The move is the lower end of the two-sided 99% interval of the mean CLV (the 0.5% quantile of the group bootstrap used for CLV; z = 2.576), never below 0. With too few dates for an interval it is 0.
+- The move is the lower end of the two-sided 99% interval of the mean CLV, never below 0. It is the [interval of the pre-registered reading](#pre-registered-reading), from the same function: the wider of the one by NBA dates and the one by 14-day blocks. With fewer than 20 dates or 3 blocks it is 0.
 - A reading is stored with its lines, so a line entered later does not change it. A corrected closing line does.
 - The move counts only up to the distance at which *d* was measured: 5 points for the full game, 3 for the Q1 total, 2 for one team in Q1.
 
-This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, uses a 95% interval and stays as it is.
+This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) answers another question, about the A and B totals together, and gives words instead of points. Both are made at each hundred lines with the same 99% interval. *Changed on 2026-12-29 (v5.5.0):* v5.4.0 took the 0.5% quantile of the group bootstrap. The page reads stored readings with the new interval too.
 
 **Points into chance.** *d* is the share of games that end within the reach of the line, divided by twice the reach, rounded down. `line_value.json` holds the values with their provenance.
 
@@ -804,17 +844,19 @@ Against real frequencies: on the same games a line that was better by 1, 2, 3, 4
 
 ### False alarms
 
-A season without any edge can still show a positive lower end by chance. 3,000 simulated seasons were read by this rule, in all three groups together, for three numbers of lines per night, with independent lines, with lines that depend on each other within a night, and with nights that depend on each other within a fortnight.
+A season without any edge can still show a positive lower end by chance. 1,000 simulated seasons per case were read by this rule, in all three groups together, for three numbers of lines per night. The lines were independent, or alike within a night, or alike within a night and a fortnight, or neighbouring nights were alike too, with a correlation of 0.5 or 0.8. The same seasons were read with the interval of v5.4.0. The table gives the worst case.
 
-| Season without an edge in which the page would ever propose a stake | Share |
-|---|---:|
-| Odds 1.80 or 1.85 | 0% |
-| Odds 1.90 | at most 0.3% |
-| Odds 1.95 | at most 1.3% |
-| Odds 1.95, line moves 1.5 times wider and strongly dependent | at most 4.5% |
-| Double after 12% tax | 0% |
+| Season without an edge in which the page would ever propose a stake | Interval of v5.4.0 | This rule |
+|---|---:|---:|
+| Odds 1.85 | 0% | 0% |
+| Odds 1.90 | 0.4% | 0% |
+| Odds 1.95, neighbouring nights correlated by 0.5 at most | 1.4% | 0.3% |
+| Odds 1.95, neighbouring nights correlated by 0.8 | 6.1% | 0.6% |
+| Odds 1.95, line moves 1.5 times wider, correlated by 0.5 at most | 4.7% | 0.5% |
+| Odds 1.95, line moves 1.5 times wider, correlated by 0.8 | 15.2% | 2.5% |
+| Double after 12% tax, line moves 1.5 times wider | 0.1% | 0% |
 
-Without the ceiling of 1.95 the rule would fail: the lower end itself is above 0 at some reading in 9 to 20% of such seasons, and in up to half with the strongest dependence. At odds of 2.00 each of these would become a bet. The table covers closing lines only. A gap to a second bookmaker is not a statistical reading and can give a stake on any night.
+The ceiling of 1.95 is still needed: the lower end itself is above 0 at some reading of one of the three groups in 1 to 16% of such seasons, and in up to 20% with a correlation of 0.8 (11 to 48% and 62% with the interval of v5.4.0). At odds of 2.00 each of these would become a bet. The table covers closing lines only. A gap to a second bookmaker is not a statistical reading and can give a stake on any night.
 
 For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of cases. A true 0.9 is found at 100 pairs in 38 to 80% of cases and at 200 in 71 to 99%, depending on the noise.
 
@@ -833,12 +875,13 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 - **Times.** A coupon is placed now while all its games are still ahead. Otherwise the offered time is one minute before the first tipoff of the night of its first game, marked as estimated. A result counts from the end of the game that decided it; one set by hand from the end of the game on its date, for today from now, and it keeps that moment while its date stays the same. No result counts from before the coupon was placed.
 - **Balance** = paid in − paid out + settled profit. Open stakes are part of it and shown apart. The Sunday confirmation stores the amount that was seen; the difference is derived. When a forgotten coupon from before a confirmation is added, the seen amount stays and the difference is recomputed. An entry saves only the confirmations that it changes and shows. One that a corrected score has changed waits until it is accepted by itself.
 - **As of.** A past date is rebuilt from all events by their own dates, also those entered later.
-- **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what coin flips at the same odds would give. The result is shown with and without coupons added later, because one remembers winners more easily.
-- **End of the season.** 4,000 simulated runs with a chance of 50% per bet, at the pace, stakes and odds of the last four weeks, with a fixed seed; the middle 90% is shown.
+- **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what luck would give at the same stakes and real odds. Luck means that each bet wins with its start, as the coupon form computes it: 0.5, or less at odds above the usual ones. The result is shown with and without coupons added later, because one remembers winners more easily.
+- **End of the season.** 4,000 simulated runs at the pace, stakes and odds of the last four weeks, with a fixed seed. Every bet, also of an open coupon, wins with the same start; the middle 90% is shown.
 
 ### Limitations
 
 - The chance rests on closing lines typed by hand from one bookmaker, see [above](#limitations-6).
+- Odds below the usual ones keep the start of 0.5, although such a side wins more often. A group of coupons at low odds can therefore look better than luck.
 - That a better line than the close wins more often by *d* per point is an average over games and lines. It does not know the game.
 - *t* = 0.5 is an assumption until 100 pairs are read. A bookmaker that is usually off makes the gap look like an edge.
 - The rule finds only large and lasting edges. At odds of 1.85 a single needs a chance of 54.1%, so the lower end of the mean CLV must reach 1.9 points on the full game, 0.9 on the Q1 total and 0.7 on one team in Q1; the mean itself must be higher.

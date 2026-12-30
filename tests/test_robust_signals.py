@@ -73,6 +73,17 @@ def test_a_priced_line_stores_both_methods_and_the_bias_behind_the_tier(tmp_path
     assert (fields["market_method"], fields["market_bias_note"]) == (ROBUST_LABEL, bias["note"])
 
 
+def test_the_grade_follows_the_careful_expected_value(tmp_path, monkeypatch):
+    """The bias is zero on average but uncertain: the average EV says A, the careful EV of the same price does not."""
+    priors = {key: Prior(0.0, 2.5, 0.0, 7) for key in season_priors()}
+    monkeypatch.setattr(bias_pricing, "season_priors", lambda: priors)
+    snapshot, _ = market_case._import(market_case._journal(tmp_path), [market_case._entry(217.5)],
+                                      market_case.ISSUE + timedelta(minutes=5))
+    signal, = snapshot.market_signals
+    assert signal["ev"] > signal["thresholds"]["a_ev"] and signal["ev_robust"] < signal["thresholds"]["b_ev"]
+    assert signal["tier"] == "PASS"
+
+
 def test_an_unchanged_line_with_the_earlier_method_is_repriced_once(tmp_path, old_method):
     ledger = market_case._journal(tmp_path)
 
@@ -136,6 +147,13 @@ def test_the_ladder_uses_the_bias_and_the_settings(tmp_path, monkeypatch):
     ladder = v41_market.ladder_rows(snapshot, now=moment, load=load)
     assert ladder[3]["fair_line"] == pytest.approx(217.0) and ladder[3]["line"] == 217.0
     assert ladder[3]["p_over"] == pytest.approx(10.5 / 22)
+
+    asked = []
+    real = v41_market.BiasBook
+    monkeypatch.setattr(v41_market, "BiasBook", lambda *args, **options: (asked.append(options), real(*args, **options))[1])
+    v41_market.write_market_views(tmp_path, snapshot, now=moment, load=load,
+                                  settings=MarketSettings(bias_min_games=77, credible_level=0.75))
+    assert asked and all((options["min_games"], options["level"]) == (77, 0.75) for options in asked)
 
 
 def test_bias_settings_reach_both_products():

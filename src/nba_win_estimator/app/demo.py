@@ -17,6 +17,7 @@ from .. import (
     drift_warnings,
     ensemble_gate,
     player_status,
+    promised,
     q1_comparison,
     q1_live,
     q1_market,
@@ -319,8 +320,8 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         fixture["tipoff_utc"] = tip_utc
         tipoff = datetime.fromisoformat(tip_utc)
         closed = game["fixture_id"] == CLOSED_FIXTURE
-        closing = {"line": CLOSING_LINE, "revision": 1,
-                   "recorded_at_utc": (tipoff + timedelta(minutes=20)).isoformat()} if closed else None
+        closing = ({"line": CLOSING_LINE, "revision": 1,
+                    "recorded_at_utc": (tipoff + timedelta(minutes=20)).isoformat()},) if closed else ()
         cases.append(closing_lines.Case(fixture, "total", tipoff, game["market_line"],
                                         (tipoff - timedelta(hours=7)).isoformat(), False,
                                         {closing_lines.AS_RECORDED: (game["market_side"], game["market_tier"])},
@@ -345,7 +346,7 @@ def _clv_rows(games: list[dict]) -> tuple[list[dict], list[dict], list[dict]]:
         closing = {"line": line + (move if side == "OVER" else -move), "revision": 1,
                    "recorded_at_utc": (tipoff + timedelta(minutes=15)).isoformat()}
         cases.append(closing_lines.Case(fixture, "total", tipoff, line, (tipoff - timedelta(hours=6)).isoformat(),
-                                        index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, closing))
+                                        index % 10 == 9, {closing_lines.AS_RECORDED: (side, tier)}, (closing,)))
     as_of = datetime.fromisoformat(AS_OF)
     return listing, closing_lines.line_rows(cases), closing_lines.evaluation_rows(cases, as_of=as_of)
 
@@ -456,7 +457,7 @@ def write_demo(data_dir: Path) -> AppPaths:
         "Message": "2 upcoming, 2 settled, 0 conflicts, 0 input issues. Demo data.", "Active Model": "v3",
         "Last Verified API Update UTC": AS_OF, "Data Completeness": f"Verified through {SLATE_DAY}",
         "Team Box Scores Through NBA Date": "2026-01-16", "Team Box Score Freshness": "Fresh", "Result Conflicts": "0",
-        "Ensemble Candidate": ENSEMBLE, "Market Lines Recorded": str(len(totals)),
+        "Active Ensemble": ENSEMBLE, "Ensemble Candidate": "None", "Market Lines Recorded": str(len(totals)),
         "Stale Market Lines": str(sum(item.stale for item in totals)),
     }
     write_csv(out / "control_status.csv", CONTROL_COLUMNS, [{"item": k, "value": v} for k, v in control.items()])
@@ -574,6 +575,7 @@ def write_demo(data_dir: Path) -> AppPaths:
     write_csv(out / closing_lines.FIXTURES_FILE, closing_lines.FIXTURE_COLUMNS, listing)
     write_csv(out / closing_lines.LINES_FILE, closing_lines.LINE_COLUMNS, clv_lines)
     write_csv(out / closing_lines.EVALUATION_FILE, closing_lines.EVALUATION_COLUMNS, clv_evaluation)
+    write_csv(out / promised.PROMISED_FILE, promised.PROMISED_COLUMNS, promised.promised_rows(totals, revisions, as_of=as_of))
     write_csv(out / q1_market.POINT_FILE, q1_market.POINT_COLUMNS, [
         {"data_status": "Fresh", "window": "all", "flag_group": "All", "target": target, "games": len(season_q1), "b0_mae": 3.1,
          "offsets_mae": 3.0, "sample_note": "Fictional demo games", "as_of_utc": AS_OF}
