@@ -1,4 +1,4 @@
-"""OddsPapi, the source of the closing lines: requests, markets and the number that is taken. Read only.
+"""OddsPapi, the source of the closing lines and of the lines before a game: requests, markets and the number that is taken. Read only.
 
 Documentation: https://oddspapi-v4.mintlify.site/en/docs/ ; terms: https://oddspapi.io/en/legal/terms ; plan:
 https://oddspapi.io/en/pricing (free: 250 requests a month). One call is one request, also a failed one; the price
@@ -33,13 +33,16 @@ REFERENCE = "pinnacle+30"  # Pinnacle, whose market is the sharpest the source c
 REFERENCE_NAME = "Pinnacle"
 OWN_BOOKS = {"": "None", "sts.pl": "STS", "superbet.pl": "Superbet", "efortuna.pl": "Fortuna"}  # Betclic is not covered.
 BASKETBALL = 11
-FINISHED = 2
+NBA = 132  # The competition at the source, seen on 2026-12-30.
+UPCOMING, FINISHED = 0, 2
 TIMEOUT = 30
 MAX_BYTES = 64 * 1024 * 1024
 WAITS = {"/v4/historical-odds": 3.1}  # Seconds between two calls of one endpoint, as documented.
 WAIT = 0.6
+NOT_COUNTED = ("/v4/account", "/v4/historical-odds")  # Every other call is one request of the month.
 LONGEST_RETRY = 10.0  # Seconds. When the source asks for a longer pause, the run stops.
 NO_GAMES = "FIXTURE_NOT_FOUND"
+RESTRICTED = "RESTRICTED_ACCESS"
 LAST_HOUR = timedelta(minutes=60)  # An older last price is no closing price.
 SAME_MOMENT = timedelta(seconds=60)  # Lines of one market are taken down one after another.
 TIPOFF_SLACK = timedelta(hours=3)
@@ -73,6 +76,10 @@ class NoGamesError(GameError):
     """The source has no game that fits the question."""
 
 
+class RefusedError(OddsError):
+    """The plan does not allow what was asked for."""
+
+
 class QuotaError(OddsError):
     """The month's requests are used up."""
 
@@ -95,6 +102,8 @@ class Client:
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     calls: int = 0
+    counted: int = 0  # Of them those that use up a request of the month.
+    refused: set[str] = field(default_factory=set)  # Bookmakers that the plan refused in this run.
     _last: dict[str, float] = field(default_factory=dict)
 
     def get(self, path: str, **params: object) -> object:
@@ -117,6 +126,7 @@ class Client:
             self.sleep(left)
         self._last[path] = self.clock()
         self.calls += 1
+        self.counted += path not in NOT_COUNTED
         request = Request(f"{HOST}{path}?{urlencode({**params, 'apiKey': self.key})}",
                           headers={"Accept": "application/json", "User-Agent": "python-client"})
         opener = self.open or build_opener(ProxyHandler({}), _NoRedirect()).open
@@ -132,7 +142,7 @@ class Client:
                 return b"", pause
             if status == 404 and code == NO_GAMES:
                 raise NoGamesError("The source has no such game") from None
-            kind = GameError if status in (400, 404, 422) else OddsError
+            kind = RefusedError if status == 403 or code == RESTRICTED else GameError if status in (400, 404, 422) else OddsError
             raise kind(f"The source answered with error {status}: {_REASONS.get(status, 'it has a problem')}") from None
         except (URLError, http.client.HTTPException, OSError):
             raise OddsError("The source could not be reached") from None
@@ -186,7 +196,7 @@ def _whole(value: object) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class SourceGame:
-    """One finished NBA game of the source."""
+    """One NBA game of the source."""
 
     id: str
     day: date  # US Eastern.
@@ -217,30 +227,53 @@ def finished_games(client: Client, days: Sequence[date]) -> list:
     return answer
 
 
+def before_games(client: Client, bookmaker: str) -> list[Mapping]:
+    """The NBA games that one bookmaker has odds for, as the source answers: one request. The names of the teams are not
+    in this answer. Its documentation shows one game without a list around it, so both forms are read."""
+    try:
+        answer = client.get("/v4/odds-by-tournaments", tournamentIds=NBA, bookmaker=bookmaker)
+    except NoGamesError:
+        return []
+    rows = [answer] if isinstance(answer, Mapping) and answer.get("fixtureId") else answer
+    if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+        raise OddsError("The odds of the evening have another form than documented")
+    return rows
+
+
+def has_odds(rows: Iterable[Mapping], bookmaker: str) -> bool:
+    """Whether at least one game of such an answer holds a market of the bookmaker."""
+    books = [row.get("bookmakerOdds") for row in rows]
+    mine = [book.get(bookmaker) for book in books if isinstance(book, Mapping)]
+    return any(isinstance(one, Mapping) and one.get("markets") for one in mine)
+
+
 def price_history(client: Client, game: SourceGame, own: str) -> object:
     """The price history of a game at the reference bookmaker and at my own.
 
-    A bookmaker outside the plan makes the whole answer empty. So an answer without prices is asked for once more
-    without my own bookmaker, which is only a description.
+    A bookmaker outside the plan makes the whole answer empty or ends it with error 403. So an answer without prices is
+    asked for once more without my own bookmaker, which is only a description. A refused one is not tried again.
     """
-    if own:
+    if own and own not in client.refused:
         try:
             answer = client.get("/v4/historical-odds", fixtureId=game.id, bookmakers=f"{REFERENCE},{own}")
             if not isinstance(answer, Mapping) or answer.get("bookmakers"):
                 return answer
         except GameError:
             pass
+        except RefusedError:
+            client.refused.add(own)
     return client.get("/v4/historical-odds", fixtureId=game.id, bookmakers=REFERENCE)
 
 
-def nba_games(answer: object) -> list[SourceGame]:
-    """The finished NBA games of an answer of /v4/fixtures. Teams that are not known by their full name are left out."""
+def nba_games(answer: object, *, finished: bool = True) -> list[SourceGame]:
+    """The NBA games of an answer of /v4/fixtures, only the finished ones unless told otherwise. Teams that are not known
+    by their full name are left out."""
     if not isinstance(answer, list):
         raise OddsError("The list of games has another form than documented")
     found = []
     for row in answer:
         if not isinstance(row, Mapping) or str(row.get("tournamentName") or "").strip().casefold() != "nba" \
-                or row.get("statusId") != FINISHED:
+                or finished and row.get("statusId") != FINISHED:
             continue
         home, away = (TEAMS.get(str(row.get(name) or "").strip().casefold()) for name in ("participant1Name", "participant2Name"))
         try:

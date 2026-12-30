@@ -75,6 +75,14 @@ def fixture(**changes):
             "participant2Name": "Philadelphia 76ers", "startTime": TIP.isoformat(), "trueStartTime": LATE.isoformat(), **changes}
 
 
+def tonight(asked):
+    """The odds before the games of one bookmaker, in the form seen on 2026-12-30: no names of teams."""
+    one = {"active": True, "price": 1.9, "changedAt": stamp(-60), "mainLine": True}
+    return [{"fixtureId": "id2", "statusId": 0, "startTime": stamp(1440), "bookmakerOdds": {asked["bookmaker"]: {
+        "suspended": False, "markets": {"1": {"marketActive": True, "outcomes": {
+            "10": {"players": {"0": one}}, "11": {"players": {"0": one}}}}}}}}]
+
+
 class Service:
     """Answers like the source and keeps what was asked."""
 
@@ -83,7 +91,7 @@ class Service:
         self.answers = {"/v4/account": {"subscriptions": [{"request_limit": 250, "request_count": 40}]},
                         "/v4/bookmakers": [{"slug": slug} for slug in ("pinnacle", "pinnacle+5", "pinnacle+30", "sts.pl", "superbet.pl")],
                         "/v4/markets": catalogue(),
-                        "/v4/fixtures": [fixture()], "/v4/historical-odds": prices(), **answers}
+                        "/v4/fixtures": [fixture()], "/v4/historical-odds": prices(), "/v4/odds-by-tournaments": tonight, **answers}
 
     def open(self, request, timeout):
         parts = urlsplit(request.full_url)
@@ -92,6 +100,8 @@ class Service:
         answer = self.answers[parts.path]
         if isinstance(answer, tuple):  # One answer after another; the last one stays.
             answer, self.answers[parts.path] = answer[0], answer[1:] if len(answer) > 1 else answer
+        if callable(answer):
+            answer = answer(self.asked[-1][1])
         if isinstance(answer, Exception):
             raise answer
         return io.BytesIO(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
@@ -283,7 +293,7 @@ def test_the_step_stays_off_until_the_check_passed_and_the_start_never_moves(wor
         odds_step.switch_changes([], True, NOW)
     before = ledger.read_bytes()
     text, failed = odds_step.check(data_dir, output, client=service.client(), now=NOW)
-    assert failed == {} and len(service.asked) == 5 and ledger.read_bytes() == before
+    assert failed == {} and len(service.asked) == 8 and "This check used 6 requests of the month" in text and ledger.read_bytes() == before
     assert "You can switch the closing lines on" in text and "Found: closing Total at Pinnacle for PHI @ BOS (222, " in text
     assert "Example game: PHI @ BOS, planned start 2026-12-02 01:00 UTC, real start 2026-12-02 01:10 UTC" in text
     assert "Found: closing Q1 total" in text and "NOT found: closing Q1 home" in text and "Polish bookmakers (STS, Superbet)" in text
@@ -337,6 +347,56 @@ def test_the_check_tries_the_next_game_when_a_history_is_missing(world, missing,
     assert (failed == {}) is passes and text.count("NOT found: the price history of") == min(missing, 3)
     questions = [more["fixtureId"] for path, more in service.asked if path == "/v4/historical-odds"]
     assert len(questions) == len(set(questions)) == asked
+
+
+def plan(**states):
+    """Answers for the odds before the games: refused, without odds, or as usual."""
+    names = {"sts": "sts.pl", "superbet": "superbet.pl", "pinnacle": "pinnacle+30"}
+    states = {names[name]: state for name, state in states.items()}
+    return lambda asked: {"refused": refusal(403, "RESTRICTED_ACCESS"), "none": no_games(), "empty": [], "broken": 5}.get(
+        states.get(asked["bookmaker"])) if asked["bookmaker"] in states else tonight(asked)
+
+
+def test_the_check_offers_only_what_the_plan_allows_and_asks_each_name_once(world):
+    data_dir, output, *_ = world
+    path = store.store_path(data_dir)
+
+    def run(**states):
+        service = Service(**{"/v4/odds-by-tournaments": plan(**states)})
+        text, failed = odds_step.check(data_dir, output, client=service.client(), now=NOW)
+        assert failed == {}  # My own bookmaker never decides whether the closing lines may be on.
+        asked = [more for name, more in service.asked if name == "/v4/odds-by-tournaments"]
+        assert asked == [{"tournamentIds": "132", "bookmaker": name} for name in ("pinnacle+30", "sts.pl", "superbet.pl")]
+        return text, [name for name in odds_step.own_books(store.read(path)) if name]
+
+    text, offered = run(sts="refused", superbet="none")
+    assert offered == [] and "Your plan does NOT allow STS, so it is not offered" in text and "Your plan allows Pinnacle" in text
+    assert "Not known whether your plan allows Superbet: the source had no odds of it" in text
+    assert run(sts="refused")[1] == ["superbet.pl"]
+    assert run(sts="refused", superbet="empty")[1] == run(superbet="broken")[1][-1:] == ["superbet.pl"]  # An earlier yes stays.
+    assert run(superbet="refused")[1] == ["sts.pl"]
+
+
+def test_a_refused_bookmaker_of_mine_never_costs_the_line_of_pinnacle(world):
+    data_dir, output = ready(world, "sts.pl")
+    alone = {"bookmakers": {"pinnacle+30": prices()["bookmakers"]["pinnacle+30"]}}
+    answers = {"/v4/historical-odds": lambda asked: refusal(403, "RESTRICTED_ACCESS") if "sts.pl" in asked["bookmakers"] else alone}
+    service = Service(**answers)
+    assert odds_step.step(data_dir, output, client=service.client, now=NOW)["closing_lines_fetched"] == 2
+    assert [more["bookmakers"] for name, more in service.asked if name == "/v4/historical-odds"] == ["pinnacle+30,sts.pl", "pinnacle+30"]
+    text, failed = odds_step.check(data_dir, output, client=Service(**answers).client(), now=NOW)
+    assert failed == {} and "NOT found: prices of STS, your own bookmaker" in text
+
+
+def test_a_refused_name_is_asked_for_once_in_a_run_and_a_refused_pinnacle_stops_it():
+    game = source.SourceGame("id1", DAY, "BOS", "PHI", TIP, LATE)
+    service = Service(**{"/v4/historical-odds": lambda asked: refusal(403) if "sts.pl" in asked["bookmakers"] else prices()})
+    client = service.client()
+    for _ in range(3):
+        source.price_history(client, game, "sts.pl")
+    assert len(service.asked) == 4 and client.counted == 0
+    with pytest.raises(source.RefusedError, match="the plan does not allow this"):
+        source.price_history(Service(**{"/v4/historical-odds": lambda asked: refusal(403)}).client(), game, "sts.pl")
 
 
 def test_only_a_bookmaker_of_the_live_list_is_offered_and_sent(world):
