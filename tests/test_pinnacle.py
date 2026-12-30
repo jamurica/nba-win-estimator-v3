@@ -395,3 +395,22 @@ def test_the_names_of_the_sides():
 
 
 assert OWN and TIP
+
+
+def test_closing_line_value_is_described_by_the_bookmaker_of_my_line():
+    from datetime import date
+
+    from nba_win_estimator.app import clv_books
+    from nba_win_estimator.forecast_ledger import utc_text
+    rows = [clv_row(name, date(2027, 1, 5), clv) | {"clv": "" if clv is None else str(clv)} for name, clv in
+            (("a", 1.0), ("b", -0.5), ("c", None), ("d", 2.0), ("e", 3.0))]
+    tipoff, entries = real_chance.read_closed(rows[:1], NOW)[0].tipoff, []
+    for number, (name, book, value, late) in enumerate((("a", FORTUNA, 220.5, False), ("b", FORTUNA, 220.5, False), ("c", FORTUNA, 220.5, False),
+                                                        ("d", "Betclic", 220.5, False), ("e", FORTUNA, 222.5, False), ("a", SUPERBET, 220.5, True)), 1):
+        at = tipoff + (1 if late else -60) * MINUTE
+        entries.append(Entry(number, OWN, f"{name}|2027-01-05|A|B|full", 1 + late, at, {
+            "market": "full", "line": value, "first": None, "second": None, "source": "manual", "book": book, "at_utc": utc_text(at)}))
+    found = {row.book: row for row in clv_books.by_book(rows, entries)}
+    assert (found["Fortuna"].lines, found["Fortuna"].closed, found["Fortuna"].mean, found["Fortuna"].positive) == (3, 2, 0.25, 0.5)
+    assert found["Betclic"].mean == 2.0 and found[clv_books.BY_HAND].lines == 1  # The line of "e" is another one than the saved.
+    assert list(found)[-1] == clv_books.BY_HAND

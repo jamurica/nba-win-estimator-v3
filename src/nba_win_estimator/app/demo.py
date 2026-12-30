@@ -637,8 +637,8 @@ def _write_inputs(data_dir: Path, journal: list[dict], current: list[dict]) -> N
         row = {key: game[key] for key in app_inputs.IDENTITY}
         changed = game["fixture_id"] == "SYNTH-03"
         row.update(line=LINES[game["fixture_id"]] + (1.0 if changed else 0.0), notes="Demo line" if changed else None,
-                   home_missing="1", total_line=None, home_line=None, away_line=None, q1_notes=None,
-                   saved_at_utc=AS_OF)
+                   home_missing="1", q1_notes=None, saved_at_utc=AS_OF,
+                   **{f"{market[3:]}_line": prices[0] for market, prices in demo_market.SAVED[game["fixture_id"]].items()})
         # The home flag of the first game is typed in the table, as before player statuses; the rest are clicked.
         for side in ("away",) if changed else ("home", "away"):
             players = demo_players.typed(game["fixture_id"], side, game[f"{side}_team_id"])

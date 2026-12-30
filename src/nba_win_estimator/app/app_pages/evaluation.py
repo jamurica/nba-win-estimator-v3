@@ -14,7 +14,7 @@ from nba_win_estimator import (
     promised,
     rare,
 )
-from nba_win_estimator.app import notes, ui
+from nba_win_estimator.app import clv_books, notes, ui
 from nba_win_estimator.app.input_wizard import number
 from nba_win_estimator.app.matchups_rows import LABELS as STATISTICS
 from nba_win_estimator.app.real_chance import needed_move
@@ -246,6 +246,15 @@ with clv:
                    "share the same count: every line with a closing line.")
     lines = ui.table("clv_lines")
     if ui.available(lines, quiet=True):
+        books = clv_books.by_book(lines.rows, ui.market_entries(current)[0])
+        if any(row.book != clv_books.BY_HAND for row in books):
+            st.markdown("**By the bookmaker of your line**")
+            st.table(pd.DataFrame([{
+                "Bookmaker": row.book, "Lines": row.market, "A and B lines": str(row.lines), "With closing line": str(row.closed),
+                "Mean CLV (points)": "–" if row.mean is None else f"{row.mean:+.2f}", "Above 0": "–" if row.positive is None else f"{row.positive:.0%}",
+            } for row in books]), hide_index=True, border="horizontal", alt="Closing line value by the bookmaker of my line")
+            st.caption("Description only: the readings above take every line, whatever its bookmaker. The closing line is Pinnacle's, so lines "
+                       "of a bookmaker that differs more from Pinnacle move more, both ways.")
         with st.expander(f"Closing line value by line ({len(lines.rows)} priced lines)"):
             ui.show(lines.rows, {
                 "game_date": "NBA date", "matchup": "Game", "market": "Market", "data_status": "Data", "line": "Line",

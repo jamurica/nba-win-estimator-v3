@@ -115,7 +115,8 @@ def test_a_failed_closing_step_is_named_only_while_the_step_is_on(app_dir):  # n
         "at_utc": AS_OF, "stored": 0, "left": 4, "problem": "The monthly limit is reached", "days_left": 3})
     market_store.save(path, [failed], now=moment)
     assert "closing lines were not all fetched" not in _texts(_open("today"))
-    market_store.save(path, [market_store.Change(market_store.SOURCE, odds_step.CHECKED, {"passed": True}),
+    market_store.save(path, [market_store.Change(market_store.SOURCE, odds_step.CHECKED, {"passed": True},
+                                                 market_store.latest(market_store.read(path), market_store.SOURCE)[odds_step.CHECKED].revision),
                              market_store.setting_change(market_store.read(path), odds_step.SWITCH, True)], now=moment)
     assert "4 games are left, 3 days for the oldest" in _texts(_open("today"))
 
