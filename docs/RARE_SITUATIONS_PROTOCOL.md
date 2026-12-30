@@ -25,6 +25,7 @@ The limits below come from older public data and were chosen **after** looking a
 ### Words
 
 - **My line** is the line of my own bookmaker, typed on Inputs. **Market line** is the middle line of other bookmakers, read from a comparison site and typed on Inputs.
+- Since 2026-12-30 (v5.9.0) the market line can also be a fetched Pinnacle line: see [the change below](#change-of-2026-12-30-pinnacle-as-the-market-line).
 - **Together** means that the two were typed, or confirmed as still current, at most 10 minutes apart.
 - **Handicap** is always written for the home team: −4.5 means that the home team gives 4.5 points. Margin = home points minus away points, overtime included.
 - **Odds** are the ones I typed for that side and that line. Without them the default odds in force count, and the case is marked so.
@@ -111,3 +112,20 @@ Choices:
 The reasons change no forecast, price or grade.
 
 Background, seen before this commit: in 1,410 clean games of 2010-11 to 2017-18 a plain Elo rating had a weight of 0.23 beside the odds (−0.12 to 0.58), in the others 0.05 (−0.08 to 0.19). Betting every EV above 0 lost 3.1% (± 8.9) in clean games and 4.2% in the others. In 16,082 games of 2009-10 to January 2023 a plain rating got a weight of 0.07, and in [Stage 22](PLAYER_VALUE_PROTOCOL.md) our own chance got −0.01 (−0.20 to 0.20) on 3,679 games. The expected result of this test is therefore that our chance adds nothing.
+
+## Change of 2026-12-30: Pinnacle as the market line
+
+Written and committed before the app could record a case of this kind, on the maintainer's decision (Stage 23B, v5.9.0). No case of the new kind existed, and no case, odds or result of the maintainer was looked at.
+
+What changes, for R1 and R2 only:
+
+- A market line that I typed counts, as before. **Without one, the main line of Pinnacle counts** (`pinnacle+30` at OddsPapi, the same bookmaker whose closing lines are used).
+- The main line is the one the source marks as main; with no mark, or several, the one of them whose two odds are closest.
+- The last fetch before tipoff counts, as the last state always did. My own line and the Pinnacle line must be together: at most 10 minutes apart. For a fetched line the time that counts is the time of fetching. When a later fetch still shows my saved line as the main line of my bookmaker, my line counts as confirmed at that time.
+- A Pinnacle line that is a full 3 points or more away still needs my look at both lines. Unchecked it is no case and is counted apart.
+- Each case stores where its market line came from: *typed* or *Pinnacle*.
+- My own line, my winner odds and my handicap may now come from the same click, at one fixed bookmaker chosen on Settings before any pick is seen.
+
+What stays: the three rules, the limits of 1.5 and 3 points, the sides, settlement, reading points and the level of 99.67%. No test is added. R3 and part B use my bookmaker's odds whether they were typed or fetched.
+
+What this may do to the record: the older data compared one bookmaker with the **middle** of many. Pinnacle is one bookmaker, and the closing line of R1 and R2 is Pinnacle's own. So a movement in cases with a Pinnacle market line partly shows only that Pinnacle stayed where it was. Such cases enter the same count, and the table names their source, so that the two kinds can be told apart.
