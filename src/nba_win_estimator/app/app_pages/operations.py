@@ -21,14 +21,14 @@ from nba_win_estimator.training_games import SEASON_RULE
 DIRECT = {
     "Imports": ("market", "q1"),
     "Evaluations": ("evaluate", "evaluate-ensemble", "evaluate-q1"),
-    "Maintenance": ("rebuild", "backup", "key"),
+    "Maintenance": ("rebuild", "backup", "key", "odds-check"),
 }
 EXPLICIT = ("train", "train-ensemble", "fit-q1", "train-q1", "force", "resolve")
 TYPED = ("full", "model", "model-q1")
 ICONS = {"daily": ":material/today:", "manual": ":material/scoreboard:", "market": ":material/upload:",
          "q1": ":material/upload:", "evaluate": ":material/analytics:", "evaluate-ensemble": ":material/analytics:",
          "evaluate-q1": ":material/analytics:", "rebuild": ":material/build:", "backup": ":material/backup:",
-         "key": ":material/key:", "train": ":material/model_training:",
+         "key": ":material/key:", "odds-check": ":material/price_check:", "train": ":material/model_training:",
          "train-ensemble": ":material/model_training:", "fit-q1": ":material/model_training:",
          "train-q1": ":material/model_training:", "force": ":material/sync:", "resolve": ":material/rule:",
          "full": ":material/warning:", "model": ":material/swap_horiz:", "model-q1": ":material/swap_horiz:"}
@@ -46,6 +46,9 @@ DESCRIPTIONS = {
               "a new folder under data/backups. It does not copy the API cache or the box scores.",
     "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
            "key works.",
+    "odds-check": "Asks the source of the closing lines at most five times about finished games and says in plain words "
+                  "what it has. It writes nothing to the journal. It must pass before Settings can switch the closing "
+                  "lines on.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
     "train-ensemble": "Trains a new ensemble and registers it as the Candidate. It can take a long time and never "
                       "becomes active by itself.",

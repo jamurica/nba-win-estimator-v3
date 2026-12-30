@@ -1,0 +1,319 @@
+"""The closing lines that Daily Update fetches by itself, and the check that must pass before it may.
+
+The step runs after every forecast and price of the update, only when it is switched on in Settings. It takes the priced
+games of the last seven days that have no closing line yet, A and B first, oldest first, and stores the reference
+bookmaker's last pregame line in the journal with its source, bookmaker and price time. A value typed by hand is never
+replaced. Whatever fails is a warning and stops nothing.
+"""
+
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from . import closing_lines, market_store, market_values, odds_source
+from .closing_lines import (
+    MANUAL_SOURCE,
+    WINDOW,
+    ClosingImport,
+    latest_closing,
+    window_error,
+)
+from .current_data import DAY, INACTIVE_STATES, LEAGUE_ZONE, utc_datetime
+from .forecast_ledger import (
+    FIXTURE_KEYS,
+    LedgerSnapshot,
+    append_closing_records,
+    fingerprint,
+    fixture_key,
+    read_snapshot,
+    utc_text,
+)
+from .market_store import CLOSE, SOURCE, STEP, Change, Entry
+from .market_values import FULL, HANDICAP, WINNER
+from .odds_source import REFERENCE, REFERENCE_NAME, Client, Close, OddsError, Quota
+from .v41_market import same_meeting
+
+SWITCH, OWN_BOOK, START = "closing_step", "closing_own_book", "closing_start"  # Settings in the market file.
+CHECKED, LAST = "check", "last"
+RESERVE = 50  # Requests of the month that the step never uses.
+GAMES_PER_RUN = 20
+TRIES = 3  # A game without an answer is asked for this often.
+OVER = timedelta(hours=3)  # After tipoff, when a game has surely ended.
+JOURNAL_MARKETS = {FULL: "total", "q1_total": "q1_total", "q1_home": "q1_home", "q1_away": "q1_away"}
+CHECK_DAYS = 3
+
+
+# --- Settings --------------------------------------------------------------------------------------------------
+
+
+def check_of(entries: Iterable[Entry]) -> Mapping:
+    """The result of the last check of the source; empty before the first."""
+    entry = market_store.latest(entries, SOURCE).get(CHECKED)
+    return entry.body if entry else {}
+
+
+def passed(entries: Iterable[Entry]) -> bool:
+    return bool(check_of(entries).get("passed"))
+
+
+def switched_on(entries: Iterable[Entry]) -> bool:
+    entries = list(entries)
+    return bool(market_store.setting(entries, SWITCH, False)) and passed(entries)
+
+
+def start_date(entries: Iterable[Entry]) -> date | None:
+    """The NBA date from which closing lines count. Its first revision holds for good."""
+    first = next((entry for entry in entries if entry.kind == market_store.SETTING and entry.key == START), None)
+    return date.fromisoformat(first.body["value"]) if first else None
+
+
+def switch_changes(entries: Iterable[Entry], on: bool, now: datetime) -> list[Change]:
+    """Switch the step on or off. The first time it is switched on, counting starts on the next NBA date."""
+    entries = list(entries)
+    if on and not passed(entries):
+        raise market_store.MarketError("First run the check of the source on Operations. It has to pass")
+    changes = [market_store.setting_change(entries, SWITCH, on)]
+    if on and start_date(entries) is None:
+        changes.append(market_store.setting_change(entries, START, (now.astimezone(LEAGUE_ZONE).date() + DAY).isoformat()))
+    return changes
+
+
+# --- The check -------------------------------------------------------------------------------------------------
+
+
+def _yes(found: bool, name: str, detail: str = "") -> str:
+    return f"{'Found' if found else 'NOT found'}: {name}{f' ({detail})' if detail else ''}"
+
+
+def check(data_dir: Path, output: Path, *, client: Client | None = None, now: datetime | None = None) -> tuple[str, dict]:
+    """Ask the source at most five times about finished games and say what is there. Nothing goes to the journal."""
+    try:
+        return _check(data_dir, output, client, now)
+    except (KeyError, TypeError, AttributeError):
+        raise OddsError("An answer of the source has another form than documented") from None
+
+
+def _check(data_dir: Path, output: Path, client: Client | None, now: datetime | None) -> tuple[str, dict]:
+    moment = now or datetime.now(UTC)
+    path = market_store.store_path(data_dir)
+    entries = market_store.read(path)
+    client = client or Client(odds_source.key())
+    own = str(market_store.setting(entries, OWN_BOOK, "") or "")
+    today = moment.astimezone(LEAGUE_ZONE).date()
+    days = [today - number * DAY for number in range(1, CHECK_DAYS + 1)]
+    lines, good = [], True
+    plan = odds_source.quota(client.get("/v4/account"))
+    lines.append(f"Requests this month: {plan.used} of {plan.limit} used")
+    books = client.get("/v4/bookmakers")
+    slugs = {str(row.get("slug")) for row in books if isinstance(row, Mapping)} if isinstance(books, list) else set()
+    markets = odds_source.market_map(client.get("/v4/markets", sportId=odds_source.BASKETBALL))
+    start, end = odds_source.window(days)
+    games = odds_source.nba_games(client.get("/v4/fixtures", sportId=odds_source.BASKETBALL, statusId=odds_source.FINISHED,
+                                             hasOdds="true", **{"from": start, "to": end}))
+    fixtures = {row["fixture_id"]: row for row in read_snapshot(output / "forecast_ledger.sqlite3", now=moment).results
+                if row.get("tipoff_utc") and row["game_date"] in {day.isoformat() for day in days}}
+    pairs = [(game, found) for game in sorted(fixtures.values(), key=lambda row: row["tipoff_utc"], reverse=True)
+             if (found := odds_source.match(game, games))]
+    lines.append(_yes(bool(games), "finished NBA games", f"{len(games)} in the last {CHECK_DAYS} days"))
+    lines.append(_yes(bool(pairs) or not fixtures, "the same games as in the journal", f"{len(pairs)} of {len(fixtures)}"))
+    good &= bool(pairs)
+    kinds = {row[0] for row in markets.values()}
+    if pairs:
+        game, found = pairs[0]
+        lines.append(_yes(found.real_start is not None, "the real tipoff time",
+                          "" if found.real_start else "the planned time is used"))
+        answer = client.get("/v4/historical-odds", fixtureId=found.id, bookmakers=",".join(filter(None, (REFERENCE, own))))
+        prices = {row.market: row for row in odds_source.closes(answer, REFERENCE, markets, found.cut)}
+        example = f"{game['away_team_id']} @ {game['home_team_id']}"
+        for name in market_values.MARKETS:
+            row = prices.get(name)
+            detail = "" if row is None else (f"{row.line:g}, " if row.line is not None else "") + f"{row.first:.2f} / {row.second:.2f}"
+            lines.append(_yes(row is not None, f"closing {market_values.NAMES[name]} at {REFERENCE_NAME} for {example}", detail))
+        good &= FULL in prices
+        if own:
+            mine = odds_source.closes(answer, own, markets, found.cut)
+            lines.append(_yes(bool(mine), f"prices of {odds_source.OWN_BOOKS.get(own, own)}, your own bookmaker"))
+    polish = [name for slug, name in odds_source.OWN_BOOKS.items() if slug in slugs]
+    lines.append(_yes(REFERENCE in slugs, f"{REFERENCE_NAME}, the reference bookmaker"))
+    lines.append(_yes(bool(polish), "Polish bookmakers", ", ".join(polish)))
+    good &= REFERENCE in slugs and FULL in kinds
+    body = {"passed": good, "at_utc": utc_text(moment), "lines": lines, "markets": markets, "calls": client.calls}
+    held = market_store.latest(entries, SOURCE).get(CHECKED)
+    market_store.save(path, [Change(SOURCE, CHECKED, body, held.revision if held else 0)], now=moment)
+    verdict = "The source passed the check. You can switch the closing lines on in Settings" if good else \
+        "The source did not pass the check, so the closing lines stay off"
+    return f"{verdict}. " + ". ".join(lines), {} if good else {"odds_check_failed": True}
+
+
+# --- The step --------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Wanted:
+    """A finished game with a priced line that has no closing line yet."""
+
+    game: Mapping
+    tipoff: datetime
+    graded: bool  # One of the missing lines has grade A or B.
+    days_left: int
+
+
+def wanted(snapshot: LedgerSnapshot, entries: Iterable[Entry], now: datetime) -> list[Wanted]:
+    """The games to ask for, A and B first, then the oldest. Games asked for three times in vain are left out."""
+    states = {row["fixture_id"]: row.get("fixture_state") for row in snapshot.fixtures}
+    tried = market_store.latest(entries, SOURCE)
+    missing: dict[str, list[closing_lines.Case]] = {}
+    for case in closing_lines.clv_cases(snapshot):
+        if case.closing is None and case.tipoff + OVER <= now and window_error(case.tipoff, now) is None \
+                and states.get(case.fixture["fixture_id"]) not in INACTIVE_STATES:
+            missing.setdefault(market_store.game_key(case.fixture), []).append(case)
+    found = []
+    for key, cases in missing.items():
+        before = tried.get(f"game|{key}")
+        if before is not None and before.body["tries"] >= TRIES:
+            continue
+        found.append(Wanted(cases[0].fixture, cases[0].tipoff, any(
+            case.sides[closing_lines.AS_RECORDED][1] in ("A", "B") for case in cases),
+            max(0, (cases[0].tipoff + WINDOW - now).days)))
+    return sorted(found, key=lambda one: (not one.graded, one.tipoff, one.game["fixture_id"]))
+
+
+def plan_closings(snapshot: LedgerSnapshot, values: Iterable[tuple[Mapping, Close]], *,
+                  recorded_at: datetime) -> tuple[list[dict], ClosingImport]:
+    """The journal rows of the fetched lines. A market that has a line already, typed or fetched, keeps it."""
+    fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
+    latest, report, rows = latest_closing(snapshot.closing_lines), ClosingImport(), []
+    for game, close in values:
+        market = JOURNAL_MARKETS.get(close.market)
+        fixture = fixtures.get(game["fixture_id"])
+        if market is None or close.line is None or fixture is None or not same_meeting(game, fixture) \
+                or window_error(utc_datetime(fixture["tipoff_utc"]), recorded_at):
+            continue
+        previous = latest.get((fixture["fixture_id"], market))
+        if previous is not None and same_meeting(previous, fixture):
+            continue
+        try:
+            line = closing_lines.closing_value(close.line, market)
+        except ValueError:
+            continue  # Outside the range of the market: probably another game or another market.
+        row = {**{key: fixture[key] for key in FIXTURE_KEYS}, "fixture_key": fixture_key(fixture), "market": market,
+               "line": line, "source": odds_source.SOURCE, "bookmaker": REFERENCE, "price_at_utc": utc_text(close.price_at),
+               "odds_over": close.first, "odds_under": close.second, "revision": previous["revision"] + 1 if previous else 1,
+               "recorded_at_utc": utc_text(recorded_at), "reason": "new"}
+        rows.append({**row, "closing_id": fingerprint(row)})
+        report.recorded += 1
+    return rows, report
+
+
+def _private(game: Mapping, close: Close, bookmaker: str, source: str) -> tuple[str, dict]:
+    """A value for the market file: the handicap and the winner, and every market of my own bookmaker."""
+    return f"{market_values.key(game, close.market)}|{source}", {
+        **{name: game[name] for name in market_store.IDENTITY}, "market": close.market, "source": odds_source.SOURCE,
+        "bookmaker": bookmaker, "line": close.line, "first": close.first, "second": close.second,
+        "price_at_utc": utc_text(close.price_at)}
+
+
+def _month(now: datetime) -> str:
+    return f"requests|{now.astimezone(UTC):%Y-%m}"
+
+
+def _fetch(client: Client, games: Sequence[Wanted], markets: Mapping, own: str) -> tuple[list, list, dict, str]:
+    """The closing prices of the games: for the journal, for the market file, by game what happened, and why it stopped."""
+    start, end = odds_source.window([date.fromisoformat(one.game["game_date"]) for one in games])
+    known = odds_source.nba_games(client.get(
+        "/v4/fixtures", sportId=odds_source.BASKETBALL, statusId=odds_source.FINISHED, **{"from": start, "to": end}))
+    journal, private, seen = [], [], {}
+    for one in games:
+        key = market_store.game_key(one.game)
+        found = odds_source.match(one.game, known)
+        if found is None:
+            seen[key] = "the source has no such game, or it is in doubt"
+            continue
+        try:
+            answer = client.get("/v4/historical-odds", fixtureId=found.id, bookmakers=",".join(filter(None, (REFERENCE, own))))
+            prices = odds_source.closes(answer, REFERENCE, markets, found.cut)
+            mine = odds_source.closes(answer, own, markets, found.cut) if own else []
+        except OddsError as error:
+            return journal, private, seen, str(error)
+        journal += [(one.game, price) for price in prices]
+        private += [_private(one.game, price, REFERENCE, odds_source.SOURCE) for price in prices
+                    if price.market in (HANDICAP, WINNER)]
+        private += [_private(one.game, price, own, f"own:{own}") for price in mine]
+        seen[key] = "" if any(price.market in JOURNAL_MARKETS for price in prices) else f"no closing price of {REFERENCE_NAME}"
+    return journal, private, seen, ""
+
+
+def step(data_dir: Path, output: Path, *, client: Callable[[], Client] | None = None, now: datetime | None = None) -> dict:
+    """Fetch the missing closing lines. It never raises: a failure is one sentence under ``odds_error``."""
+    moment, path = now or datetime.now(UTC), market_store.store_path(data_dir)
+    try:
+        entries = market_store.read(path)
+        if not switched_on(entries):
+            return {}
+    except (ValueError, OSError) as error:
+        return {"odds_error": f"The closing lines were not fetched. {error}"}
+    left: list[Wanted] = []
+    try:
+        ledger = output / "forecast_ledger.sqlite3"
+        left = wanted(read_snapshot(ledger, now=moment), entries, moment)
+        if not left:
+            return _done(path, entries, moment, None, 0, [], "", {})
+        api = client() if client else Client(odds_source.key())
+        plan = odds_source.quota(api.get("/v4/account"))
+        if plan.left <= RESERVE:
+            text = f"only {plan.left} of {plan.limit} requests are left this month, and {RESERVE} stay in reserve"
+            return _done(path, entries, moment, plan, 0, left, text, {})
+        now_asked, later = left[:GAMES_PER_RUN], left[GAMES_PER_RUN:]
+        own = str(market_store.setting(entries, OWN_BOOK, "") or "")
+        journal, private, seen, problem = _fetch(api, now_asked, check_of(entries).get("markets") or {}, own)
+        # The answers are here: the time of storing is read again, because the calls took a while.
+        moment = now or datetime.now(UTC)
+        snapshot, report = append_closing_records(ledger, lambda known: plan_closings(known, journal, recorded_at=moment),
+                                                  now=moment, backup_dir=data_dir / "backups")
+        held = market_store.latest(entries, CLOSE)
+        market_store.save(path, [Change(CLOSE, key, body, held[key].revision if key in held else 0)
+                                 for key, body in private if key not in held], now=moment)
+        closing_lines.write_clv_views(output, snapshot, now=moment, start=start_date(entries))
+        keys = {market_store.game_key(one.game): one for one in now_asked}
+        open_games = [one for key, one in keys.items() if seen.get(key) != ""] + later
+        return _done(path, entries, moment, Quota(plan.limit, plan.used + 1), report.recorded, open_games, problem, seen)
+    except (ValueError, OSError) as error:
+        return _done(path, entries, moment, None, 0, left, str(error), {})
+    except (KeyError, TypeError, AttributeError) as error:
+        text = f"an answer or a stored row has another form than expected ({type(error).__name__})"
+        return _done(path, entries, moment, None, 0, left, text, {})
+
+
+def _done(path: Path, entries: Sequence[Entry], now: datetime, plan: Quota | None, stored: int, left: Sequence[Wanted],
+          problem: str, seen: Mapping[str, str]) -> dict:
+    """Remember what the step did, for the page and for the next run, and say it in one sentence."""
+    held = market_store.latest(entries, STEP).get(LAST)
+    counted = market_store.latest(entries, SOURCE)
+    changes = [Change(STEP, LAST, {
+        "at_utc": utc_text(now), "stored": stored, "left": len(left), "problem": problem,
+        "days_left": min((one.days_left for one in left), default=None)}, held.revision if held else 0)]
+    if plan is not None:
+        before = counted.get(_month(now))
+        changes.append(Change(SOURCE, _month(now), {"limit": plan.limit, "used": plan.used}, before.revision if before else 0))
+    for key, text in seen.items():
+        name = f"game|{key}"
+        before = counted.get(name)
+        changes.append(Change(SOURCE, name, {"tries": (before.body["tries"] if before else 0) + 1, "text": text},
+                              before.revision if before else 0))
+    try:
+        market_store.save(path, changes, now=now)
+    except (ValueError, OSError) as error:
+        problem = problem or str(error)
+    games = f"{len(left)} finished {'game has' if len(left) == 1 else 'games have'} no closing line yet"
+    if problem:
+        return {"odds_error": f"The closing lines were not all fetched: {problem.rstrip('.')}{f'. {games}' if left else ''}"}
+    if not stored and not left:
+        return {}
+    text = f"{stored} closing lines fetched"
+    if plan is not None:
+        text += f", {plan.used} of {plan.limit} requests used this month"
+    return {"closing_lines_fetched": stored, "odds_message": f"{text}. {games}" if left else text}
+
+
+__all__ = ["MANUAL_SOURCE", "check", "start_date", "step", "switch_changes", "switched_on", "wanted"]

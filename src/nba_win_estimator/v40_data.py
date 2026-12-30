@@ -173,6 +173,16 @@ def _schedules(path: Path, season: int) -> dict[str, dict]:
     return by_id
 
 
+def schedule_dates(data_dir: Path, season: int) -> list[date]:
+    """The NBA date of every game between two NBA teams in the season schedule of the last download."""
+    root = data_dir / "v40"
+    asset = _read_manifest(root, season)["assets"]["schedule"]
+    _bytes(root, asset, "schedule", season)
+    path = _snapshot_path(root, asset["sha256"], _asset_name("schedule", season))
+    return [row["game_date"] for row in _schedules(path, season).values()
+            if row["home_id"] in ESPN_TEAMS and row["away_id"] in ESPN_TEAMS and isinstance(row["game_date"], date)]
+
+
 def _read_manifest(root: Path, season: int) -> dict:
     manifest = json.loads(_manifest_path(root, season).read_bytes())
     if not (

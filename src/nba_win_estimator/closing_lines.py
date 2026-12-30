@@ -364,13 +364,14 @@ def _group_error(values: np.ndarray, keys: Sequence[int]) -> tuple[float, int]:
     return sqrt(groups / (groups - 1) * float(sums @ sums)) / len(values), groups
 
 
-def reading_interval(values: Sequence[float], days: Sequence[date]) -> dict | None:
+def reading_interval(values: Sequence[float], days: Sequence[date], level: float = READ_LEVEL) -> dict | None:
     """The 99% interval of a reading of the mean closing line value, for the Evaluation page and for My bets.
 
     Two intervals are computed, one with NBA dates as groups and one with 14-day blocks: mean plus or minus
     t(0.995, G - 1) times the standard error between the G groups. The lower low end and the higher high end count. Lines
     of one date move together, and so may neighbouring dates; the blocks see the second, and the t quantile allows for
-    how few they are. None with fewer than 20 dates or 3 blocks.
+    how few they are. None with fewer than 20 dates or 3 blocks. ``level`` is the t quantile; only the three rare rules
+    of docs/RARE_SITUATIONS_PROTOCOL.md take a higher one.
     """
     from scipy.stats import t
 
@@ -382,7 +383,7 @@ def reading_interval(values: Sequence[float], days: Sequence[date]) -> dict | No
     mean, reach = float(array.mean()), 0.0
     for keys in (dates, blocks):
         error, groups = _group_error(array, keys)
-        reach = max(reach, float(t.ppf(READ_LEVEL, groups - 1)) * error)
+        reach = max(reach, float(t.ppf(level, groups - 1)) * error)
     return {"low": mean - reach, "high": mean + reach}
 
 
@@ -442,7 +443,7 @@ def reading(cases: Sequence[Case]) -> dict:
             "reading_high99": interval["high"] if interval else None}
 
 
-def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
+def evaluation_rows(cases: Sequence[Case], *, as_of: datetime, start: date | None = None) -> list[dict]:
     """CLV per data status, market, method and tier. Only the primary row carries a reading.
 
     Rows with data status Fresh cover lines priced from fresh forecasts; lines priced from stale ones have rows of
@@ -467,7 +468,9 @@ def evaluation_rows(cases: Sequence[Case], *, as_of: datetime) -> list[dict]:
                     row = {"data_status": status, "market": MARKET_LABELS[market], "method": method,
                            "segment": segment, **metrics, "sample_note": _note(metrics), "as_of_utc": stamp}
                     primary = all(row[key] == value for key, value in PRIMARY.items())
-                    row.update(primary="Yes" if primary else "", **(reading(chosen) if primary else {"reading": ""}))
+                    row.update(primary="Yes" if primary else "", **(
+                        reading([case for case in chosen if start is None or case.game_date >= start]) if primary
+                        else {"reading": ""}))
                     output.append(row)
     return output
 
@@ -523,11 +526,14 @@ def fixture_rows(snapshot: LedgerSnapshot, cases: Sequence[Case], *, now: dateti
     return sorted(output, key=lambda row: (row["tipoff_utc"], row["fixture_id"]))
 
 
-def write_clv_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime) -> dict:
-    """Write the closing-line listing, the CLV of each priced line and the CLV evaluation; return the counts."""
+def write_clv_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, start: date | None = None) -> dict:
+    """Write the closing-line listing, the CLV of each priced line and the CLV evaluation; return the counts.
+
+    ``start`` is the first NBA date whose lines enter the reading (docs/METHODOLOGY.md). None reads every line.
+    """
     cases = clv_cases(snapshot)
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, cases, now=now))
     write_csv(output / LINES_FILE, LINE_COLUMNS, line_rows(cases))
-    write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(cases, as_of=now))
+    write_csv(output / EVALUATION_FILE, EVALUATION_COLUMNS, evaluation_rows(cases, as_of=now, start=start))
     return {"closing_lines_stored": len(snapshot.closing_lines),
             "clv_lines_scored": sum(case.clv() is not None for case in cases)}

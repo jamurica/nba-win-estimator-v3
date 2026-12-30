@@ -12,14 +12,15 @@ comparison. Tiers are hypotheses to measure.
 
 An uncertain core player opens other flags for the game (see player_status). The forecast and side stay those of the
 main case, where he plays; the robust EV becomes the lowest of that side over the possible cases, and the tier follows
-it. A player who may play his first game after a long absence caps every line at PASS and changes no number.
+it. A player who may play his first game after a long absence caps every line at PASS and changes no number, unless he
+averaged less than 24 minutes before it: then he is only a note.
 """
 
 import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -77,6 +78,7 @@ from .player_status import (
     recalled,
     record_rows,
     refreshed,
+    return_notes,
     return_text,
     same_cases,
     shifts,
@@ -1250,7 +1252,7 @@ def _market_fields(item: Q1Revision | None) -> dict:
 
 def _player_fields(entry: Mapping) -> dict:
     stored = entry.get("case_players")
-    return {"uncertain_players": uncertain_names(stored) or None, "returning_players": return_text(stored) or None}
+    return {"uncertain_players": uncertain_names(stored) or None, "returning_players": return_notes(stored) or None}
 
 
 def _bias_columns(signal: Mapping, names: Sequence[str]) -> dict:
@@ -1425,7 +1427,7 @@ def fixture_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now
             flags = f"flags {stored['home_missing'] or '?'}/{stored['away_missing'] or '?'} {stored['flag_status']}"
             tiers = ", ".join(f"{market} {priced['tier']}" for market, priced in
                               ((item.signal.get("markets") or {}) if item else {}).items() if priced)
-            uncertain, returns = uncertain_names(stored.get("case_players")), return_text(stored.get("case_players"))
+            uncertain, returns = uncertain_names(stored.get("case_players")), return_notes(stored.get("case_players"))
             status = f"Stored r{stored['revision']}: {flags}" + "".join(
                 f"; {part}" for part in (tiers, f"uncertain: {uncertain}" if uncertain else "", returns) if part)
         output.append({
@@ -1575,7 +1577,8 @@ def ladder_rows(snapshot: LedgerSnapshot, settled: Sequence[Q1Revision], *, now:
 
 def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
                    core: Mapping[tuple[str, str], str] | None = None, message: str = "",
-                   active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings(), base: str | None = None) -> dict:
+                   active: str = ACTIVE_B0, settings: Q1Settings = Q1Settings(), base: str | None = None,
+                   start: date | None = None) -> dict:
     """Write every Q1 export, with the closing-line views, and return the counts shown on the Control Panel."""
     from .closing_lines import write_clv_views
     from .promised import write_promised
@@ -1597,7 +1600,7 @@ def write_q1_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, loa
     write_csv(output / SCENARIO_FILE, SCENARIO_COLUMNS, scenario_rows(snapshot, now=now, load=load, base=base))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, settled, now=now, load=load,
                                                                 active=active, settings=settings, base=base))
-    write_clv_views(output, snapshot, now=now)
+    write_clv_views(output, snapshot, now=now, start=start)
     write_promised(output, snapshot, now=now)
     return {
         "q1_inputs_stored": len(snapshot.q1_inputs), "q1_forecasts_stored": len(snapshot.q1_forecasts),

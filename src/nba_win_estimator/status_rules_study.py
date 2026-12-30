@@ -24,7 +24,13 @@ from pathlib import Path
 
 import numpy as np
 
-from .player_status import CORE_SIZE, LIST_SIZE, long_absences, minutes_before
+from .player_status import (
+    CORE_SIZE,
+    LIST_SIZE,
+    long_absences,
+    minutes_before,
+    missed_in_a_row,
+)
 from .q1_absence import CoreIndex
 from .v41_market import wilson_interval
 
@@ -32,17 +38,6 @@ COUNTS = (1, 2, 3, 4)  # The last one means four and more.
 NEEDED = 0.60
 FULL_CAP_MINUTES = 24.0
 TRIALS, SEED = 2000, 2027
-
-
-def missed_in_a_row(index: CoreIndex, team: str, season: int, before: date, athlete: str) -> int:
-    """The latest games of the team in this season, one after another, that the player missed."""
-    missed = 0
-    for box in reversed([box for box in index.team_games.get(team, []) if box.season_end_year == season
-                         and box.game_date < before]):
-        if athlete in box.minutes():
-            break
-        missed += 1
-    return missed
 
 
 def next_game_rows(index: CoreIndex, seasons: Iterable[int]) -> list[dict]:
@@ -141,8 +136,7 @@ def q1_residuals(data_dir: Path, margins: Path, history: Sequence, index: CoreIn
     output: dict[str, list[float]] = {}
     for year in sorted(set(seasons))[1:]:
         fit, use = season < year, season == year
-        base = np.column_stack([np.ones(fit.sum()), x[fit]])
-        beta = least_squares(base, left[fit])[1:]  # The intercept is left out, as in the production model.
+        beta = least_squares(x[fit], left[fit])[1:]  # The intercept is left out, as in the production model.
         for number in np.flatnonzero(use):
             output.setdefault(rows[number][0], [np.nan, np.nan])[rows[number][2]] = float(left[number] - x[number] @ beta)
     return output

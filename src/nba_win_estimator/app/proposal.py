@@ -335,11 +335,12 @@ def known_at(account: Account, moment: datetime) -> Account:
 
 def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], scores: Scores, now: datetime,
             values: Mapping[str, LineValue], *, choices: Choices | None = None, night: date | None = None,
-            lines: Iterable[Line] | None = None) -> Evening:
+            lines: Iterable[Line] | None = None, start: date | None = None) -> Evening:
     """The proposal for an NBA date from what was known at ``now``.
 
     Closing lines, results and my own entries from after ``now`` are left out, whatever the exports hold by today.
-    ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then.
+    ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then. ``start`` is
+    the first NBA date whose lines enter a reading of closing lines (docs/METHODOLOGY.md).
     """
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
@@ -347,7 +348,7 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     account = known_at(portfolio.read_account(entries, scores), now)
     money = portfolio.picture(account, night, now=now)
     closed, seconds = read_closed(clv_rows, now), read_seconds(entries, now)
-    states = group_states(closed, entries, now)
+    states = group_states([line for line in closed if start is None or line.game_date >= start.isoformat()], entries, now)
     shares = learn(pairs(seconds, closed), entries, now)
     day = night.isoformat()
     mine = [line for line in (book.lines if lines is None else lines) if line.game_date == day and line.stored <= now

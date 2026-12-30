@@ -11,7 +11,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1045,7 +1045,8 @@ def write_t2_views(output: Path, snapshot: LedgerSnapshot, settled: list[Settled
 
 
 def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime, load: ModelLoader,
-                       settings: MarketSettings = MarketSettings(), active: str | None = None) -> dict:
+                       settings: MarketSettings = MarketSettings(), active: str | None = None,
+                       start: date | None = None) -> dict:
     """Write the market exports, with the closing-line views, and return the counts shown on the Control Panel."""
     from .closing_lines import write_clv_views
     from .promised import write_promised
@@ -1057,7 +1058,7 @@ def write_market_views(output: Path, snapshot: LedgerSnapshot, *, now: datetime,
     write_csv(output / FIXTURES_FILE, FIXTURE_COLUMNS, fixture_rows(snapshot, now=now))
     write_csv(output / LADDER_FILE, LADDER_COLUMNS, ladder_rows(snapshot, now=now, load=load, settings=settings,
                                                                 active=active))
-    clv = write_clv_views(output, snapshot, now=now)
+    clv = write_clv_views(output, snapshot, now=now, start=start)
     write_promised(output, snapshot, now=now)
     try:
         write_t2_views(output, snapshot, settled, now=now, load=load)
@@ -1094,7 +1095,8 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
     report = MarketImport()
     settings = (market or {}).get("settings") or MarketSettings()
     if market is None:
-        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load, active=active)
+        counts = write_market_views(output, read_snapshot(ledger, now=moment), now=moment, load=load, active=active,
+                                    start=counted_from(data_dir))
         return {"market_lines_recorded": 0, "market_lines_repaired": 0, "market_lines_repriced": 0, **counts}
     closing = ClosingImport()
     if market.get("closing"):
@@ -1107,10 +1109,19 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
                                                now=moment, backup_dir=backup_dir, active=active)
     write_csv(output / ISSUES_FILE, ISSUE_COLUMNS,
               [{**row, "as_of_utc": utc_text(moment)} for row in (*report.issues, *closing.issues)])
-    counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings, active=active)
+    counts = write_market_views(output, snapshot, now=moment, load=load, settings=settings, active=active,
+                                start=counted_from(data_dir))
     return {"market_lines_recorded": report.recorded, "market_lines_repaired": report.repaired,
             "market_lines_repriced": report.repriced, "market_line_issues": len(report.issues),
             "closing_lines_recorded": closing.recorded, "closing_line_issues": len(closing.issues), **counts}
+
+
+def counted_from(data_dir: Path) -> date | None:
+    """The first NBA date whose closing lines are read, once the automatic step was switched on (docs/METHODOLOGY.md)."""
+    from .market_store import read_or_empty, store_path
+    from .odds_step import start_date
+
+    return start_date(read_or_empty(store_path(data_dir)))
 
 
 def registry_loader(data_dir: Path) -> ModelLoader:
