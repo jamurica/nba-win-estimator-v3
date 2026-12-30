@@ -12,12 +12,16 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
-from .. import bets_store
+from .. import bets_store, matchups_store
 from ..bets_store import BetsError, Entry
 from ..closing_lines import closing_value
 from ..current_data import LEAGUE_ZONE, utc_datetime
 from ..market_values import WINNER, settle
+from ..matchups_data import TARGETS
+from ..matchups_lines import HIGHEST_LINE
+from .matchups_rows import LABELS
 from .summary import (
     LOST,
     MARKET,
@@ -38,11 +42,16 @@ WINNER_NAME = "Winner (test)"
 # A bet on the winner is stored so that a version before v5.7.0, which knows no such market, still opens the file: its old
 # fields name a game that no export has, so that version leaves it open and never settles it by a wrong rule.
 WINNER_GAME, WINNER_LINE = "winner:", 0.5
+PLAYER = "player"  # A bet on a player's statistic; stored in the same way for versions before v5.8.0.
+PLAYER_GAME, PLAYER_NAME = "player:", "Player"
+# What a coupon is about. Only game lines are in rates, readings, proposals and simulations.
+LINES, TEST, PLAYERS, PAIR = "lines", "winner", "players", "arbitrage"
 MAX_BETS = 2
 GAME_TIME = timedelta(hours=2)  # The shortest time after tipoff at which a finished game counts as finished.
 ESTIMATE = timedelta(minutes=1)  # An unknown placing time is this long before the night's first tipoff.
 
 # What a bet or a coupon can be besides won, lost and refunded.
+DID_NOT_PLAY = "Void"
 OPEN, PUSH, CANCELLED, POSTPONED, ASK = "Open", "Push", "Cancelled", "Postponed", "Enter the paid amount"
 OTHER = "Other amount"  # A result by hand with the amount that was paid.
 BY_HAND = (WON, LOST, REFUNDED, OTHER)
@@ -80,6 +89,7 @@ class Scores:
     planned: Mapping[str, Mapping[str, Fixture]] = field(default_factory=dict)  # By date, also games moved away later.
     points: Mapping[tuple[str, str], float] = field(default_factory=dict)
     finals: Mapping[str, tuple[int, int]] = field(default_factory=dict)  # Home and away, overtime included.
+    players: Mapping[str, Mapping[str, Sequence[float]]] = field(default_factory=dict)  # By game key and player.
 
     def games(self, day: date | str) -> list[Fixture]:
         """The games of an NBA date in tipoff order, with those that were moved away from it."""
@@ -96,12 +106,25 @@ class Scores:
         return sorted(date.fromisoformat(day) for day in self.planned)
 
 
-def read_scores(rows: Callable[[str], Iterable[Mapping]]) -> Scores:
-    """Games and accepted scores from the exports, as the Summary page reads them."""
+def read_scores(rows: Callable[[str], Iterable[Mapping]], players: Mapping[str, Mapping] | None = None) -> Scores:
+    """Games and accepted scores from the exports, as the Summary page reads them. ``players`` comes from player_results."""
     queue, q1_results = list(rows("results_queue")), list(rows("q1_results"))
     fixtures, planned = _schedule(_verified(rows("control_status")), rows("journal_summary"), queue,
                                   rows("market_fixtures"))
-    return Scores(fixtures, planned, _final_scores(queue, q1_results), final_pairs(queue))
+    return Scores(fixtures, planned, _final_scores(queue, q1_results), final_pairs(queue), players or {})
+
+
+def player_results(data_dir: Path, entries: Iterable[Entry]) -> dict[str, Mapping]:
+    """What the players of my player bets did, from the results of the page Matchups. A file that cannot be read has none:
+    the bet stays open, and the page Matchups says why."""
+    keys = {leg.game_key for coupon in read_coupons(entries) for leg in coupon.legs if leg.market == PLAYER}
+    if not keys:
+        return {}
+    try:
+        found = matchups_store.read_latest(matchups_store.store_path(data_dir), matchups_store.RESULT, keys)
+    except (matchups_store.MatchupsError, OSError):
+        return {}
+    return {key: entry.body["players"] for key, entry in found.items()}
 
 
 def final_pairs(queue: Iterable[Mapping]) -> dict[str, tuple[int, int]]:
@@ -128,6 +151,18 @@ class Leg:
     tipoff: datetime | None = None
     origin: str = OWN
     shown: Mapping = field(default_factory=dict)  # The proposal's numbers for this bet when it was placed.
+    player: Mapping = field(default_factory=dict)  # Of a player bet: athlete_id, name, team and statistic.
+
+    @property
+    def game_key(self) -> str:
+        """The game as the page Matchups names it."""
+        return matchups_store.game_key({"fixture_id": self.fixture_id, "game_date": self.game_date, "home_team_id": self.home,
+                                        "away_team_id": self.away})
+
+    @property
+    def bet(self) -> tuple:
+        """The same bet at any line."""
+        return self.fixture_id, self.game_date, self.market, self.side, self.player.get("athlete_id"), self.player.get("statistic")
 
     @property
     def game(self) -> str:
@@ -138,21 +173,29 @@ class Leg:
         """For example "Q1 home: DEN Over 29.5"."""
         if self.market == WINNER:
             return f"Winner: {self.home if self.side == WINNER_SIDES[0] else self.away}"
+        if self.market == PLAYER:
+            return f"{self.player['name']}, {LABELS[self.player['statistic']].lower()}: {self.side.capitalize()} {self.line:.1f}"
         market = MARKET[self.market]
         team = {"home": f"{self.home} ", "away": f"{self.away} "}.get(market.side, "")
         return f"{market.short}: {team}{self.side.capitalize()} {self.line:.1f}"
 
     def body(self) -> dict:
-        winner = self.market == WINNER
-        old = ("full", "OVER", WINNER_LINE) if winner else (self.market, self.side, self.line)
-        return {"fixture_id": f"{WINNER_GAME}{self.fixture_id}" if winner else self.fixture_id, "game_date": self.game_date,
+        winner, player = self.market == WINNER, self.market == PLAYER
+        old = ("full", "OVER", WINNER_LINE) if winner or player else (self.market, self.side, self.line)
+        prefix = WINNER_GAME if winner else PLAYER_GAME if player else ""
+        return {"fixture_id": f"{prefix}{self.fixture_id}", "game_date": self.game_date,
                 "away": self.away, "home": self.home, "market": old[0], "side": old[1], "line": old[2],
                 **({"winner": {"fixture_id": self.fixture_id, "side": self.side}} if winner else {}),
+                **({"player": {**self.player, "fixture_id": self.fixture_id, "side": self.side, "line": self.line}} if player else {}),
                 "tipoff_utc": bets_store.text(self.tipoff) if self.tipoff else None, "origin": self.origin,
                 **({"shown": dict(self.shown)} if self.shown else {})}
 
 
 def leg_of(body: Mapping) -> Leg:
+    if real := body.get("player"):
+        return Leg(real["fixture_id"], body["game_date"], body["away"], body["home"], PLAYER, real["side"], float(real["line"]),
+                   utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None, body.get("origin", OWN), {},
+                   {name: real[name] for name in ("athlete_id", "name", "team", "statistic")})
     real = body.get("winner")
     fixture_id, market, side = (real["fixture_id"], WINNER, real["side"]) if real else (body["fixture_id"], body["market"], body["side"])
     return Leg(fixture_id, body["game_date"], body["away"], body["home"], market, side,
@@ -172,6 +215,7 @@ class Coupon:
     corrected_at: datetime | None = None
     revision: int = 0
     proposal: Mapping = field(default_factory=dict)  # Which proposal the bets were compared with.
+    pair: Mapping = field(default_factory=dict)  # Of an arbitrage: its id, and the bookmaker, odds and tax of this side.
 
     @property
     def night(self) -> date:
@@ -184,8 +228,13 @@ class Coupon:
 
     @property
     def winner(self) -> bool:
-        """Whether a bet on the winner is on it: such a coupon is a test and stands apart."""
+        """Whether a bet on the winner is on it."""
         return any(leg.market == WINNER for leg in self.legs)
+
+    @property
+    def kind(self) -> str:
+        """LINES, or what keeps it apart from them: half of an arbitrage, a test on the winner, or a player bet."""
+        return PAIR if self.pair else TEST if self.winner else PLAYERS if any(leg.market == PLAYER for leg in self.legs) else LINES
 
     @property
     def odds(self) -> float:
@@ -229,7 +278,7 @@ class Coupon:
     def body(self) -> dict:
         return {"legs": [leg.body() for leg in self.legs], "stake": self.stake, "payout": self.payout,
                 "placed_at_utc": bets_store.text(self.placed_at), "placed_estimated": self.estimated,
-                **({"proposal": dict(self.proposal)} if self.proposal else {})}
+                **({"proposal": dict(self.proposal)} if self.proposal else {}), **({"pair": dict(self.pair)} if self.pair else {})}
 
 
 def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
@@ -244,7 +293,7 @@ def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
         found.append(Coupon(
             key, tuple(map(leg_of, body["legs"])), body["stake"], body["payout"], utc_datetime(body["placed_at_utc"]),
             body["placed_estimated"], entered[key], entry.recorded_at if entry.revision > 1 else None, entry.revision,
-            body.get("proposal") or {}))
+            body.get("proposal") or {}, body.get("pair") or {}))
     return sorted(found, key=lambda coupon: (coupon.placed_at, coupon.entered_at, coupon.key))
 
 
@@ -294,6 +343,10 @@ def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, pl
                 errors.append(f"{name}choose the team that wins")
             complete.append(replace(leg, line=WINNER_LINE, tipoff=game.tipoff))
             continue
+        if leg.market == PLAYER:
+            errors += [f"{name}{text}" for text in _player_errors(leg)]
+            complete.append(replace(leg, tipoff=game.tipoff))
+            continue
         if leg.market not in MARKET:
             errors.append(f"{name}choose a market")
         elif problem := line_error(leg.line, leg.market):
@@ -319,12 +372,55 @@ def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, pl
     return Coupon(key, tuple(complete), paid, pays, placed_at, estimated)
 
 
+def _player_errors(leg: Leg) -> list[str]:
+    errors = [] if leg.player.get("athlete_id") else ["choose a player"]
+    if leg.player.get("statistic") not in TARGETS:
+        errors.append("choose a statistic")
+    if leg.line is None or not 0 < leg.line <= HIGHEST_LINE or not (2 * leg.line).is_integer():
+        errors.append("the line of a player is a whole or half number above 0")
+    return errors if leg.side in SIDES else [*errors, "choose Over or Under"]
+
+
+def make_pair(token: str, sides: Sequence[tuple[Leg, int, int, Mapping]], *, scores: Scores, now: datetime) -> list[Coupon]:
+    """Both bets of an arbitrage as two linked coupons. A side is its bet, stake and payout in grosz, and the bookmaker, odds
+    and tax. They are placed now, one right after the other."""
+    if len(sides) != 2 or len({(leg.fixture_id, leg.game_date, leg.market, leg.line) for leg, *_ in sides}) != 1\
+            or len({leg.side for leg, *_ in sides}) != 2:
+        raise CouponError(["An arbitrage has both sides of one market at the same line"])
+    made = [replace(make_coupon(f"{token}-{number}", [leg], stake / 100, payout / 100, now, estimated=False, scores=scores, now=now),
+                    pair={"id": token, "side": number, **price}) for number, (leg, stake, payout, price) in enumerate(sides, 1)]
+    if any(coupon.first_tipoff is not None and now >= coupon.first_tipoff for coupon in made):
+        raise CouponError(["The game has started"])
+    return made
+
+
+def other_half(coupon: Coupon, coupons: Iterable[Coupon]) -> Coupon | None:
+    """The second coupon of an arbitrage."""
+    return next((one for one in coupons if coupon.pair and one.pair.get("id") == coupon.pair["id"] and one.key != coupon.key), None)
+
+
+def single_changes(kept: Coupon, other: Coupon | None) -> list[bets_store.Change]:
+    """Only ``kept`` of an arbitrage was placed: it becomes an ordinary coupon, and the other one was never there."""
+    gone = [bets_store.Change(bets_store.COUPON, other.key, {"removed": True}, other.revision)] if other else []
+    return [bets_store.Change(bets_store.COUPON, kept.key, replace(kept, pair={}).body(), kept.revision), *gone]
+
+
+def listed_players(data_dir: Path, game_key: str) -> dict[str, tuple[str, str]]:
+    """The players of a game as the page Matchups saved them: name and team by player, in the order of that page."""
+    try:
+        entry = matchups_store.read_latest(matchups_store.store_path(data_dir), matchups_store.GAME, [game_key]).get(game_key)
+    except (matchups_store.MatchupsError, OSError):
+        return {}
+    return {row["athlete_id"]: (row["athlete_name"], team["team"]) for team in entry.body["teams"].values()
+            for row in team["players"] if row.get("athlete_id")} if entry else {}
+
+
 def twins(coupon: Coupon, coupons: Iterable[Coupon]) -> list[Coupon]:
     """Coupons already saved with the same bets, stake and payout: probably the same one typed twice."""
     def bets(one: Coupon) -> set:
-        return {(leg.fixture_id, leg.game_date, leg.market, leg.side, leg.line) for leg in one.legs}
+        return {(*leg.bet, leg.line) for leg in one.legs}
 
-    return [one for one in coupons if one.key != coupon.key and bets(one) == bets(coupon)
+    return [one for one in coupons if one.key != coupon.key and not one.pair and bets(one) == bets(coupon)
             and (one.stake, one.payout) == (coupon.stake, coupon.payout)]
 
 
@@ -379,6 +475,8 @@ def leg_result(leg: Leg, scores: Scores) -> LegResult:
             return LegResult(OPEN)
         state = {"WIN": WON, "LOSS": LOST, "PUSH": PUSH}[settle(WINNER, leg.side, None, *final)]
         return LegResult(state, None, over, f"final score {leg.away} {final[1]}, {leg.home} {final[0]}")
+    if leg.market == PLAYER:
+        return _player_result(leg, scores, over)
     points = scores.points.get((leg.fixture_id, leg.market))
     if points is None:
         missing = leg.market != "full" and (leg.fixture_id, "full") in scores.points
@@ -386,6 +484,22 @@ def leg_result(leg: Leg, scores: Scores) -> LegResult:
     if points == leg.line:
         return LegResult(PUSH, points, over)
     return LegResult(WON if (points > leg.line) == (leg.side == "OVER") else LOST, points, over)
+
+
+def _player_result(leg: Leg, scores: Scores, over: datetime) -> LegResult:
+    """A player bet from the player results of the page Matchups. A player who did not play is void."""
+    played = scores.players.get(leg.game_key)
+    if played is None:
+        ended = (leg.fixture_id, "full") in scores.points
+        return LegResult(OPEN, note="the player results of this game are not stored: wait for the next Daily Update, or set the "
+                                    "result by hand" if ended else "")
+    row = played.get(leg.player["athlete_id"])
+    if row is None:
+        return LegResult(DID_NOT_PLAY, over_at=over, note=f"{leg.player['name']} did not play")
+    value = float(row[1 + TARGETS.index(leg.player["statistic"])])
+    if value == leg.line:
+        return LegResult(PUSH, value, over)
+    return LegResult(WON if (value > leg.line) == (leg.side == "OVER") else LOST, value, over)
 
 
 def automatic(coupon: Coupon, scores: Scores) -> Result:
@@ -413,7 +527,7 @@ def automatic(coupon: Coupon, scores: Scores) -> Result:
     if all(leg.state == WON for leg in legs):
         return ended(rows, WON, coupon.payout, max)
     if any(leg.state == WON for leg in legs):
-        return replace(ended(rows, ASK, None, max), note="one bet was a push or its game was cancelled: enter what the "
+        return replace(ended(rows, ASK, None, max), note="one bet was a push or void, or its game was cancelled: enter what the "
                                                          "bookmaker paid")
     return ended(rows, REFUNDED, coupon.stake, max)
 

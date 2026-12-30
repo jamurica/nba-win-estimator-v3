@@ -377,6 +377,30 @@ def test_a_bet_on_the_winner_is_in_the_money_and_in_no_rate_or_simulation(world)
     assert again.middle - first.middle == pytest.approx(shown.balance - before.balance, abs=1)
 
 
+def test_player_bets_and_pairs_share_the_balance_and_stand_apart(world):
+    money = _many(world, 40, wins=20)
+    money.pay("m", 1000, at("2026-11-01"))
+    before, day = money.on("2026-12-10"), "2026-12-10"
+    who = {"athlete_id": "p1", "name": "A. Player", "team": "BOS", "statistic": "PTS"}
+    leg = world.leg(139, day)
+    money.coupon("test", [replace(leg, market="player", line=20.5, player=who)], 100, 900, placed=at(day, "18:00"))
+    money.result("test", WON, day, at(day, "23:30"))
+    price = {"bookmaker": "B", "odds": 2.1, "taxed": False}
+    made = coupons.make_pair("t", [(leg, 5000, 10500, price), (replace(leg, side="UNDER"), 5000, 10500, price)], scores=world.scores,
+                             now=at(day, "18:00"))
+    money.save([Change(bets_store.COUPON, one.key, one.body()) for one in made], at(day, "18:00"))
+    shown = money.on(day)
+    kinds = {kind.name: kind for kind in portfolio.kinds(shown.coupons)}
+    assert (kinds[coupons.PLAYERS].count, kinds[coupons.PLAYERS].profit) == (1, 80_000)
+    pairs = kinds[coupons.PAIR]
+    assert (pairs.count, pairs.settled, pairs.staked, pairs.profit) == (1, 1, 10_000, 500)
+    assert sum(kind.profit for kind in kinds.values()) == shown.profit and shown.balance == before.balance + 80_500
+    assert portfolio.compare(shown.coupons, (), EVEN) == portfolio.compare(before.coupons, (), EVEN)
+    assert portfolio.tally(portfolio.proven(shown.coupons)) == portfolio.tally(before.coupons)
+    first, again = portfolio.season_range(before, EVEN), portfolio.season_range(shown, EVEN)
+    assert (again.coupons, again.recent) == (first.coupons, first.recent)
+
+
 def test_there_is_no_verdict_below_100_settled_coupons(world):
     money = _many(world, 99, wins=99)
     shown = money.now(at("2027-05-01"))
