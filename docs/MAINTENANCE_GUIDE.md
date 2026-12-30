@@ -17,7 +17,8 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Read the evening list: it names only what is still missing | Today, Operations | – |
 | ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
 | ☐ | Check the slate banner and that no row says *Stale* | Today | – |
-| ☐ | Enter the total lines, Q1 lines and the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
+| ☐ | Fetch tonight's lines and save them for all games, or type them | Inputs | – |
+| ☐ | Mark the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
 | ☐ | Only while the automatic closing lines are off or failed: after tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
 | ☐ | If you bet: record every coupon you placed, winners and losers alike | My bets | – |
@@ -63,12 +64,14 @@ The full routine, with screenshots, is in the app guide: [The daily routine](USE
 
 1. Start the app with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Operations → Daily Update** for today. The run panel ends with a status line such as `Success | 8 upcoming, …`.
-3. **Inputs**, game by game: mark who is *Out* or *Uncertain*, tick **Absences checked** for each team, enter the total line and Q1 lines, **Save and next**. GTD, Questionable and Doubtful all mean *Uncertain*.
-4. **Import now**. *Not imported yet* should be empty afterwards.
-5. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
-6. Closing lines: with the [automatic step](#the-closing-line-source) on, Daily Update fetches them. Otherwise enter them after tipoff and **Import now** again. You have 7 days.
-7. **Matchups**, if you want the players: the forecasts are saved by Daily Update and again by **Import now**.
-8. Next day, Daily Update settles yesterday's games. Anything without a result appears on **Results**.
+3. **Inputs → Fetch tonight's lines**, look at them, **Save these lines for all games**. Without a bookmaker in Settings, type the lines in the next step.
+4. **Inputs**, game by game: mark who is *Out* or *Uncertain*, tick **Absences checked** for each team, enter the lines that were not fetched, **Save and next**. GTD, Questionable and Doubtful all mean *Uncertain*.
+5. **Import now**. *Not imported yet* should be empty afterwards.
+6. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
+7. **My bets**, if you bet. Prices older than 10 minutes ask for a new fetch, and a fresh look at the bookmaker comes right before every bet.
+8. Closing lines: with the [automatic step](#the-closing-line-source) on, Daily Update fetches them. Otherwise enter them after tipoff and **Import now** again. You have 7 days.
+9. **Matchups**, if you want the players: the forecasts are saved by Daily Update and again by **Import now**.
+10. Next day, Daily Update settles yesterday's games. Anything without a result appears on **Results**.
 
 What the status of a run means:
 
@@ -354,7 +357,7 @@ The step is off until you switch it on. What you do once:
 
 1. Create a free account at <https://oddspapi.io> and copy the key.
 2. Save it as a Windows user variable. In PowerShell: `[Environment]::SetEnvironmentVariable('ODDSPAPI_API_KEY', (Read-Host 'Key'), 'User')`. Then close the app and start it again.
-3. Operations → Maintenance → **Check Closing Line Source**. It uses 3 requests of the month and says what it found. Compare the total of its example game with another page: it is the last one before the planned start, overtime included.
+3. Operations → Maintenance → **Check Closing Line Source**. It uses about 7 requests of the month and says what it found, and which bookmakers your plan allows: each one is asked once. Run it once more after the update to v5.9.0, because earlier checks did not test the plan. Compare the total of its example game with another page: it is the last one before the planned start, overtime included.
 4. Settings → **Closing lines by themselves**: your own bookmaker if you like, the switch, Save. Only bookmakers that the last check found are offered. Betclic is not covered, which changes nothing for the reading: it always uses Pinnacle.
 
 What to know:
@@ -364,6 +367,7 @@ What to know:
 - A game is asked for on at most three days, within 7 days of its tipoff. Then the status line of the update names it once, and you can still type its lines. When the source lists no finished NBA game at all, the update says so and no game loses a day.
 - A failed check names the question that failed: the account, the bookmakers, the markets, the games or the price history. For the price history it tries up to three games.
 - If a later check does not pass, the step is off until a check passes again. The start date and the stored lines stay.
+- A bookmaker that the plan refuses (error 403) costs only its own line: the program asks again for Pinnacle alone.
 - **Never** change the reference bookmaker because of a result. It is fixed in the code (`REFERENCE` in `odds_source.py`), and another one is a methodology decision. [Closing lines from a source](METHODOLOGY.md#closing-lines-from-a-source)
 
 ## 5. Season calendar
@@ -621,6 +625,17 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.9.0 to v5.8.0
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.8.0 (`55945c4`), and start the app again. The journal, the models and every file keep their format. While v5.8.0 runs:
+
+- your saved lines and odds are there and count as before. It does not show where they came from;
+- nothing is fetched before the games, and the stored fetches wait untouched in `data/market/market.sqlite3`. Its **9 Backup Database** copies them, because it copies the whole file;
+- if *STS* stands in *Closing lines by themselves*, choose another bookmaker or *None* first: there the refusal stops the whole step;
+- the gap to Pinnacle does not count on My bets, and a Pinnacle line that you type there counts as any other second bookmaker's.
+
+To return: close the app, `git switch main`.
+
 ### Going back from v5.8.0 to v5.7.1
 
 Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.7.1 (`8844c7a`), and start the app again. The journal, the models and every file keep their format. v5.7.1 does not read `data/season`, leaves it as it is and does not copy it in **9 Backup Database**, so copy that folder yourself first. While it runs:
@@ -773,7 +788,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline*, a tick when results were corrected | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
-| – | Check Closing Line Source | `odds-check` | Asks OddsPapi whether it has the finished games, tipoff times, markets and bookmakers the program needs; writes nothing to the journal | 3 counted requests to OddsPapi | A few seconds | One click | Before the automatic step is switched on, and when it keeps failing |
+| – | Check Closing Line Source | `odds-check` | Asks OddsPapi whether it has the finished games, tipoff times, markets and bookmakers the program needs; asks once for each bookmaker whether the plan allows it; writes nothing to the journal | About 7 counted requests to OddsPapi | Under a minute | One click | Before the automatic step is switched on, when it keeps failing, and when your plan changes |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
 
 "Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd`; Full Data Refresh asks for FULL in the console.
@@ -793,7 +808,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings. Append-only: a correction is a new revision. Written only by the app's pages My bets and Settings, never by an operation. Private; made with the first thing you save |
 | `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. It grows by about 30 KB for each saved version of a game, so to some tens of MB in a season. Written by Daily Update, by Import Q1 Inputs and by the page |
 | `data/matchups/model/` | The player model of the season, `player-model-<season>-*.npz`, and its unfinished steps while it is being built. It can be built again from the box scores |
-| `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
+| `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date; from v5.9.0 also every line the bookmakers showed at your fetches before the games, in the table `quotes`. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
 | `data/season/season.sqlite3` | Season in View: the simulation of each NBA date, the real end of a season, and the parts of the M5b forecasts for *Why this forecast*. Append-only. About 10 to 25 KB per date. Written by Daily Update only. A date that was never saved is not made up later |
 | `outputs/week_<first>_to_<last>.md` | A week in review you saved. It holds your own coupons, so keep it private. A second file of the same week gets a number |
 | `data/exports/current/winner_evaluation.csv`, `winner_games.csv`, `rare_evaluation.csv`, `rare_cases.csv`, `season_players.csv`, `games_ahead.csv` | The winner test, the rare situations, the players of the season by team and the next dates with games. From v5.7.0 |
@@ -839,6 +854,10 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
 | Closing lines by themselves | Fetch closing lines in Daily Update | Off | On only after the check has passed. Kept in the market file |
 | Closing lines by themselves | Your own bookmaker | None | None, and those of STS, Superbet and Fortuna that the last check found. A description only |
+| Lines before the games | My lines come from | Typed by hand | Typed by hand, and Fortuna or Superbet when the plan allows them. Kept in the market file |
+| Lines before the games | A further bookmaker | None | The other one of the two |
+| Lines before the games | Bookmaker of the lines I type | Betclic | Any name |
+| Lines before the games | Bookmakers that take 12% tax | None | Those above |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
@@ -867,6 +886,8 @@ New line revisions store the odds and thresholds in force when they are imported
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Start as Out after missed games | From 2 games in a row; 1 is only a mark |
 | PASS after a long absence | At least 24 minutes per game over the last 10 appearances before an absence of 10 games or more; otherwise a note |
+| Lines before the games | On a click only; one request per bookmaker, and one for the list of games of a date; a second click within 3 minutes uses the stored answer; 50 requests a month in reserve |
+| My bets, Pinnacle | Chances compared at the same line; two thirds of *t* for a side, all of *t* and at least one half against it; *t* starts at 0.5 and can only fall; both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1; prices older than 10 minutes ask for a new fetch |
 | Line radar | From 1.5 points between your line and the market line, at most 10 minutes apart; both checked from 3 points |
 | Odds pair to look at again | Implied chances that add up to less than 1.00 or more than 1.15 |
 | Winner test | Rows EV > 0 and EV ≥ 10%; Clean and Check apart; no conclusion below 300 games each |
@@ -876,7 +897,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Season in View | 10,000 simulations once per NBA date, 4,000 for the games of tonight; at most 20 s per Daily Update; the share of games won with 8 games of a .500 team added |
 | Team trends | Shares and averages from 10 games with a line; the last 10 games |
 | Blowout from the handicap | Used whenever a handicap is typed; constants in `handicap_blowout.py`, fitted on 2023–24 to 2025–26; refit after a season by a new dated section of the protocol |
-| Arbitrage | Profit after rounding, step 1 PLN; a warning when the two odds were typed more than 10 minutes apart |
+| Arbitrage | Profit after rounding, step 1 PLN; a warning when the two odds were typed more than 10 minutes apart. The list of pairs holds only prices at most 10 minutes apart, never Pinnacle |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 
 ## 9. What the notes in the app mean

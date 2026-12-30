@@ -52,7 +52,7 @@ def test_settings_offers_only_the_bookmakers_that_the_check_found(app_dir):  # n
     market_store.save(_path(app_dir), [market_store.setting_change(entries, odds_step.OWN_BOOK, "sts-pl")], now=NOW)
     app = _open("settings")
     assert app.selectbox(key="setting_closing_book").options == ["None", "STS"] and app.selectbox(key="setting_closing_book").value == ""
-    assert "Betclic is not covered" in _texts(app) and any("*sts-pl* was not found" in item.value for item in app.warning)
+    assert "Betclic is not covered" in _texts(app) and any("*sts-pl* was not allowed" in item.value for item in app.warning)
     _button(app, SAVE).click().run()
     assert not app.exception and market_store.setting(market_store.read(_path(app_dir)), odds_step.OWN_BOOK) == ""
 
