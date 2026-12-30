@@ -282,6 +282,27 @@ The share of games by size of the handicap, how often the favourite covered, and
 
 **Suspicion check.** A gain above 0.05 in log loss against the league's share is examined before it is reported.
 
+### Result
+
+`develop` on 2026-12-30, repeated without a difference after the review; 2025-26 scored once on the same day. *N* = 3 seasons.
+
+Difference of log loss, handicap minus the comparison, with the 95% interval:
+
+| Event | against the league's share, 2022-23 to 2024-25 | against our present chance | 2025-26, league / ours |
+|---|---|---|---|
+| favourite by 15 or more | −0.028 [−0.040, −0.018] | −0.014 [−0.022, −0.008] | −0.048 / −0.028 |
+| favourite by 20 or more | −0.027 [−0.039, −0.018] | −0.015 [−0.021, −0.010] | −0.039 / −0.027 |
+| any team by 15 or more | −0.010 [−0.019, −0.003] | −0.006 [−0.011, −0.001] | −0.027 / −0.012 |
+| any team by 20 or more | −0.015 [−0.024, −0.008] | −0.009 [−0.014, −0.005] | −0.026 / −0.014 |
+
+**Both limits pass, and 2025-26 agrees: the page uses the typed handicap.**
+
+- **Level.** On 3,673 games of the decision seasons the mean chance was too high: 27.4% against 24.5% real for the favourite by 15 (real minus predicted −2.9 points, −4.0 to −1.7) and 16.9% against 15.4% by 20 (−1.6, −2.6 to −0.6). On 1,222 games of 2025-26 it was right: 29.7% and 29.6%, 18.9% and 19.1%. The page says so.
+- **Our larger margin.** Coefficient of the difference beside the handicap, 744 games: −0.145 (−0.363 to +0.026) for 15 and −0.169 (−0.422 to +0.036) for 20. In 2025-26, 314 games: −0.053 (−0.155 to +0.031) and −0.038 (−0.238 to +0.108). No sign that it adds something, so it is shown as a fact.
+- **Described**, 2007-08 to 2025-26, 22,678 games: a handicap of 12.5 to 15 was won by 15 or more in 43.7% and by 20 or more in 28.7%, and covered in 48.4%; from 15.5 to 18 in 57.5% and 41.5%; up to 3 points in 14.3% and 7.2%. Of 38 games with 19.5 or more, 12 were in 2025-26. The first check counted from 2008-09 and in another way, so its numbers differ a little.
+- **Rarity.** 12.5 or more: 8.1% of all games, 14.1% in the last three seasons. The page shows both.
+- Constants for 2026-27, from 2023-24 to 2025-26 (3,673 games): *a* = −1.406, *b* = 1.185, *s* = 13.63, in `handicap_blowout.py`.
+
 ```powershell
 python -m nba_win_estimator.blowout_study develop --data-dir <copy of data> --margins <folder with G_k files> --output <new directory>
 python -m nba_win_estimator.blowout_study holdout --data-dir <copy of data> --margins <folder with G_k files> --freeze <develop output>/freeze.json --output <new directory>

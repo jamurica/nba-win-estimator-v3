@@ -47,8 +47,10 @@ def pick(app, label, value):
 
 def test_the_page_shows_the_game_the_positions_and_a_player(monkeypatch, folder):
     app = opened(monkeypatch, folder)
-    assert [m.label for m in app.metric] == ["Our margin", "Won by 15 or more", "Won by 20 or more"]
-    assert app.metric[0].value.startswith(("DEN by", "DAL by"))
+    assert [m.label for m in app.metric] == ["Handicap", "DEN wins by 15 or more", "DEN wins by 20 or more", "Our margin"]
+    assert app.metric[0].value == "DEN \u22124.5" and app.metric[3].value.startswith(("DEN by", "DAL by"))
+    assert "A handicap of \u22124.5 or more: 65% of games since 2007-08" in texts(app)
+    assert "no reason to bet on or against the favourite" in texts(app)
     away, home = app.dataframe[0].value, app.dataframe[1].value
     assert list(away["Position"]) == ["Guards", "Forwards", "Centres", "Whole team"] and list(away.columns[1:]) == [
         "PTS", "REB", "AST", "3PM"]
@@ -213,6 +215,9 @@ def test_the_sentences_of_a_range_and_a_share():
     assert "No range" not in matchups_rows.range_text({"forecast": {"statistics": statistics}})
     statistics["AST"] = {}
     assert "No range for assists" in matchups_rows.range_text({"forecast": {"statistics": statistics}})
-    assert "15 or more and by 20 or more" in matchups_rows.league_text(["15", "20"])
+    shares = {limit: {"chance": 0.2, "league": 0.2, "ours": False} for limit in ("15", "20")}
+    assert "20 or more would be" not in matchups_rows.league_text(shares)
+    shares["20"] = {"chance": 0.31, "league": 0.2, "ours": True}
+    assert "20 or more would be 31%" in matchups_rows.league_text(shares)
     assert matchups_rows.percent(0.041) == "+4%" and matchups_rows.percent(-0.001) == "0%"
     assert timedelta(0) == AS_OF - AS_OF

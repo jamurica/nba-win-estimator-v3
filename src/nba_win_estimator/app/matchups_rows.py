@@ -3,6 +3,7 @@ formats. It does not import Streamlit."""
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from .. import handicap_blowout
 from ..matchups_data import TARGETS
 from ..player_status import LONG_ABSENCE, OUT, UNCERTAIN
 
@@ -10,6 +11,7 @@ LABELS = {"PTS": "Points", "REB": "Rebounds", "AST": "Assists", "3PM": "Threes m
 SHORT = {"PTS": "PTS", "REB": "REB", "AST": "AST", "3PM": "3PM", "STOCKS": "STL + BLK"}
 GROUPS = {"G": "Guards", "F": "Forwards", "C": "Centres"}
 WHOLE = "Whole team"
+COMMON = 0.25  # A handicap at least this common is given as a share, a rarer one as 1 game in so many.
 TABLE_TARGETS = TARGETS[:4]
 MOVED = {
     "minutes": "Minutes: more or fewer than usual lately", "form": "Form: his recent rate per minute",
@@ -59,11 +61,51 @@ def margin_text(game: Mapping) -> str:
     return f"{game['home_team_id'] if margin > 0 else game['away_team_id']} by {abs(margin):.1f}"
 
 
-def league_text(limits: Sequence[str]) -> str:
-    """Why some chances are the same for every game."""
-    names = " and by ".join(f"{limit} or more" for limit in limits)
-    verb = "chances did" if len(limits) > 1 else "chance did"
-    return f"Our {verb} not pass the test for a win by {names}, so the league's share is shown. It is the same for every game."
+def league_text(chances: Mapping[str, Mapping]) -> str:
+    """Why both chances are the same for every game."""
+    text = ("No handicap is typed for this game, so both chances are the league's share since 2018-19, for either team. They "
+            "are the same for every game. Type the handicap on the Inputs page to see chances for this game.")
+    if chances["20"]["ours"]:
+        text += (f" From our own margin, 20 or more would be {chances['20']['chance']:.0%}. It is not shown above, because our "
+                 "margin did not pass its test for 15 or more, and two methods side by side do not fit together.")
+    return text
+
+
+def handicap_text(game: Mapping, typed: handicap_blowout.Typed) -> str:
+    """The favourite with its handicap, for example DEN −12.5."""
+    if typed.side is None:
+        return "Even"
+    return f"{game[f'{typed.side}_team_id']} \u2212{typed.size:.1f}"
+
+
+def rare_text(typed: handicap_blowout.Typed) -> str:
+    if typed.side is None:
+        return ""
+    every = handicap_blowout.share_of(handicap_blowout.ALL_SEASONS, typed.size)
+    lately = handicap_blowout.share_of(handicap_blowout.LAST_SEASONS, typed.size)
+    if every is None or lately is None:
+        return f"A handicap of \u2212{typed.size:.1f} or more: less than 1 game in 2,000 since 2007-08."
+    often, now = (f"{share:.0%} of games" if share >= COMMON else f"about 1 game in {1 / share:.0f}" for share in (every, lately))
+    return f"A handicap of \u2212{typed.size:.1f} or more: {often} since 2007-08, {now} in the last three seasons."
+
+
+def beside_text(game: Mapping, typed: handicap_blowout.Typed) -> str:
+    """Our margin beside the handicap, as a fact."""
+    margin = game.get("margin")
+    if margin is None or typed.side is None:
+        return ""
+    ours = margin if typed.side == "home" else -margin
+    gap = round(ours - typed.size, 1) + 0.0
+    size = "the same as the handicap" if not gap else f"{abs(gap):.1f} points {'more' if gap > 0 else 'less'} than the handicap"
+    return (f"For {game[f'{typed.side}_team_id']} our margin is {size}. The chances do not use it: in the study there was no "
+            "sign that a larger margin of ours adds anything beside the handicap.")
+
+
+HANDICAP_NOTE = (
+    "Both chances come from the handicap alone, fitted on 2023-24 to 2025-26. On 2022-23 to 2024-25 this method was 2 to 3 "
+    "percentage points too high on average, and about right in 2025-26. **A big handicap is no reason to bet on or against the "
+    "favourite:** favourites of 12.5 to 15 points covered in 48.4% of games since 2007-08."
+)
 
 
 def position_rows(team: Mapping) -> list[dict]:
