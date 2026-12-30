@@ -10,7 +10,6 @@ missing. Injuries, trades and rest are in none of this.
 
 from __future__ import annotations
 
-import sqlite3
 import time
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
@@ -21,7 +20,13 @@ from pathlib import Path
 import numpy as np
 
 from . import season_store
-from .current_data import CALENDARS, NEUTRAL_GAMES, SUPPORTED_SEASON, SeasonCalendar
+from .current_data import (
+    CALENDARS,
+    NEUTRAL_GAMES,
+    SCHEDULE_EXCEPTIONS,
+    SUPPORTED_SEASON,
+    SeasonCalendar,
+)
 from .data import Game
 from .season_rules import (
     DIRECT,
@@ -114,12 +119,41 @@ def read_schedule(data_dir: Path, season: int) -> tuple[list[Planned], str]:
     except (OSError, ValueError, KeyError) as error:
         raise ScheduleError(f"The season schedule is not in the local data ({error})") from error
     calendar, found = CALENDARS[season], []
+    called_off = _postponed(source._snapshot_path(root, asset["sha256"], source._asset_name("schedule", season)))
     for number, row in rows.items():
         home, away, day = (source.ESPN_TEAMS.get(row["home_id"]), source.ESPN_TEAMS.get(row["away_id"]), row["game_date"])
         if home and away and isinstance(day, date) and calendar.opening_day <= day <= calendar.regular_end \
-                and day != calendar.cup_final:
+                and day != calendar.cup_final and (day, frozenset((home, away))) not in SCHEDULE_EXCEPTIONS:
             found.append(Planned(number, season, day, home, away, (day, frozenset((home, away))) in NEUTRAL_GAMES))
+    found = without_replaced(found, called_off)
     return sorted(found, key=lambda game: (game.game_date, game.game_id)), str(asset.get("extracted_at_utc") or "")
+
+
+def _postponed(path: Path) -> set[str]:
+    """The numbers of the games that the schedule file calls postponed or cancelled."""
+    import duckdb
+
+    try:
+        with duckdb.connect(":memory:") as connection:
+            return {str(number) for number, in connection.execute(
+                "SELECT game_id FROM read_parquet(?) WHERE status_type_name IN ('STATUS_POSTPONED', 'STATUS_CANCELED')", [str(path)]).fetchall()}
+    except duckdb.Error:  # A file without the column: every row counts as planned.
+        return set()
+
+
+def without_replaced(planned: Iterable[Planned], called_off: Iterable[str]) -> list[Planned]:
+    """The schedule without the postponed rows that already have a new game. The source keeps the old row and gives the
+    new game another number, so both teams then have one game too many. Without a new date the old row stays."""
+    planned, called_off = list(planned), set(called_off)
+    count = Counter(team for game in planned for team in (game.home_team_id, game.away_team_id))
+    kept = []
+    for game in planned:
+        pair = (game.home_team_id, game.away_team_id)
+        if game.game_id in called_off and all(count[team] > GAMES for team in pair):
+            count.subtract(pair)
+        else:
+            kept.append(game)
+    return kept
 
 
 def rest_of(planned: Iterable[Planned], played: Iterable[Game], day: date) -> Rest:
@@ -349,15 +383,18 @@ def _save_parts(data_dir: Path, history: Sequence[Game], season: int, day: date,
 
 
 def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: datetime | None = None,
-                season: int = SUPPORTED_SEASON, budget: float = BUDGET) -> dict:
-    """Save the chances of ``day`` once, and the real end when it is known. Returns fields for the status; never raises."""
+                season: int = SUPPORTED_SEASON, budget: float = BUDGET, complete: bool = True) -> dict:
+    """Save the chances of ``day`` once, and the real end when it is known. Returns fields for the status; never raises.
+
+    ``complete`` is False while results of earlier games are pending: a date is saved once, so it waits for them.
+    """
     started = time.monotonic()
     status: dict = {}
     try:
         now = now or datetime.now(UTC)
         path = season_store.store_path(data_dir)
         changes = []
-        if in_season(day, season) and not season_store.has(path, DAY, season_store.day_key(season, day)):
+        if complete and in_season(day, season) and not season_store.has(path, DAY, season_store.day_key(season, day)):
             planned, read_at = read_schedule(data_dir, season)
             body = day_body(history, planned, season, day, read_at=read_at, deadline=started + budget)
             changes.append((DAY, season_store.day_key(season, day), body))
@@ -366,11 +403,11 @@ def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: date
         season_store.save(path, changes, now=now)
         if any(kind == DAY for kind, _, _ in changes):
             status["season_view"] = f"Season in View saved for {day}"
-    except (ValueError, KeyError, IndexError, TypeError, ArithmeticError, OSError, sqlite3.Error, MemoryError) as error:
+    except Exception as error:  # An addition: it must never cost the update.
         status["season_error"] = f"Season in View was not updated. {error}"
     try:
         _save_parts(data_dir, history, season, day, now)
-    except (ValueError, KeyError, IndexError, TypeError, ArithmeticError, OSError, sqlite3.Error) as error:
+    except Exception as error:
         status.setdefault("season_error", f"The parts of the M5b forecasts were not saved. {error}")
     status["season_view_seconds"] = round(time.monotonic() - started, 1)
     return status

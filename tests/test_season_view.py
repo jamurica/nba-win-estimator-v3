@@ -147,12 +147,12 @@ def test_the_games_of_tonight_change_a_chance_in_the_right_direction(league):
 # --- The step ------------------------------------------------------------------------------------------------------
 
 
-def _step(tmp_path, league, monkeypatch, day=DAY, planned=None):
+def _step(tmp_path, league, monkeypatch, day=DAY, planned=None, **more):
     before, own, plan = league
     monkeypatch.setattr(season_view, "read_schedule", lambda *_: (plan if planned is None else planned, ""))
     monkeypatch.setattr(season_view, "SIMULATIONS", 200)
     monkeypatch.setattr(season_view, "day_body", lambda *args, **options: _small(*args, **options))
-    return season_view.season_step(tmp_path, [*before, *own], day=day, now=NOW, season=SEASON)
+    return season_view.season_step(tmp_path, [*before, *own], day=day, now=NOW, season=SEASON, **more)
 
 
 _real = season_view.day_body
@@ -170,6 +170,34 @@ def test_a_date_is_saved_once_and_a_second_run_changes_nothing(tmp_path, league,
     assert "season_view" not in _step(tmp_path, league, monkeypatch) and path.read_bytes() == saved
     _step(tmp_path, league, monkeypatch, day=DAY + timedelta(days=1))
     assert list(season_store.read(path, season_store.DAY)) == [season_store.day_key(SEASON, DAY + timedelta(days=i)) for i in (0, 1)]
+
+
+def test_a_date_waits_for_the_results_of_the_night_before(tmp_path, league, monkeypatch):
+    path = season_store.store_path(tmp_path)
+    status = _step(tmp_path, league, monkeypatch, complete=False)
+    assert "season_view" not in status and "season_error" not in status and season_store.read(path, season_store.DAY) == {}
+    assert _step(tmp_path, league, monkeypatch)["season_view"] == f"Season in View saved for {DAY}"
+
+
+@pytest.mark.parametrize("error", [RuntimeError, AttributeError, MemoryError])
+def test_no_kind_of_failure_reaches_the_update(tmp_path, league, monkeypatch, error):
+    def broken(*_, **__):
+        raise error("broken")
+
+    monkeypatch.setattr(season_view, "read_schedule", broken)
+    monkeypatch.setattr(season_view, "_save_parts", broken)
+    assert "broken" in season_view.season_step(tmp_path, league[0] + league[1], day=DAY, now=NOW, season=SEASON)["season_error"]
+
+
+def test_a_postponed_game_with_a_new_date_counts_once(league):
+    _, own, plan = league
+    old, other = plan[-1], next(game for game in plan if not {game.home_team_id, game.away_team_id} & {plan[-1].home_team_id, plan[-1].away_team_id})
+    new = replace(old, game_id="999999", game_date=old.game_date + timedelta(days=2))
+    with pytest.raises(season_view.ScheduleError, match="more than 82"):
+        season_view.rest_of([*plan, new], own, DAY)
+    called_off = {old.game_id, other.game_id}  # The other one has no new date yet, so it stays.
+    assert season_view.without_replaced([*plan, new], called_off) == [*(game for game in plan if game is not old), new]
+    assert season_view.without_replaced(plan, called_off) == list(plan)
 
 
 def test_a_failure_becomes_one_sentence_and_never_an_error(tmp_path, league, monkeypatch):

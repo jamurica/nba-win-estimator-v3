@@ -755,7 +755,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 
 | # | Operation | Code | What it does | API | Typical duration | Start | When |
 |---:|---|---|---|---|---|---|---|
-| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared. When switched on, it then fetches closing lines from OddsPapi. Last it simulates the rest of the season, once per NBA date | About 1 request, and about 1 counted request to OddsPapi | 10–25 s, and about 3–6 s for the first run of a date | One click, today or tomorrow | Every day |
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared. When switched on, it then fetches closing lines from OddsPapi. Last it simulates the rest of the season, once per NBA date | About 1 request, and about 1 counted request to OddsPapi | 10–25 s, and about 3–6 s for the first complete run of a date | One click, today or tomorrow | Every day |
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |

@@ -110,7 +110,8 @@ else:
                 formats={"line": ui.POINTS, "points": "%.0f", "distance": ui.SIGNED}, key="trends_recent",
                 alt=f"The last ten lines of {team}")
     st.caption(f"{show.LUCK} Below {team_trends.MINIMUM} games with a line there are counts only. A line is your last valid one before tipoff. "
-               "Where you have none it is the closing line of the reference bookmaker, and the column Lines says how many.")
+               "Where you have none it is the closing line of the reference bookmaker, if Daily Update fetched it, and the column Lines says how "
+               "many. A game without any line of yours is not counted: Daily Update does not ask for its lines.")
 
 st.markdown("#### Points without any line")
 games, by_quarter = season_facts.played(current, today)

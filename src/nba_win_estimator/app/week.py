@@ -14,6 +14,7 @@ from pathlib import Path
 from .. import closing_lines
 from ..current_data import utc_datetime
 from ..forecast_ledger import CLOSING_MARKETS
+from ..matchups_lines import MOVED, VOID
 from ..player_status import OUT
 from ..team_trends import Played
 from . import coupons as coupon_rules
@@ -38,6 +39,7 @@ LATE = timedelta(hours=24)  # A result first seen this long after tipoff came la
 OUT_NAMES = 6  # At most this many names per team.
 ERRORS = (("market_journal", "", "ensemble_total", "final_total", "full"), ("q1_journal", "total_", "total_forecast", "total_actual", "q1_total"),
           ("q1_journal", "home_", "home_forecast", "home_actual", "q1_home"), ("q1_journal", "away_", "away_forecast", "away_actual", "q1_away"))
+LABELS = {label: market for market, label in closing_lines.MARKET_LABELS.items()}  # Of clv_lines.csv.
 CLOSING_TITLES = {"total": "total", "q1_total": "Q1 total", "q1_home": "Q1 home", "q1_away": "Q1 away"}
 WARNING = "This week shows what happened and what is still missing. It is far too short to judge the model: that needs hundreds of games."
 
@@ -193,25 +195,25 @@ def _closing(sources: Sources, week: Week, now: datetime) -> tuple[list[tuple[st
     """The closing lines of my priced lines: how many there are, which are missing, and which are too late."""
     counts = {market: [0, 0] for market in CLOSING_MARKETS}
     todo, late = [], 0
-    for row in sources.rows.get("closing_fixtures", ()):
-        if row.get("game_date") not in week or not row.get("tipoff_utc") or row.get("fixture_state") in OFF_STATES:
+    open_games: dict[tuple[str, str], list[str]] = {}
+    # Every priced line, also of old weeks. The list of games for typing holds only the last seven days.
+    for row in sources.rows.get("clv_lines", ()):
+        game, market = sources.book.fixtures.get(row.get("fixture_id")), LABELS.get(row.get("market"))
+        if row.get("game_date") not in week or market is None or game is None or game.game_date != row["game_date"] \
+                or game.tipoff is None or game.state in OFF_STATES:
             continue
-        tipoff, missing = utc_datetime(row["tipoff_utc"]), []
-        for market in CLOSING_MARKETS:
-            if _number(row.get(f"{market}_line")) is None:
-                continue
-            counts[market][0] += 1
-            if _number(row.get(f"closing_{market}")) is not None:
-                counts[market][1] += 1
+        counts[market][0] += 1
+        if _number(row.get("closing_line")) is not None:
+            counts[market][1] += 1
+        elif now >= game.tipoff:
+            if closing_lines.window_error(game.tipoff, now):
+                late += 1
             else:
-                missing.append(CLOSING_TITLES[market])
-        if not missing or now < tipoff:
-            continue
-        if closing_lines.window_error(tipoff, now):
-            late += len(missing)
-        else:
-            todo.append(Open(f"{day_text(row['game_date'])}, {row['away_team_id']} @ {row['home_team_id']}: closing {', '.join(missing)}",
-                             _days_left(tipoff, now)))
+                open_games.setdefault((game.game_date, game.fixture_id), []).append(market)
+    for (day, fixture_id), markets in sorted(open_games.items()):
+        game = sources.book.fixtures[fixture_id]
+        names = ", ".join(CLOSING_TITLES[market] for market in CLOSING_MARKETS if market in markets)
+        todo.append(Open(f"{day_text(day)}, {game.away} @ {game.home}: closing {names}", _days_left(game.tipoff, now)))
     gone = [f"{plural(late, 'closing line')}: more than 7 days have passed since tipoff"] if late else []
     return [(CLOSING_TITLES[market], *values) for market, values in counts.items() if values[0]], todo, gone
 
@@ -243,7 +245,8 @@ def review(sources: Sources, week: Week, now: datetime) -> Review:
     mine = [one for one in sources.coupons if one.coupon.night.isoformat() in week]
     closing, todo, gone = _closing(sources, week, now)
     for row in sources.player_lines:
-        if row["game_date"] not in week or row["closing"] is not None or now < (tipoff := utc_datetime(row["tipoff_utc"])):
+        if row["game_date"] not in week or row["closing"] is not None or row.get("real") in (VOID, MOVED) \
+                or now < (tipoff := utc_datetime(row["tipoff_utc"])):
             continue
         if closing_lines.window_error(tipoff, now) is None:
             todo.append(Open(f"{day_text(row['game_date'])}, {row['athlete_name']}: closing player line", _days_left(tipoff, now)))

@@ -598,7 +598,7 @@ def _week() -> None:
     except matchups_store.MatchupsError:
         saved_games = ()
     found = week.review(week.Sources(
-        book, {key: list(rows(key)) for key in ("market_journal", "q1_journal", "results_queue", "closing_fixtures")}, settled,
+        book, {key: list(rows(key)) for key in ("market_journal", "q1_journal", "results_queue", "clv_lines")}, settled,
         [] if current.demo else season_facts.played(current, chosen.last)[0], week.out_players(saved_games), _player_lines()), chosen, now)
     st.caption("The filters, the stakes and the strategy above do not change this tab.")
     if found.empty:

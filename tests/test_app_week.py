@@ -8,6 +8,7 @@ from bets_world import Bets, World, at
 from nba_win_estimator.app import coupons, summary, week
 from nba_win_estimator.app.summary import Book, Fixture
 from nba_win_estimator.app.week import Sources, week_of
+from nba_win_estimator.matchups_lines import MOVED, VOID, WAITING
 from nba_win_estimator.team_trends import Played
 
 WEEK = week_of(date(2026, 12, 23))
@@ -59,17 +60,27 @@ def test_the_five_largest_misses_carry_stored_facts_and_no_reason():
 
 
 def test_what_is_still_to_type_says_how_many_days_are_left():
-    def closing(number, day, **more):
-        return {"fixture_id": f"G{number}", "game_date": day, "home_team_id": "BOS", "away_team_id": "NYK", "tipoff_utc": f"{day}T23:00:00+00:00",
-                "fixture_state": "final", "total_line": "220.5", "q1_total_line": "55.5", "closing_q1_total": "55.5", **more}
-
-    rows = [closing(1, "2026-12-21"), closing(2, "2026-12-26"), closing(3, "2026-12-26", closing_total="221.5")]
-    found = _review({"closing_fixtures": rows})
+    days = {1: "2026-12-21", 2: "2026-12-26", 3: "2026-12-26", 4: "2026-12-26"}
+    book = Book(fixtures={f"G{i}": Fixture(f"G{i}", day, "NYK", "BOS", datetime.fromisoformat(f"{day}T23:00:00+00:00"),
+                                           "postponed" if i == 4 else "final") for i, day in days.items()})
+    rows = [{"fixture_id": f"G{i}", "game_date": day, "market": market, "line": "220.5", "closing_line": closing}
+            for i, day in days.items() for market, closing in (("Total", "221.5" if i == 3 else ""), ("Q1 total", "55.5"))]
+    found = _review({"clv_lines": rows}, book=book)
     assert found.closing == (("total", 3, 1), ("Q1 total", 3, 3))
     assert [(one.days, week.days_text(one)) for one in found.todo] == [(0, "last day"), (5, "5 days left")]
     assert "closing total" in found.todo[0].text
-    later = _review({"closing_fixtures": rows}, now=NOW + timedelta(days=3))
-    assert len(later.todo) == 1 and later.gone == ("1 closing line: more than 7 days have passed since tipoff",)
+    late = "closing line: more than 7 days have passed since tipoff"
+    later = _review({"clv_lines": rows}, book=book, now=NOW + timedelta(days=3))
+    assert len(later.todo) == 1 and f"1 {late}" in later.gone
+    # Weeks later the counts of the week are the same, and nothing can be typed any more.
+    old = _review({"clv_lines": rows}, book=book, now=NOW + timedelta(days=40))
+    assert old.closing == found.closing and not old.todo and "2 closing lines: more than 7 days have passed since tipoff" in old.gone
+
+
+def test_only_a_player_line_that_can_have_a_closing_line_is_still_to_type():
+    lines = [{"game_date": "2026-12-26", "athlete_name": name, "closing": closing, "real": real, "tipoff_utc": "2026-12-26T23:00:00+00:00"}
+             for name, closing, real in (("A", None, 20.0), ("B", None, VOID), ("C", None, MOVED), ("D", 19.5, 20.0), ("E", None, WAITING))]
+    assert [one.text[-22:] for one in _review(player_lines=lines).todo] == ["A: closing player line", "E: closing player line"]
 
 
 def test_a_game_without_my_lines_is_named_before_tipoff_and_counted_after():

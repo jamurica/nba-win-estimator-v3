@@ -713,7 +713,8 @@ def run_pipeline(
         status.update(odds_step(data_dir, output))
     if operation == "daily":
         # The season simulation is last: its own file, once per date, and never an error for the update.
-        status.update(season_step(data_dir, history, day=day))
+        # It waits for the results that the forecasts wait for, because a date is saved only once.
+        status.update(season_step(data_dir, history, day=day, complete=fresh is not None and not reason))
     if ensemble_slate is not None:
         status.update(write_rare_views(data_dir, output))
     active = next(row for row in registry if row["is_active"])

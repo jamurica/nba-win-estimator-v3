@@ -70,7 +70,7 @@ teams = sorted(body["teams"])
 st.subheader("Tonight's games that matter for a team")
 team = st.selectbox("Team", teams, key="season_team", width=160)
 measure, games = season_rows.swings(body, team)
-if not body["tonight"]:
+if not body["tonight_games"]:
     st.caption("No game of the regular season was planned for this date.")
 elif not games:
     st.caption(f"No game of this date moves the chances of {team} by one point of a percent or more.")
@@ -99,6 +99,7 @@ else:
     rows = pd.DataFrame(season_rows.series(days, shown, value))
     rows["Date"] = pd.to_datetime(rows["Date"])
     chance = value in NAMES
+    rows["Text"] = [season_rows.percent(one) if chance else f"{one:.1f}" for one in rows["Value"]]
     look = {"domain": shown, "range": [colour for colour, _ in LOOK[:len(shown)]]}
     axis = alt.Y("Value:Q", title=MEASURES[value], scale=alt.Scale(domain=[0, 1]) if chance else alt.Scale(zero=False),
                  axis=alt.Axis(format=".0%" if chance else ".0f", tickCount=5))
@@ -109,7 +110,7 @@ else:
         strokeDash=alt.StrokeDash("Team:N", scale=alt.Scale(domain=shown, range=[dash for _, dash in LOOK[:len(shown)]]),
                                   legend=legend),
         tooltip=["Team:N", alt.Tooltip("Date:T", format="%-d %b %Y"),
-                 alt.Tooltip("Value:Q", title=MEASURES[value], format=".0%" if chance else ".1f")])
+                 alt.Tooltip("Text:N", title=MEASURES[value])])
     st.altair_chart(chart.properties(height=300), width="stretch", alt=f"{MEASURES[value]} of {', '.join(shown)} by date")
     st.caption(f"One point per saved date, from {summary.day_text(days[0]['day'])}. A date without a Daily Update has none.")
 

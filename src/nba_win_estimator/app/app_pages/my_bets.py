@@ -106,8 +106,9 @@ def _exported(key: str) -> list[dict]:
     return table.rows if ui.available(table, quiet=True) else []
 
 
-def _save(changes: Sequence[Change], notice: str, *, seen: int | None = None, unseen: bool = False, form_done: bool = False) -> None:
-    """Save all of it or nothing, and say which. ``unseen``: it would change a confirmed balance in a new way."""
+def _save(changes: Sequence[Change], notice: str, *, seen: int | None = None, unseen: bool = False, form_done: bool = False, forget: str = "") -> None:
+    """Save all of it or nothing, and say which. ``unseen``: it would change a confirmed balance in a new way.
+    ``forget`` names what a saved form no longer needs."""
     if unseen:
         st.error(UNSEEN, title="Nothing was saved")
         return
@@ -120,6 +121,8 @@ def _save(changes: Sequence[Change], notice: str, *, seen: int | None = None, un
         st.session_state[NOTICE] = notice
     if form_done:
         _new_form()
+    if forget:
+        st.session_state.pop(forget, None)
     st.rerun()
 
 
@@ -1303,9 +1306,8 @@ def _pair_save(found: arbitrage.Result, prices: Sequence[arbitrage.Price], marke
         except CouponError as error:
             ui.errors_box("The pair is not saved yet", error.errors)
             return
-        del st.session_state["arb_token"]
         _save([Change(bets_store.COUPON, one.key, one.body()) for one in made], "Both bets saved as a pair. The next Daily Update after the "
-              "game settles them.")
+              "game settles them.", forget="arb_token")
 
 
 if pairs_tab.open:

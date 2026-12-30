@@ -295,7 +295,7 @@ They are warnings only: nothing changes by itself, and the data status is not af
 
 **Teams** shows the Elo ranking on a date and the rating history of up to three teams. Below them are the **Team trends**, for all 30 teams in a table you can sort, or for one team:
 
-- **Against the lines.** Over, under and push for the full game, the Q1 total and the team's own Q1 line, and how far the points were from the line on average, for the season and the last 10. It uses your last valid line before tipoff. Where you have none it uses the closing line that Daily Update fetched, and the column *Lines* says how many of each. Below 10 games with a line there are only counts.
+- **Against the lines.** Over, under and push for the full game, the Q1 total and the team's own Q1 line, and how far the points were from the line on average, for the season and the last 10. It uses your last valid line before tipoff. Where you have none it uses the closing line that Daily Update fetched, and the column *Lines* says how many of each. Daily Update asks only for games in which you have at least one priced line, so a game without any line of yours is not counted. Below 10 games with a line there are only counts.
 - **Points without any line.** Points scored and allowed, the total, the Q1 points and the share of a team's points that fall in Q1, beside the league average. Choose all games, home or away.
 - **Our own forecast.** How far the ensemble was off in the games of each team. Above 0 the model was too low.
 
@@ -320,7 +320,7 @@ Once per NBA date **Daily Update** plays the rest of the regular season, the pla
 
 - **East and West.** The expected record with its 80% range, the expected place, and the chances of the top 6, of the play-in (places 7 to 10), of the playoffs, of the conference title and of the title. *Playoffs* counts the teams that come through the play-in too. A chance below 1% says *below 1%* and never 0.
 - **Tonight's games that matter for a team.** For the team you choose, the chance of the playoffs (or of the top 6) after each result of a game.
-- **Over time.** Up to four teams, one point per saved date. Dates without a Daily Update stay empty; they are not worked out afterwards.
+- **Over time.** Up to four teams, one point per saved date. Dates without a Daily Update stay empty; they are not worked out afterwards. A date is saved once, after all earlier results are in. An update in the morning, while last night's games are still being played, therefore saves none; a later one that day does.
 - **After the season** the page compares the saved chances with what happened.
 
 ![Season in View on the Demo data](user-guide-assets/app-season.png)
@@ -346,9 +346,9 @@ The date and the game are chosen as on Today. The page reads its own file, `data
 **The game and a blowout.** Our margin, and how often such a game ends 15 or more and 20 or more points apart, whoever wins. Where the chance comes from is written beside it:
 
 - **You typed a handicap on Inputs:** both chances come from the handicap alone, for the favourite and for any team. The page also says how rare such a handicap is and shows our own margin beside it. In a test on 2022–23 to 2024–25 and on 2025–26 the handicap was better than the league's share and than our margin, for 15 and for 20 points. A favourite of 12.5 to 15 points won by 15 or more in 44% of games and by 20 or more in 29%; a favourite of up to 3 points in 14% and 7%.
-- **You typed none:** for 20 or more the chance comes from our margin. For 15 or more that calculation did not pass its test, so the page shows the share of all games since 2018–19.
+- **You typed none:** both numbers are the share of all games since 2018–19, the same for every game. A chance of 20 or more from our margin passed its earlier test, but for 15 or more it did not, and two numbers from two methods would not fit together.
 
-When our margin is larger than the handicap, the page shows the difference as a fact and changes no chance: we found no sign that it adds something. **A big handicap is no reason to bet on or against the favourite:** favourites of 12.5 to 15 points covered it in 48.6% of games. One sentence says what a blowout does to starters: they play less and produce less, but nobody can see it well enough before the game to improve a player's forecast. So a likely blowout is information, and the numbers below do not contain it.
+When our margin is larger than the handicap, the page shows the difference as a fact and changes no chance: we found no sign that it adds something. **A big handicap is no reason to bet on or against the favourite:** favourites of 12.5 to 15 points covered it in 48.4% of games. One sentence says what a blowout does to starters: they play less and produce less, but nobody can see it well enough before the game to improve a player's forecast. So a likely blowout is information, and the numbers below do not contain it.
 
 **Positions.** For both teams, the expected change of points, rebounds, assists and made threes in percent against a normal game of that team. +4% means 4% more than usual. It holds two things: the pace of the two teams together, and what the opponent allows, compared with what his earlier opponents were expected to produce. A team that only met weak centres therefore does not look like a good defence. The study found that the opponent's record against **one position** improves no forecast, so guards, forwards and centres show the number of the whole team. A darker colour is a bigger change in either direction. The percentages for points, rebounds and threes were about right on average. For assists the real change in 2025–26 was about 1.5 times the one shown.
 
