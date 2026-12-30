@@ -176,12 +176,13 @@ def _initial(p: Mapping[str, float], columns: int) -> tuple[np.ndarray, np.ndarr
 
 
 def run_filter(p: Mapping[str, float], data: Sequence[Slate], effects: np.ndarray | None = None,
-               forecast_season: int | None = None) -> tuple[float, np.ndarray, dict[str, Forecast]]:
+               forecast_season: int | None = None, final: dict | None = None
+               ) -> tuple[float, np.ndarray, dict[str, Forecast]]:
     """Log likelihood, schedule effects and forecasts.
 
     The state is filtered for the scores and for every column of schedule facts at once, because all of them share
     the same gains. Without ``effects`` the likelihood is maximised over them; with ``effects`` they stay fixed.
-    Forecasts are collected for ``forecast_season``.
+    Forecasts are collected for ``forecast_season``. ``final`` receives the state after the last date.
     """
     from scipy.linalg import solve_triangular
 
@@ -236,6 +237,8 @@ def run_filter(p: Mapping[str, float], data: Sequence[Slate], effects: np.ndarra
     if effects is None:
         effects = np.linalg.solve(squares[1:, 1:], squares[1:, 0]) if columns > 1 else np.zeros(0)
     weights = np.concatenate([[1.0], -effects])
+    if final is not None:
+        final.update(mean=mean @ weights, covariance=cov, daily=daily, yearly=yearly, shrink=shrink, last=previous)
     likelihood = -0.5 * (logs + count * math.log(2 * math.pi) + float(weights @ squares @ weights))
     return likelihood, effects, found
 
