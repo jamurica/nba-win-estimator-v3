@@ -23,7 +23,8 @@ TIMEOUT = 10.0  # Seconds to wait for a save of another tab or for a backup.
 OWN, OTHER, CLOSE = "own", "other", "close"  # My bookmaker, the market line, closing values.
 MARK, ROSTER, FACTS = "mark", "roster", "facts"
 SETTING, DISMISSED, SOURCE, STEP = "setting", "dismissed", "source", "step"
-KINDS = (OWN, OTHER, CLOSE, MARK, ROSTER, FACTS, SETTING, DISMISSED, SOURCE, STEP)
+CHECKED = "checked"  # I looked at my line and at a fetched one again because of a large gap.
+KINDS = (OWN, OTHER, CLOSE, MARK, ROSTER, FACTS, SETTING, DISMISSED, SOURCE, STEP, CHECKED)
 IDENTITY = ("fixture_id", "game_date", "away_team_id", "home_team_id")
 
 _COLUMNS = "id, kind, key, revision, recorded_at_utc, body"

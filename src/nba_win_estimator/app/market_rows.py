@@ -8,10 +8,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from .. import game_notes, market_values, rare, roster
+from .. import game_notes, market_values, pregame, rare, roster
 from ..game_notes import Side
 from ..market_store import IDENTITY, OWN, Entry
 from ..market_values import FULL, HANDICAP, SIDES, Gap, Own, Values
+from ..odds_source import REFERENCE_NAME
 from ..player_status import WITHDRAWN
 from .summary import Line, _poland
 from .today_rows import NO_VALUE, number, signed_ev
@@ -175,7 +176,8 @@ class Found:
 
     @property
     def text(self) -> str:
-        gap, books = self.gap, f" ({self.gap.books} bookmakers)" if self.gap.books else ""
+        gap = self.gap
+        books = f" ({gap.books} bookmakers)" if gap.books else f" ({REFERENCE_NAME}, fetched)" if gap.source else ""
         name = f"**{self.game['matchup']}**, {market_values.NAMES[gap.market].lower()}"
         if gap.market == FULL:
             lines, side = f"yours {gap.mine:.1f}, market line {gap.line:.1f}{books}", f"the {gap.side.lower()} {gap.mine:.1f}"
@@ -192,14 +194,18 @@ def handicap(line: float) -> str:
     return f"{line + 0.0:+.1f}".replace("-", "−")
 
 
-def radar(games: Iterable[Mapping], entries: Sequence[Entry], now: datetime) -> tuple[list[Found], list[str]]:
-    """The games ahead whose line is far from the market line, the largest gap first, and those typed too far apart."""
+def radar(games: Iterable[Mapping], entries: Sequence[Entry], now: datetime, offers: Sequence[pregame.Offer] = (),
+          ) -> tuple[list[Found], list[str]]:
+    """The games ahead whose line is far from the market line, the largest gap first, and those typed too far apart.
+
+    ``offers`` are the fetches of the date: without a typed market line Pinnacle's main line stands in for it.
+    """
     found, apart = [], []
     for game in games:
         tipoff = tipoff_of(game)
         if tipoff is None or tipoff <= now:
             continue
-        values = values_of(entries, game)
+        values = pregame.with_reference(values_of(entries, game), offers, game, entries, tipoff)
         for market in (FULL, HANDICAP):
             name = market_values.key(game, market)
             gap = market_values.gap_of(values.own.get(name), values.other.get(name))

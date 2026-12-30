@@ -448,6 +448,7 @@ with rare_tab:
         with st.expander(f"The cases ({len(found.rows)})"):
             ui.show(found.rows, {
                 "rule": "Rule", "game_date": "NBA date", "matchup": "Game", "side": "Side", "my_line": "Your line", "market_line": "Market line",
+                "market_source": "Market line from",
                 "odds": "Odds", "default_odds": "Default odds", "fair_odds": "Our fair odds", "state": "State", "result": "Result",
                 "profit": "Profit", "closing": "Closing value", "movement": "Movement",
             }, formats={"my_line": ui.POINTS, "market_line": ui.POINTS, "odds": ui.ODDS, "fair_odds": ui.ODDS, "profit": "%+.2f",
