@@ -619,7 +619,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             message += ". Candidate: " + result["ensemble_candidate_problem"]
         message += _failed_steps(result)
         for text in (*result.get("roster_ended", ()), result.get("odds_message")):
-            message += f". {text}" if text else ""
+            message = f"{message.rstrip('.')}. {text}" if text else message
         if result.get("market_error"):
             message += ". " + result["market_error"]
         elif result.get("market_lines_recorded") or result.get("market_line_issues"):

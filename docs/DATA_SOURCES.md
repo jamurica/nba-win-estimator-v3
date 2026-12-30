@@ -101,6 +101,8 @@ Stored snapshots are immutable. Only `--refresh-season`, and from v4.2 the onlin
 
 Market total lines are private user input. The project does not download odds or connect to a bookmaker. Each imported line is stored in the local SQLite journal with source `manual`, its revision number, its import time in UTC, the default odds and tier thresholds then in force, and any note typed with it. The import time is the recording time, not the time the bookmaker quoted the line. Market lines and signals stay local with the rest of `data/` and `outputs/`. The archived v4.1 Demo workbook and the Demo of the app contain only fictional lines for synthetic fixtures. Check the terms of the bookmaker or odds service before copying their prices.
 
+From v5.7.0 the optional values of Inputs are private user input as well: your bookmaker's odds, the handicap, the winner odds, the middle line of other bookmakers read by hand from a comparison site, marks and roster changes. They stay in `data/market/market.sqlite3`.
+
 From v4.7, closing lines are private user input too: the last pregame line of each priced market, typed in the app from tipoff until 7 days after it. Each is stored in the journal table `closing_lines` with source `manual`, its revision and its recording time in UTC, and stays local with the rest of the journal. [Closing line value](METHODOLOGY.md#closing-line-value)
 
 ## Market history: Kaggle dataset A
@@ -158,3 +160,16 @@ $env:PYTHONPATH = 'src'
 ```
 
 From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed in the app and saved under `data/inputs`; up to v4.9.1 they could be typed in a private Q1 workbook. Missing-core flags, Q1 lines and notes are private user input, stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models and Q1 exports stay local. The archived Q1 Demo workbook, `excel/archive/NBA_Q1_Estimator_v1.0.xlsx`, contains only fictional Q1 forecasts, flags, lines, players, models and results for the synthetic Demo fixtures.
+
+## OddsPapi closing lines
+
+*Read on 2026-12-30. Used from v5.7.0, only after the maintainer has created a free account, run the check and switched the step on.*
+
+The free plan of [OddsPapi](https://oddspapi.io/en/pricing) supplies the price history of finished games through a documented API. Only closing prices are used, after tipoff; no live price and no price before a game.
+
+- **Terms.** The [terms](https://oddspapi.io/en/legal/terms) forbid reselling or redistributing the data as a product and sharing the key. They do not mention private use or local storage; the documentation recommends caching. The project therefore keeps the values on this computer and publishes none of them. Read the terms again before any other use.
+- **Requests.** 250 a month, reset on the first day at 00:00 UTC. One call counts as one request, also when it ends with a processed error. The price history and the account call are not counted, but the history is refused once the quota is used up. [Requests and quota](https://oddspapi-v4.mintlify.site/en/docs/requests-and-quota)
+- **What is read.** `account` (the quota), `markets`, `fixtures` (finished NBA games with both teams and the planned and real start), `bookmakers` (only by the check) and `historical-odds` (at most three bookmakers per call). [Documentation](https://oddspapi-v4.mintlify.site/en/docs/)
+- **Bookmakers.** Pinnacle is the reference. Of the Polish bookmakers the list has STS, Superbet and Fortuna; Betclic, forBET, LVBET and Totalbet are not listed.
+- **Not documented:** the number of the NBA competition, the market numbers, and whether the period *result* includes overtime. The program finds games by name and markets by type and period. The check shows whether they are there.
+- **Provenance.** Each closing line in the journal has the source `oddspapi`, the bookmaker, the price time and both odds. The key is read from `ODDSPAPI_API_KEY` and is never stored, logged or shown.

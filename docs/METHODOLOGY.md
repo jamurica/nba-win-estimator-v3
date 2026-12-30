@@ -897,6 +897,8 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 - For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
 - Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
 
+*Changed on 2026-12-30 (v5.7.0):* when both odds of the priced line were typed on Inputs, the usual odds are those that two equal sides would have at the same margin, `2 / (1/over + 1/under)`.
+
 Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).

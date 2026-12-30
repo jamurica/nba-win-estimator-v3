@@ -1,5 +1,22 @@
 # Changelog
 
+## v5.7.0: Evening list, real odds, the winner test and closing lines by themselves
+
+- **Evening list** at the top of Today and Operations: only what is still missing, each with one click.
+- **Your real odds,** optional, for the total, the Q1 lines, the handicap and the winner. Today shows the EV at your odds and the wins they need beside the stored signal; My bets uses them. The grade stays.
+- **Winner (Test).** Our chance beside the bookmaker's, with *Clean* or *Check* and the reasons why our forecast may be wrong. No grade, stake or proposal. Coupons accept the winner; their profit has its own row. Evaluation compares both chances, with no conclusion below 300 games.
+- **Line radar** and the market line: games where your bookmaker's line is at least 1.5 points from the middle line of others.
+- **Rare situations:** three rules, fixed before the first case, recorded without stakes. [Protocol](docs/RARE_SITUATIONS_PROTOCOL.md)
+- **Quicker typing.** A whole number becomes .5 for your own lines. A search box finds a player in any game of the date. The eight are ordered by minutes per game played. After two missed games in a row a player starts as Out.
+- **Roster changes,** a new tab on Inputs: one entry for a trade, a season-ending injury or a signing holds for every game. Daily Update checks the list against the box scores.
+- **Closing lines by themselves.** Daily Update can fetch them from a free source after the games. Off until a read-only check has passed. A typed line always wins. Closing lines count from the first NBA date after the switch. [Method](docs/METHODOLOGY.md#closing-lines-from-a-source)
+- **PASS after a long absence** now only for players who averaged at least 24 minutes before it. [Dated change](docs/METHODOLOGY.md#player-statuses-in-q1-prices)
+- **My bets, Tonight** opens with the picks and one line about the stake; the calculation is folded. Summary names the same picks for the same choice.
+- **Today:** the grade stands directly after the pick, and PASS rows are grey with their pick as a lean, *PASS (over)*.
+- **New private file:** `data/market/market.sqlite3`, append-only, in 9 Backup Database. Older versions leave it alone.
+- **Study (Stage 22):** weighting absences by player value does not improve the winner beside the bookmaker's odds. Nothing was built. [Protocol](docs/PLAYER_VALUE_PROTOCOL.md)
+- Apart from the new PASS rule and fetched closing lines, forecasts, prices, grades and journal rows are identical to v5.6.0.
+
 ## v5.6.0: Matchups
 
 - **New page: Matchups.** For one game: our margin and how often such a game ends 15 or 20 points apart; the expected change of points, rebounds, assists and threes of both teams against a normal game; and a forecast for each player next to his averages, with an 80% range and what moved it. Players marked Out or Uncertain on Inputs change it. It is information: no grade, no EV, no chance of over.
