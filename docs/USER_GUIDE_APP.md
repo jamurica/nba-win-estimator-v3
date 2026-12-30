@@ -100,6 +100,7 @@ Five tabs follow:
   Clean is no recommendation either. On 1,410 clean games of 2010–11 to 2017–18 a plain rating got a weight of 0.23 beside the odds (−0.12 to 0.58), and betting every EV above 0 still lost 3.1%.
 - **Game detail.** For one game:
   - each model's projection, the range of the ensemble's members and the ensemble's 80% and 95% intervals. The members are M1–M4, and M5b when the Active ensemble has five members; the page names them;
+  - **Why this forecast** and **What if**, below;
   - the T2 price of the stored line and, below it, the model signal;
   - the line ladder: with a stored line, alternative lines priced with T2 around it; without one, the model ladder, marked unproven;
   - a **lineup note** when the stored Q1 flags say one team is missing two or more core players and the other none. The full-game forecast does not know lineups: in 2022–23 to 2024–25 it overrated such a depleted home team by about 4.3 points of margin (216 games) and underrated the home team by about 3.3 points when only the away team was depleted (224 games). The note is information, not a correction;
@@ -107,6 +108,14 @@ Five tabs follow:
   - with an uncertain player, the **possible lineups**: who plays, the Q1 points, and the cautious EV of each stored line, with the worst case marked (see [Player statuses](#player-statuses));
   - the **reasons** of the tab Winner (Test), as a note for the total and the Q1 lines too. They change no forecast, price or grade;
   - the Q1 scenario grid for every flag combination, the Q1 ladder, and the listed players of both teams with their stored statuses.
+
+**Why this forecast** splits the stored home margin and total of the ensemble, or of the Champion, into parts in points. It starts from an average game: two equal teams at the level the league had that day. Then come home court, strength, recent form, pace, offence, defence, rest and *everything together*, which is the rest. The parts add up to the forecast. They say what the model does with its inputs, for example *strength adds 2.1 points in the model*, and not why a team is good. For the total, recent form is inside *everything together*, because a test on 300 past games showed that it cannot be separated in a stable way. The total of the Champion has only one input, so it is all in that one part. [Method](METHODOLOGY.md#why-this-forecast)
+
+**What if** is a trial. Choose the total or one of the Q1 lines, then change the line or the odds: the table shows the stored price and, under it, the chance, the cautious EV and the grade for your values. They come from the same functions as the stored price, with the same forecast and lineups. Nothing is saved, and the stored price stays as it is. A line priced with an older method has no trial.
+
+![Why this forecast on the Demo data](user-guide-assets/app-today-why.png)
+
+![What if on the Demo data: a trial beside the stored price](user-guide-assets/app-today-whatif.png)
 
 When a player may play his first game after a long absence, a box above Total lines and in Game detail names him. The full-game total keeps its grade, but no model knows about the return.
 
@@ -122,7 +131,9 @@ When a player may play his first game after a long absence, a box above Total li
 
 ![Game detail on the Demo data: the possible lineups of a game with an uncertain player](user-guide-assets/app-today-detail.png)
 
-**Summary** shows in plain words what the model's picks would have earned if you had followed them. Nothing on it was really bet, and it changes nothing: the page only reads the exports. It counts the same lines, results and odds as the Evaluation page: the last valid line before tipoff, at its stored odds, without stale data. A refunded bet (a push) gives the stake back. There is no tax.
+**Summary** has two parts. **Game lines** is everything below. [**Players**](#players-in-summary) has your player bets and player lines, and nothing of the two is ever counted together.
+
+**Game lines** shows in plain words what the model's picks would have earned if you had followed them. Nothing on it was really bet, and it changes nothing: the page only reads the exports. It counts the same lines, results and odds as the Evaluation page: the last valid line before tipoff, at its stored odds, without stale data. A refunded bet (a push) gives the stake back. There is no tax.
 
 A game has up to four lines: the full-game total, the Q1 total, Q1 home and Q1 away. Above the tabs you choose:
 
@@ -141,12 +152,38 @@ A game has up to four lines: the full-game total, the Q1 total, Q1 home and Q1 a
 
 The **main rules** are *Best per game* with 100 PLN on A, 100 PLN on B and nothing on PASS. *Best per game* is the main strategy only because it places fewer bets. With another strategy or other stakes the page warns that a better number proves nothing, and **Back to main rules** restores them. Your choices last until you close or reload the browser tab.
 
-The four tabs:
+The five tabs:
 
 - **Tonight.** The bets of the current NBA date by your rules, the money at stake, the result if all win or all lose, and one list of the bets and of the graded lines that were not chosen (Profit says *not bet*). A bet that has no result yet says *waiting*. One sentence says whether the record supports betting real money. *Check first* lists what the app knows: a depleted team that the full-game forecast does not know about, a player who may play his first game after a long absence, an uncertain player, missing players not entered, stale data, a game that has started, a line that was changed after the first tipoff (*Best per day* only), and the age of the line. From 6 hours on it asks you to check the line again. A blue box names the games with more than one bet, because such bets often win or lose together. A line under the list says whether [My bets](#my-bets) names the same picks now, or why it does not: another choice there, a filter, or a grade without a stake here. Winner coupons and the winner test are nowhere on this page.
 - **Results.** The profit or loss, the win rate next to the rate needed to break even, the return per 100 PLN staked next to that of coin flips at the same odds, and the biggest drop from the best point. Below them is the list of exactly these bets, and then a chart. The chart shows the profit over time; about 99 of 100 runs of coin-flip bets would end inside the shaded range. Below it is the win rate of every finished pick by grade and market, whatever your strategy and stakes.
 - **Strategies.** The three strategies in one table and on one chart. Compare the return per 100 PLN, not the profit: more bets put more money at risk. It is a scoreboard, not a recommendation. Under the table you choose which of the three strategies the list of bets shows; it starts with the one selected above.
 - **Every bet.** All finished picks, newest first. *not bet* marks those that your strategy or your stakes skipped. *Refunded, game postponed* marks a bet whose game was postponed or moved after the choice. It is not counted as a settled bet, because Evaluation has no result for it. With *Best per day*, the note *Earlier version of the line* marks a bet on a line that was changed after the first tipoff of the night: the bet uses the version stored before it, so it can differ from the line on Evaluation.
+- **Week in review.** Choose any day; the tab shows its week, Monday to Sunday of NBA dates. The filters and stakes above do not change it.
+  - The average error of our totals and Q1 points beside that of your lines, on the same games.
+  - The five largest misses of our totals with facts the app has stored: overtime, a blowout, players Out, a late result. They are facts and not reasons.
+  - Your A and B picks, your coupons by kind of bet, and how many of your lines have a closing line.
+  - What you forgot to type and how many days are left. A closing line can be typed for 7 days after tipoff.
+  - **Save as a file** writes a Markdown file into your private `outputs` folder. It never replaces an earlier one.
+
+  One week is far too short to judge the model. It shows what happened and what is missing, and no more.
+
+![The week in review on the Demo data](user-guide-assets/app-summary-week.png)
+
+#### Players in Summary
+
+Switch to **Players** at the top of Summary:
+
+- **Your player coupons** from [My bets](#my-bets) with their profit.
+- **Your player lines** from [Matchups](#matchups), with the closing line, our forecast and what the player did.
+- **Forecast against result**, by statistic: how far our forecast, your line and the closing line were off on average, and below it the same for all player forecasts beside the season average.
+
+There is no grade and no strategy here, because player lines have none.
+
+![Players in Summary on the Demo data](user-guide-assets/app-summary-players.png)
+
+#### The strategies count only game lines
+
+*Best per game*, *Best per day* and *Every pick* know the full-game total, the Q1 total and the Q1 lines of the two teams. Player bets, winner bets and arbitrage pairs never enter them.
 
 **The lists of bets** on Tonight, Results and Strategies follow the team, market, period, strategy and stakes you chose, so their rows are exactly the bets behind the numbers above them, newest first: the NBA date, the game, the pick, the grade, the cautious EV, the result and the profit. Bets without a result are not part of the numbers on Results and Strategies; a line under the list says how many are waiting. The cautious EV is the one stored with the line. A line from before v4.4.0 has none: the column shows its stored plain EV, marked *EV, older method*. The two are not comparable, because the plain EV does not allow for an average error of the model. Every bet has the same column.
 
@@ -256,7 +293,15 @@ They are warnings only: nothing changes by itself, and the data status is not af
 
 ![Models page on the Demo data, with the ensemble gate and the drift warnings](user-guide-assets/app-models.png)
 
-**Teams** shows the Elo ranking on a date and the rating history of up to three teams.
+**Teams** shows the Elo ranking on a date and the rating history of up to three teams. Below them are the **Team trends**, for all 30 teams in a table you can sort, or for one team:
+
+- **Against the lines.** Over, under and push for the full game, the Q1 total and the team's own Q1 line, and how far the points were from the line on average, for the season and the last 10. It uses your last valid line before tipoff. Where you have none it uses the closing line that Daily Update fetched, and the column *Lines* says how many of each. Daily Update asks only for games in which you have at least one priced line, so a game without any line of yours is not counted. Below 10 games with a line there are only counts.
+- **Points without any line.** Points scored and allowed, the total, the Q1 points and the share of a team's points that fall in Q1, beside the league average. Choose all games, home or away.
+- **Our own forecast.** How far the ensemble was off in the games of each team. Above 0 the model was too low.
+
+**This is information and no tip.** *This or more by luck* says how many teams would look at least as one-sided if every game were a coin toss: 7 or more of 10 on one side happens to about a third of all teams at any time. In 22,808 regular-season games of 2007–08 to 2025–26 with real lines, a team with at least 7 overs in its last 10 went over in 49.8% of its next games. Following such streaks, over or under, won 49.8% of 12,875 bets, and odds of 1.85 need 54.1%. For first quarters no old lines exist, so there it is not known. No forecast, price or strategy uses these numbers.
+
+![Team trends on the Demo data](user-guide-assets/app-teams-trends.png)
 
 **Data status** covers:
 
@@ -269,13 +314,41 @@ They are warnings only: nothing changes by itself, and the data status is not af
 - every export with its age;
 - the backups.
 
+#### Season in View
+
+Once per NBA date **Daily Update** plays the rest of the regular season, the play-in and the playoffs 10,000 times from that morning's records, and saves the result. The page shows it for the date you choose:
+
+- **East and West.** The expected record with its 80% range, the expected place, and the chances of the top 6, of the play-in (places 7 to 10), of the playoffs, of the conference title and of the title. *Playoffs* counts the teams that come through the play-in too. A chance below 1% says *below 1%* and never 0.
+- **Tonight's games that matter for a team.** For the team you choose, the chance of the playoffs (or of the top 6) after each result of a game.
+- **Over time.** Up to four teams, one point per saved date. Dates without a Daily Update stay empty; they are not worked out afterwards. A date is saved once, after all earlier results are in. An update in the morning, while last night's games are still being played, therefore saves none; a later one that day does.
+- **After the season** the page compares the saved chances with what happened.
+
+![Season in View on the Demo data](user-guide-assets/app-season.png)
+
+What to keep in mind:
+
+- **Injuries are not in it,** and neither are trades, rest or teams that stop trying. Only results count.
+- **The strength of a team is simple:** its share of games won, moved a little toward 50%, against the strength of its remaining opponents. We tested Elo and the dynamic strength M5b against it on 2022–23 to 2024–25, and neither was better at the final number of wins (3.8 wins off on average, against 3.7). The strength is drawn anew in each simulation, because nobody knows it exactly.
+- **The ranges are too narrow.** The simulations promised that the real wins are inside in 84% of cases. It was 79% in 2022–23 to 2024–25 and 72% in 2025–26.
+- The test starts on 1 December. Before that take the numbers with more doubt.
+- The two titles could not be tested, because a season has one champion.
+- **Ties** follow the rules of the NBA. A simulated game has no score, so where the rules come to the point difference a draw decides.
+- When games are missing in the local schedule, the page names the teams and how many games each lacks. It invents none. Run Daily Update again when the schedule is complete.
+
+[Season protocol](SEASON_PROTOCOL.md)
+
 #### Matchups
 
 The date and the game are chosen as on Today. The page reads its own file, `data/matchups/matchups.sqlite3`, which **Daily Update** fills before the games. Nothing here changes another forecast, a price, a grade or the journal, and nothing here is a reason to bet: no test has shown an edge over a bookmaker's line on players. Only regular-season games of this season with a home court are covered.
 
 ![Matchups, the game and the positions, on the Demo data](user-guide-assets/app-matchups-game.png)
 
-**The game and a blowout.** Our margin, and how often such a game ends 15 or more and 20 or more points apart, whoever wins. For 20 or more the chance comes from our margin and from how far past margins were off. For 15 or more that calculation did not pass its test, so the page shows the share of all games since 2018–19, the same number for every game. One sentence says what a blowout does to starters: they play less and produce less, but nobody can see it well enough before the game to improve a player's forecast. So a likely blowout is information, and the numbers below do not contain it.
+**The game and a blowout.** Our margin, and how often such a game ends 15 or more and 20 or more points apart, whoever wins. Where the chance comes from is written beside it:
+
+- **You typed a handicap on Inputs:** both chances come from the handicap alone, for the favourite and for any team. The page also says how rare such a handicap is and shows our own margin beside it. In a test on 2022–23 to 2024–25 and on 2025–26 the handicap was better than the league's share and than our margin, for 15 and for 20 points. A favourite of 12.5 to 15 points won by 15 or more in 44% of games and by 20 or more in 29%; a favourite of up to 3 points in 14% and 7%.
+- **You typed none:** both numbers are the share of all games since 2018–19, the same for every game. A chance of 20 or more from our margin passed its earlier test, but for 15 or more it did not, and two numbers from two methods would not fit together.
+
+When our margin is larger than the handicap, the page shows the difference as a fact and changes no chance: we found no sign that it adds something. **A big handicap is no reason to bet on or against the favourite:** favourites of 12.5 to 15 points covered it in 48.4% of games. One sentence says what a blowout does to starters: they play less and produce less, but nobody can see it well enough before the game to improve a player's forecast. So a likely blowout is information, and the numbers below do not contain it.
 
 **Positions.** For both teams, the expected change of points, rebounds, assists and made threes in percent against a normal game of that team. +4% means 4% more than usual. It holds two things: the pace of the two teams together, and what the opponent allows, compared with what his earlier opponents were expected to produce. A team that only met weak centres therefore does not look like a good defence. The study found that the opponent's record against **one position** improves no forecast, so guards, forwards and centres show the number of the whole team. A darker colour is a bigger change in either direction. The percentages for points, rebounds and threes were about right on average. For assists the real change in 2025–26 was about 1.5 times the one shown.
 
@@ -303,7 +376,7 @@ After the season the lines answer one question: does the closing line move towar
 
 #### My bets
 
-The page has four tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
+The page has five tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
 
 **Tonight** starts with **Tonight's picks**: the A and B picks by the choice further down the page, best per game or best per day. Each shows the grade, your line with its odds, our number, and the players the grade depends on. **I bet this** opens the filled form of the next tab, where you add only the stake and the payout.
 
@@ -343,6 +416,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - If the coupon is from before a balance you confirmed, the page first shows how the difference saved with that balance changes. The money you saw then stays true, so the coupon is not counted twice.
 - A coupon typed after tipoff is accepted and marked.
 - **A bet on the winner** is settled from the final score, overtime included. It uses the same balance and weekly limit, but it is a test: its profit has a row of its own, *Winner (test)*, and it is in no rate, comparison, simulation or proposal. A double with one such bet counts as a test as a whole. For the winner the page shows no real chance.
+- **A bet on a player** has the market **Player**: choose the player, the statistic, the side and the line. It is settled from the player results of [Matchups](#matchups). A player who did not play makes the bet void, and the stake comes back. A double may join a player bet with a bet on another game, never two bets of one game. It uses the same balance and weekly limit. Its profit has a row of its own, and it is in no rate, comparison, simulation or proposal.
 - The page says whether the coupon follows the program's proposal, follows the fun plan or is your own choice, and why. The proposal counts as it was shown that evening.
 
 **Portfolio** shows the balance (paid in, less paid out, plus the profit), the open stakes, the profit, the coupons won against the rate you need, the biggest drop of the profit, and the balance beside the money you paid in. A top-up raises both lines, so it never looks like a win.
@@ -353,11 +427,24 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
 - **A result changed after you confirmed a balance** appears after a corrected score or a new result by hand. Look at the new difference and press *Save the new difference*. Another entry never accepts it along the way, and if that entry changes the same balance, the page shows both together and asks.
 - **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons. It compares each group with luck: a 50% chance for every bet, and less when its odds before tax are above your usual ones, by the same rule as on the tab *Add a coupon*. The last profit column leaves out the coupons added later, because one remembers winners more easily. *Winner (test)* has its own row and gets no verdict.
+- **By kind of bet** shows the profit of total and Q1 bets, of winner bets (test), of player bets and of arbitrage pairs apart. The balance is one.
 - **Where this may end** simulates the rest of the season at your recent pace, stakes and odds, without any edge: each bet has a 50% chance, or less when its odds are above your usual ones. High odds therefore no longer make the end of the season look better. It is not a forecast.
 
 **My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. It counts from the date you give; the page offers the date of the last game, or today when a game was postponed. An amount you typed is there again when you open the coupon. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
 
 ![My bets, the My coupons tab, on the Demo data](user-guide-assets/app-bets-coupons.png)
+
+**Arbitrage** is a calculator. The app does not search for such odds yet. Two bookmakers can disagree so much that a bet on each side earns the same whatever happens.
+
+1. Type the market, and for each side the bookmaker, the decimal odds and whether 12% tax is taken from the stake. For a total also the line. Then how much you want to bet in all, or a fixed stake on one side.
+2. The page shows the sum of 1 divided by the odds (after tax). **Below 1 there is an arbitrage.** It shows both stakes, both payouts, and the profit after rounding, always the smaller of the two. *Lowest odds* says how far the other bookmaker may still fall. Without an arbitrage it says what the two bets would cost.
+3. **The lines of a total must be the same.** Over at a lower line than under is a *middle*: you lose a little outside it and win both bets inside it. It is no arbitrage and cannot be saved as a pair. Over at a higher line than under can lose both, so the page refuses it. On a whole line the page shows what a push gives.
+4. Before you save, tick the reminders: both odds still stand, both bookmakers count overtime and a postponed game in the same way, and the second bet comes right after the first. Odds typed more than 10 minutes apart get a warning.
+5. **Save the pair** stores two linked coupons. They have their own row in the portfolio, and count neither as the program's pick, nor as your own choice, nor toward an edge. Both stakes count in the weekly limit. If only one of the two was placed, say so on **My coupons**; it then becomes an ordinary coupon.
+
+![My bets, the arbitrage calculator, on the Demo data](user-guide-assets/app-bets-arbitrage.png)
+
+How often does it happen? In the local odds of ten foreign bookmakers of 2006–07 to 2017–18, whose times are unknown, the best winner odds gave an arbitrage in about 7% of games, usually below 1%, and the same total line in under 1% of games. With 12% tax on both sides almost none is left. Bookmakers may limit accounts that do this.
 
 On the Demo a switch above the tabs shows the page without and with a confirmed edge. Both are fictional.
 

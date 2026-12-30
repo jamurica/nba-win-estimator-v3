@@ -24,9 +24,14 @@ from ..q1_market import CONFIRMED
 from . import portfolio
 from .coupons import (
     FUN,
+    LINES,
     OPEN,
     OWN,
+    PAIR,
+    PLAYER,
+    PLAYERS,
     PROGRAM,
+    TEST,
     Coupon,
     Leg,
     Result,
@@ -78,6 +83,11 @@ BET, IN_DOUBLE, NO_EDGE, TAXED = "Bet it", "Bet it, in the double", "No edge", "
 WEAKER, HAVE, USED_UP = "A stronger pick from this game is taken", "You already have a coupon on this game", "Weekly limit is used up"
 TOO_SMALL, ONE_A_DAY, NO_CAPITAL = "The stake would be below 1 PLN", "Only the first pick tonight", "No confirmed balance yet"
 FUN_ONLY = "Fun plan only"
+WHY_APART = {
+    TEST: "A bet on the winner is a test. It stands in a row of its own and in no other count.",
+    PLAYERS: "A player bet stands in a row of its own. It is in the balance, and in no strategy, rate or reading.",
+    PAIR: "Half of an arbitrage pair. It stands in a row of its own and is nobody's pick.",
+}
 NOT_NOW = {
     "started": "The game has started", "stale": "The forecast uses stale data",
     "flags": "Enter the missing players of both teams first", "off": "The game was postponed or moved",
@@ -384,7 +394,7 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
             chance = replace(chance, p=max(0.0, chance.p + begins - EVEN))
             line = replace(line, odds=typed)
         picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or NO_EDGE, players_of(line, book)))
-    # A bet on the winner is a test: it neither blocks a pick nor counts as one.
+    # Only a bet on a game line blocks a pick or counts as one. A bet on the winner is a test, and the others stand apart.
     tonight = [one for one in portfolio.proven(account.coupons) if any(leg.game_date == day for leg in one.coupon.legs)]
     picks, bets = _choose(picks, tonight, choices, money)
     placed = sum(one.coupon.origin == PROGRAM for one in tonight)
@@ -485,7 +495,7 @@ def fun_nights(account: Account, entries: Iterable[Entry]) -> list[date]:
     offered = {_bet_key(leg_of(leg)) for entry in entries if entry.kind == bets_store.PROPOSAL and entry.body.get("fun")
                for leg in entry.body["fun"]["legs"]}
     return [one.coupon.night for one in account.coupons if one.coupon.origin == FUN or (
-        one.coupon.origin == OWN and any(_bet_key(leg) in offered for leg in one.coupon.legs))]
+        one.coupon.origin == OWN and one.coupon.kind != PAIR and any(_bet_key(leg) in offered for leg in one.coupon.legs))]
 
 
 def _with_fun(shown: Evening, nights: Sequence[date]) -> Evening:
@@ -564,9 +574,8 @@ def with_origin(coupon: Coupon, entries: Iterable[Entry]) -> tuple[Coupon, str]:
     are worth taking. The fun plan has no lowest odds. A coupon placed after a tipoff, or without a stored proposal, is
     my own choice. The numbers shown for its picks are kept in every case.
     """
-    if coupon.winner:
-        return replace(coupon, legs=tuple(replace(leg, origin=OWN, shown={}) for leg in coupon.legs), proposal={}), \
-            "A bet on the winner is a test. It stands in a row of its own and in no other count."
+    if coupon.kind != LINES:
+        return replace(coupon, legs=tuple(replace(leg, origin=OWN, shown={}) for leg in coupon.legs), proposal={}), WHY_APART[coupon.kind]
     found = in_force(entries, coupon.night, coupon.placed_at)
     late = coupon.first_tipoff is not None and coupon.placed_at >= coupon.first_tipoff
     if found is None or late:
@@ -644,8 +653,8 @@ def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue],
 
 def coupon_chance(legs: Sequence[Leg], shown: Evening, values: Mapping[str, LineValue], lines: Iterable[Line],
                   default_odds: Mapping[str, float], odds: float | None) -> float | None:
-    """The chance of the coupon I am typing at its real odds, payout divided by stake. None with a bet on the winner."""
-    if any(leg.market == WINNER for leg in legs):
+    """The chance of the coupon I am typing at its real odds, payout divided by stake. None with a bet on the winner or a player."""
+    if any(leg.market in (WINNER, PLAYER) for leg in legs):
         return None
     lines = list(lines)
     start = EVEN if odds is None else start_chance([usual_odds(leg, lines, default_odds) for leg in legs],
@@ -663,7 +672,7 @@ def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores
     for entry in entries:
         if entry.kind == bets_store.PROPOSAL and entry.recorded_at <= now:
             versions.setdefault(entry.key, []).append(entry)
-    mine = {_bet_key(leg) for one in coupons for leg in one.coupon.legs}
+    mine = {_bet_key(leg) for one in coupons if one.coupon.kind != PAIR for leg in one.coupon.legs}
     found = []
     for night, shown in versions.items():
         shown.sort(key=lambda entry: entry.revision)

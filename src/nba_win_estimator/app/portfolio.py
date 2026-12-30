@@ -23,9 +23,13 @@ from ..current_data import CALENDARS, SUPPORTED_SEASON, utc_datetime
 from .coupons import (
     ASK,
     FUN,
+    LINES,
     OPEN,
     OWN,
+    PAIR,
+    PLAYERS,
     PROGRAM,
+    TEST,
     WINNER_NAME,
     CouponError,
     Scores,
@@ -324,8 +328,41 @@ class Tally:
 
 
 def proven(coupons: Iterable[Settled]) -> tuple[Settled, ...]:
-    """The coupons without a bet on the winner, which is a test: only these enter rates, readings and simulations."""
-    return tuple(one for one in coupons if not one.coupon.winner)
+    """The coupons with bets on game lines only: total and Q1. Bets on the winner are a test, and player bets and arbitrage
+    pairs stand apart, so only these enter rates, readings, proposals and simulations."""
+    return tuple(one for one in coupons if one.coupon.kind == LINES)
+
+
+KIND_NAMES = {LINES: "Total and Q1 bets", TEST: WINNER_NAME, PLAYERS: "Player bets", PAIR: "Arbitrage pairs"}
+
+
+@dataclass(frozen=True, slots=True)
+class Kind:
+    """What one kind of bet gave. An arbitrage counts as one pair, with both of its stakes."""
+
+    name: str
+    count: int  # Coupons, or pairs.
+    settled: int
+    staked: int  # Of the settled ones.
+    profit: int  # What is settled so far; a pair with one settled half is not settled.
+
+    @property
+    def label(self) -> str:
+        return KIND_NAMES[self.name]
+
+
+def kinds(coupons: Iterable[Settled]) -> list[Kind]:
+    """The profit of every kind that has a coupon. Together they are the profit in the balance."""
+    groups: dict[str, dict[str, list[Settled]]] = {name: {} for name in KIND_NAMES}
+    for one in coupons:
+        groups[one.coupon.kind].setdefault(one.coupon.pair.get("id") or one.coupon.key, []).append(one)
+    found = []
+    for name, members in groups.items():
+        done = [parts for parts in members.values() if all(one.done for one in parts)]
+        if members:
+            found.append(Kind(name, len(members), len(done), sum(one.coupon.stake for parts in done for one in parts),
+                              sum(one.profit for parts in members.values() for one in parts)))
+    return found
 
 
 def tally(coupons: Iterable[Settled]) -> Tally:
@@ -378,7 +415,6 @@ def read_group(coupons: Iterable[Settled], starts: Mapping[str, float]) -> Readi
 SKIPPED = "skipped"
 GROUP_NAMES = {PROGRAM: "The program's picks you bet", OWN: "Your own choices", FUN: "Fun plan",
                SKIPPED: "The program's picks you skipped, on paper"}
-TEST = "winner"  # Coupons with a bet on the winner: a test in a row of its own.
 SHAPES = {False: "singles", True: "doubles"}
 
 
@@ -398,14 +434,16 @@ class Group:
 
 
 def compare(coupons: Iterable[Settled], skipped: Iterable[Settled], starts: Mapping[str, float]) -> list[Group]:
-    """Me and the program. Singles and doubles stay in rows of their own, and so does the fun plan.
+    """Me and the program. Singles and doubles stay in rows of their own, and so does the fun plan. Player bets and
+    arbitrage pairs are neither the program's picks nor my own choices here.
 
     ``starts`` is the chance of each bet by coupon, from proposal.starts.
     The three groups of the question are always there; a row of doubles or of the fun plan only when it has a coupon.
     """
     parts: dict[tuple[str, bool], list[Settled]] = {(name, False): [] for name in (PROGRAM, OWN, SKIPPED)}
     for one in coupons:
-        parts.setdefault((TEST if one.coupon.winner else one.coupon.origin, one.coupon.double), []).append(one)
+        if one.coupon.kind in (LINES, TEST):
+            parts.setdefault((TEST if one.coupon.kind == TEST else one.coupon.origin, one.coupon.double), []).append(one)
     for one in skipped:
         parts.setdefault((SKIPPED, one.coupon.double), []).append(one)
     order = [*GROUP_NAMES, TEST]

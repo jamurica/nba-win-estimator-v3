@@ -414,6 +414,8 @@ def test_a_winner_coupon_is_typed_and_stands_apart(page):
     one, = coupons.read_coupons(page.bets.entries)
     assert one.winner and one.legs[0].pick == f"Winner: {one.legs[0].away}" and one.origin == coupons.OWN
     app = page.tab(app, "Portfolio")
-    row = app.table[0].value.set_index("Coupons").loc["**Winner (test)**"]
+    row = next(table.value for table in app.table if "Reading" in table.value).set_index("Coupons").loc["**Winner (test)**"]
+    kinds_shown = next(table.value for table in app.table if "Kind of bet" in table.value)
+    assert list(kinds_shown["Kind of bet"]) == ["**Winner (test)**"]
     assert row["Reading"] == "None: a test"
     assert proposal.HAVE not in texts(page.tab(app, "Tonight"))  # A test blocks no pick.

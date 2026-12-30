@@ -185,7 +185,7 @@ def _open_coupons(current: AppPaths, now: datetime, ran: datetime | None) -> int
         return 0
     rows = demo_bets.reader(_rows, st.session_state.get("bets_example") or demo_bets.NO_EDGE) if current.demo else _rows
     old = 0
-    for one in coupons.settle_all(entries, coupons.read_scores(rows)):
+    for one in coupons.settle_all(entries, coupons.read_scores(rows, coupons.player_results(current.data_dir, entries))):
         last = max(leg.tipoff or datetime.combine(date.fromisoformat(leg.game_date), datetime.max.time(), LEAGUE_ZONE)
                     for leg in one.coupon.legs)
         # Before the next Daily Update a missing score is no task: that update is one already.

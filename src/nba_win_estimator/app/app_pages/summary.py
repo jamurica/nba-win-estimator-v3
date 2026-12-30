@@ -10,14 +10,21 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import bets_store
+from nba_win_estimator import bets_store, matchups_lines, matchups_store
 from nba_win_estimator.app import (
+    coupons,
+    demo_bets,
+    matchups_rows,
     notes,
+    player_summary,
+    portfolio,
     proposal,
+    season_facts,
     summary,
     today_rows,
     tonight_picks,
     ui,
+    week,
 )
 from nba_win_estimator.app.summary import (
     ALL_TEAMS,
@@ -28,7 +35,8 @@ from nba_win_estimator.app.summary import (
 )
 from nba_win_estimator.v40_daily_view import WARSAW
 
-TONIGHT, RESULTS, STRATEGY_TAB, BETS = "Tonight", "Results", "Strategies", "Every bet"
+TONIGHT, RESULTS, STRATEGY_TAB, BETS, WEEK = "Tonight", "Results", "Strategies", "Every bet", "Week in review"
+GAME_LINES, PLAYER_PART = "Game lines", "Players"
 CHOICES, OPEN_TAB = "summary_choices", "summary_tab"  # The choices live as long as the browser session.
 DARK = st.context.theme.type == "dark"
 INK = "#e8e6e1" if DARK else "#2b2a27"
@@ -242,6 +250,75 @@ def _rows(key: str) -> list[dict]:
     return table.rows if ui.available(table, quiet=True) else []
 
 
+def _my_coupons() -> tuple[list[coupons.Settled], str]:
+    """My coupons with their results, and why they cannot be read."""
+    try:
+        entries = bets_store.read(bets_store.bets_path(current.data_dir), read_only=current.demo)
+    except bets_store.BetsError as error:
+        return [], str(error)
+    rows = demo_bets.reader(_rows, st.session_state.get("bets_example") or demo_bets.NO_EDGE) if current.demo else _rows
+    return coupons.settle_all(entries, coupons.read_scores(rows, coupons.player_results(current.data_dir, entries))), ""
+
+
+def _player_lines() -> list[dict]:
+    try:
+        return matchups_lines.read_table(current.data_dir)
+    except matchups_store.MatchupsError as error:
+        st.error(str(error))
+        return []
+
+
+def _players() -> None:
+    """My player bets and lines, apart from every count of the game lines."""
+    st.caption("Player bets and player lines, apart from everything on Game lines. They have no grade and no strategy.")
+    settled, problem = _my_coupons()
+    if problem:
+        st.error(problem, title="Your bets cannot be read")
+    mine = [one for one in settled if one.coupon.kind == coupons.PLAYERS]
+    st.subheader("Your player coupons")
+    if not mine:
+        st.caption("None yet. Add one on My bets with the market Player.")
+    else:
+        kind, = portfolio.kinds(mine)
+        st.markdown(f"{summary.plural(kind.count, 'coupon')}, {kind.settled} settled, profit **{summary.money(kind.profit / 100)}**.")
+        st.table(pd.DataFrame([{
+            "Date": one.coupon.night.isoformat().replace("-", HYPHEN),
+            "Coupon": "  \n".join(f"{_whole(leg.game)}, {leg.pick}" for leg in one.coupon.legs),
+            "Stake": summary.plain(one.coupon.stake / 100), "Real odds": f"{one.coupon.odds:.2f}", "Result": one.result.state,
+            "Profit": summary.money(one.profit / 100) if one.done else "–",
+        } for one in reversed(mine)]), hide_index=True, border="horizontal", alt="Your player coupons, newest first")
+        st.caption("A double with a player bet is here as a whole.")
+    lines = _player_lines()
+    st.subheader("Your player lines")
+    if not lines:
+        st.caption("None yet. Type them on the page Matchups.")
+    else:
+        ui.show(matchups_rows.line_rows(list(reversed(lines))), {
+            "date": "NBA date", "game": "Game", "player": "Player", "statistic": "Statistic", "line": "Line", "closing": "Closing line",
+            "forecast": "Forecast", "real": "What he did"},
+            formats={"line": ui.POINTS, "forecast": ui.POINTS, "closing": ui.POINTS}, key="summary_player_lines",
+            alt="Your player lines with closing lines, forecasts and results, newest first")
+        closed = sum(row["closing"] is not None for row in lines)
+        st.caption(f"{closed} of {summary.plural(len(lines), 'line')} with a closing line.")
+    st.subheader("Forecast against result")
+    if rows := player_summary.statistic_rows(lines):
+        st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt="Average errors on your player lines by statistic")
+        st.caption("Average distance from what the player did, on your finished lines whose player played and had a forecast.")
+    try:
+        entry = matchups_store.latest(matchups_store.read(matchups_store.store_path(current.data_dir), matchups_store.EVALUATION)).get("players")
+    except matchups_store.MatchupsError:
+        entry = None
+    if rows := player_summary.all_forecasts(entry.body if entry else None):
+        st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt="Average errors of all player forecasts by statistic")
+        st.caption(f"All player forecasts of this method, with or without a line of yours: {entry.body['player_games']} player games.")
+    if not lines and not entry:
+        st.caption("Nothing is finished yet.")
+
+
+area = st.segmented_control("Show", [GAME_LINES, PLAYER_PART], default=GAME_LINES, key="summary_area", label_visibility="collapsed") or GAME_LINES
+if area == PLAYER_PART:
+    _players()
+    st.stop()
 book = summary.read_book(_rows)
 now = ui.now()
 today = summary.nba_today(now)
@@ -279,7 +356,7 @@ with st.container(border=True):
 no_stake = not any(view.stakes.values())
 picks = summary.select(book.lines, view, today)
 verdict = summary.main_verdict(book, today)
-tonight, results, strategies, bets = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BETS], key=OPEN_TAB,
+tonight, results, strategies, bets, weekly = st.tabs([TONIGHT, RESULTS, STRATEGY_TAB, BETS, WEEK], key=OPEN_TAB,
                                              on_change="rerun")
 saved["tab"] = st.session_state[OPEN_TAB]
 
@@ -494,3 +571,64 @@ if bets.open:
                 st.caption(OLDER_TEXT)
             if any(line.earlier for line in shown):
                 st.caption(EARLIER_TEXT)
+
+# --- Week in review --------------------------------------------------------------------------------------------
+
+
+def _week_table(title: str, rows: list[dict], empty: str) -> None:
+    st.subheader(title)
+    if rows:
+        st.table(pd.DataFrame(rows), hide_index=True, border="horizontal", alt=title)
+    else:
+        st.caption(empty)
+
+
+def _week() -> None:
+    day = st.date_input("Any day of the week", value=today - timedelta(days=1), max_value=today, key="summary_week", format="YYYY-MM-DD",
+                        width=210, help="NBA dates, Monday to Sunday.") or today - timedelta(days=1)
+    chosen = week.week_of(day)
+    st.markdown(f"## {chosen.text}")
+    st.markdown(f"**{week.WARNING}**")
+    settled, problem = _my_coupons()
+    if problem:
+        st.error(problem, title="Your bets cannot be read")
+    rows = demo_bets.reader(_rows, demo_bets.NO_EDGE) if current.demo else _rows
+    try:
+        saved_games = matchups_store.read(matchups_store.store_path(current.data_dir), matchups_store.GAME)
+    except matchups_store.MatchupsError:
+        saved_games = ()
+    found = week.review(week.Sources(
+        book, {key: list(rows(key)) for key in ("market_journal", "q1_journal", "results_queue", "clv_lines")}, settled,
+        [] if current.demo else season_facts.played(current, chosen.last)[0], week.out_players(saved_games), _player_lines()), chosen, now)
+    st.caption("The filters, the stakes and the strategy above do not change this tab.")
+    if found.empty:
+        st.info("Nothing is stored for this week.", icon=":material/event_busy:")
+        return
+    st.caption(f"{summary.plural(found.games, 'finished game')} in this week.")
+    _week_table("Average error", week.error_rows(found), "No finished game with your line and our forecast.")
+    if found.errors:
+        st.caption("Points between the real number and ours, and between the real number and the line, on the same games.")
+    _week_table("The five largest misses of our totals", week.miss_rows(found), "No finished game with your line and our forecast.")
+    if found.misses:
+        st.caption("The facts are what the app has stored about the game. They are not an explanation.")
+    _week_table("Picks", week.pick_rows(found), "")
+    _week_table("Your coupons", week.coupon_rows(found), "No coupon in this week.")
+    if found.open_coupons:
+        st.caption(f"{summary.plural(found.open_coupons, 'coupon')} without a result yet.")
+    _week_table("Closing lines", week.closing_rows(found), "None of your lines of this week can have a closing line yet.")
+    st.subheader("Still to type")
+    st.markdown("\n".join(f"- {one.text}{f' (**{week.days_text(one)}**)' if week.days_text(one) else ''}" for one in found.todo) or "Nothing.")
+    if found.gone:
+        st.caption(f"Too late: {'; '.join(found.gone)}.")
+    if st.button("Save as a file", icon=":material/save:", disabled=current.demo, help=notes.DEMO_INPUTS_TEXT if current.demo else None):
+        try:
+            target = week.save(current.data_dir.parent / "outputs", found, now.astimezone(WARSAW))
+        except OSError as error:
+            st.error(f"The file could not be written: {error}")
+        else:
+            st.success(f"Saved as {target.name} in the outputs folder. It holds your own coupons, so keep it private.")
+
+
+if weekly.open:
+    with weekly:
+        _week()

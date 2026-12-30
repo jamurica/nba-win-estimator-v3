@@ -77,7 +77,8 @@ def test_the_switch_shows_the_full_tables_in_both_tabs_and_is_remembered(demo):
     assert not app.toggle(key="today_advanced_lines").value and not app.toggle(key="today_advanced_q1").value
     app.toggle(key="today_advanced_q1").set_value(True).run()
     assert app.toggle(key="today_advanced_lines").value  # One choice for both tabs.
-    assert not app.table[:] or all("Cautious EV" not in item.value.columns for item in app.table)
+    short = [item.value for item in app.table if "Chance in the model" not in item.value.columns]  # Without What if.
+    assert all("Cautious EV" not in table.columns for table in short)
     signal = next(item.value for item in app.dataframe if "EV robust" in item.value.columns)
     assert {"Total line", "Odds", "Side", "P(over)", "EV", "EV robust", notes.TIER_LABEL, "Reason", "Line status",
             "Result", "Recorded"} <= set(signal.columns)

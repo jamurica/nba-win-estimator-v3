@@ -59,7 +59,14 @@ from ..model_registry import (
 )
 from ..total_shrink import setting as shrink_setting
 from ..total_shrink import shrink_price
-from . import demo_bets, demo_market, demo_matchups, demo_players, demo_season
+from . import (
+    demo_bets,
+    demo_market,
+    demo_matchups,
+    demo_players,
+    demo_season,
+    demo_season_view,
+)
 from .paths import AppPaths
 
 SLATE_DAY = "2026-01-17"
@@ -608,6 +615,7 @@ def write_demo(data_dir: Path) -> AppPaths:
     demo_market.write(data_dir, out, teams=TEAMS, tonight=[{**game, "tipoff_utc": _tip(game["game_date"])[0]} for game in current],
                       finished=[{**item.line, "final_total": item.final_total} for item in season_totals if item.used], now=as_of)
     demo_matchups.write(data_dir, games, {game["fixture_id"]: _tip(game["game_date"])[0] for game in games}, as_of)
+    demo_season_view.write(data_dir, as_of)
     migrate_ledger(paths.journal)
     return paths
 

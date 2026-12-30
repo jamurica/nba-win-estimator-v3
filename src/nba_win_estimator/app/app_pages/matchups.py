@@ -5,7 +5,13 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, matchups_lines, matchups_store, roster
+from nba_win_estimator import (
+    app_inputs,
+    handicap_blowout,
+    matchups_lines,
+    matchups_store,
+    roster,
+)
 from nba_win_estimator.app import matchups_rows as show
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
@@ -96,17 +102,30 @@ if moment < tipoff and (news or any(
 # --- The game and a blowout ---------------------------------------------------------------------------------------
 
 st.subheader("Game and blowout")
-margin, fifteen, twenty = st.columns(3)
+typed_line = handicap_blowout.typed_handicap(changes, chosen, tipoff)
+if typed_line is None:
+    margin, fifteen, twenty = st.columns(3)
+else:
+    favourite, fifteen, twenty, margin = st.columns(4)
+    favourite.metric("Market handicap" if typed_line.market else "Handicap", show.handicap_text(chosen, typed_line), border=True,
+                     height="stretch", help="As typed on the Inputs page before tipoff.")
+for column, limit in ((fifteen, 15), (twenty, 20)):
+    if typed_line is None:
+        name, value = f"Won by {limit} or more", game["chances"][str(limit)]["league"]
+        why = "The share of all games since 2018-19, either team."
+    else:
+        either = typed_line.side is None
+        name = f"{'Won' if either else chosen[f'{typed_line.side}_team_id'] + ' wins'} by {limit} or more"
+        value = handicap_blowout.chance(typed_line.size, limit, either=either)
+        why = f"Either team: {handicap_blowout.chance(typed_line.size, limit, either=True):.0%}."
+    column.metric(name, f"{value:.0%}", border=True, height="stretch", help=why)
 margin.metric("Our margin", show.margin_text(game), border=True, height="stretch",
               help="The ensemble's margin when these numbers were saved.")
-for column, limit in ((fifteen, "15"), (twenty, "20")):
-    chance = game["chances"][limit]
-    column.metric(f"Won by {limit} or more", f"{chance['chance']:.0%}", border=True, height="stretch",
-                  help="From our margin and how far our past margins were off, either team." if chance["ours"]
-                  else "The share of all games since 2018-19. Ours did not pass its test, so this is not about this game.")
-league = [limit for limit in ("15", "20") if not game["chances"][limit]["ours"]]
-if league:
-    st.caption(show.league_text(league))
+if typed_line is None:
+    st.caption(show.league_text(game["chances"]))
+else:
+    st.markdown(" ".join(text for text in (show.rare_text(typed_line), show.beside_text(game, typed_line)) if text))
+    st.caption(show.HANDICAP_NOTE)
 st.markdown(show.BLOWOUT_TEXT)
 
 # --- Positions ------------------------------------------------------------------------------------------------------

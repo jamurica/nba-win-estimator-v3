@@ -583,6 +583,80 @@ The gate only reports evidence. Operation `19` **Change Active Q1 Model** recomp
 - The comparison starts with the first Daily Update that issues Challenger forecasts. Earlier games have no Challenger forecast and are not back-filled.
 - The journal migration is additive. To return to v4.2 code, restore the `pre_q1v1` backup, because v4.2 does not open a schema-4 journal.
 
+## Why this forecast
+
+Game detail splits the stored margin and total of the Champion and of the ensemble into parts, in points. It explains the
+model, not basketball: "adds 2.1 points in the model" says what the model does with its inputs, never why a team is good.
+
+**Method.** One for every model: the Shapley value of each group of inputs against one fixed average game, worked out over
+all 128 combinations of the seven groups. Nothing is sampled. For the linear models (the Champion, M1, M2) this is exactly
+the coefficient times the distance from the average, summed over the group. For M3 (pace times points per possession) and M4
+(trees) it shares equally what groups do together. The parts of the ensemble are those of its members with the stored
+weights. Parts are shown only when they add up to the stored forecast within a millionth of a point.
+
+**Average game.** Points, ratings and pace stand at the level of the league on that day, which every ensemble forecast
+stores; the other inputs have their middle value in the training games of that ensemble. Both teams are alike. What is left
+of the margin is home court; the total starts at the total of the average game.
+
+| Group | Inputs |
+|---|---|
+| strength | Elo, the Elo of earlier opponents, share of wins, point margin and net rating of the season |
+| recent form | every average of the last 5, 10 or 15 games or with fading weights, except the pace |
+| pace | pace of the season and recent pace |
+| offence, defence | points and ratings of the season scored and allowed, the shooting factors of the season, the team effects of M2 |
+| rest | days since the last game and back-to-back |
+| everything together | the scoring level of the league, the number of games, flags of missing data |
+
+The dynamic strength M5b, once it is a member, is linear in its own state: attack is offence, defence is defence, its home
+advantage is home court and its schedule effects are rest. Its state is saved with the forecast by Daily Update. Without
+that it stays in one piece in "everything together", and the page says so.
+
+**Check of stability, fixed before it was run.** 300 regular-season games are drawn from 2023-24 and 2024-25 with a fixed
+seed and explained with the Active ensemble. The parts are compared with the parts of two other fair average games. A group is stable when, for the margin and for
+the total and against both choices, its part changes by at most 0.5 points on average and the correlation over the games is
+at least 0.95 (a part that is always below 0.05 points needs no correlation). If offence or defence fails, the two become
+one group and the check is repeated; any other group that fails joins "everything together".
+
+*First run, failed.* The average game then had the middle values of the training games, and the others were the mean values
+of all games of 2023-24 and of 2024-25. Every part of the margin was stable. For the total recent form, pace, offence and
+defence changed by 0.7 to 1.6 points on average, each with a correlation of 1.000: the parts differed by a constant, because
+the league scores and runs differently from season to season. "Average" was not one thing. The average game was therefore
+moved to the level of the league on the day of the forecast, as described above. The same rule is applied to 300 other games
+(another seed). The two other average games are now the mean values of the games of the same season so far, and of its last
+30 days.
+
+*Second run.* Every part of the margin passed again (largest change 0.01 points). Of the total, pace (0.45 and 0.50 points),
+offence (0.39 and 0.19), defence (0.29 and 0.15), rest and strength passed. Recent form failed (1.42 and 0.92 points, with
+correlations of 0.96 and 0.94), so by the rule it is in "everything together" for the total, and stands alone only for the
+margin. The total of the Champion has one input, the scoring in the last five games of both teams, so its whole distance
+from an average game stands in "everything together".
+
+### What if
+
+The trial takes a stored price and replaces only the line or the odds. The chance, the cautious EV and the grade come from the functions that made the stored price, with the stored forecast, the stored estimate of its bias, the stored thresholds and, for a Q1 line, the stored possible lineups. At the stored line and odds the answer is therefore the stored price. On a private copy all 14 full-game and 42 Q1 prices of the present method came back without any difference. Nothing is written. A line priced with an older method has no trial.
+
+## Season in View
+
+The page simulates the rest of the season 10,000 times once per NBA date. The study behind it is in the [season protocol](SEASON_PROTOCOL.md): two strengths, Elo and M5b, against a baseline, the share of games won with eight games of a .500 team added. Neither had a lower mean absolute error of final wins on 2022–23 to 2024–25 (3.81 and 3.78 against 3.69), and 2025–26, scored once, gave the same order (4.32, 4.10, 4.07). So the page shows the baseline. A strength is drawn from its Beta distribution in every simulation, and the chance of a home win is the difference of the two log odds plus that of the league's home wins since 2007–08.
+
+The 80% ranges of the baseline held in 78.6% of cases where the simulations promised 84.2%, and in 71.7% in 2025–26. By the rule fixed before the results they were not widened, and the page says it.
+
+The order of a conference, the play-in and the bracket follow the rules of the NBA; the order of the criteria and the one simplification are in the protocol. The code gave the real places, play-in and brackets of six finished seasons.
+
+## Team trends
+
+A description of what is stored: over, under and push against my last valid lines (or, marked as such, the fetched closing lines), points per game, and the error of the ensemble's last forecast before tipoff. No forecast, price, grade or strategy reads it, and a test checks that no other module imports it.
+
+**Check on old lines, 2026-12-30.** 22,808 regular-season games of 2007–08 to 2025–26 with a real full-game line, own code. A team had at least 7 of its last 10 games of the season on one side in 32.6% of cases; coin tosses give 34.4%. After at least 7 overs the next game went over in 49.8% of 6,381 decided cases, and after at least 7 unders under in 49.8% of 6,494. Betting that every streak goes on won 49.8% of 12,875 bets, and odds of 1.85 need 54.1%. One game can be there for both of its teams, so the cases are not independent. For first quarters there are no old lines, so nothing is known there.
+
+## Blowout chances from the handicap
+
+When a handicap is typed for a game, Matchups takes the chances of a win by 15 and by 20 or more from it alone: the final margin of the favourite is normal around 1.185 × handicap − 1.406 with a standard deviation of 13.63 points, fitted on the 3,673 games of 2023–24 to 2025–26. Rules, comparisons and intervals are in the [Matchups protocol](MATCHUPS_PROTOCOL.md). The difference between our margin and the handicap showed no sign of adding anything, so it is shown and changes no chance.
+
+## Arbitrage
+
+With r = odds, or 0.88 × odds when 12% tax is taken from the stake, two bets on the two sides of one market at the same line give a sure profit only when 1/r₁ + 1/r₂ is below 1. The stake on a side is the whole amount × (1/r) divided by that sum. Stakes are rounded to the chosen step, and the profit shown is the smaller of the two after rounding. A search over many bookmakers exists as a pure function with tests on synthetic rows; no source is connected to it.
+
 ## Line pricing under an uncertain bias
 
 From method `robust-bias-v1`, shown as **Robust bias v1**, full-game total lines and Q1 lines are priced as described here. The sections above describe the previous method, **Calibration median**. Lines priced earlier keep their stored method.

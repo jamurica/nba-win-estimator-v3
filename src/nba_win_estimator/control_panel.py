@@ -18,7 +18,7 @@ from shutil import copy2, rmtree
 from urllib.parse import quote_plus
 from zipfile import BadZipFile
 
-from . import app_inputs, bets_store, market_store, matchups_store
+from . import app_inputs, bets_store, market_store, matchups_store, season_store
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -326,13 +326,13 @@ def _change_q1_model(data_dir: Path, day: date, q1: dict | None, q1_controls: di
 
 
 def backup_bundle(data_dir: Path) -> Path:
-    """Copy the journal, the models, the app's inputs, my bets and the player forecasts to a new folder under
-    data/backups, with checksums.
+    """Copy the journal, the models, the app's inputs, my bets, the player forecasts and the season simulation to a new
+    folder under data/backups, with checksums.
 
     The inputs are the JSON files under data/inputs: the input source, the settings, the lines and flags of each
     NBA date and the manual scores. A data directory without data/inputs is backed up without them, and one without
-    data/bets/bets.sqlite3, data/matchups/matchups.sqlite3 or data/market/market.sqlite3 without that file. Every registered model file is
-    compared with its registered checksum; the receipt lists what is missing or damaged under ``problems``, a private
+    data/bets/bets.sqlite3, data/matchups/matchups.sqlite3, data/market/market.sqlite3 or data/season/season.sqlite3
+    without that file. Every registered model file is compared with its registered checksum; the receipt lists what is missing or damaged under ``problems``, a private
     file that could not be copied too, and everything else is saved all the same. If a step fails, the new folder is
     removed again, so every folder this writes has a receipt.
     """
@@ -355,7 +355,8 @@ def backup_bundle(data_dir: Path) -> Path:
         problems = []
         for source, store in ((bets_store.bets_path(data_dir), bets_store),
                               (matchups_store.store_path(data_dir), matchups_store),
-                              (market_store.store_path(data_dir), market_store)):
+                              (market_store.store_path(data_dir), market_store),
+                              (season_store.store_path(data_dir), season_store)):
             if not source.is_file():
                 continue
             target = backup / source.relative_to(data_dir)
@@ -532,7 +533,7 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
 
 
 FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error", "matchups_error", "notes_error", "odds_error",
-                "rare_error")  # Steps that fail without stopping an update.
+                "season_error", "rare_error")  # Steps that fail without stopping an update.
 
 
 def _failed_steps(result: Mapping) -> str:

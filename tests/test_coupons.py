@@ -398,3 +398,99 @@ def test_an_older_version_reads_a_winner_bet_as_an_open_total(world):
     old = coupons.leg_of({name: value for name, value in body.items() if name != "winner"})
     world.game(0, DAY, "19:00", state="final", final=(100, 110))
     assert coupons.leg_result(old, world.scores).state == OPEN and coupons.leg_of(body).side == "AWAY"
+
+
+# --- A player ------------------------------------------------------------------------------------------------------
+
+
+def player(world, number: int, side: str = "OVER", line: float = 22.5, statistic: str = "PTS"):
+    who = {"athlete_id": "p1", "name": "A. Player", "team": "BOS", "statistic": statistic}
+    return replace(world.leg(number, DAY), market=coupons.PLAYER, side=side, line=line, player=who)
+
+
+def with_players(bets: Bets, number: int, players: dict, key: str = "c"):
+    scores = replace(bets.world.scores, players={bets.world.leg(number, DAY).game_key: players})
+    return next(one for one in coupons.settle_all(bets.entries, scores) if one.coupon.key == key).result
+
+
+def test_a_player_bet_is_settled_from_the_player_results(world):
+    bets = Bets(world)
+    made = bets.coupon("c", [player(world, 0)], 10, 18, placed=NOON)
+    assert made.kind == coupons.PLAYERS and made.legs[0].pick == "A. Player, points: Over 22.5"
+    assert settled(bets).result.state == OPEN and not settled(bets).result.note
+    world.game(0, DAY, "19:00", state="final", final=(100, 110))
+    assert "player results of this game are not stored" in settled(bets).result.note
+    assert with_players(bets, 0, {"p1": [30, 23, 5, 5, 2, 1]}).state == WON
+    assert with_players(bets, 0, {"p1": [30, 22, 50, 5, 2, 1]}).state == LOST
+    void = with_players(bets, 0, {"p2": [30, 23, 5, 5, 2, 1]})
+    assert void.state == REFUNDED and void.paid == 1000 and void.legs[0].state == coupons.DID_NOT_PLAY
+    bets.coupon("p", [player(world, 0, "UNDER", 5, "AST")], 10, 18, placed=NOON)
+    assert with_players(bets, 0, {"p1": [30, 23, 9, 5, 2, 1]}, "p").state == REFUNDED
+
+
+def test_a_player_joins_another_game_in_a_double_but_never_the_same_one(world):
+    bets = Bets(world)
+    made = bets.coupon("c", [player(world, 0), world.leg(1, DAY, line=200.5)], 10, 33, placed=NOON)
+    assert made.kind == coupons.PLAYERS and made.double
+    world.game(0, DAY, "19:00", state="final", final=(112, 100))
+    world.game(1, DAY, "20:30", state="final", final=(112, 100))
+    assert with_players(bets, 0, {"p1": [30, 23, 5, 5, 2, 1]}).state == WON
+    assert with_players(bets, 0, {}).state == ASK  # A void beside a won bet: only the bookmaker knows the new odds.
+    for second in (world.leg(2, DAY), player(world, 2, statistic="REB")):
+        with pytest.raises(CouponError, match="Two bets from one game"):
+            make_coupon("d", [player(world, 2), second], 10, 40, NOON, estimated=False, scores=world.scores, now=NOON)
+
+
+def test_everything_wrong_with_a_player_bet_is_said(world):
+    wrong = replace(player(world, 0, "", 22.3), player={"athlete_id": None, "name": "", "team": "", "statistic": "BLK"})
+    with pytest.raises(CouponError) as error:
+        make_coupon("c", [wrong], 10, 18, NOON, estimated=False, scores=world.scores, now=NOON)
+    assert all(text in str(error.value) for text in ("a player", "a statistic", "whole or half number", "Over or Under"))
+
+
+def test_an_older_version_reads_a_player_bet_as_an_open_total(world):
+    bets = Bets(world)
+    body = bets.coupon("c", [player(world, 0)], 10, 18, placed=NOON).body()["legs"][0]
+    assert (body["market"], body["side"], body["line"], body["fixture_id"]) == ("full", "OVER", 0.5, f"player:{world.leg(0, DAY).fixture_id}")
+    old = coupons.leg_of({name: value for name, value in body.items() if name != "player"})
+    world.game(0, DAY, "19:00", state="final", final=(100, 110))
+    assert coupons.leg_result(old, world.scores).state == OPEN
+    again = coupons.leg_of(body)
+    assert (again.side, again.line, again.player["statistic"], again.fixture_id) == ("OVER", 22.5, "PTS", world.leg(0, DAY).fixture_id)
+
+
+# --- An arbitrage pair ----------------------------------------------------------------------------------------------
+
+
+def pair(world, bets: Bets, over: float = 220.5, under: float = 220.5):
+    price = {"bookmaker": "Betbook", "odds": 2.1, "taxed": False}
+    made = coupons.make_pair("t", [(world.leg(0, DAY, line=over), 5000, 10500, price),
+                                   (world.leg(0, DAY, side="UNDER", line=under), 5000, 10500, {**price, "bookmaker": "Other"})],
+                             scores=world.scores, now=NOON)
+    bets.save([coupons.bets_store.Change("coupon", one.key, one.body()) for one in made], NOON)
+    return coupons.read_coupons(bets.entries)
+
+
+def test_a_pair_is_two_linked_coupons_that_together_earn_the_same(world):
+    bets = Bets(world)
+    first, second = pair(world, bets)
+    assert {first.kind, second.kind} == {coupons.PAIR} and coupons.other_half(first, [first, second]) == second
+    assert not coupons.twins(replace(first, key="new", pair={}), [first, second])
+    world.game(0, DAY, "19:00", state="final", final=(120, 110))
+    assert [settled(bets, key).profit for key in ("t-1", "t-2")] == [5500, -5000]
+    with pytest.raises(CouponError, match="same line"):
+        pair(world, Bets(world), 220.5, 224.5)
+
+
+def test_only_one_of_the_two_was_placed(world):
+    bets = Bets(world)
+    first, second = pair(world, bets)
+    bets.save(coupons.single_changes(second, first), later(NOON, minutes=5))
+    left, = coupons.read_coupons(bets.entries)
+    assert (left.key, left.kind, left.origin, left.pair) == ("t-2", coupons.LINES, coupons.OWN, {})
+
+
+def test_an_older_version_opens_a_pair_as_two_coupons(world):
+    bets = Bets(world)
+    for one in pair(world, bets):
+        assert set(one.body()) - {"pair"} == {"legs", "stake", "payout", "placed_at_utc", "placed_estimated"}

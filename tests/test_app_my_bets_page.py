@@ -9,7 +9,7 @@ from bets_world import Bets, World, at
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from nba_win_estimator import app_inputs, bets_store  # noqa: E402
+from nba_win_estimator import app_inputs, bets_store, matchups_store  # noqa: E402
 from nba_win_estimator.app import coupons, ui  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
@@ -488,3 +488,95 @@ def test_an_estimated_time_moves_with_the_night_when_a_coupon_is_corrected(page)
     fine(app.run())
     one, = coupons.read_coupons(page.bets.entries)
     assert (one.night, one.placed_at, one.estimated) == (date(2027, 1, 9), at(SAT, "18:59"), True)
+
+
+# --- Player bets and arbitrage pairs ------------------------------------------------------------------------------
+
+
+def matchup(page: Page, number: int) -> str:
+    """Save the player list of a game as the page Matchups does, and give the key of the game."""
+    game = page.world.scores.planned[SUN][f"bdl:{number}"]
+    body = {"fixture_id": game.fixture_id, "game_date": SUN, "home_team_id": game.home, "away_team_id": game.away,
+            "tipoff_utc": bets_store.text(game.tipoff), "teams": {
+                "home": {"team": game.home, "players": [{"athlete_id": "p1", "athlete_name": "A. Player"}]},
+                "away": {"team": game.away, "players": []}}}
+    key = matchups_store.game_key(body)
+    matchups_store.save(matchups_store.store_path(page.folder), [matchups_store.Change(matchups_store.GAME, key, body)], now=at(SUN, "10:00"))
+    return key
+
+
+def test_a_player_bet_is_typed_and_settled_from_matchups(page):
+    app = page.open("Add a coupon")
+    widget(app, "selectbox", "_game_1").set_value("bdl:2")
+    widget(app, "selectbox", "_market_1").set_value("player")
+    assert "No player list is saved for this game" in texts(fine(app.run()))
+    key = matchup(page, 2)
+    fine(app.run())
+    widget(app, "selectbox", "_player").set_value("p1")
+    widget(app, "button_group", "_player_side").set_value("OVER")
+    widget(app, "number_input", "_player_line").set_value(22.5)
+    widget(app, "number_input", "_stake").set_value(10)
+    widget(app, "number_input", "_payout").set_value(18)
+    fine(app.run())
+    assert "in no strategy, rate or reading" in texts(app)
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    one, = coupons.read_coupons(page.bets.entries)
+    assert one.kind == coupons.PLAYERS and one.text.endswith("A. Player, points: Over 22.5")
+    page.world.game(2, SUN, "15:30", final=(120, 110))
+    page.moment = at("2027-01-11", "09:00")
+    matchups_store.save(matchups_store.store_path(page.folder), [matchups_store.Change(matchups_store.RESULT, key, {
+        "game_date": SUN, "players": {"p1": [31, 25, 3, 4, 1, 2]}})], now=page.moment)
+    app = page.open("My coupons")
+    row = app.table[0].value.iloc[0]
+    assert row["Result"] == "Won" and row["Chosen by"] == "Player bet"
+    kinds = next(table.value for table in page.tab(app, "Portfolio").table if "Kind of bet" in table.value)
+    assert list(kinds["Kind of bet"]) == ["**Player bets**"]
+
+
+def odds(app: AppTest, first: float, second: float) -> AppTest:
+    widget(app, "number_input", "_odds_1").set_value(first)
+    widget(app, "number_input", "_odds_2").set_value(second)
+    return fine(app.run())
+
+
+def test_the_arbitrage_tab_calculates_warns_and_saves_a_pair(page):
+    app = odds(page.open("Arbitrage"), 1.90, 1.90)
+    assert "A calculator. The app does not search for such odds yet." in texts(app)
+    assert "**No arbitrage.**" in texts(app) and not [one for one in app.button if one.label == "Save the pair"]
+    odds(app, 2.10, 2.05)
+    assert "**An arbitrage.**" in texts(app) and button(app, "Save the pair").disabled
+    widget(app, "selectbox", "_game").set_value("bdl:2")
+    for place in range(3):
+        widget(app, "checkbox", f"_check_{place}").set_value(True)
+    button(fine(app.run()), "Save the pair").click()
+    fine(app.run())
+    first, second = coupons.read_coupons(page.bets.entries)
+    assert (first.stake, second.stake) == (4900, 5100) and first.pair["id"] == second.pair["id"]
+    assert {first.legs[0].side, second.legs[0].side} == {"HOME", "AWAY"}
+    app = page.tab(app, "My coupons")
+    assert set(app.table[0].value["Chosen by"]) == {"Arbitrage pair"}
+    next(one for one in app.selectbox if one.key == "bets_chosen").set_value(first.key)
+    next(one for one in fine(app.run()).checkbox if one.key.startswith("bets_half_")).set_value(True)
+    button(fine(app.run()), "Make it an ordinary coupon").click()
+    fine(app.run())
+    left, = coupons.read_coupons(page.bets.entries)
+    assert left.key == first.key and left.kind == coupons.TEST
+
+
+def test_the_arbitrage_tab_names_a_middle_refuses_crossed_lines_and_sees_old_odds(page):
+    app = page.open("Arbitrage")
+    widget(app, "selectbox", "_market").set_value("full")
+    fine(app.run())
+    widget(app, "number_input", "_line_1").set_value(220.0)
+    widget(app, "number_input", "_line_2").set_value(224.5)
+    odds(app, 1.90, 1.90)
+    assert "**A middle, not an arbitrage.**" in texts(app) and "one bet is a push" in texts(app)
+    widget(app, "number_input", "_line_1").set_value(225.5)
+    assert "both bets can lose" in texts(fine(app.run()))
+    widget(app, "number_input", "_line_1").set_value(224.5)
+    fine(app.run())
+    assert "more than 10 minutes apart" not in texts(app)
+    page.moment += timedelta(minutes=11)
+    odds(app, 2.10, 1.90)
+    assert "more than 10 minutes apart" in texts(app)

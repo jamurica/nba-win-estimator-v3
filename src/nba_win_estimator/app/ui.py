@@ -86,11 +86,12 @@ def show(rows: Sequence[Mapping], columns: Mapping[str, str], *, formats: Mappin
     and ``helps`` and ``widths`` give source columns a help text and a width in pixels."""
     formats = dict(formats or {})
     output = frame(rows, columns, numeric=formats)
-    config = {columns[source]: st.column_config.NumberColumn(format=fmt) for source, fmt in formats.items()}
-    config.update({columns[source]: st.column_config.Column(pinned=True) for source in pinned})
-    helps, widths = helps or {}, widths or {}
-    config.update({columns[source]: st.column_config.Column(help=helps.get(source), width=widths.get(source))
-                   for source in {**helps, **widths}})
+    helps, widths, pinned = helps or {}, widths or {}, set(pinned)
+    config = {}
+    for source in {*formats, *pinned, *helps, *widths}:
+        settings = {"help": helps.get(source), "width": widths.get(source), "pinned": source in pinned or None}
+        config[columns[source]] = (st.column_config.NumberColumn(format=formats[source], **settings) if source in formats
+                                   else st.column_config.Column(**settings))
     st.dataframe(style(output) if style else output, hide_index=True, column_config=config, width="stretch", key=key,
                  **({"height": height} if height else {}), **({"alt": alt} if alt else {}))
 

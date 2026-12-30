@@ -94,6 +94,8 @@ navigation = st.navigation({
               "Settled lines, closing line value, calibration, model comparison and the historical replay."),
         _page("models", "Models", ":material/model_training:", "The model registry and the promotion gates."),
         _page("teams", "Teams", ":material/groups:", "Elo ratings by date."),
+        _page("season", "Season in View", ":material/calendar_month:",
+              "The rest of the season simulated: expected records, places, the playoffs and the title."),
         _page("status", "Data status", ":material/monitor_heart:",
               "The last operations, freshness, exports, journal, backups and the input source."),
     ],

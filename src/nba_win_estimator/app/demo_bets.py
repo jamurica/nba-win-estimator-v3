@@ -12,7 +12,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .. import bets_store
+from .. import arbitrage, bets_store
 from ..bets_store import Change, Entry
 from ..current_data import LEAGUE_ZONE
 from ..freshness import FRESH_DATA
@@ -21,13 +21,16 @@ from ..v40_daily_view import WARSAW
 from . import portfolio, proposal
 from .coupons import (
     FUN,
+    LINES,
     OWN,
+    PLAYER,
     PROGRAM,
     REFUNDED,
     WINNER_LINE,
     Coupon,
     Leg,
     Scores,
+    make_pair,
     nba_date,
     read_scores,
     result_body,
@@ -48,6 +51,7 @@ MARKETS = {"full": ("Total", ""), "q1_total": ("Q1 total", "total_"), "q1_home":
 # By example and market: fictional lines added to those of the season, and how far the lines moved the picks' way.
 CLOSING = {NO_EDGE: {"full": (0, 0.2, 1.6), "q1_total": (45, 0.15, 0.9), "q1_home": (15, 0.1, 0.7), "q1_away": (15, 0.1, 0.7)},
            EDGE: {"full": (40, 4.4, 1.6), "q1_total": (45, 2.1, 0.9), "q1_home": (15, 0.9, 0.7), "q1_away": (15, 0.9, 0.7)}}
+PLAYED, PAIRED = "SYNTH-01", "SYNTH-S180"  # Games of the player bets and of the arbitrage pair.
 POSTPONED = "SYNTH-P01"  # A game of the fictional schedule that was not played.
 POSTPONED_ROW = {"fixture_id": POSTPONED, "game_date": "2026-01-13", "away_team_id": "MIA", "home_team_id": "BOS",
                  "tipoff_utc": "2026-01-14T00:30:00+00:00", "fixture_state": "postponed", "result_status": "postponed"}
@@ -207,6 +211,7 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
     coupon(Leg(game.fixture_id, game.game_date, game.away, game.home, "full", "UNDER", 221.5, game.tipoff), 500, 1.85,
            game.tipoff - timedelta(hours=5), origin=OWN)
 
+    events += [(made.placed_at, bets_store.COUPON, made.key, made.body()) for made in _apart(scores, total_rows)]
     events.append((datetime(2025, 12, 20, 12, 0, tzinfo=WARSAW), bets_store.MONEY, "demo-topup",
                    portfolio.payment_body(TOP_UP, out=False, at=datetime(2025, 12, 20, 12, 0, tzinfo=WARSAW), now=now)))
     file, sunday = _File(scores), FIRST_NIGHT
@@ -225,10 +230,29 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
     return file.entries
 
 
+def _apart(scores: Scores, total_rows: Iterable[Mapping]) -> list[Coupon]:
+    """Two player bets and an arbitrage pair, which count in no strategy. One of the two players did not play."""
+    row = next(row for row in total_rows if row["fixture_id"] == PLAYED)
+    found = []
+    home, away, tipoff = row["home_team_id"], row["away_team_id"], _poland(row["tipoff_pl"])
+    for team, number, statistic, line in ((home, 1, "PTS", 18.5), (away, 7, "REB", 3.5)):
+        player = {"athlete_id": f"demo-{team}-{number}", "name": f"Demo player {team}-{number}", "team": team, "statistic": statistic}
+        found.append(Coupon(f"demo-player-{team}", (Leg(PLAYED, row["game_date"], away, home, PLAYER, "OVER", line, tipoff, player=player),),
+                      600, round(600 * 1.87 * 0.88), tipoff - timedelta(hours=5)))
+    game = scores.fixtures[PAIRED]
+    prices = arbitrage.Price(2.12, False, 236.5, BOOK), arbitrage.Price(2.04, False, 236.5, "Demo Bets")
+    stakes = arbitrage.work_out(*prices, amount=2_000)
+    return found + make_pair("demo-pair", [
+            (Leg(PAIRED, game.game_date, game.away, game.home, "full", side, price.line, game.tipoff), stake, payout,
+             {"bookmaker": price.bookmaker, "odds": price.odds, "taxed": price.taxed})
+            for side, price, stake, payout in zip(("OVER", "UNDER"), prices, stakes.stakes, stakes.payouts, strict=True)],
+            scores=scores, now=game.tipoff - timedelta(hours=3))
+
+
 def _by_hand(file: _File, now: datetime) -> None:
     """One result set by hand: the bookmaker gave the stake back."""
     account = portfolio.read_account(file.entries, file.scores)
-    last = [one.coupon for one in account.coupons if one.done and one.coupon.origin == OWN and not one.coupon.double][-1]
+    last = [one.coupon for one in account.coupons if one.done and one.coupon.origin == OWN and not one.coupon.double and one.coupon.kind == LINES][-1]
     moment = min(now, last.placed_at + timedelta(days=1))
     file.save(bets_store.RESULT, last.key, result_body(last, REFUNDED, last.night, moment), moment)
 

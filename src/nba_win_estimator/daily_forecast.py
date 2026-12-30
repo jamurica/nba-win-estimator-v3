@@ -94,6 +94,7 @@ from .odds_step import step as odds_step
 from .q1_live import Q1Context, base_rows, issue_q1, open_q1, q1_step
 from .rare import write_views as write_rare_views
 from .season_players import write_ahead
+from .season_view import season_step
 from .source_state import (
     SOURCE_CACHE,
     VerifiedSources,
@@ -710,6 +711,10 @@ def run_pipeline(
         write_ahead(data_dir, output, SUPPORTED_SEASON, today=day, now=datetime.now(UTC))
         # The closing lines come after every forecast and price of this update. It never raises either.
         status.update(odds_step(data_dir, output))
+    if operation == "daily":
+        # The season simulation is last: its own file, once per date, and never an error for the update.
+        # It waits for the results that the forecasts wait for, because a date is saved only once.
+        status.update(season_step(data_dir, history, day=day, complete=fresh is not None and not reason))
     if ensemble_slate is not None:
         status.update(write_rare_views(data_dir, output))
     active = next(row for row in registry if row["is_active"])

@@ -231,3 +231,79 @@ Two cautions for reading the results. The adjusted opponent factor and the posit
 | Correction for blowouts, B1 and B2 | None passes | – | Not used |
 
 Numbers: [Methodology](METHODOLOGY.md#matchups-stage-20-information-only). No suspicion check was triggered.
+
+## Addition of 2026-12-30 (Stage 23, Part G): the blowout from the handicap
+
+Committed before any result of this part was computed. The rules above stay as they are.
+
+**Why.** The page shows the league's share for 15 or more, the same for every game, and our own chance for 20 or more. For a big favourite the two do not fit together. The bookmaker's handicap may say more.
+
+**What was seen before this commit.** The maintainer's first check on the same local data, given with the task: with a handicap of 12.5 to 15 the favourite won by 15 or more in 44% of games and by 20 or more in 29%; from 15.5 to 18 in 57% and 41%; up to 3 points in 14% and 7%; favourites of 12.5 to 15 points covered in 48.6%. A plain Elo margin added nothing beside the handicap: −0.008 (± 0.012) for 15 points and −0.013 (± 0.014) for 20, on 21,575 games of 2008-09 to 2025-26. So the direction of the result is expected, and these seasons are not untouched. No log loss, no fit and no comparison was computed.
+
+### Data and seasons
+
+- Dataset A: one handicap of unknown time per game, called the closing handicap in the task. Regular season, home venue, with a handicap, the final score equal to the game list where there is one.
+- *h* = the points the favourite gives, 0 or more. A handicap of 0 has no favourite: such a game counts for "any team", and the home team takes the favourite's place in the formula.
+- Tuning 2015-16 to 2021-22, decision 2022-23 to 2024-25, 2025-26 scored once.
+
+### The chance
+
+Margin of the favourite = *a* + *b*·*h* + a normal error with standard deviation *s*, fitted by least squares on the last *N* seasons before the scored one. *N* is 3, 5 or 8, chosen by the lowest log loss on the tuning seasons, summed over the four events below; ties go to the smaller one. Final margins are whole numbers, so "15 or more" starts at 14.5.
+
+Events: the favourite wins by 15 or more, by 20 or more; any team wins by 15 or more, by 20 or more. All four come from one distribution, so they always fit together.
+
+### Compared with
+
+1. the league's share of the same event in the same *N* seasons, for the favourite over the games with a favourite;
+2. our present chance: the method of A3 with the ensemble's own stored margin errors, for the favourite's side with the errors of that side.
+
+### Rule
+
+On the games of 2022-23 to 2024-25 that have a handicap and a complete ensemble forecast: difference of log loss, 95% interval of 14-day blocks (2,000 resamples, seed 2027).
+
+- A limit **passes** when the handicap is better than both comparisons with an interval entirely below 0, for the favourite and for any team.
+- The page must show two chances that fit together. **So the handicap is used only when both limits pass.** 2025-26 is reported. If the handicap is worse there than one of the comparisons in the mean, it is not used either.
+- Without a typed handicap both chances are the league's share. A3 did not accept our margin for 15 points, that decision stands, and mixing the two methods is what this part repairs.
+- For 2026-27 the page uses *a*, *b* and *s* of the last *N* seasons including 2025-26, committed as constants, with the share of games by size of the handicap from the same seasons.
+
+### Does our margin add anything?
+
+For favourites only, on the games of the decision seasons in which the ensemble's margin toward the favourite is larger than the handicap: logistic regression of the event on a constant, *h* and *d* = our margin − *h*, once for 15 and once for 20 points. The coefficient of *d* with a 95% interval of 14-day blocks. It **adds something** only when the interval lies entirely above 0, for both limits. Then nothing is built: the finding is reported as an open decision. Otherwise the page shows the difference as a fact without a changed chance.
+
+### Also described
+
+The share of games by size of the handicap, how often the favourite covered, and the real share of both events by groups of *h* (0 to 3, 3.5 to 7, 7.5 to 12, 12.5 to 15, 15.5 to 18, 18.5 or more). Player forecasts do not change: A3 found no correction that helps.
+
+**Added after the independent review of 2026-12-30** (the decision seasons had been computed, 2025-26 had not). Nothing in the formula or the rule changed.
+
+- The mean chance against what happened is reported with an interval, because the review found the chances about 2 to 3 percentage points too high on average. The normal shape causes it: the real errors have a narrower middle and longer tails. A better shape would be a new design, with its own protocol.
+- "Adds something" is a weak test: 744 games, and an interval wide enough to miss a moderate effect. A "no" therefore reads "no sign that it adds something".
+- *N* = 3 is the lowest value of its grid, and its lead over 5 and 8 is tiny.
+
+**Suspicion check.** A gain above 0.05 in log loss against the league's share is examined before it is reported.
+
+### Result
+
+`develop` on 2026-12-30, repeated without a difference after the review; 2025-26 scored once on the same day. *N* = 3 seasons.
+
+Difference of log loss, handicap minus the comparison, with the 95% interval:
+
+| Event | against the league's share, 2022-23 to 2024-25 | against our present chance | 2025-26, league / ours |
+|---|---|---|---|
+| favourite by 15 or more | −0.028 [−0.040, −0.018] | −0.014 [−0.022, −0.008] | −0.048 / −0.028 |
+| favourite by 20 or more | −0.027 [−0.039, −0.018] | −0.015 [−0.021, −0.010] | −0.039 / −0.027 |
+| any team by 15 or more | −0.010 [−0.019, −0.003] | −0.006 [−0.011, −0.001] | −0.027 / −0.012 |
+| any team by 20 or more | −0.015 [−0.024, −0.008] | −0.009 [−0.014, −0.005] | −0.026 / −0.014 |
+
+**Both limits pass, and 2025-26 agrees: the page uses the typed handicap.**
+
+- **Level.** On 3,673 games of the decision seasons the mean chance was too high: 27.4% against 24.5% real for the favourite by 15 (real minus predicted −2.9 points, −4.0 to −1.7) and 16.9% against 15.4% by 20 (−1.6, −2.6 to −0.6). On 1,222 games of 2025-26 it was right: 29.7% and 29.6%, 18.9% and 19.1%. The page says so.
+- **Our larger margin.** Coefficient of the difference beside the handicap, 744 games: −0.145 (−0.363 to +0.026) for 15 and −0.169 (−0.422 to +0.036) for 20. In 2025-26, 314 games: −0.053 (−0.155 to +0.031) and −0.038 (−0.238 to +0.108). No sign that it adds something, so it is shown as a fact.
+- **Described**, 2007-08 to 2025-26, 22,678 games: a handicap of 12.5 to 15 was won by 15 or more in 43.7% and by 20 or more in 28.7%, and covered in 48.4%; from 15.5 to 18 in 57.5% and 41.5%; up to 3 points in 14.3% and 7.2%. Of 38 games with 19.5 or more, 12 were in 2025-26. The first check counted from 2008-09 and in another way, so its numbers differ a little.
+- **Rarity.** 12.5 or more: 8.1% of all games, 14.1% in the last three seasons. The page shows both.
+- Constants for 2026-27, from 2023-24 to 2025-26 (3,673 games): *a* = −1.406, *b* = 1.185, *s* = 13.63, in `handicap_blowout.py`.
+
+```powershell
+python -m nba_win_estimator.blowout_study develop --data-dir <copy of data> --margins <folder with G_k files> --output <new directory>
+python -m nba_win_estimator.blowout_study holdout --data-dir <copy of data> --margins <folder with G_k files> --freeze <develop output>/freeze.json --output <new directory>
+```

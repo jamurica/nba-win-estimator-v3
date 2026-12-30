@@ -1,5 +1,19 @@
 # Changelog
 
+## v5.8.0: Season in View, why this forecast, and the week in review
+
+- **New page: Season in View.** Once per NBA date Daily Update plays the rest of the season 10,000 times: expected record with an 80% range, place, and the chances of the top 6, the play-in, the playoffs, the conference title and the title. A chart over time, tonight's games that matter most for a team, and after the season the saved chances against what happened. Injuries are not in it.
+- **Study (Stage 23).** Neither Elo nor the dynamic strength M5b forecast the final number of wins better than the share of games won, shrunk toward 50%. So the page uses that simple strength and says so. Its ranges held less often than promised, and the page says that too. [Protocol](docs/SEASON_PROTOCOL.md)
+- **Why this forecast,** in Game detail: the stored margin and total of the ensemble and of the Champion in parts that add up. [Method](docs/METHODOLOGY.md#why-this-forecast)
+- **What if,** next to it: another line and other odds for a stored price, with the chance, the cautious EV and the grade at once. Nothing is saved.
+- **Week in review,** a new tab in Summary, Monday to Sunday: average errors, the five largest misses with stored facts, picks, coupons, closing lines, and what is still to type. It can be saved as a Markdown file.
+- **Player bets** in My bets, settled from the player results of Matchups. Summary has a part **Players** of its own. They never enter a strategy, a rate or a confirmed edge.
+- **Team trends** on Teams: over and under against your lines, points without any line, and our own error for each team. Information only.
+- **Arbitrage,** a new tab in My bets: a calculator, and a linked pair of coupons with its own row in the portfolio. It searches for nothing.
+- **Matchups:** with a typed handicap both blowout chances come from it. It was better than the league's share and than our margin in the test. [Protocol](docs/MATCHUPS_PROTOCOL.md)
+- **New private file:** `data/season/season.sqlite3`, append-only, in 9 Backup Database. Older versions leave it alone.
+- Forecasts, prices, grades and journal rows are identical to v5.7.1.
+
 ## v5.7.1: The check of the closing-line source works on real answers
 
 - **Check Closing Line Source** failed with *error 404*: it asked only for games with open odds, and a finished game never has them. It now asks for finished games, says an empty list in plain words, tries up to three games when a price history is missing, names the question that failed, and shows the planned and the real start of its example game.
