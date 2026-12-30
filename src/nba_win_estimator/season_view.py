@@ -80,6 +80,10 @@ class ScheduleError(ValueError):
     """The rest of the season cannot be read from the local data; the text says why."""
 
 
+class NoSchedule(ScheduleError):
+    """The schedule of this season was never downloaded. That is no failure of the update; the page says it."""
+
+
 # --- The games that are left -----------------------------------------------------------------------------------------
 
 
@@ -112,6 +116,8 @@ def read_schedule(data_dir: Path, season: int) -> tuple[list[Planned], str]:
     from . import v40_data as source
 
     root = data_dir / "v40"
+    if not source._manifest_path(root, season).is_file():
+        raise NoSchedule("The season schedule is not in the local data")
     try:
         asset = source._read_manifest(root, season)["assets"]["schedule"]
         source._bytes(root, asset, "schedule", season)
@@ -395,9 +401,13 @@ def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: date
         path = season_store.store_path(data_dir)
         changes = []
         if complete and in_season(day, season) and not season_store.has(path, DAY, season_store.day_key(season, day)):
-            planned, read_at = read_schedule(data_dir, season)
-            body = day_body(history, planned, season, day, read_at=read_at, deadline=started + budget)
-            changes.append((DAY, season_store.day_key(season, day), body))
+            try:
+                planned, read_at = read_schedule(data_dir, season)
+            except NoSchedule:
+                pass
+            else:
+                body = day_body(history, planned, season, day, read_at=read_at, deadline=started + budget)
+                changes.append((DAY, season_store.day_key(season, day), body))
         if outcome := outcome_body([game for game in history if game.game_date < day], season):
             changes.append((OUTCOME, str(season), outcome))
         season_store.save(path, changes, now=now)

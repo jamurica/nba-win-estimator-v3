@@ -33,7 +33,8 @@ except season_store.SeasonError as error:
     st.error(str(error), title="The simulations cannot be read")
     st.stop()
 if not days:
-    st.info("Nothing is saved yet. Daily Update simulates the season once per NBA date, from the day after opening night.",
+    st.info("Nothing is saved yet. Daily Update simulates the season once per NBA date, from the day after opening night. It needs the "
+            "season schedule, which comes with the box scores of the ensemble, and all results of the night before.",
             icon=":material/calendar_month:")
     st.stop()
 

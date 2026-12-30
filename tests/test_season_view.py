@@ -212,6 +212,16 @@ def test_a_failure_becomes_one_sentence_and_never_an_error(tmp_path, league, mon
     assert "season_error" in _step(tmp_path, league, monkeypatch)
 
 
+def test_a_schedule_that_was_never_downloaded_is_no_failure_but_a_damaged_one_is(tmp_path, league):
+    history = league[0] + league[1]
+    status = season_view.season_step(tmp_path, history, day=DAY, now=NOW, season=SEASON)
+    assert "season_error" not in status and "season_view" not in status
+    manifest = tmp_path / "v40/manifests" / f"{SEASON}.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text("{}", encoding="utf-8")
+    assert "schedule" in season_view.season_step(tmp_path, history, day=DAY, now=NOW, season=SEASON)["season_error"]
+
+
 def test_nothing_is_saved_outside_the_season(tmp_path, league, monkeypatch):
     status = _step(tmp_path, league, monkeypatch, day=date(2026, 8, 1))
     assert "season_view" not in status
