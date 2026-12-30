@@ -13,6 +13,7 @@ from nba_win_estimator.app import (
     player_rows,
     today_rows,
     ui,
+    why_box,
 )
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, span
@@ -305,6 +306,7 @@ with detail:
     st.caption(f"Issued {game.get('issued_pl') or '–'} · schedule read {game.get('schedule_read_pl') or '–'} · "
                f"box scores through {game.get('box_scores_through') or '–'} · fusion {game.get('fusion') or '–'} · "
                f"fixture {fixture}")
+    why_box.why_this(current, game)
 
     if reasons[fixture]:
         st.info("\n".join(f"- {text}" for text in reasons[fixture]) + "\n\nA note for the total and the Q1 lines too. It changes no "
@@ -355,6 +357,7 @@ with detail:
     if depleted:
         st.warning(notes.LINEUP_NOTE.format(side=depleted), icon=":material/groups:")
     _returns([game])
+    why_box.what_if_box(current, game, flags)
 
     st.subheader("Q1")
     for text in today_rows.q1_lines(flags):

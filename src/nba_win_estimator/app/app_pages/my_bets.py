@@ -1287,7 +1287,7 @@ def _pair_save(found: arbitrage.Result, prices: Sequence[arbitrage.Price], marke
         st.markdown("**Save both bets as a pair**")
         sure = [st.checkbox(text, key=_pair_key(f"check_{place}")) for place, text in enumerate(CHECKS)]
         st.caption("It has its own row in the portfolio. It is neither the program's pick nor your own choice, and it never counts toward "
-                   "an edge. If only one bet was placed, say so on the tab My coupons.")
+                   "an edge. Both stakes count in the limit of the week. If only one bet was placed, say so on the tab My coupons.")
         if game is None:
             st.caption("Choose one of tonight's games above to save it.")
         if not st.button("Save the pair", type="primary", icon=":material/save:", help=blocked or None,
