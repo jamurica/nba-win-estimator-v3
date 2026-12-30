@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from nba_win_estimator import bets_store, control_panel, matchups_store
+from nba_win_estimator import bets_store, control_panel, market_store, matchups_store
 from nba_win_estimator.forecast_ledger import migrate_ledger, read_only_connection
 
 LEDGER = Path("exports/current/forecast_ledger.sqlite3")
@@ -262,6 +262,18 @@ def test_the_backup_holds_the_player_forecasts_and_names_a_damaged_file(tmp_path
     assert _receipt(backup)[name] == _sha(backup / name) and not (backup / "bets").exists()
     lines = matchups_store.LINE
     assert matchups_store.read(backup / name, lines) == matchups_store.read(path, lines)
+    path.write_bytes(b"no database " * 200)
+    text, _ = control_panel._backup(data)
+    assert f"{name}: not saved" in text
+
+
+def test_the_backup_holds_my_odds_and_roster_changes_and_names_a_damaged_file(tmp_path):
+    data = _data_dir(tmp_path)
+    path, name = market_store.store_path(data), "market/market.sqlite3"
+    market_store.save(path, [market_store.Change(market_store.OWN, "a|b|c|d|winner", {"first": 1.5, "second": 2.6}, 0)], now=NOW)
+    backup = control_panel.backup_bundle(data)
+    assert _receipt(backup)[name] == _sha(backup / name)
+    assert market_store.read(backup / name) == market_store.read(path)
     path.write_bytes(b"no database " * 200)
     text, _ = control_panel._backup(data)
     assert f"{name}: not saved" in text
