@@ -7,7 +7,7 @@ Python computes every value. The app never writes the exports in `data/exports/c
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/bets`: your coupons, payments and confirmed balances from [My bets](#my-bets);
 - `data/matchups`: your player lines from [Matchups](#matchups), beside the player forecasts that Daily Update saves there;
-- `data/market`: everything optional from Inputs, that is your real odds, the winner odds, the handicap, the market lines, your marks and the [roster changes](#roster-changes), beside the closing prices that Daily Update can fetch;
+- `data/market`: everything optional from Inputs, that is your real odds, the winner odds, the handicap, the market lines, your marks and the [roster changes](#roster-changes), beside the lines that the bookmakers showed at your fetches and the closing prices that Daily Update can fetch;
 - `data/app/runs`: one folder per run started from the app, with its log.
 
 For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
@@ -396,7 +396,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones. When your side pays more than the other one, the bookmaker gives it less than half, so the pick starts below 50%: at 2.20 against 1.65 at 42.9%.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
 
-- **These prices are from 20:41** on a coupon means that the lines behind it are older than 10 minutes. Fetch them again on Inputs before you bet.
+- **These prices are from 20:41** on a coupon means that the lines behind it are older than 10 minutes. Fetch them again on Inputs, or look at your bookmaker when you typed the line, before you bet.
 - **The stake and the payout of a proposed coupon stay empty** in the form. The odds change until you bet, so copy both from the bookmaker. *Lowest real odds worth taking* stands beside the real odds, so you can compare at once.
 
 **Your lines beside Pinnacle's** follows when you have [fetched the lines](#fetch-tonights-lines). For each of your lines of tonight it shows both lines with their odds, the gap in points, the side that Pinnacle favours, and the chance of that side against the chance it needs. Large gaps stand first.
@@ -405,10 +405,11 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 
 - **The gap compares chances, not bare lines.** 26.5 at 2.03 / 1.81 is nearly 26, so against 25.5 at even odds the gap is about 0.6 points and not 1.0.
 - **Usually it says:** *No line of yours is far enough from Pinnacle tonight. That is the normal case.* At even odds of 1.85 a gap must be about 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line, if half of it is real. The page asks for more, because the largest gaps are often errors.
-- **A large gap** says *check both first*. Look at both bookmakers, then press *I checked both*. Until then it cannot make a bet.
+- **A large gap** says *check both first*. Look at both bookmakers, then press *I checked both*. Until then it cannot make a bet. Your check holds for the odds you looked at: after a new fetch the page asks again.
+- **Without your odds** a gap says *type your odds first*. It cannot make a bet either.
 - **A gap against one of tonight's picks lowers its chance.** The page never tells you to take Pinnacle's line, because you cannot bet there.
 - **A side without grade A or B** gets no stake, however large the gap.
-- *Not compared* names the lines that are missing and why. For lines you typed more than 10 minutes from the fetch, look at your bookmaker and press *My typed lines still stand*. When your bookmaker no longer shows a line, take the new one on Inputs.
+- *Not compared* names the lines that are missing and why. For lines you typed more than 10 minutes from the fetch, the page names these lines with their odds: look at your bookmaker and press *My typed lines still stand*, or type the new odds on Inputs. New odds for the same line count from the minute you save them, so fetch Pinnacle again after them. When your bookmaker no longer shows a line, take the new one on Inputs.
 
 **Two accounts.** With a further bookmaker switched on in Settings, a pick says where the same bet is worth more: *Superbet has over 224.5 at 1.93*. The line, the odds and the tax you set for each bookmaker count. It never changes which line is yours.
 
@@ -549,8 +550,8 @@ One button at the top of each date brings the lines and the exact odds of the wh
 ![Inputs, the box with the fetched lines, on the Demo data](user-guide-assets/app-inputs-fetch.png)
 
 - **What you typed wins.** A field with a value is never filled over. If you bet at Betclic, which the source does not have, type your line there: it is stored as a typed line of Betclic.
-- **A saved line never moves by itself.** After a later fetch the page says *Total was 221.5, now 223.0*. **Use the new line** takes it, for that game only. Take it only when you would bet at it now. If you took every new line until the start, your line would become the closing line and its closing line value would be about zero for a false reason.
-- **A game that is left out** is named with the reason: it has begun, no game of the source fits it with certainty, or it has no odds yet. Type those by hand.
+- **A saved line never moves by itself.** After a later fetch the page says *Total was 221.5, now 223.0*. **Use the new line** takes it, for that game only. A line that you saved after that fetch is not named. Take it only when you would bet at it now. If you took every new line until the start, your line would become the closing line and its closing line value would be about zero for a false reason.
+- **A game that is left out** is named with the reason: it has begun, no game of the source fits it with certainty, or your bookmaker has it suspended. A main line that is *closed for the moment* is left out too: the bookmaker is moving it, so fetch again a few minutes later. Games without any odds yet simply stay empty.
 - **A large gap to Pinnacle**, 3 points or more in the total or the handicap, asks you to check both before the radar counts it.
 - **What the bookmakers showed** is folded: the main line of every market side by side, with the time of the fetch. The odds change until you bet, so look at your bookmaker right before it.
 - **Requests.** The first click of a date costs one request for each bookmaker and one for the list of games, a later click one for each bookmaker: 3 and 2 with your bookmaker and Pinnacle, 4 and 3 with a further one. A second click within 3 minutes uses the stored answer. 50 requests of the month stay in reserve for the closing lines. The box says how many are left and for about how many evenings. Nothing is ever fetched by itself.

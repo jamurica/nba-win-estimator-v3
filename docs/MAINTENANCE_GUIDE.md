@@ -855,9 +855,9 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Closing lines by themselves | Fetch closing lines in Daily Update | Off | On only after the check has passed. Kept in the market file |
 | Closing lines by themselves | Your own bookmaker | None | None, and those of STS, Superbet and Fortuna that the last check found. A description only |
 | Lines before the games | My lines come from | Typed by hand | Typed by hand, and Fortuna or Superbet when the plan allows them. Kept in the market file |
-| Lines before the games | A further bookmaker | None | The other one of the two |
-| Lines before the games | Bookmaker of the lines I type | Betclic | Any name |
-| Lines before the games | Bookmakers that take 12% tax | None | Those above |
+| Lines before the games | Further bookmaker | None | The other one of the two |
+| Lines before the games | Where I bet when I type a line by hand | Betclic | Any name |
+| Lines before the games | These bookmakers take 12% tax from my stake | None | Those above |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
@@ -887,7 +887,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Start as Out after missed games | From 2 games in a row; 1 is only a mark |
 | PASS after a long absence | At least 24 minutes per game over the last 10 appearances before an absence of 10 games or more; otherwise a note |
 | Lines before the games | On a click only; one request per bookmaker, and one for the list of games of a date; a second click within 3 minutes uses the stored answer; 50 requests a month in reserve |
-| My bets, Pinnacle | Chances compared at the same line; two thirds of *t* for a side, all of *t* and at least one half against it; *t* starts at 0.5 and can only fall; both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1; prices older than 10 minutes ask for a new fetch |
+| My bets, Pinnacle | Chances compared at the same line; two thirds of *t* for a side, all of *t* and at least one half against it; *t* starts at 0.5 and can only fall; both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1; no bet without your odds; prices older than 10 minutes ask for a new fetch |
 | Line radar | From 1.5 points between your line and the market line, at most 10 minutes apart; both checked from 3 points |
 | Odds pair to look at again | Implied chances that add up to less than 1.00 or more than 1.15 |
 | Winner test | Rows EV > 0 and EV ≥ 10%; Clean and Check apart; no conclusion below 300 games each |
