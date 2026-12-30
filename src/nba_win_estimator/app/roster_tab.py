@@ -211,7 +211,7 @@ def _edit(current: AppPaths, entry: Entry, item: Item, today: date, now: datetim
             if item.action == TRADED else item.other_team
         note = st.text_input("Note", value=item.note, key=f"{name}_note", max_chars=roster.NOTE_LIMIT)
         ended = st.date_input("Ends on", value=item.ended, key=f"{name}_ended", help="The first date it no longer holds. Empty: it holds.")
-        if st.button("Save the correction", key=f"{name}_save", type="primary"):
+        if st.button("Save the correction", key=f"{name}_save", type="primary", disabled=not enabled):
             try:
                 body = roster.body_of(item.action, athlete_id=item.athlete_id, athlete_name=item.athlete_name, team=item.team,
                                       other_team=other, start=start, until=until, note=note, minutes=item.minutes)
@@ -221,7 +221,7 @@ def _edit(current: AppPaths, entry: Entry, item: Item, today: date, now: datetim
             body.update(ended=ended.isoformat() if ended else None, **({"end_reason": item.end_reason or "Ended by you"} if ended else {}))
             if _save(current, [Change(ROSTER, item.key, body, entry.revision)], f"Corrected: {_sentence(body)}.", now):
                 st.rerun()
-        if st.button("Delete, it was a mistake", key=f"{name}_delete", type="tertiary", help="Every version stays stored.") and _save(
+        if st.button("Delete, it was a mistake", key=f"{name}_delete", type="tertiary", disabled=not enabled, help="Every version stays stored.") and _save(
                 current, [Change(ROSTER, item.key, {**entry.body, "removed": True}, entry.revision)], "The entry is gone.", now):
             st.rerun()
 

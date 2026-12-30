@@ -1,9 +1,11 @@
 """Matchups: how a game should change both teams, the forecast of one player, the chance of a blowout and my player lines."""
 
+from datetime import date
+
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, matchups_lines, matchups_store
+from nba_win_estimator import app_inputs, matchups_lines, matchups_store, roster
 from nba_win_estimator.app import matchups_rows as show
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
@@ -80,10 +82,15 @@ if last is None:
         st.info("No matchup is saved for this game. Daily Update saves the regular-season games of its date before tipoff.")
     st.stop()
 game = last.body
-typed = app_inputs.load_games(current.data_dir, day).get(chosen["fixture_id"]) or {}
-if moment < utc_datetime(game["tipoff_utc"]) and any(
-        show.changed_statuses(game["teams"][side], app_inputs.side_players(typed, side)) for side in ("home", "away")):
-    st.warning("The statuses on the Inputs page have changed since these numbers were saved. Run 15 Import Q1 Inputs or "
+changes, _ = ui.market_entries(current)
+tipoff = utc_datetime(game["tipoff_utc"])
+typed = roster.seen_row(app_inputs.load_games(current.data_dir, day).get(chosen["fixture_id"]) or {}, changes, moment, tipoff)
+teams = {chosen["home_team_id"], chosen["away_team_id"]}
+news = [item for item in roster.items(changes) if item.saved_at > last.recorded_at and item.holds(date.fromisoformat(day))
+        and teams & {item.old_team, item.new_team}]
+if moment < tipoff and (news or any(
+        show.changed_statuses(game["teams"][side], app_inputs.side_players(typed, side)) for side in ("home", "away"))):
+    st.warning("The statuses or the roster changes on the Inputs page have changed since these numbers were saved. Run 15 Import Q1 Inputs or "
                "Daily Update to use them.", icon=":material/sync_problem:")
 
 # --- The game and a blowout ---------------------------------------------------------------------------------------

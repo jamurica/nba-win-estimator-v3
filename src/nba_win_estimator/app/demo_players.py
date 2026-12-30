@@ -25,7 +25,7 @@ from ..q1_absence import CORE_SIZE
 SEED = 18
 FIRST_STATUSES = "2025-12-01"  # The first date with player statuses in the fictional season.
 AWAY_SINCE = {"DAL": 24}  # The missed games of a long absence, by team.
-MISSED_LAST = {("CHI", 2): 3, ("DEN", 3): 2, ("DEN", 6): 1, ("MIA", 7): 4}  # Games in a row missed so far, by team and place.
+MISSED_LAST = {("DEN", 8): 2, ("DEN", 4): 1, ("MIA", 7): 4}  # Games in a row missed so far, by team and place.
 # Tonight's exceptions by fixture and side: the place in the team's list and the status.
 TYPED = {
     "SYNTH-03": {"home": {1: OUT, 3: OUT}, "away": {9: UNCERTAIN}},

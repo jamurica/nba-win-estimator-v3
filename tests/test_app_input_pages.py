@@ -178,6 +178,7 @@ def test_the_wizard_is_the_default_and_an_untouched_save_stores_no_flag(app_dir)
 
 def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app_dir, started):
     _clear_saved(app_dir)
+    (app_dir / "market" / "market.sqlite3").unlink()  # No roster changes here.
     app = _open("inputs")
     _button(app, _wizard(SLATE_DAY, 0, "SYNTH-03", "skip")).click().run()
     assert not (app_inputs.inputs_dir(app_dir) / "games" / f"{SLATE_DAY}.json").exists()  # Skip saves nothing.
@@ -198,7 +199,7 @@ def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app
     assert "Summary of" in " ".join(_progress(app))
     summary = app.dataframe[0].value
     assert list(summary["Game"]) == ["DAL @ DEN", "MIA @ CHI"] and summary["Saved flags"].tolist()[1] == "1 / 0"
-    assert summary["Saved exceptions"].tolist()[1] == "Demo player CHI-2 Out"
+    assert summary["Saved exceptions"].tolist()[1] == "Demo player CHI-2 Out; Demo player MIA-7 Out"
 
     _button(app, f"wizard_import_{SLATE_DAY}").click().run()
     assert [step.operation for step in started[0]["steps"]] == ["market", "q1"]
@@ -541,7 +542,7 @@ def test_inputs_with_only_past_dates_opens_the_archive_and_asks_for_daily_update
     app = _open("inputs")
     assert _tabs(app) == ["Archive", ROSTER]
     assert app.selectbox(key="inputs_archive_date").value == SLATE_DAY
-    assert "Run Daily Update to list the current games" in _texts(app)
+    assert "The next ones are on **2026-01-19** (9 games). Daily Update can list them now." in _texts(app)
 
 
 def test_the_archive_counts_priced_games_without_a_closing_line(app_dir):
@@ -940,7 +941,7 @@ def test_the_ticked_names_of_both_versions_are_shown(app_dir):
     _other_tab(app_dir, home_missing=None, home_checked=True, home_out=["Demo player DEN-1", "Demo player DEN-3"])
     _status(app, 0, "SYNTH-03", "home", "DEN-2").set_value("Out").run()
     assert _both_versions(app)["Home missing"] == ("2+ (Demo player DEN-1, Demo player DEN-3)",
-                                                   "1 (Demo player DEN-2 Out)")
+                                                   "1 (Demo player DEN-2 Out, Demo player DEN-8 Out)")
 
 
 @pytest.mark.parametrize("choice", ["saved", "page"])
@@ -1123,7 +1124,7 @@ def test_a_core_five_that_changed_since_saving_is_named_and_can_be_saved_again(a
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
     assert (saved["home_missing"], saved["home_out"]) == ("0", [])
     assert {item["athlete_name"][-1]: item["player_group"] for item in saved["home_players"] if item["clicked"]} == {
-        "5": "rotation", "6": "core"}
+        "5": "rotation", "6": "core", "8": "rotation"}  # He missed the last two games.
     assert "Saved for an older player list" not in _titles(app)
 
 
@@ -1212,7 +1213,7 @@ def test_a_status_saved_in_another_tab_is_refused_with_both_versions(app_dir, mo
     assert _both_versions(app)["Home missing"] == ("0 (Demo player DEN-2 Uncertain)", f"0 ({ours})")
     _button(app, f"versions_{SLATE_DAY}_saved").click().run()
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["home_players"]
-    assert [row["athlete_name"][-1] for row in saved if row["clicked"]] == ["2"]
+    assert [row["athlete_name"][-1] for row in saved if row["clicked"]] == ["2", "8"]
 
 
 @pytest.mark.parametrize("mode", ["Game by game", "Table"])
