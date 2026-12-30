@@ -51,18 +51,24 @@ from .season_simulation import (
     simulate,
     strength,
 )
-from .season_store import DAY, OUTCOME
+from .season_store import DAY, OUTCOME, SPLIT
+from .strength_parts import m5b_rows, parts_of
 from .team_strength import INDEX, TEAMS, N
 
 # The choice of the study (docs/SEASON_PROTOCOL.md, "Result"): the strength on the page and its settings.
-METHOD = ELO
-SETTINGS: dict[str, tuple[float, ...]] = {BASELINE: (16.0,), ELO: (30.0, 10.0), STRENGTH: (1.0,)}
-RANGE_NOTE = ""  # Filled when the 80% ranges of the study held clearly less often than promised.
+METHOD = BASELINE
+SETTINGS: dict[str, tuple[float, ...]] = {BASELINE: (8.0,), ELO: (60.0, 15.0), STRENGTH: (1.0,)}
+# The ranges of the study held clearly less often than promised, and by the rule none was widened after that.
+RANGE_NOTE = ("The ranges are too narrow: the simulations promised that the real wins are inside in 84% of cases. In 2022-23 to 2024-25 "
+              "it was 79%, and in 2025-26 72%.")
+# Home wins of 2007-08 to 2017-18, which the study counted too and the local history does not hold (neutral sites left out).
+OLD_HOME_WINS, OLD_GAMES = 7862, 13275
 TESTED_NOTE = "Tested from 1 December on. Before that a season has too few games, so take the chances with more doubt."
 BUDGET = 20.0  # Seconds the step may add to a Daily Update.
 SWING_RESERVE = 1.5  # A further game of tonight is worked out only when this much time is left.
 SWING_SIMULATIONS = 4_000
 SEED = 2027
+JOURNAL = Path("exports", "current", "forecast_ledger.sqlite3")
 
 
 class ScheduleError(ValueError):
@@ -158,7 +164,7 @@ def strengths_of(history: Sequence[Game], future: Sequence, season: int, day: da
     if method == BASELINE:
         earlier = [game.home_win for game in history if game.season_end_year < season and game.stage == "regular"
                    and not game.neutral_site]
-        return baseline(record(history, season), values[0], float(np.mean(earlier)))
+        return baseline(record(history, season), values[0], (OLD_HOME_WINS + sum(earlier)) / (OLD_GAMES + len(earlier)))
     from .strength_member import StrengthMember
 
     return strength(history, future, season, day, StrengthMember.packaged().season_fit(season), values[0])
@@ -333,6 +339,15 @@ def in_season(day: date, season: int = SUPPORTED_SEASON) -> bool:
     return calendar.opening_day < day <= (calendar.last_game or date(season, 7, 1))
 
 
+def _save_parts(data_dir: Path, history: Sequence[Game], season: int, day: date, now: datetime | None) -> None:
+    """Keep the parts of today's stored M5b forecasts for "Why this forecast". Nothing happens without that member."""
+    path, rows = season_store.store_path(data_dir), m5b_rows(data_dir / JOURNAL, day)
+    rows = [row for row in rows if not season_store.has(path, SPLIT, row["forecast_id"])]
+    if rows:
+        season_store.save(path, [(SPLIT, key, body) for key, body in parts_of(rows, history, season, day).items()],
+                          now=now or datetime.now(UTC))
+
+
 def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: datetime | None = None,
                 season: int = SUPPORTED_SEASON, budget: float = BUDGET) -> dict:
     """Save the chances of ``day`` once, and the real end when it is known. Returns fields for the status; never raises."""
@@ -349,10 +364,14 @@ def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: date
         if outcome := outcome_body([game for game in history if game.game_date < day], season):
             changes.append((OUTCOME, str(season), outcome))
         season_store.save(path, changes, now=now)
-        if changes:
+        if any(kind == DAY for kind, _, _ in changes):
             status["season_view"] = f"Season in View saved for {day}"
     except (ValueError, KeyError, IndexError, TypeError, ArithmeticError, OSError, sqlite3.Error, MemoryError) as error:
         status["season_error"] = f"Season in View was not updated. {error}"
+    try:
+        _save_parts(data_dir, history, season, day, now)
+    except (ValueError, KeyError, IndexError, TypeError, ArithmeticError, OSError, sqlite3.Error) as error:
+        status.setdefault("season_error", f"The parts of the M5b forecasts were not saved. {error}")
     status["season_view_seconds"] = round(time.monotonic() - started, 1)
     return status
 

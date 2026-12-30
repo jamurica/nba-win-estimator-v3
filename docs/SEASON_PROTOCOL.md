@@ -112,6 +112,37 @@ The review of 2026-12-30 looked at the code while the first `develop` was still 
 - Rule 1 had an unclear corner: Elo within 1% of M5b, but not better than the baseline while M5b is. **Elo is preferred only when it beats the baseline itself; otherwise M5b is taken.**
 - Both ends of a grid are reported. The code hash is taken before the first number and compared at the end. The freeze holds the fit for 2025-26 and more code files. One marker for all freezes stops a second holdout. The holdout runs the suspicion check too.
 
+## Result
+
+**2026-12-30. Neither strength beat the baseline, so the page shows the baseline and says so.** The second `develop` used the kept fits and the reviewed code. Nothing looked suspicious.
+
+**Tuning** (7 seasons, 840 team dates): the baseline *k* = 8, Elo *s* = 60 with *w* = 15, M5b *κ* = 1. Elo's *w* and M5b's *κ* are at the edge of their grids (the highest and the lowest value). The grids were not extended. In the tuning seasons M5b (3.69 wins) and Elo (3.72) were better than the baseline (3.92).
+
+**Decision**, 2022-23 to 2024-25, 360 team dates:
+
+| | MAE of final wins (95%) | CRPS | Range held / promised | Brier, playoffs | Top 6 | Places 7 to 10 |
+|---|---|---|---|---|---|---|
+| **Baseline** | **3.69** (3.35 to 4.04) | 2.556 | 78.6% / 84.2% | 0.098 | 0.115 | 0.153 |
+| Elo | 3.81 (3.45 to 4.21) | 2.634 | 80.0% / 84.0% | 0.097 | 0.115 | 0.152 |
+| M5b | 3.78 (3.39 to 4.17) | 2.627 | 83.3% / 84.0% | 0.105 | 0.116 | 0.149 |
+| Constant | – | – | – | 0.249 | 0.240 | 0.196 |
+
+- Differences of the MAE: Elo − baseline +0.121 (−0.130 to +0.376), M5b − baseline +0.086 (−0.171 to +0.333), M5b − Elo −0.035 (−0.297 to +0.218). Every interval holds 0: the three are about equally good, and none is shown to be worse.
+- Rule 1: Elo is 0.9% above M5b, so Elo would be the strength. Rule 2: neither is below the baseline, so **the baseline is shown**. Rule 3: its range held 5.6 points less often than promised, so **the page says it**.
+- MAE by replay date, baseline / Elo / M5b: 1 December 5.04 / 5.43 / 5.26, 1 January 4.41 / 4.35 / 4.38, 1 February 3.09 / 3.18 / 3.30, 1 March 2.23 / 2.28 / 2.16.
+
+**2025-26, scored once**, 120 team dates, never used to choose:
+
+| | MAE of final wins (95%) | CRPS | Range held / promised | Brier, playoffs |
+|---|---|---|---|---|
+| **Baseline** | **4.07** (3.21 to 5.02) | 2.945 | 71.7% / 84.2% | 0.079 |
+| Elo | 4.32 (3.37 to 5.37) | 3.103 | 74.2% / 84.2% | 0.094 |
+| M5b | 4.10 (3.32 to 4.95) | 2.904 | 79.2% / 83.9% | 0.109 |
+
+The order of the MAE is the same. The range of the baseline was again too narrow, and by more. It was not widened: a wider range chosen now would be fitted to these seasons.
+
+**For later:** M5b's ranges held best in both parts. A rule that also counts the range is a new question for new seasons, not a change of this result.
+
 ## Tests
 
 Synthetic data only: a league with known strengths; two-way and multi-way ties for every criterion; a partly broken tie; a team that has already qualified or is out; the play-in and the bracket; results from the replay date on never change a forecast; a missing schedule; two runs on one date.

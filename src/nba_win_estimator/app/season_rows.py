@@ -12,6 +12,9 @@ NAMES = {"playoffs": "Playoffs", "top6": "Top 6", "play_in": "Play-in", "confere
 MEASURES = {"wins": "Expected wins", **NAMES}
 SIDES = {side: " ".join(DIVISIONS[name] for name in parts).split() for side, parts in CONFERENCES.items()}
 STRENGTHS = {"elo": "Elo", "m5b": "the dynamic strength of Stage 11", "baseline": "the share of games won, shrunk toward 50%"}
+MOVES = dict.fromkeys(("elo", "m5b"), " It also moves on from week to week.")
+WHY_SIMPLE = (" Two real models of strength, Elo and M5b, were tested against it and neither was better at the final number of wins: in "
+              "2022-23 to 2024-25 it missed by 3.7 wins on average, Elo and M5b by 3.8.")
 
 
 def percent(value: float) -> str:

@@ -46,7 +46,7 @@ body = dates[chosen]
 st.caption(f"The morning of {summary.day_text(body['day'])}: {body['played']} games played, {body['remaining']} left, "
            f"{body['simulations']:,} simulations.".replace(",", summary.SPACE))
 st.info("**Injuries are not in it.** Neither are trades, rest or a team that stops trying. The strength of a team comes from its "
-        "results alone, is drawn anew in every simulation, because nobody knows it exactly, and moves on from week to week.",
+        f"results alone and is drawn anew in every simulation, because nobody knows it exactly.{season_rows.MOVES.get(body['method'], '')}",
         icon=":material/healing:")
 for text in season_rows.problems(body):
     st.warning(text, icon=":material/event_busy:")
@@ -118,7 +118,7 @@ else:
 with st.expander("How it works", icon=":material/calculate:", key="season_how"):
     st.markdown(
         f"- **Strength**: {season_rows.STRENGTHS[body['method']]}, the choice of a test on earlier seasons "
-        "(docs/SEASON_PROTOCOL.md).\n"
+        f"(docs/SEASON_PROTOCOL.md).{season_rows.WHY_SIMPLE if body['method'] == 'baseline' else ''}\n"
         "- **Format of this season**: places 1 to 6 go to the playoffs, 7 to 10 to the play-in. Every series is a best of seven "
         "with the home games 2-2-1-1-1.\n"
         "- **Ties** are broken by the official rules of the NBA: head-to-head, the division, the records in the division and the "
