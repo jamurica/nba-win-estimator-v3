@@ -354,15 +354,16 @@ The step is off until you switch it on. What you do once:
 
 1. Create a free account at <https://oddspapi.io> and copy the key.
 2. Save it as a Windows user variable. In PowerShell: `[Environment]::SetEnvironmentVariable('ODDSPAPI_API_KEY', (Read-Host 'Key'), 'User')`. Then close the app and start it again.
-3. Operations → Maintenance → **Check Closing Line Source**. It uses at most 5 requests and says what it found.
-4. Settings → **Closing lines by themselves**: your own bookmaker if you like, the switch, Save.
+3. Operations → Maintenance → **Check Closing Line Source**. It uses 3 requests of the month and says what it found. Compare the total of its example game with another page: it is the last one before the planned start, overtime included.
+4. Settings → **Closing lines by themselves**: your own bookmaker if you like, the switch, Save. Only bookmakers that the last check found are offered. Betclic is not covered, which changes nothing for the reading: it always uses Pinnacle.
 
 What to know:
 
 - The free plan has 250 requests a month, counted anew on the first day of the month. A normal month needs about 30: one per Daily Update that has games to ask for. The price history itself is not counted.
 - The count is read from the source before anything is asked. The step stops 50 requests before the limit and says how many games are left.
-- A game is asked for on at most three days, within 7 days of its tipoff. Then the status line of the update names it once, and you can still type its lines.
-- If a later check fails, the step is off until a check passes again. The start date and the stored lines stay.
+- A game is asked for on at most three days, within 7 days of its tipoff. Then the status line of the update names it once, and you can still type its lines. When the source lists no finished NBA game at all, the update says so and no game loses a day.
+- A failed check names the question that failed: the account, the bookmakers, the markets, the games or the price history. For the price history it tries up to three games.
+- If a later check does not pass, the step is off until a check passes again. The start date and the stored lines stay.
 - **Never** change the reference bookmaker because of a result. It is fixed in the code (`REFERENCE` in `odds_source.py`), and another one is a methodology decision. [Closing lines from a source](METHODOLOGY.md#closing-lines-from-a-source)
 
 ## 5. Season calendar
@@ -609,6 +610,10 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.7.1 to v5.7.0
+
+Nothing has to be restored. First switch *Fetch closing lines in Daily Update* off in Settings: v5.7.0 would take prices up to the real start of a game, which is another definition. Then close the app, run `git switch --detach` with the commit of v5.7.0 (`cbf83d9`), and start the app again. Type the closing lines by hand meanwhile.
+
 ### Going back from v5.7.0 to v5.6.0
 
 Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.6.0 (`6cbdaf9`), and start the app again. The journal, the models and every file keep their format. v5.6.0 does not read `data/market`, leaves it as it is and does not copy it in **9 Backup Database**, so copy that folder yourself first. While it runs:
@@ -747,7 +752,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | 16 | Fit Q1 Model | `fit-q1` | Fits B0 offsets and residuals on the Active ensemble and, while the Candidate is Eligible, also on the Candidate; registers the B0 models | Player boxes unless *Offline* | 13–16 s per base | Step: reason, *Offline*, a tick when results were corrected | Eligible Candidate, rollback or new Champion |
 | 17 | Train Q1 Challenger | `train-q1` | Trains a Q1 Ridge Challenger | Player boxes unless *Offline* | About 17 s | Step: reason, *Offline* | Once; offseason |
 | 18 | Evaluate Q1 Models | `evaluate-q1` | Rewrites the Q1 exports, comparison and gate | None | About 1 s | One click | Monthly |
-| – | Check Closing Line Source | `odds-check` | Asks OddsPapi whether it has the finished games, tipoff times, markets and bookmakers the program needs; writes nothing to the journal | At most 5 requests to OddsPapi | A few seconds | One click | Before the automatic step is switched on, and when it keeps failing |
+| – | Check Closing Line Source | `odds-check` | Asks OddsPapi whether it has the finished games, tipoff times, markets and bookmakers the program needs; writes nothing to the journal | 3 counted requests to OddsPapi | A few seconds | One click | Before the automatic step is switched on, and when it keeps failing |
 | 19 | Change Active Q1 Model | `model-q1` | Activates a Challenger that passes the gate; `ROLLBACK` | None | Not logged | Model, reason, CONFIRM | Q1 gate passes |
 
 "Not logged" means no run of it was in the log; the offline operations take seconds to minutes. Operations 3, 8, 10 and 19 refuse to start from `update_forecasts.cmd`; Full Data Refresh asks for FULL in the console.
@@ -810,7 +815,7 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Q1 | Q1 non-inferiority margin (M) | 0.05 points | 0.01–0.50 |
 | Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
 | Closing lines by themselves | Fetch closing lines in Daily Update | Off | On only after the check has passed. Kept in the market file |
-| Closing lines by themselves | Your own bookmaker | None | None, STS, Superbet, Fortuna. A description only |
+| Closing lines by themselves | Your own bookmaker | None | None, and those of STS, Superbet and Fortuna that the last check found. A description only |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
@@ -843,7 +848,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Odds pair to look at again | Implied chances that add up to less than 1.00 or more than 1.15 |
 | Winner test | Rows EV > 0 and EV ≥ 10%; Clean and Check apart; no conclusion below 300 games each |
 | Rare situations | R1 and R2 from 1.5 points, R3 odds ≥ 5.00 with our fair odds ≤ 3.50; read at 50, 100, 150… cases with a closing value, 99.67% interval, at least 20 dates and 3 blocks |
-| Closing lines from the source | Games of the last 7 days, at most 20 per run and 3 days per game; 50 requests a month in reserve; the last price before the real tipoff, not older than 60 minutes |
+| Closing lines from the source | Games of the last 7 days, at most 20 per run and 3 days per game; 50 requests a month in reserve; the last price before the planned start, or before the real one if earlier, not older than 60 minutes at that moment |
 | Matchups, player forecasts | From 20 expected minutes and 10 games; the model is built in at most 40 s per Daily Update; no conclusion on Evaluation below 500 player-games; first reading of the player lines at 100 pairs |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 

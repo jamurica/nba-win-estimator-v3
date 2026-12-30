@@ -163,13 +163,16 @@ From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed
 
 ## OddsPapi closing lines
 
-*Read on 2026-12-30. Used from v5.7.0, only after the maintainer has created a free account, run the check and switched the step on.*
+*Read on 2026-12-30. The real answers were looked at on the same day with the maintainer's own key. Used only after the check has passed and the maintainer has switched the step on.*
 
 The free plan of [OddsPapi](https://oddspapi.io/en/pricing) supplies the price history of finished games through a documented API. Only closing prices are used, after tipoff; no live price and no price before a game.
 
-- **Terms.** The [terms](https://oddspapi.io/en/legal/terms) forbid reselling or redistributing the data as a product and sharing the key. They do not mention private use or local storage; the documentation recommends caching. The project therefore keeps the values on this computer and publishes none of them. Read the terms again before any other use.
-- **Requests.** 250 a month, reset on the first day at 00:00 UTC. One call counts as one request, also when it ends with a processed error. The price history and the account call are not counted, but the history is refused once the quota is used up. [Requests and quota](https://oddspapi-v4.mintlify.site/en/docs/requests-and-quota)
-- **What is read.** `account` (the quota), `markets`, `fixtures` (finished NBA games with both teams and the planned and real start), `bookmakers` (only by the check) and `historical-odds` (at most three bookmakers per call). [Documentation](https://oddspapi-v4.mintlify.site/en/docs/)
-- **Bookmakers.** Pinnacle is the reference. Of the Polish bookmakers the list has STS, Superbet and Fortuna; Betclic, forBET, LVBET and Totalbet are not listed.
-- **Not documented:** the number of the NBA competition, the market numbers, and whether the period *result* includes overtime. The program finds games by name and markets by type and period. The check shows whether they are there.
+- **Terms.** The [terms](https://oddspapi.io/en/legal/terms) forbid reselling or redistributing the data as a product and sharing the key. They do not mention private storage; the documentation recommends caching. The maintainer decided on 2026-12-30: private use only, the values stay on this computer, no publication and no resale. Read the terms again before any other use.
+- **Requests.** 250 a month, reset on the first day at 00:00 UTC. One call counts as one request, also when it ends with a processed error. The price history and the account call are not counted, but the history is refused once the quota is used up. An error 429 can carry the pause to wait, `retryMs`. The program waits once for at most 10 seconds, otherwise it stops. [Requests and quota](https://oddspapi-v4.mintlify.site/en/docs/requests-and-quota)
+- **What is read.** `account` (the quota), `markets`, `fixtures` (finished basketball games with both teams and the planned and real start; the program keeps the NBA ones), `bookmakers` (only by the check) and `historical-odds` (at most three bookmakers per call). [Documentation](https://oddspapi-v4.mintlify.site/en/docs/)
+- **Bookmakers.** Pinnacle is the reference, read as `pinnacle+30`: the same prices about 30 seconds later. Of the Polish bookmakers the live list has STS (`sts.pl`), Superbet (`superbet.pl`) and Fortuna (`efortuna.pl`); Betclic, forBET, LVBET and Totalbet are not listed. A name that is unknown or outside the plan makes the whole answer empty, so the program sends only names from the live list, and asks once more for Pinnacle alone when an answer is empty.
+- **Overtime** is included in the total, the handicap and the winner: their market names say *incl. overtime*.
+- **Finished games** always say `hasOdds` false although their price history is there, so the program does not ask for it. An empty list of games comes as error 404 with the code `FIXTURE_NOT_FOUND`. The history of a single game can be missing.
+- **The real start** is recorded late: 10 and 14 minutes after the planned one in the two games looked at. The source advises to take prices from before the planned start.
+- **Not documented:** the number of the NBA competition and the market numbers. The program finds games by name and markets by type and period. The check shows whether they are there.
 - **Provenance.** Each closing line in the journal has the source `oddspapi`, the bookmaker, the price time and both odds. The key is read from `ODDSPAPI_API_KEY` and is never stored, logged or shown.

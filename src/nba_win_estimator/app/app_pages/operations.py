@@ -46,7 +46,7 @@ DESCRIPTIONS = {
               "a new folder under data/backups. It does not copy the API cache or the box scores.",
     "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
            "key works.",
-    "odds-check": "Asks the source of the closing lines at most five times about finished games and says in plain words "
+    "odds-check": "Asks the source of the closing lines about finished games and says in plain words "
                   "what it has. It writes nothing to the journal. It must pass before Settings can switch the closing "
                   "lines on.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",

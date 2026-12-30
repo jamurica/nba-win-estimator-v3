@@ -196,7 +196,8 @@ with st.container(border=True):
     if problem:
         st.error(problem)
     st.markdown("After its forecasts, Daily Update can fetch the closing lines of finished games from OddsPapi, a free source, up to 7 days "
-                f"after tipoff. The number that counts is always that of **{odds_source.REFERENCE_NAME}**; a line you typed yourself wins. "
+                f"after tipoff. The number that counts is always that of **{odds_source.REFERENCE_NAME}**: its last price before the planned start. "
+                "A line you typed yourself wins. "
                 "The switch opens only after the check of the source has passed.")
     checked, on = odds_step.check_of(entries), odds_step.switched_on(entries)
     if not checked:
@@ -208,9 +209,13 @@ with st.container(border=True):
             title=f"The check of {str(checked.get('at_utc') or '')[:10]} {'passed' if checked.get('passed') else 'did not pass'}")
     locked = not state.writable or bool(problem)
     book = str(market_store.setting(entries, odds_step.OWN_BOOK, "") or "")
-    chosen = st.selectbox("Your own bookmaker, stored beside it as a description", list(odds_source.OWN_BOOKS),
-                          index=list(odds_source.OWN_BOOKS).index(book) if book in odds_source.OWN_BOOKS else 0,
-                          format_func=odds_source.OWN_BOOKS.get, key="setting_closing_book", disabled=locked, width=420)
+    offered = odds_step.own_books(entries)
+    chosen = st.selectbox("Your own bookmaker, stored beside it as a description", list(offered),
+                          index=list(offered).index(book) if book in offered else 0, format_func=offered.get, key="setting_closing_book", disabled=locked, width=420)
+    st.caption("Only bookmakers that the last check found are offered. Betclic is not covered by the source. That changes nothing for the "
+               f"reading, which always uses {odds_source.REFERENCE_NAME}.")
+    if book not in offered:
+        st.warning(f"The stored bookmaker *{book}* was not found by the last check, so it is not asked for. Choose again and save.")
     wanted = st.toggle("Fetch closing lines in Daily Update", value=on, key="setting_closing_switch",
                        disabled=locked or not (checked.get("passed") or on))
     start = odds_step.start_date(entries)
