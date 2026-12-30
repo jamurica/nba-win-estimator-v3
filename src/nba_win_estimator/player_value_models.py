@@ -142,7 +142,7 @@ def shrunk_rates(counts: np.ndarray, possessions: np.ndarray, replacement: np.nd
 
 
 def league_rates(counts: np.ndarray, possessions: np.ndarray, replacement: np.ndarray) -> np.ndarray:
-    total = float(possessions.sum())
+    total = float(possessions.sum(dtype=float))  # Also the same when later seasons add players without games.
     return 100.0 * counts.sum(axis=0, dtype=float) / total if total > 0 else replacement
 
 

@@ -329,6 +329,34 @@ def test_the_star_test_finds_first_games_and_covers():
     assert s.cover_row(twins, "all", "1")["error"] != pytest.approx(row["error"])
 
 
+def test_a_second_star_is_an_event_while_the_first_is_still_away():
+    lineups = [NINE] * 20 + [NINE[1:]] * 2 + [NINE[2:]] * 2 + [NINE] * 2
+    data = small(lineups)
+    walked = d.walk(data)
+    games, reference = m.games_of(walked), m.reference_values(data)
+    level = np.array([{"AAA0": 9.0, "AAA1": 5.0}.get(a, 0.1) for a in data.athletes])
+    # The first star is no longer the best from his second missed game on.
+    impact = np.stack([np.where(np.asarray(data.athletes) == "AAA0", 0.1, level) if i >= 21 else level
+                       for i in range(len(data.dates))])
+    values = s.Values({}, replace(reference, impact=impact), None, None)
+    found = s.absences(s.Inputs(data, walked, games, None, np.full(len(games.ids), 0.5), None, None), values, s.REFERENCE)
+    at = games.ids.index
+    assert sorted((a.game, a.missed) for a in found) == sorted([
+        (at("g20"), 1), (at("g21"), 2), (at("g22"), 3), (at("g23"), 4), (at("g22"), 1), (at("g23"), 2)])
+
+
+def test_players_without_games_change_no_value(world):
+    """The final stage knows the players of later seasons: the frozen scores must not move."""
+    data, walked, games, _ = world
+    more = replace(data, athletes=[*data.athletes, *(f"ZZZ{i}" for i in range(120))], names=[*data.names, *["new"] * 120])
+    n = len(data.athletes)
+    first, second = values_of(data, walked, games), values_of(more, walked, games)
+    for name in s.VALUES:
+        np.testing.assert_allclose(second.matrix[name][:, :n], first.matrix[name], rtol=0, atol=1e-12)
+    assert s.same_scores({"a": 1.0}, {"a": 1.0 + 5e-7}) and not s.same_scores({"a": 1.0}, {"a": 1.00001})
+    assert not s.same_scores({"a": 1.0}, {"b": 1.0})
+
+
 def test_offsets_leave_the_intercept_out():
     counts = np.array([[0, 1], [2, 0], [0, 0], [1, 3]] * 50)
     x = s.buckets(counts)
@@ -342,7 +370,11 @@ def test_the_final_stage_refuses_changed_code_and_a_second_run(tmp_path):
     freeze.write_text(json.dumps({"code_sha256": "other"}), encoding="utf-8")
     with pytest.raises(ValueError, match="differs"):
         s.final(tmp_path, tmp_path, tmp_path / "out", freeze, None, print)
-    freeze.write_text(json.dumps({"code_sha256": s.code_hash()}), encoding="utf-8")
+    freeze.write_text(json.dumps({"code_sha256": s.code_hash(), "margins_sha256": {}, "boxes_sha256": {}}), encoding="utf-8")
+    for k in range(2021, 2027):
+        (tmp_path / f"G_{k}.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match="forecasts or the boxes"):
+        s.final(tmp_path, tmp_path, tmp_path / "out", freeze, None, print)
     (tmp_path / "holdout_scored.json").write_text(json.dumps({"status": "finished"}), encoding="utf-8")
     with pytest.raises(ValueError, match="already"):
         s.final(tmp_path, tmp_path, tmp_path / "out", freeze, None, print)

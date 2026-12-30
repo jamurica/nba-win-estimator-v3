@@ -160,6 +160,16 @@ The maintainer asked for the protocol to be checked again against the task. **Se
 
 Two details fixed while writing the code, also before any result: in 2020-21, which has no earlier season with forecasts, a combination equals the present ensemble, and this is what the fusion of A3 fits on; and the star of an absence in A4 stays the same player until he plays again or his latest appearance is for another team.
 
+## Change of 30 December 2026, after the first *develop* run and the independent review
+
+**Seen by then:** every table of 2020-21 to 2024-25. All four primary comparisons fail on 2022-23 to 2024-25. For A4 only the number of events was known, no cover share. Nothing of 2025-26 or 2026-27 was seen. No value, form, grid, season or rule of a decision changed. The reviewer found no leakage.
+
+- **A4.** The code skipped a first game of a new best player while an earlier one was still away. The definition above contains these games (14 of 693 events to 2024-25), so they now count.
+- **A5, real results.** "Exactly one tier 1 player is Out" is shown as written and, beside it, without another core player Out, which the first run had shown alone. The lost chance is the mean over expected margins from −5 to 5, because the stored calibration of 2024-25 is a step function.
+- **Suspicion check.** Every A2 and A3 row beyond the limit is now listed, not only the pooled primary ones.
+- **Freeze.** It now holds the scores, compared within 0.000001, and the hashes of all forecasts and boxes. The decision seasons are compared before 2025-26 is opened to any score. A sum in single precision, which moved the scores by about 10⁻¹⁰ when later players were added, is now in double precision.
+- **Exploratory, outside the code and without any decision:** the gap between Typed eight and Tipoff, and the points lost per fresh absence by tier, were looked at on 2022-23 to 2024-25. The report marks them as such.
+
 ## Tests
 
 Synthetic data only: a planted star effect is recovered; later games, same-date games and target statistics change nothing; traded players; a return after a long absence; a missing box; the three sets; Holm and the rules; the freeze guard. One season of the plus-minus value is recomputed from the raw files by separate code.

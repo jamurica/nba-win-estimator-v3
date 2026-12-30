@@ -72,8 +72,13 @@ DETECTABLE = 2.8
 SUSPICIOUS_LOSS, SUSPICIOUS_Q1 = -0.010, -0.05
 STAR_SEASONS = tuple(range(2019, 2027))
 ALPHA = 0.05
-CODE_FILES = ("player_value_data.py", "player_value_models.py", "player_value_study.py", "player_props_data.py",
-              "availability_study.py", "market_history_metrics.py", "q1_absence.py", "q1_data.py", "q1_features.py")
+WALK_FILES = ("player_value_data.py", "player_props_data.py", "availability_study.py", "q1_absence.py", "q1_data.py",
+              "q1_features.py", "v40_data.py", "v40_features.py")
+CODE_FILES = ("player_value_models.py", "player_value_study.py", *WALK_FILES, "market_history.py", "market_history_data.py",
+              "market_history_metrics.py", "matchups_study.py", "modeling.py", "player_props_study.py",
+              "recalibration_forecasts.py", "recalibration_study.py", "v40_experiment.py", "v40_model.py")
+SCORE_TOLERANCE = 1e-6
+EVEN = np.linspace(-5, 5, 101)  # Expected margins around an even game.
 
 
 def label(season: int) -> str:
@@ -438,7 +443,8 @@ def a2(inputs: Inputs, values: Values, made: Mapping[int, Forms], scored: Sequen
     order = sorted(primary, key=lambda r: r["new"])
     accepted = next(((r["value"], r["form"]) for r in order if r["passes"]), None)
     return {"rows": rows, "passed": decided, "accepted": accepted, "best": (order[0]["value"], order[0]["form"]),
-            "suspicious": [r["value"] for r in primary if r["difference"] < SUSPICIOUS_LOSS],
+            "suspicious": [f"A2 {r['period']}: {r['set']}, {r['value']}, {r['form']} {r['difference']:+.4f}" for r in rows
+                           if r["measure"] == "log loss" and r["difference"] < SUSPICIOUS_LOSS],
             "holdout_known": HOLDOUT in scored}
 
 
@@ -532,6 +538,9 @@ def a3(inputs: Inputs, margin: np.ndarray, scored: Sequence[int], name: str) -> 
         main["p_holm"] = main["p"]  # One comparison.
         main["passes"] = passes(main, later)
         found[comparison] = main["passes"]
+    found["suspicious"] = [f"A3 {r['period']}: {name}, {r['comparison']} {r['difference']:+.4f}" for r in rows
+                           if r["comparison"] != "ours minus market" and r["difference"] < SUSPICIOUS_LOSS]
+    found["at_edge"] = best["rate"] in (RATES_ONLINE[0], RATES_ONLINE[-1])
     return found
 
 
@@ -634,26 +643,22 @@ def absences(inputs: Inputs, values: Values, name: str) -> list[Absence]:
                              0.5 if edge == 0 else float(edge > 0)))
 
     for (_season, team), played in schedule.items():
-        star, missed = None, 0
+        away: dict[int, int] = {}  # Stars whose absence is open, with the games they missed.
         for f in played:
             item = inputs.walk.team_games.get((f.game_id, 0 if team == f.home else 1)) if f.target else None
             here = set(f.boxes[team].players.tolist())
-            if star is not None:
-                if star in here:
-                    star = None
+            for star in list(away):  # Back, or his latest appearance was for another team.
+                if star in here or (item is not None and star not in item.pool):
+                    del away[star]
                 else:
-                    missed += 1
+                    away[star] += 1
                     if item is not None:
-                        if star not in item.pool:  # His latest appearance was for another team.
-                            star = None
-                        else:
-                            record(item, missed)
-                            continue
-            if item is None or star is not None:
+                        record(item, away[star])
+            if item is None:
                 continue
             best = best_player(item, values, name)
             if best is not None and item.in_previous[best] and not item.appeared[best]:
-                star, missed = int(item.pool[best]), 1
+                away[int(item.pool[best])] = 1
                 record(item, 1)
     return found
 
@@ -707,9 +712,8 @@ def tier(lost: float) -> int:
 
 
 def even_chance_lost(calibrated: Callable[[np.ndarray], np.ndarray], lost: float) -> float:
-    grid = np.linspace(-15, 15, 6001)
-    even = float(grid[np.argmin(np.abs(calibrated(grid) - 0.5))])
-    return float(calibrated(np.array([even]))[0] - calibrated(np.array([even - lost]))[0])
+    """The mean over expected margins from -5 to 5, because a stored calibration can be a step function."""
+    return float(np.mean(calibrated(EVEN) - calibrated(EVEN - lost)))
 
 
 def a5(inputs: Inputs, values: Values, name: str, slope: Mapping[int, float], seasons: Sequence[int]) -> dict:
@@ -722,7 +726,8 @@ def a5(inputs: Inputs, values: Values, name: str, slope: Mapping[int, float], se
             for side in (0, 1):
                 item = inputs.walk.team_games[(g, side)]
                 found[k].append((item, *losses(item, matrix, slope[k], inputs.walk.pace[item.fixture.number]), i))
-    counts, stars, calm, errors = [], [], [], {"one tier 1": [], "two lower core": []}
+    counts, stars, calm, errors = [], [], [], {
+        "one tier 1": [], "one tier 1, no other core player": [], "two lower core": []}
     for k, items in found.items():
         core = np.concatenate([lost[:CORE_SIZE] for _, lost, _, _ in items])
         typical = float(np.median(core))
@@ -747,8 +752,9 @@ def a5(inputs: Inputs, values: Values, name: str, slope: Mapping[int, float], se
             sign = 1 if item.side == 0 else -1
             if np.isfinite(base.margin[i]):
                 error = sign * (games.margin[i] - base.margin[i])
-                if len(top) == 1 and not lower:
-                    errors["one tier 1"].append((k, item.fixture.day, error, lost[top[0]]))
+                if len(top) == 1:
+                    for case in ("one tier 1", *(() if lower else ("one tier 1, no other core player",))):
+                        errors[case].append((k, item.fixture.day, error, lost[top[0]]))
                 elif len(lower) == 2 and not top:
                     pair = item.pairs.index((lower[0], lower[1]))
                     errors["two lower core"].append((k, item.fixture.day, error, pairs[pair]))
@@ -947,7 +953,7 @@ def analyse(inputs: Inputs, values: Values, scored: Sequence[int], *, reveal: bo
     one = a1(inputs.data, values, DECISION)
     tell("A6 and A1")
     return {"a1": one, "a2": two, "coefficients": [c for f in made.values() for c in f.coefficients], "a3": three,
-            "a4": a4(inputs, values, name, reveal), "a5": five, "a6": six, "available": available_without_minutes(inputs),
+            "a4": a4(inputs, values, name, reveal), "a5": five, "a6": six, "used": name, "available": available_without_minutes(inputs),
             "forms": made}
 
 
@@ -959,23 +965,37 @@ def tables_of(found: Mapping, log: Sequence[dict]) -> dict[str, list]:
             "core_offsets": found["a6"]["coefficients"], "core_lists": found["a6"]["lists"],
             **{f"fusion_{k}": [r for t in three for r in t[k]] for k in ("weights", "speeds", "comparisons", "answer_1", "gaps",
                                                                          "path")},
-            **{f"tiers_{k}": [r for t in five for r in t[k]] for k in ("counts", "answers", "real")}}
+            **{f"tiers_{k}": [{**r, "accepted": found["a2"]["accepted"] is not None and r["value"] == found["used"]}
+                              for t in five for r in t[k]] for k in ("counts", "answers", "real")}}
 
 
 def decisions_of(found: Mapping) -> dict:
     two, six = found["a2"], found["a6"]
     return {"primary_passed": two["passed"]["primary"], "secondary_passed": two["passed"]["secondary"],
             "accepted": two["accepted"], "lowest_log_loss": two["best"],
-            "fusion": {t["weights"][0]["forecast"]: {k: t[k] for k in ("fixed minus market", "adapting minus fixed")}
-                       for t in found["a3"]},
-            "core_alternative_recommended": six["recommended"], "suspicious": [*two["suspicious"], *six["suspicious"]],
+            "fusion": {t["weights"][0]["forecast"]: {
+                "decides": i == 0, **{k: t[k] for k in ("fixed minus market", "adapting minus fixed")},
+                "adapting_minus_market": next(r["difference"] for r in t["comparisons"] if (r["period"], r["comparison"])
+                                              == ("decision", "adapting minus market")),
+                "speed_at_the_edge_of_its_grid": t["at_edge"]} for i, t in enumerate(found["a3"])},
+            "core_alternative_recommended": six["recommended"], "suspicious": [*two["suspicious"], *(x for t in found["a3"] for x in t["suspicious"]), *six["suspicious"]],
             "holdout_known": two["holdout_known"]}
 
 
-def scores_hash(found: Mapping) -> str:
-    rows = [[r["period"], r["set"], r["value"], r["form"], r["measure"], round(r["difference"], 9)]
-            for r in found["a2"]["rows"] if r["period"] in ("decision", *map(label, DECISION))]
-    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+def frozen_scores(two: Mapping) -> dict[str, float]:
+    """Every A2 comparison of the decision seasons."""
+    return {" | ".join((r["period"], r["set"], r["value"], r["form"], r["measure"])): r["difference"]
+            for r in two["rows"] if r["period"] in ("decision", *map(label, DECISION))}
+
+
+def same_scores(first: Mapping[str, float], second: Mapping[str, float]) -> bool:
+    return first.keys() == second.keys() and all(abs(first[k] - second[k]) <= SCORE_TOLERANCE for k in first)
+
+
+def margin_hashes(margins: Path) -> dict[str, str]:
+    """The files of the season-ahead forecasts. 2025-26 is hashed and not read."""
+    return {f"G_{k}.json": hashlib.sha256((margins / f"G_{k}.json").read_bytes()).hexdigest()
+            for k in range(FIRST_FORECAST, HOLDOUT + 1)}
 
 
 def write_output(output: Path, tables: Mapping[str, list], summary: Mapping) -> None:
@@ -999,7 +1019,7 @@ def gather(data_dir: Path, margins: Path, last: int, cache: Path | None, tell: C
 
     sources = json.dumps(snapshot_hashes(data_dir, last), sort_keys=True).encode()
     folder = Path(__file__).resolve().parent
-    code = b"".join((folder / n).read_bytes().replace(b"\r\n", b"\n") for n in ("player_value_data.py", "player_props_data.py"))
+    code = b"".join((folder / n).read_bytes().replace(b"\r\n", b"\n") for n in WALK_FILES)
     path = None if cache is None else cache / f"walk_{last}_{hashlib.sha256(sources + code).hexdigest()[:16]}.pkl"
     if path is not None and path.is_file():
         with path.open("rb") as stream:
@@ -1027,6 +1047,7 @@ def gather(data_dir: Path, margins: Path, last: int, cache: Path | None, tell: C
 
 
 def develop(data_dir: Path, margins: Path, output: Path, cache: Path | None, workers: int, tell: Callable) -> dict:
+    from .player_props_data import snapshot_hashes
     from .recalibration_study import provenance
 
     inputs, coverage = gather(data_dir, margins, DECISION[-1], cache, tell)
@@ -1035,10 +1056,10 @@ def develop(data_dir: Path, margins: Path, output: Path, cache: Path | None, wor
     values = all_values(inputs.data, inputs.walk, inputs.games, box, plus)
     found = analyse(inputs, values, [TUNING[-1], *DECISION], reveal=False, tell=tell)
     decisions = decisions_of(found)
-    freeze = {"code_sha256": code_hash(), "development_scores_sha256": scores_hash(found),
+    freeze = {"code_sha256": code_hash(), "development_scores": frozen_scores(found["a2"]),
               "box": [box.half_life, box.minutes, box.penalty], "plus": [plus.half_life, plus.penalty],
-              "margins_sha256": {f"G_{k}.json": hashlib.sha256((margins / f"G_{k}.json").read_bytes()).hexdigest()
-                                 for k in range(FIRST_FORECAST, DECISION[-1] + 1)}, "decisions_before_2025_26": decisions}
+              "margins_sha256": margin_hashes(margins), "boxes_sha256": snapshot_hashes(data_dir, HOLDOUT),
+              "decisions_before_2025_26": decisions}
     summary = {"stage": "develop", "finished_utc": datetime.now(UTC).isoformat(), "provenance": provenance(__file__),
                "decisions": decisions, "gammas": {str(k): v.tolist() for k, v in inputs.walk.gammas.items()},
                "box_weights": {str(k): v.tolist() for k, v in values.box.weights.items()},
@@ -1050,6 +1071,7 @@ def develop(data_dir: Path, margins: Path, output: Path, cache: Path | None, wor
 
 
 def final(data_dir: Path, margins: Path, output: Path, freeze_path: Path, cache: Path | None, tell: Callable) -> dict:
+    from .player_props_data import snapshot_hashes
     from .player_props_study import MARKER, claim_holdout
     from .recalibration_study import provenance
 
@@ -1060,13 +1082,18 @@ def final(data_dir: Path, margins: Path, output: Path, freeze_path: Path, cache:
     if any((folder / MARKER).exists() and json.loads((folder / MARKER).read_text(encoding="utf-8"))["status"] != "started"
            for folder in (freeze_path.parent, guard)):
         raise ValueError("2025-26 has already been scored")
+    if freeze["margins_sha256"] != margin_hashes(margins) or freeze["boxes_sha256"] != snapshot_hashes(data_dir, HOLDOUT):
+        raise ValueError("The forecasts or the boxes differ from the frozen ones")
     inputs, coverage = gather(data_dir, margins, CURRENT, cache, tell)
     box, plus = BoxSettings(*freeze["box"]), PlusMinusSettings(*freeze["plus"])
     values = all_values(inputs.data, inputs.walk, inputs.games, box, plus)
+    every = [k for k in sorted(set(inputs.games.season.tolist())) if k >= FIRST_FORECAST]
+    again = a2(inputs, values, {i: forms(inputs, values, i, every) for i in range(len(SETS))}, [TUNING[-1], *DECISION])
+    if not same_scores(frozen_scores(again), freeze["development_scores"]):
+        raise ValueError("The decision seasons no longer give the frozen scores; 2025-26 was not scored")
+    tell("The decision seasons give the frozen scores")
     markers = claim_holdout(freeze_path, guard, output)
     found = analyse(inputs, values, [TUNING[-1], *DECISION, HOLDOUT], reveal=True, tell=tell)
-    if scores_hash(found) != freeze["development_scores_sha256"]:
-        raise ValueError("The decision seasons no longer give the frozen scores")
     decisions = decisions_of(found)
     name = REFERENCE if decisions["accepted"] is None else decisions["accepted"][0]
     tables = tables_of(found, []) | {
