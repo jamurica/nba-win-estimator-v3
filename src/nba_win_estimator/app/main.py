@@ -83,6 +83,8 @@ navigation = st.navigation({
     "View": [
         _page("today", "Today", ":material/today:", "Forecasts, fair odds, total lines and Q1 of one NBA date.",
               default=True),
+        _page("matchups", "Matchups", ":material/compare_arrows:",
+              "How a game should change both teams, the forecast of one player, and the chance of a blowout."),
         _page("summary", "Summary", ":material/account_balance_wallet:",
               "What the picks would have earned, the strategies and tonight's bets."),
         _page("my_bets", "My bets", ":material/receipt_long:",
@@ -104,7 +106,7 @@ navigation = st.navigation({
     "Run": [
         _page("operations", "Operations", ":material/play_circle:", "Start launcher operations and follow runs."),
     ],
-})
+}, expanded=True)  # Otherwise Streamlit folds the last pages away from the thirteenth page on.
 with st.sidebar:
     st.caption("Demo data" if current.demo else f"Data directory: `{current.data_dir}`")
     if run_started := st.session_state.pop("run_started", None):

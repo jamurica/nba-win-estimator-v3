@@ -78,6 +78,7 @@ from .game_problems import (
 )
 from .journal_views import write_journal_views
 from .learning_monitor import write_learning_exports
+from .matchups_live import step as matchups_step
 from .model_registry import (
     PROMOTION_GATE_COLUMNS,
     PROMOTION_GATE_FILE,
@@ -700,6 +701,9 @@ def run_pipeline(
                 ),
             )
     adopt_catalogue(output, sources, reviewed_at=now)
+    if operation == "daily" and ensemble_slate is not None:
+        # Last, on its own file: whatever happens here changes no other forecast. It never raises.
+        status.update(matchups_step(data_dir, output, build=True))
     active = next(row for row in registry if row["is_active"])
     return {
         **status, "learning": learning, "model": active, "upcoming_forecasts": len(persisted),

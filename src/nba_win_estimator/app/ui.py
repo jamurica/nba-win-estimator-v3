@@ -19,6 +19,7 @@ from ..daily_forecast import CURRENT_OUTPUT, learning_games
 from ..model_registry import REGISTRY_DIR
 from ..total_shrink import setting as shrink_setting
 from ..training_games import TrainingCheck, training_check
+from ..v40_daily_view import WARSAW as WARSAW
 from ..v41_market import SMALL_SAMPLE
 from . import data, notes, runs
 from .paths import AppPaths, from_environment

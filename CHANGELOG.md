@@ -1,5 +1,14 @@
 # Changelog
 
+## v5.6.0: Matchups
+
+- **New page: Matchups.** For one game: our margin and how often such a game ends 15 or 20 points apart; the expected change of points, rebounds, assists and threes of both teams against a normal game; and a forecast for each player next to his averages, with an 80% range and what moved it. Players marked Out or Uncertain on Inputs change it. It is information: no grade, no EV, no chance of over.
+- **My player lines.** Optional: a line and its closing line next to the forecast, and what the player did. A correction is a new version.
+- **Evaluation, new tab Players:** the forecasts against the results and the season average. No conclusion below 500 player-games.
+- Daily Update and Import Q1 Inputs save the player forecasts before tipoff in a file of their own, `data/matchups`. 9 Backup Database copies it. A failure there never stops an update.
+- **Study (Stage 20).** Defence by position improves no forecast, and neither does a correction for blowouts. [Protocol](docs/MATCHUPS_PROTOCOL.md)
+- Forecasts, prices, grades and journal rows are identical to v5.5.0.
+
 ## v5.5.0: Ready for the February training
 
 - **Train Ensemble Candidate shows what it uses.** Before it starts: the last date of the training data, the games without a result and the finished games left out because of them. With such games it needs a confirmation. The reason typed for operations 6 and 12 is kept in the registry.

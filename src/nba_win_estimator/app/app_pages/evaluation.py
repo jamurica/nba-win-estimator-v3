@@ -5,16 +5,25 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, closing_lines, line_value, promised
+from nba_win_estimator import (
+    app_inputs,
+    closing_lines,
+    line_value,
+    matchups_store,
+    promised,
+)
 from nba_win_estimator.app import notes, ui
 from nba_win_estimator.app.input_wizard import number
+from nba_win_estimator.app.matchups_rows import LABELS as STATISTICS
 from nba_win_estimator.app.real_chance import needed_move
 from nba_win_estimator.bias_pricing import CASES_METHOD, METHOD_LABELS
+from nba_win_estimator.matchups_live import MIN_EVALUATED
 from nba_win_estimator.player_status import MIN_PLAYERS
 
 current = ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, kept, clv, win, comparison, history = st.tabs(
-    ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History"])
+market, q1, kept, clv, win, comparison, history, player_tab = st.tabs(
+    ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History",
+     "Players"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -340,3 +349,26 @@ with history:
                     "projected_margin": ui.SIGNED, "projected_total": ui.POINTS}, key="history_replay")
         st.caption(notes.REPLAY_TEXT)
     st.caption(notes.SMALL_SAMPLE_TEXT)
+
+with player_tab:
+    st.markdown("**Are the player forecasts of the Matchups page closer than the season average?**")
+    try:
+        saved = matchups_store.latest(matchups_store.read(matchups_store.store_path(current.data_dir),
+                                                          matchups_store.EVALUATION)).get("players")
+    except matchups_store.MatchupsError as error:
+        saved = None
+        st.error(str(error))
+    if saved is None or not saved.body["rows"]:
+        st.info("No finished game with a saved player forecast yet. Daily Update fills this in.")
+    else:
+        found = saved.body
+        st.metric("Player-games", found["player_games"], width="content")
+        ui.show([{**row, "statistic": STATISTICS[row["statistic"]]} for row in found["rows"]], {
+            "statistic": "Statistic", "forecast_error": "Average error, forecast",
+            "average_error": "Average error, season average", "mean_miss": "Real less forecast",
+        }, formats={"forecast_error": "%.2f", "average_error": "%.2f", "mean_miss": "%+.2f"}, key="matchups_evaluation",
+            alt="The average error of the player forecasts next to that of the season average, by statistic")
+        st.caption(("" if found["enough"] else f"**No conclusion below {MIN_EVALUATED} player-games.** ")
+                   + "The last forecast saved before each tipoff, for players who played. A smaller error is better. A "
+                     "player with fewer than five games this season has the average of his last 82 games instead. In a "
+                     "game with an uncertain teammate the case where he plays counts. No betting rule follows from this.")
