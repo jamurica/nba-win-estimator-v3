@@ -10,8 +10,8 @@ This is a pre-registered research design, committed before any result is compute
 ## What was seen before this commit
 
 - All reports and code of the earlier stages. **8a already tested the reference value on 2022-23 to 2025-26**: margin error −0.083 points on development (Holm p 0.117) and −0.131 in 2025-26. So the direction of the effect in all scored seasons is partly known, and a pass here is weaker evidence than on new seasons.
-- 8a, Stage 10, 11, 12 and 16 found that the market line beats every model and that our weight beside it is about 0.
-- The maintainer's planning study on other data: a weight of 0.07 (−0.02 to 0.15) for a plain Elo rating beside the odds; and, in 2010-11 to 2017-18, 32.4% wins against 37.3% implied in the first game without the best player (722 games, one of about ten splits). **The second is the hypothesis of A4.** Its seasons do not overlap with those used here.
+- 8a, Stage 10, 11, 12 and 16 found that the market line beats every model and that our weight beside it is about 0. The line beats the ensemble by 0.46 to 0.63 points of margin, also when the model knows who played.
+- The maintainer's planning study on other data: a weight of 0.07 (−0.02 to 0.15) for a plain Elo rating beside the odds; and, in 2010-11 to 2017-18, 32.4% wins against 37.3% implied in the first game without the best player (722 games). Later games without him showed much less, the odds had no times, and it was one of about ten splits. **The second is the hypothesis of A4.** Its seasons do not overlap with those used here.
 - Field names and row counts of the inputs. No player value, strength, fusion weight or cover rate was computed on this project's data.
 
 | Seasons | Use here | Used earlier |
@@ -42,7 +42,7 @@ The pool of a team is that of 8a. *Out* for a player of the list means no minute
 | Tipoff (8a) | everybody with minutes in the target game |
 | Day before (8a) | everybody who played in the team's previous game |
 
-This is the only information from the target game. The previous game is the last valid box, on opening night that of the season before. Choice: a player who has not yet appeared for the team is not in its pool, as in 8a, and a star who returns from outside the eight counts from his second game.
+This is the only information from the target game. How often a player of the eight had no minutes but does not count as Out is reported. The previous game is the last valid box, on opening night that of the season before. Choice: a player who has not yet appeared for the team is not in its pool, as in 8a, and a star who returns from outside the eight counts from his second game.
 
 ## A1. Value of a player
 
@@ -70,7 +70,7 @@ Points per 100 possessions that a player on the court adds against a league-aver
 - The best and worst 20 per season at its end, among players with at least 1,000 minutes (names only in the local report).
 - Halves: the value computed from the first half of a season alone against that from the second half alone, players with at least 250 minutes in both.
 - Months: the value known at the start of a month against the value from that month alone, at least 150 minutes in it.
-- Both as correlations weighted by the smaller number of minutes, on 2022-23 to 2024-25.
+- Both as correlations weighted by the smaller number of minutes, on 2022-23 to 2024-25. Months are shown for every known value against every value of the month alone, because a value compared only with itself favours the one that is shrunk most.
 
 ## A2. Strength of the team that plays
 
@@ -102,11 +102,13 @@ If several are accepted, the lowest log loss of 2022-23 to 2024-25 is *the* acce
 
 Tipoff, Day before, every season and the reference are descriptive.
 
-**Suspicion check.** A gain of more than 0.010 in log loss is investigated as a possible leak before it is reported.
+**Smallest detectable effect.** For every primary comparison 2.8 bootstrap standard errors are reported: a real gain of that size would be found in about 80% of such studies. A failure is read next to it.
+
+**Suspicion check.** A gain of more than 0.010 in log loss (A2, A3) or 0.05 Q1 points (A6) is investigated as a possible leak before it is reported.
 
 ## A3. Fusion with the market
 
-Cohort games with a spread. **Market:** logistic curve of the home win on the spread, fitted on all earlier regular seasons from 2018-19. **Ours:** the accepted combination of A2; when none is accepted, the present ensemble. The best unaccepted combination is then shown as a description.
+Cohort games with a spread. **Market:** logistic curve of the home win on the spread, fitted on all earlier regular seasons from 2018-19. **Ours:** the accepted combination of A2; when none is accepted, the present ensemble. All four answers are then also given for the combination with the lowest log loss of 2022-23 to 2024-25, as a description that decides nothing, because the question behind this study is whether *that* forecast adds something. The log loss of the market, of ours alone and of every fusion is given per season.
 
 - **Fixed fusion:** logit P = a + b · logit(market) + c · logit(ours), without penalty, fitted on 2021 to *k − 1*.
 - **Adapting fusion:** the same formula with online gradient descent on the log loss. It starts at a = 0, b = 1, c = 0 on the first date of 2020-21, moves once per date by η times the summed gradient of that date's games, and never restarts. η ∈ {0.0003, 0.001, 0.003, 0.01, 0.03} by the log loss of 2020-21 and 2021-22.
@@ -137,6 +139,7 @@ Value: the accepted one; when none is accepted, the reference, with the plus-min
 - **Tier 1** from 3.5 points, **tier 2** from 2, **tier 3** from 1, otherwise none.
 - **"One star against two starters".** For every team-game of 2022-23 to 2025-26 with a tier 1 player: the share of the pairs among the other core-five players of his team that are not tier 1 whose joint loss is smaller than his. Beside it, the share of tier 1 players whose loss is above twice the median loss of a core-five player of the season.
 - **Against real results** (descriptive): the error of the present ensemble, seen from the team, when exactly one tier 1 player is Out who played in at least half of the last ten games, and when exactly two such core-five players of lower tiers are.
+- **How calm is a tier?** Share of players of the eight whose tier differs from that before the team's previous game.
 - The present top 40, only in the local report.
 
 ## A6. Who counts as a core player
@@ -145,11 +148,15 @@ Value: the accepted one; when none is accepted, the reference, with the plus-min
 - **Alternative:** the five with the highest mean minutes over their last ten appearances (the expected minutes of 8b), among players with at least 3 appearances in the last 15 games of the team. The window is filled from the season before, and moved players are skipped, as at present.
 - **Flags:** 0, 1 or 2+ core players without minutes in the target game, as in production. Offsets as in A2, fitted **once on 2020-21 and 2021-22**.
 - **Measures:** MAE of the Q1 total and of the Q1 points of a team, alternative minus present, on 2022-23 to 2024-25. Own family of two: interval below 0, Holm p below 0.05, 2025-26 not above 0. The alternative is recommended when one measure passes and the other is not worse.
-- Reported: how often and by how many players the lists differ, and the error only in games where the flags differ.
+- Reported: how often and by how many players the lists differ, the error only in games where the flags differ, and how many missing players of each list had already missed the last five games: the alternative can keep a star who has been out for a while, and the ensemble's form has then partly adapted.
 
 ## Order of work
 
-1. This protocol. 2. Code and synthetic tests. 3. The *develop* stage opens no box, forecast or result later than 2024-25 and writes a freeze file: settings, scores and the hash of the code. 4. An independent reviewer without prior context checks leakage, definitions and rules. Confirmed findings are fixed and *develop* is run again into a new directory; earlier runs are kept. 5. The *final* stage scores 2025-26 once; it refuses changed code and a second run. Then 2026-27 as a report.
+1. This protocol. 2. Code and synthetic tests. 3. The *develop* stage opens no box, forecast or result later than 2024-25 and writes a freeze file: settings, scores and the hash of the code. The file with the spreads holds all seasons; its later rows are dropped on reading. 4. An independent reviewer without prior context checks leakage, definitions and rules. Confirmed findings are fixed and *develop* is run again into a new directory; earlier runs are kept. 5. The *final* stage scores 2025-26 once; it refuses changed code and a second run. Which value is accepted, and so which one A3 to A5 use, follows from the rule in the code, without a choice in between. Then 2026-27 as a report.
+
+## Change of 30 December 2026, before any result
+
+The maintainer asked for the protocol to be checked again against the task. **Seen by then:** the coverage of the boxes, the number of team-games and the coefficients γ of the minutes. No value, strength, log loss, fusion weight, tier or cover rate had been computed. No grid, season, comparison or rule changed. Added were the months table across values, the smallest detectable effect, the suspicion limits of A3 and A6, the four answers of A3 for an unaccepted combination, the calmness of tiers, the long absences in the lists of A6, and the count of available players without minutes.
 
 ## Tests
 
