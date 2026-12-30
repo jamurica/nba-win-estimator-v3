@@ -1,16 +1,19 @@
 """The listed players of a game and their statuses, as both entry modes of the Inputs page show and save them."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs, player_status
+from nba_win_estimator import app_inputs, player_status, roster
 from nba_win_estimator.app import ui
 from nba_win_estimator.player_status import CORE, LONG_ABSENCE, SIDES
+from nba_win_estimator.q1_absence import CORE_WINDOW
 
 STATUS_HELP = (
     "GTD, Doubtful and Questionable all mean Uncertain. Probable counts as Available. Everybody listed starts as "
-    "Available, and a long absence as Out: click only the exceptions."
+    "Available. A long absence, a player who missed the last two games and a player on the Roster changes tab start as "
+    "Out. Click only the exceptions."
 )
 CORE_NOTE = (
     "Only the core five change the Q1 forecast and its price. The statuses of players six to eight are stored for "
@@ -18,8 +21,11 @@ CORE_NOTE = (
 )
 LONG_NOTE = (
     "Core players who missed at least 10 games in a row and may be back. They never count as missing. Marked Available "
-    "or Uncertain for their first game back, every Q1 line of the game is graded PASS."
+    "or Uncertain for their first game back, every Q1 line of the game is graded PASS when they averaged at least 24 "
+    "minutes before the absence. Otherwise it is only a note."
 )
+MISSED = "Missed the last game"
+MISSED_NOTE = "one missed game is only a mark, two in a row start as Out"
 
 
 PLACES = {CORE: "in the core five", player_status.ROTATION: "one of players six to eight",
@@ -33,9 +39,9 @@ def _number(value: object) -> float:
         return 0.0
 
 
-def listed() -> dict[tuple[str, str], list[dict]]:
-    """The listed players by fixture and side, in list order. Until the first run that writes the longer list, and
-    whenever the core lists are newer, these are the core five without IDs."""
+def listed(changes: Sequence[roster.Item] = ()) -> dict[tuple[str, str], list[dict]]:
+    """The listed players by fixture and side, in list order, with the roster changes in force. Until the first run that
+    writes the longer list, and whenever the core lists are newer, these are the core five without IDs."""
     found: dict[tuple[str, str], list[dict]] = {}
     for key in ("q1_core_players", "q1_player_list"):
         table = ui.table(key)
@@ -49,7 +55,34 @@ def listed() -> dict[tuple[str, str], list[dict]]:
             held = found.get(name)
             if held is None or (players[0].get("boxes_through") or "") >= (held[0].get("boxes_through") or ""):
                 found[name] = sorted(players, key=lambda row: _number(row.get("rank")))
-    return found
+    if not changes:
+        return found
+    return {name: roster.mark(players, changes, players[0].get("team_id") or "", date.fromisoformat(players[0]["game_date"]))
+            if players[0].get("game_date") else players for name, players in found.items()}
+
+
+def per_game(player: Mapping) -> float:
+    games = _number(player.get("window_games"))
+    return _number(player.get("window_minutes")) / games if games else 0.0
+
+
+def ordered(players: Iterable[Mapping]) -> list[tuple[str, str, list[Mapping]]]:
+    """The players as the page shows them: heading, note and players. Those who missed the last game come first, and each
+    group goes by minutes per game played. The order says nothing about who belongs to the core five."""
+    players = list(players)
+    away = [row for row in players if row["player_group"] != LONG_ABSENCE and player_status.missed_last(row)]
+    groups = [(MISSED, MISSED_NOTE, away)]
+    for group, note in ((CORE, f"minutes per game over the team's last {CORE_WINDOW} games"),
+                        (player_status.ROTATION, "stored for later research, no effect on a price"), (LONG_ABSENCE, "")):
+        groups.append((player_status.GROUP_LABELS[group], note,
+                       [row for row in players if row["player_group"] == group and row not in away]))
+    return [(title, note, sorted(rows, key=lambda row: -per_game(row))) for title, note, rows in groups if rows]
+
+
+def untouched(players: Iterable[Mapping]) -> list[str]:
+    """The players who are Out only because they missed the last games, without a click of mine."""
+    return [f"{row['athlete_name']} ({player_status.missed_last(row)} missed)" for row in players
+            if player_status.preselected(row) and not row.get("roster_status") and row.get("status") == player_status.OUT]
 
 
 def with_statuses(players: Iterable[Mapping], saved: Mapping, side: str, *, ahead: bool = True) -> list[dict]:
@@ -83,6 +116,11 @@ def outdated(players: Iterable[Mapping], saved: Mapping, side: str) -> list[str]
         now = player_status.same_player(row, players)
         label = f"{row['athlete_name']} ({row['status']})"
         if not row.get("clicked"):
+            if (now is not None and player_status.preselected(now) != player_status.preselected(row)
+                    and not now.get("roster_status") and row["status"] != player_status.default_status(now)):
+                missed = player_status.missed_last(now)
+                found.append(f"{label} " + (f"has missed {missed} games in a row since and now starts as Out" if missed
+                                            else "has played since and now starts as Available"))
             continue
         if now is None:
             found.append(f"{label} is no longer listed")
@@ -110,17 +148,26 @@ def detail(player: Mapping) -> str:
     """The minutes of a listed player, or what is known about his absence."""
     if player["player_group"] == LONG_ABSENCE:
         missed = f"{_number(player.get('missed_games')):.0f} games missed"
-        return f"{_back(player)}, {missed} before" if player.get("returned_on") else missed
-    if not player.get("window_minutes"):
-        return ""
-    games = f" in {_number(player['window_games']):.0f} games" if player.get("window_games") else ""
-    return f"{_number(player['window_minutes']):.0f} min{games}"
+        before = f", {_number(player['minutes_before']):.1f} min per game before" if player.get("minutes_before") else ""
+        return f"{_back(player)}, {missed} before" if player.get("returned_on") else missed + before
+    parts = []
+    if player.get("window_minutes") and player.get("window_games"):
+        parts.append(f"{per_game(player):.1f} min per game, {_number(player['window_games']):.0f} of the last {CORE_WINDOW}")
+    if missed := player_status.missed_last(player):
+        parts.append("missed the last game" if missed == 1 else f"missed the last {missed} games")
+    return ", ".join(parts)
+
+
+def label(player: Mapping) -> str:
+    """The small text under a name: his place when the heading does not say it, his minutes and what is in force."""
+    place = PLACES[player["player_group"]] if player_status.missed_last(player) and player["player_group"] != LONG_ABSENCE else ""
+    return " · ".join(filter(None, (str(player.get("roster") or ""), place, detail(player))))
 
 
 def exceptions(players: Iterable[Mapping]) -> str:
     """The clicked statuses in words, for example "A Out, B Uncertain"."""
     return ", ".join(f"{row['athlete_name']} {row['status']}" for row in players
-                     if row.get("status") != player_status.default_status(row))
+                     if row.get("status") != player_status.base_status(row))
 
 
 def _state(flags: Mapping[str, str | None], players: Mapping[str, Iterable[Mapping]]) -> tuple[dict, list]:
@@ -142,6 +189,11 @@ def return_note(players: Mapping[str, Iterable[Mapping]]) -> str:
     return player_status.return_text(_state({}, players)[0])
 
 
+def light_note(players: Mapping[str, Iterable[Mapping]]) -> str:
+    """The first games back that cap nothing."""
+    return player_status.light_text(_state({}, players)[0])
+
+
 def back_note(players: Mapping[str, Iterable[Mapping]]) -> str:
     """The players who have played again but are not yet among the eight."""
     when = lambda row: ("has played again" if row["returned_on"] == player_status.RETURN_UNKNOWN else  # noqa: E731
@@ -160,6 +212,8 @@ def show_cases(flags: Mapping[str, str | None], players: Mapping[str, Iterable[M
     if text := return_note(players):
         st.warning(f"{text}. Every Q1 line of this game will be graded PASS. The full-game total keeps its grade.",
                    title=f"{prefix}first game back" if game else "First game back", icon=":material/personal_injury:")
+    if text := light_note(players):
+        st.caption(f"{prefix}{text}. This is only a note: the Q1 lines keep their grades.")
     if text := back_note(players):
         st.caption(f"{prefix}{text}. This is only a note: no model knows about it.")
 

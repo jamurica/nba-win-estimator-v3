@@ -53,6 +53,7 @@ TEAMS = {
     "philadelphia 76ers": "PHI", "phoenix suns": "PHX", "portland trail blazers": "POR", "sacramento kings": "SAC",
     "san antonio spurs": "SAS", "toronto raptors": "TOR", "utah jazz": "UTA", "washington wizards": "WAS",
 }
+NBA_TEAMS = tuple(sorted(set(TEAMS.values())))
 
 
 class OddsError(ValueError):

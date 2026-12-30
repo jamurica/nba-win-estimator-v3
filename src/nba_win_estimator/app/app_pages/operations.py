@@ -11,7 +11,7 @@ from datetime import timedelta
 import streamlit as st
 
 from nba_win_estimator import app_inputs
-from nba_win_estimator.app import notes, runs, ui
+from nba_win_estimator.app import evening, notes, runs, ui
 from nba_win_estimator.app.dates import newest_first
 from nba_win_estimator.control_panel import CURRENT_OUTPUT, OPERATIONS
 from nba_win_estimator.members import DEFAULT_RECIPE, RECIPES
@@ -288,6 +288,7 @@ current = ui.page_header("Operations", "Every launcher operation. A run continue
 state = ui.input_state(current)
 ui.input_banner(state)
 ui.leftovers_box(current)
+evening.box(current)
 disabled = not state.writable
 
 st.subheader("Daily")

@@ -28,6 +28,7 @@ from nba_win_estimator.training_games import SEASON_RULE, TrainingCheck, trainin
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
 EDITOR = f"inputs_{SLATE_DAY}_0"
+ROSTER = "Roster changes"
 
 
 def _texts(app: AppTest) -> str:
@@ -57,7 +58,7 @@ def _table(app: AppTest, day: str = SLATE_DAY) -> AppTest:
     return app
 
 
-NAVIGATION = ("_back", "_skip")  # Moving between games saves nothing, so it stays available.
+NAVIGATION = ("_back", "_skip", "_open")  # Moving between games and pages saves nothing, so it stays available.
 
 
 @pytest.fixture
@@ -185,7 +186,7 @@ def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app
     _status(app, 1, "SYNTH-04", "home", "CHI-2").set_value("Out").run()
     assert app.checkbox(key=step("home_checked")).value  # An exception checks the team's absences.
     app.checkbox(key=step("away_checked")).check().run()  # Checked with nobody out: flag 0.
-    app.number_input(key=step("line")).set_value(214.5).run()
+    app.text_input(key=step("line")).set_value("214.5").run()
     assert "Flag: **1** (1 of 5 core players out)" in _texts(app)
     assert "Flag: **0** (0 of 5 core players out)" in _texts(app)
     _button(app, step("save")).click().run()
@@ -205,7 +206,7 @@ def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app
     _button(app, f"wizard_summary_back_{SLATE_DAY}").click().run()
     again = lambda name: _wizard(SLATE_DAY, 3, "SYNTH-04", name)  # noqa: E731
     assert _status(app, 3, "SYNTH-04", "home", "CHI-2").value == "Out"
-    assert app.number_input(key=again("line")).value == 214.5
+    assert app.text_input(key=again("line")).value == "214.5"
     app.checkbox(key=again("home_checked")).uncheck().run()  # Unchecking clears the statuses: the flag is blank.
     assert _status(app, 3, "SYNTH-04", "home", "CHI-2").value == "Available"
     _button(app, again("save")).click().run()
@@ -216,7 +217,7 @@ def test_the_wizard_sets_flags_from_player_statuses_and_moves_back_and_skips(app
     # The table shows the values the wizard saved, and a flag typed there replaces the statuses.
     app = _table(app)
     shown = app.dataframe[0].value
-    assert shown.loc["SYNTH-04", "Total line"] == 214.5 and shown.loc["SYNTH-04", "Away missing"] == "0"
+    assert shown.loc["SYNTH-04", "Total line"] == "214.5" and shown.loc["SYNTH-04", "Away missing"] == "0"
     assert shown.loc["SYNTH-04", "Home missing"] is None
     editor = f"inputs_{SLATE_DAY}_0"
     app.session_state[editor] = {"edited_rows": {1: {"Away missing": "1"}}, "added_rows": [], "deleted_rows": []}
@@ -233,7 +234,7 @@ def test_the_wizard_takes_closing_lines_from_tipoff_only(app_dir, monkeypatch):
     app = _open("inputs")
     closing = app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "closing_line"))
     assert not closing.disabled and closing.value == 228.0  # The saved correction, not imported yet.
-    assert app.number_input(key=_wizard(day, 0, CLOSED_FIXTURE, "line")).disabled  # A past game: closing only.
+    assert app.text_input(key=_wizard(day, 0, CLOSED_FIXTURE, "line")).disabled  # A past game: closing only.
     assert app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "closing_line")).disabled  # Before tipoff.
     closing.set_value(228.5).run()
     _button(app, _wizard(day, 0, CLOSED_FIXTURE, "save")).click().run()
@@ -522,7 +523,7 @@ def _priced(app_dir, *games: tuple[str, str]) -> None:
 def test_inputs_opens_on_the_default_date_with_the_older_dates_in_the_archive(app_dir):
     _priced(app_dir, ("SYNTH-90", OLDER))
     app = _open("inputs")
-    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive"]
+    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive", ROSTER]
     archive = app.selectbox(key="inputs_archive_date")
     assert archive.options == [NEWEST, OLDER] and archive.value == NEWEST
     assert "Games are out of date" not in [str(warning.proto.title) for warning in app.warning]
@@ -530,15 +531,15 @@ def test_inputs_opens_on_the_default_date_with_the_older_dates_in_the_archive(ap
 
 def test_inputs_puts_the_next_slate_first_once_every_game_of_today_started(app_dir, monkeypatch):
     _priced(app_dir, ("SYNTH-91", "2026-01-18"))
-    assert _tabs(_open("inputs")) == [f"{SLATE_DAY} (today)", "2026-01-18 (tomorrow)", "Archive"]
+    assert _tabs(_open("inputs")) == [f"{SLATE_DAY} (today)", "2026-01-18 (tomorrow)", "Archive", ROSTER]
     _clock(monkeypatch, "2026-01-18T02:00:00+00:00")
-    assert _tabs(_open("inputs")) == ["2026-01-18 (tomorrow)", f"{SLATE_DAY} (today)", "Archive"]
+    assert _tabs(_open("inputs")) == ["2026-01-18 (tomorrow)", f"{SLATE_DAY} (today)", "Archive", ROSTER]
 
 
 def test_inputs_with_only_past_dates_opens_the_archive_and_asks_for_daily_update(app_dir, monkeypatch):
     _clock(monkeypatch, "2026-01-19T18:00:00+00:00")
     app = _open("inputs")
-    assert _tabs(app) == ["Archive"]
+    assert _tabs(app) == ["Archive", ROSTER]
     assert app.selectbox(key="inputs_archive_date").value == SLATE_DAY
     assert "Run Daily Update to list the current games" in _texts(app)
 
@@ -553,7 +554,7 @@ def test_the_archive_counts_priced_games_without_a_closing_line(app_dir):
     app.number_input(key=_wizard(OLDER, 0, "SYNTH-90", "closing_line")).set_value(221.5).run()
     _button(app, _wizard(OLDER, 0, "SYNTH-90", "save")).click().run()
     assert f"2 priced games in the archive still without a closing line: {NEWEST} (1), {OLDER} (1)." in _texts(app)
-    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive"]  # The labels stay, so the open tab stays open.
+    assert _tabs(app) == [f"{SLATE_DAY} (today)", "Archive", ROSTER]  # The labels stay, so the open tab stays open.
 
 
 @pytest.mark.parametrize("mode", ["Game by game", "Table"])
@@ -625,7 +626,7 @@ def test_player_statuses_count_as_unsaved_when_a_date_moves_to_the_archive(app_d
     _status(app, 0, "SYNTH-03", "home", "DEN-2").set_value("Out").run()
     _clock(monkeypatch, "2026-01-18T18:00:00+00:00")  # The slate is over; its unsaved step is kept open.
     app.run()
-    assert _tabs(app) == ["Archive"] and app.selectbox(key="inputs_archive_date").value == SLATE_DAY
+    assert _tabs(app) == ["Archive", ROSTER] and app.selectbox(key="inputs_archive_date").value == SLATE_DAY
     assert _status(app, 0, "SYNTH-03", "home", "DEN-2").value == "Out"
     assert f"{SLATE_DAY} has values you have not saved" in _texts(app)
 
@@ -849,7 +850,7 @@ def _type(app: AppTest, mode: str, version: int, line: float) -> None:
     if mode == "Table":
         _edit(app, SLATE_DAY, version, {"Total line": line})
     else:
-        app.number_input(key=_wizard(SLATE_DAY, version, "SYNTH-03", "line")).set_value(line).run()
+        app.text_input(key=_wizard(SLATE_DAY, version, "SYNTH-03", "line")).set_value(str(line)).run()
 
 
 def _press_save(app: AppTest, mode: str, version: int) -> None:
@@ -886,8 +887,8 @@ def test_a_game_saved_in_another_tab_is_refused_with_both_versions(app_dir, mode
     assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == (227.5 if choice == "saved" else 223.5)
     if choice == "saved":
         shown = (app.dataframe[0].value.loc["SYNTH-03", "Total line"] if mode == "Table"
-                 else app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value)
-        assert shown == 227.5
+                 else app.text_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value)
+        assert shown == "227.5"
 
 
 @pytest.mark.parametrize("mode", ["Game by game", "Table"])
@@ -913,11 +914,11 @@ def test_a_page_without_typed_values_shows_what_another_tab_saved(app_dir, mode)
     app.run()
     assert not app.exception and not any("On this page" in item.value.columns for item in app.dataframe)
     if mode == "Table":
-        assert app.dataframe[0].value.loc["SYNTH-03", "Total line"] == 227.5
+        assert app.dataframe[0].value.loc["SYNTH-03", "Total line"] == "227.5"
         _type(app, mode, 0, 223.5)
         _press_save(app, mode, 0)
     else:
-        assert app.number_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value == 227.5
+        assert app.text_input(key=_wizard(SLATE_DAY, 1, "SYNTH-03", "line")).value == "227.5"
         _type(app, mode, 1, 223.5)
         _press_save(app, mode, 1)
     assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["line"] == 223.5
@@ -1099,7 +1100,7 @@ def test_a_status_saved_by_name_stays_when_the_list_with_ids_arrives(app_dir, mo
         _click_statuses(app, mode, {("home", "DEN-7"): "Out"})
         _edit(app, SLATE_DAY, 0, {"Total line": 230.5})
     else:
-        app.number_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "line")).set_value(230.5).run()
+        app.text_input(key=_wizard(SLATE_DAY, 0, "SYNTH-03", "line")).set_value("230.5").run()
     _press_save(app, mode, 0)
     saved = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]
     assert (saved["line"], saved["home_missing"], saved["home_out"]) == (230.5, "1", ["Demo player DEN-2"])

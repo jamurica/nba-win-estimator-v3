@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator.app import notes, player_rows, today_rows, ui
+from nba_win_estimator.app import evening, notes, player_rows, today_rows, ui
 from nba_win_estimator.app.dates import ARCHIVE, date_label, split_dates
 from nba_win_estimator.members import BASE_MEMBERS, KNOWN_MEMBERS, STRENGTH_MEMBER, span
 from nba_win_estimator.v40_daily_view import COMPONENTS, RANGE_METRICS
@@ -15,6 +15,7 @@ INTERVALS = {"home_points": "Home points", "away_points": "Away points", "margin
 
 ui.page_header("Today", "Forecasts issued before tipoff, one row per game. NBA dates are US Eastern; tipoff is "
                         "Poland time.")
+evening.box(ui.paths())
 daily = ui.table("daily_ensemble")
 if not ui.available(daily):
     st.stop()
