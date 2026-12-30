@@ -101,10 +101,10 @@ def test_the_list_stands_on_today_and_on_operations_and_a_game_can_be_skipped(ap
     app = _open(page)
     assert "**DAL @ DEN**: no total line, no Q1 lines, nobody's status checked" in _texts(app)
     _button(app, "evening_skip_SYNTH-03").click().run()
-    assert "**DAL @ DEN**" not in _texts(app) and "Skipped tonight: DAL @ DEN." in _texts(app)
+    assert "**DAL @ DEN**:" not in _texts(app) and "Skipped tonight: DAL @ DEN." in _texts(app)
     assert len(market_store.read(market_store.store_path(app_dir))) == len(change) + 1
     _button(app, "evening_back_SYNTH-03").click().run()
-    assert "**DAL @ DEN**" in _texts(app)
+    assert "**DAL @ DEN**:" in _texts(app)
     _button(app, "evening_SYNTH-04_open").click().run()
     assert not app.exception and app.session_state[f"wizard_step_{SLATE_DAY}"] == 1
 

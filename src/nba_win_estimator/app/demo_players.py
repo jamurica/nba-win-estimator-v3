@@ -41,7 +41,7 @@ def players(team: str) -> list[dict]:
     """The list of one team as the player-list export holds it: the eight by minutes, then a long absence."""
     rows = [{"rank": place, "athlete_id": f"demo-{team}-{place}", "athlete_name": name(team, place),
              "player_group": CORE if place <= CORE_SIZE else ROTATION, "window_minutes": 340 - place * 20,
-             "window_games": 10, "core_source": "current", "missed_last": MISSED_LAST.get((team, place))} for place in range(1, LIST_SIZE + 1)]
+             "window_games": 10 - MISSED_LAST.get((team, place), 0), "core_source": "current", "missed_last": MISSED_LAST.get((team, place))} for place in range(1, LIST_SIZE + 1)]
     if team in AWAY_SINCE:
         rows.append({"rank": LIST_SIZE + 1, "athlete_id": f"demo-{team}-9", "athlete_name": name(team, 9),
                      "player_group": LONG_ABSENCE, "missed_games": AWAY_SINCE[team], "first_missed": "2025-11-21", "minutes_before": 31.4,

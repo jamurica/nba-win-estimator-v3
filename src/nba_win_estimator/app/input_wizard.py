@@ -210,8 +210,9 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
              for key, player in keys.items()]
     checked = bool(st.session_state.get(checked_key))
     if left := player_rows.untouched(typed):
-        st.caption(f"Out by the missed games, not touched by you: {', '.join(left)}. It counts once you have saved this "
-                   "team as checked.")
+        st.caption(f"Out by the missed games, not touched by you: {', '.join(left)}. " + (
+            "It counts, because the team is saved as checked." if checked and saved.get(f"{side}_checked") else
+            "It counts once you have saved this team as checked."))
     season = ui.table("season_players")
     for item in roster.joined(context.changes, team, date.fromisoformat(context.day),
                               season.rows if ui.available(season, quiet=True) else []):
