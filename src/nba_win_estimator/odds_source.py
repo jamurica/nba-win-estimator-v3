@@ -6,6 +6,9 @@ history of a finished game and the account are not counted. Read on 2026-12-30.
 
 The key travels in the address, because the service reads no header. So no address, no request and no answer of an
 error page is ever put into a text: every failure is one of the sentences below.
+
+The real answers were seen on 2026-12-30: a finished game always says ``hasOdds`` false although its price history is
+there, and an empty list of games comes as error 404 with the code ``FIXTURE_NOT_FOUND``.
 """
 
 import http.client
@@ -28,13 +31,15 @@ KEY_ENV = "ODDSPAPI_API_KEY"
 HOST = "https://api.oddspapi.io"
 REFERENCE = "pinnacle+30"  # Pinnacle, whose market is the sharpest the source covers. Fixed before the first value.
 REFERENCE_NAME = "Pinnacle"
-OWN_BOOKS = {"": "None", "sts-pl": "STS", "superbet-pl": "Superbet", "efortuna-pl": "Fortuna"}
+OWN_BOOKS = {"": "None", "sts.pl": "STS", "superbet.pl": "Superbet", "efortuna.pl": "Fortuna"}  # Betclic is not covered.
 BASKETBALL = 11
 FINISHED = 2
 TIMEOUT = 30
 MAX_BYTES = 64 * 1024 * 1024
 WAITS = {"/v4/historical-odds": 3.1}  # Seconds between two calls of one endpoint, as documented.
 WAIT = 0.6
+LONGEST_RETRY = 10.0  # Seconds. When the source asks for a longer pause, the run stops.
+NO_GAMES = "FIXTURE_NOT_FOUND"
 LAST_HOUR = timedelta(minutes=60)  # An older last price is no closing price.
 SAME_MOMENT = timedelta(seconds=60)  # Lines of one market are taken down one after another.
 TIPOFF_SLACK = timedelta(hours=3)
@@ -64,6 +69,10 @@ class GameError(OddsError):
     """This one question has no usable answer; the next one may have."""
 
 
+class NoGamesError(GameError):
+    """The source has no game that fits the question."""
+
+
 class QuotaError(OddsError):
     """The month's requests are used up."""
 
@@ -89,6 +98,20 @@ class Client:
     _last: dict[str, float] = field(default_factory=dict)
 
     def get(self, path: str, **params: object) -> object:
+        """One answer. When the source asks for a short pause, it is asked once more after it."""
+        content, pause = self._ask(path, params, True)
+        if pause is not None:
+            self.sleep(pause)
+            content, _ = self._ask(path, params, False)
+        if len(content) > MAX_BYTES:
+            raise GameError("The answer of the source is too large")
+        try:
+            return json.loads(content)
+        except (ValueError, RecursionError):
+            raise GameError("The answer of the source could not be read") from None
+
+    def _ask(self, path: str, params: Mapping[str, object], may_wait: bool) -> tuple[bytes, float | None]:
+        """The answer, or the seconds to wait before the same question."""
         wait = WAITS.get(path, WAIT)
         if path in self._last and (left := self._last[path] + wait - self.clock()) > 0:
             self.sleep(left)
@@ -99,30 +122,30 @@ class Client:
         opener = self.open or build_opener(ProxyHandler({}), _NoRedirect()).open
         try:
             with opener(request, timeout=TIMEOUT) as response:
-                content = response.read(MAX_BYTES + 1)
+                return response.read(MAX_BYTES + 1), None
         except HTTPError as error:
             with error:
-                code, status = _error_code(error), error.code
+                (code, pause), status = _error_body(error), error.code
             if code == "REQUEST_LIMIT_EXCEEDED":
                 raise QuotaError("The source says that this month's requests are used up") from None
+            if status == 429 and may_wait and pause is not None and 0 <= pause <= LONGEST_RETRY:
+                return b"", pause
+            if status == 404 and code == NO_GAMES:
+                raise NoGamesError("The source has no such game") from None
             kind = GameError if status in (400, 404, 422) else OddsError
             raise kind(f"The source answered with error {status}: {_REASONS.get(status, 'it has a problem')}") from None
         except (URLError, http.client.HTTPException, OSError):
             raise OddsError("The source could not be reached") from None
-        if len(content) > MAX_BYTES:
-            raise GameError("The answer of the source is too large")
-        try:
-            return json.loads(content)
-        except (ValueError, RecursionError):
-            raise GameError("The answer of the source could not be read") from None
 
 
-def _error_code(error: HTTPError) -> str:
+def _error_body(error: HTTPError) -> tuple[str, float | None]:
+    """The code of an error and the pause in seconds that it asks for."""
     try:
-        body = json.loads(error.read(65536))
-        return str(body["error"]["code"])[:60]
-    except (ValueError, KeyError, TypeError, OSError):
-        return ""
+        body = json.loads(error.read(65536))["error"]
+        wait = _number(body.get("retryMs"))
+        return str(body.get("code") or "")[:60], None if wait is None else wait / 1000
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+        return "", None
 
 
 def key() -> str:
@@ -174,8 +197,40 @@ class SourceGame:
 
     @property
     def cut(self) -> datetime:
-        """The real tipoff, or the planned one when the source does not know it."""
-        return self.real_start or self.start
+        """The planned start, or the real one when that is earlier. Only prices from before this moment count: the source
+        records the real start late, so a live price could stand before it."""
+        return min(self.start, self.real_start or self.start)
+
+
+def finished_games(client: Client, days: Sequence[date]) -> list:
+    """The finished basketball games of these NBA dates, of every league; empty when the source has none.
+
+    ``hasOdds`` is not asked for: it is false for every finished game.
+    """
+    start, end = window(days)
+    try:
+        answer = client.get("/v4/fixtures", sportId=BASKETBALL, statusId=FINISHED, **{"from": start, "to": end})
+    except NoGamesError:
+        return []
+    if not isinstance(answer, list):
+        raise OddsError("The list of games has another form than documented")
+    return answer
+
+
+def price_history(client: Client, game: SourceGame, own: str) -> object:
+    """The price history of a game at the reference bookmaker and at my own.
+
+    A bookmaker outside the plan makes the whole answer empty. So an answer without prices is asked for once more
+    without my own bookmaker, which is only a description.
+    """
+    if own:
+        try:
+            answer = client.get("/v4/historical-odds", fixtureId=game.id, bookmakers=f"{REFERENCE},{own}")
+            if not isinstance(answer, Mapping) or answer.get("bookmakers"):
+                return answer
+        except GameError:
+            pass
+    return client.get("/v4/historical-odds", fixtureId=game.id, bookmakers=REFERENCE)
 
 
 def nba_games(answer: object) -> list[SourceGame]:
@@ -205,7 +260,7 @@ def match(game: Mapping, found: Iterable[SourceGame]) -> SourceGame | None:
     if len(rows) != 1:
         return None
     ours = utc_datetime(game["tipoff_utc"])
-    return rows[0] if all(abs(moment - ours) <= TIPOFF_SLACK for moment in (rows[0].start, rows[0].cut)) else None
+    return rows[0] if all(abs(moment - ours) <= TIPOFF_SLACK for moment in (rows[0].start, rows[0].real_start or ours)) else None
 
 
 def market_map(answer: object) -> dict[str, list]:
@@ -282,9 +337,9 @@ def _last_open(first: Sequence[tuple], second: Sequence[tuple], cut: datetime) -
 def closes(answer: object, bookmaker: str, markets: Mapping[str, Sequence], cut: datetime) -> list[Close]:
     """The closing price of every market at one bookmaker, from the price history of a game.
 
-    The last prices before the real tipoff count, never a live one. Of the lines that could be bet until the last
-    minute, the main one has the two odds closest to each other. A market whose last price is more than an hour older
-    than the tipoff has none.
+    The last prices before ``cut`` count, never a live one. Of the lines that could be bet until the last minute, the
+    main one has the two odds closest to each other. A market whose last price is more than an hour older than ``cut``
+    has none.
     """
     books = answer.get("bookmakers") if isinstance(answer, Mapping) else None
     if not isinstance(books, Mapping):

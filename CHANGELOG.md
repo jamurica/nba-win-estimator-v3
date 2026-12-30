@@ -1,5 +1,13 @@
 # Changelog
 
+## v5.7.1: The check of the closing-line source works on real answers
+
+- **Check Closing Line Source** failed with *error 404*: it asked only for games with open odds, and a finished game never has them. It now asks for finished games, says an empty list in plain words, tries up to three games when a price history is missing, names the question that failed, and shows the planned and the real start of its example game.
+- **Which closing price:** the last one before the planned start, or before the real start when that is earlier. Changed before any closing line was stored. [Dated change](docs/METHODOLOGY.md#closing-lines-from-a-source)
+- **Settings** offers only bookmakers that the last check found. The names of STS, Superbet and Fortuna are corrected. Betclic is not covered; the reading always uses Pinnacle.
+- An empty list of games is a warning of Daily Update and uses up no try of a game. When the source asks for a pause of at most 10 seconds, the program waits and asks once more.
+- Forecasts, prices, grades and existing journal rows are identical to v5.7.0.
+
 ## v5.7.0: Evening list, real odds, the winner test and closing lines by themselves
 
 - **Evening list** at the top of Today and Operations: only what is still missing, each with one click.

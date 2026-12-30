@@ -549,10 +549,10 @@ Nobody can type closing lines at night, and without them no edge can ever be con
 
 1. Create a free account at <https://oddspapi.io>. The free plan has 250 requests a month.
 2. Save the key as the Windows user variable `ODDSPAPI_API_KEY`, as you did for BALLDONTLIE, and start the app again. The key is never shown, logged or stored by the program.
-3. On Operations, under Maintenance, run **Check Closing Line Source**. It looks at finished games with at most 5 requests, writes nothing to the journal, and says in plain words what it found: games, teams, tipoff times, the total and Q1 markets and the bookmakers.
-4. When the check has passed, open **Settings → Closing lines by themselves**, choose your own bookmaker if it is offered, and switch it on.
+3. On Operations, under Maintenance, run **Check Closing Line Source**. It looks at finished games with 3 requests of the month, writes nothing to the journal, and says in plain words what it found: games, teams, the total and Q1 markets and the bookmakers. For one example game it shows the planned start, the real start and the closing prices, so you can compare the total with another page. If it fails, it names the question that failed.
+4. When the check has passed, open **Settings → Closing lines by themselves**, choose your own bookmaker if it is offered, and switch it on. Only bookmakers that the last check found are offered. Betclic is not covered by the source. That changes nothing for the reading, which always uses Pinnacle.
 
-From then on every Daily Update asks for games that tipped off in the last 7 days, have a priced line and no closing line yet, grades A and B first, oldest first. What counts is the last price of **Pinnacle** before the real tipoff, never a live one. When it shows several lines, the one whose two odds are closest is taken. The line of your own bookmaker is stored beside it as a description. **A line you typed yourself always wins.** Any failure is only a warning: the forecasts are complete, and the next update tries again. The step stops at a reserve of 50 requests and says how many games are left. A normal month needs about one request per Daily Update.
+From then on every Daily Update asks for games that tipped off in the last 7 days, have a priced line and no closing line yet, grades A and B first, oldest first. What counts is the last price of **Pinnacle** before the planned start, or before the real start if the game began earlier, never a live one. When it shows several lines, the one whose two odds are closest is taken. The line of your own bookmaker is stored beside it as a description. **A line you typed yourself always wins.** Any failure is only a warning: the forecasts are complete, and the next update tries again. The step stops at a reserve of 50 requests and says how many games are left. A normal month needs about one request per Daily Update.
 
 **The start date.** When you switch it on for the first time, counting starts on the next NBA date. Earlier A and B lines, for which nobody could have a closing line, then no longer stand in the way of the first reading. The date is stored once and never moves.
 
@@ -610,7 +610,7 @@ Three of the one-click operations, as their help says:
 
 - **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets`, the player forecasts and lines in `data/matchups`, and your odds, market lines, marks and roster changes in `data/market`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
-- **Check Closing Line Source** asks OddsPapi with at most 5 requests whether it has what the program needs. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
+- **Check Closing Line Source** asks OddsPapi with 3 requests of the month whether it has what the program needs. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
 
 The steps ask for:
 
@@ -705,6 +705,7 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | My bets says *Suggested stake: 0 PLN* although a pick has the grade A | The grade is the model's own label. No edge over the bookmaker is confirmed | Nothing. *How the stake is decided* shows how far a confirmed edge is |
 | A line was saved with .5 although you typed a whole number | Your own bookmaker's lines get .5 by themselves | Type the decimal for a real whole line: 221.0 |
 | A game has odds but no EV at your odds | They were typed for another line than the priced one | Look at the odds again on Inputs for the present line, then Save |
+| Settings says that *the stored bookmaker was not found by the last check* | The source does not list this name, so it is not asked for. The closing lines of Pinnacle are not affected | Choose a bookmaker from the list, or None, and save |
 | *Fetch closing lines in Daily Update* cannot be switched on | The check of the source has not passed yet | Run Check Closing Line Source on Operations |
 | The evening list says that closing lines could not be fetched | The source did not answer, the key is missing or the requests of the month are used up | Read the reason there. The next Daily Update tries again within 7 days; you can also type the lines |
 | Two saves: *… changed in another tab* for odds or a roster change | The same value was saved in another tab after this page opened. Nothing was overwritten | Reload the page and save again |
