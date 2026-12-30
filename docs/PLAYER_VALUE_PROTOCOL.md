@@ -180,3 +180,10 @@ Synthetic data only: a planted star effect is recovered; later games, same-date 
 python -m nba_win_estimator.player_value_study develop --data-dir <copy of data> --margins <Stage 10 cache> --output <new directory>
 python -m nba_win_estimator.player_value_study final --data-dir <copy of data> --margins <Stage 10 cache> --freeze <develop output>/freeze.json --output <new directory>
 ```
+
+## Outcome (30 December 2026)
+
+No combination passes the primary rule, so no value is accepted; the test of A4 fails and the alternative core five is not recommended. Numbers: [Methodology](METHODOLOGY.md#player-value-and-absences-stage-22-not-proven-for-the-winner).
+
+- **How the final stage ran.** The first attempt stopped after the scoring in memory, before it wrote or showed any score, because the local write guard refused to open the journal database of the private copy. By the rule of the marker the same freeze and the same code ran again, on a copy with equal hashes, and finished. 2025-26 cannot be scored again.
+- **Suspicion check.** Rows beyond the limit appeared, mostly of the own model and of the set Tipoff, in the decision seasons and in 2025-26. The gain grows with what the set knows about the target game: for the plus-minus value in the own model −0.0035, −0.0077 and −0.0159 (Day before, Typed eight, Tipoff) on the decision seasons and −0.0085, −0.0147 and −0.0235 in 2025-26. Day before uses nothing of the target game and stays within the limit on both. So the size comes from knowing who plays and from a second view of team strength. The independent review found no leakage, and the plus-minus values of one season equal a separate calculation from the raw files. The A3 row of 2021-22 compares weights that were fitted when the own forms still equalled the ensemble.

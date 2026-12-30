@@ -373,6 +373,25 @@ Five pre-registered studies, finished on 2026-12-24 and 2026-12-25. They change 
 - **No correction for a blowout.** Neither our margin nor the spread and its difference from our margin lowers the CRPS of starters by the rule (all Holm p ≥ 0.80), so a likely blowout never changes a player forecast. In games that really ended 20 or more points apart, starters played 3.6 minutes less than forecast and scored 1.6 points less.
 - **On the page.** Forecasts are saved with every Daily Update and Q1 import before tipoff, in a file of their own, with the method, the statuses used and the time. Evaluation compares them with the results. No betting rule exists for player lines; the [reading after the season](MATCHUPS_PROTOCOL.md#reading-my-player-lines-after-the-season) was fixed before the first line.
 
+### Player value and absences (Stage 22): not proven for the winner
+
+[Protocol](PLAYER_VALUE_PROTOCOL.md). Can an absence weighted by how good the player is improve the chance of winning, also beside the bookmaker? Tuned on 2020–21 and 2021–22, decided on 3,679 games of 2022–23 to 2024–25, then 2025–26 once (1,218 games). Earlier studies had used all of these seasons. The status of a team's eight players is known, as it is typed in the app; everybody else plays if he played in the last game. Differences are new minus present; negative is better.
+
+| Value and form | Log loss (present 0.6221) | Holm p | 2025–26 (present 0.6020) | Margin MAE (present 10.71) |
+|---|---|---:|---|---|
+| Box value, correction | −0.0043 [−0.0089, 0.0007] | 0.34 | −0.0056 [−0.0113, −0.0005] | −0.115 [−0.187, −0.044] |
+| Box value, own model | −0.0047 [−0.0120, 0.0027] | 0.42 | −0.0134 [−0.0265, −0.0009] | −0.065 [−0.187, 0.057] |
+| Plus-minus value, correction | −0.0035 [−0.0087, 0.0022] | 0.42 | −0.0052 [−0.0135, 0.0012] | −0.114 [−0.192, −0.030] |
+| Plus-minus value, own model | −0.0077 [−0.0168, 0.0022] | 0.35 | −0.0147 [−0.0311, 0.0014] | −0.181 [−0.347, −0.022] |
+
+- **No combination passes the rule**, so no value is accepted. All eight differences point the right way, but the design detects only about 0.007 to 0.014. Of the secondary measures the two corrections pass on the margin and on the total (−0.040 and −0.025 points); by the protocol they cannot rescue the primary one.
+- **Beside the market.** The weight of the ensemble's winner chance is −0.01 [−0.20, 0.20], and that of the best player-value forecast −0.03 [−0.22, 0.17]. A fixed mix is not better than the market alone (+0.0010 [−0.0003, 0.0025]). Weights that adapt from game to game are not proven better than fixed ones and end at the market's level.
+- **When the ensemble and the market differ** by at least 5, 10 or 15 percentage points, the team that the ensemble likes more wins 35.0%, 33.2% and 31.9%. The market said 35.5%, 32.6% and 30.8%, the ensemble 47.6%, 48.8% and 51.4%. In every band the market is right. It is also ahead when the model knows everybody who played: log loss 0.5955 against 0.6062 for the best form.
+- **First game without the best player.** His team covered the spread in 49.0% [45.5%, 52.4%] of 788 games of 2018–19 to 2025–26 (one-sided p 0.72). A bet needs 54.1% at 1.85. The time of the spread is unknown.
+- **Tiers.** By the reference value (Game Score per minute), a player who costs at least 3.5 points is worth more than 98.7% [98.4%, 98.9%] of the pairs of other core players of his team. This follows from the values. Real results do not show it: with only one such player out the ensemble is 1.6 [0.4, 3.0] points too high for his team (355 games), with two lesser core players out 1.9 [0.9, 3.0] (543).
+- **Core five by expected minutes** instead of minutes in the last ten games: Q1 total MAE +0.001 [−0.008, 0.010], team Q1 −0.001 [−0.009, 0.006]. The present list stays. The lists differ in 65% to 77% of team-games, by about one player.
+- **Decision rule.** Nothing changes in the app: no forecast, price, grade or offset uses a player's value.
+
 ## Q1 points research (Phase A)
 
 Phase A estimates home and away first-quarter points offline. It asks whether a dedicated Q1 model beats B0, the league Q1 share times the v4 ensemble's points. It also measures what absences of core players change. The commands are `python -m nba_win_estimator.q1_experiment develop` and then `holdout`. They write only under `data/q1/exports/`. No forecast, journal entry, registry entry or workbook changes. [Q1 protocol](Q1_PROTOCOL.md) · [Q1 sources](DATA_SOURCES.md#q1-labels-and-player-box-scores)
