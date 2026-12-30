@@ -22,7 +22,8 @@ def _path(folder):
 def _checked(folder, passed):
     held = market_store.latest(market_store.read(_path(folder)), SOURCE).get(odds_step.CHECKED)
     market_store.save(_path(folder), [Change(SOURCE, odds_step.CHECKED, {
-        "passed": passed, "at_utc": AS_OF, "lines": ["Found: finished NBA games"], "markets": {}, "calls": 4},
+        "passed": passed, "at_utc": AS_OF, "lines": ["Found: finished NBA games"], "markets": {}, "calls": 4,
+        "books": ["sts.pl"]},
         held.revision if held else 0)], now=NOW)
 
 
@@ -32,14 +33,26 @@ def test_the_closing_lines_can_be_switched_on_only_after_a_passed_check(app_dir)
     assert _open("settings").toggle(key=SWITCH).disabled
     _checked(app_dir, True)
     app = _open("settings")
-    app.selectbox(key="setting_closing_book").select("sts-pl")
+    app.selectbox(key="setting_closing_book").select("sts.pl")
     app.toggle(key=SWITCH).set_value(True).run()
     _button(app, SAVE).click().run()
     assert not app.exception and not app.error
     entries = market_store.read(_path(app_dir))
-    assert odds_step.switched_on(entries) and market_store.setting(entries, odds_step.OWN_BOOK) == "sts-pl"
+    assert odds_step.switched_on(entries) and market_store.setting(entries, odds_step.OWN_BOOK) == "sts.pl"
     assert str(odds_step.start_date(entries)) == "2026-01-18"  # The first NBA date after the switch.
     assert "Closing lines count from NBA date **2026-01-18**" in _texts(app)
+
+
+def test_settings_offers_only_the_bookmakers_that_the_check_found(app_dir):  # noqa: F811
+    assert _open("settings").selectbox(key="setting_closing_book").options == ["None"]
+    _checked(app_dir, True)
+    entries = market_store.read(_path(app_dir))
+    market_store.save(_path(app_dir), [market_store.setting_change(entries, odds_step.OWN_BOOK, "sts-pl")], now=NOW)
+    app = _open("settings")
+    assert app.selectbox(key="setting_closing_book").options == ["None", "STS"] and app.selectbox(key="setting_closing_book").value == ""
+    assert "Betclic is not covered" in _texts(app) and any("*sts-pl* was not found" in item.value for item in app.warning)
+    _button(app, SAVE).click().run()
+    assert not app.exception and market_store.setting(market_store.read(_path(app_dir)), odds_step.OWN_BOOK) == ""
 
 
 def test_the_start_date_never_moves_when_the_step_is_switched_off_and_on_again(app_dir):  # noqa: F811
