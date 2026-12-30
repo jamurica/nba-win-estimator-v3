@@ -1,0 +1,116 @@
+# Season protocol (Stage 23, Part A)
+
+This is a pre-registered research design, committed before any result is computed. It answers one question for the page *Season in View*: **which strength of a team gives the best expected number of final wins, and do its ranges hold?**
+
+- No candidate, grid value, season, metric or rule is added or changed after results are seen.
+- Where the task left a choice open, this document takes the most cautious simple option ("Choice:").
+- Nothing here can show a betting edge. The page is information: no grade, no EV, no part of any forecast, price or strategy.
+
+**What was seen before this commit:** the number of games per season and stage, the dates of the seasons, the reports of the earlier stages. No simulation was run and no error of final wins was computed.
+
+## Data
+
+- A private data copy, read offline. Nothing is downloaded. Season *k* ends in year *k*.
+- 2018-19 to 2025-26: `daily_forecast.load_closed_history`. 2007-08 to 2017-18: the final scores of dataset A of [the market benchmark](MARKET_BENCHMARK_PROTOCOL.md). Neutral sites before 2018-19: `handicap_data.NEUTRAL`.
+- Regular-season games only. The cup final is not in the standings and is left out, as in the NBA.
+- Clubs that moved keep one identity (Seattle is OKC, New Jersey is BKN), as in the earlier stages.
+
+| Seasons | Use |
+|---|---|
+| 2007-08 to 2012-13 | history: ratings and the first fits of M5b |
+| 2013-14 to 2018-19 and 2021-22 | tuning, by CRPS |
+| 2022-23 to 2024-25 | the decision, pooled |
+| 2025-26 | scored once, after an independent review of the frozen code. It is reported and never used to choose |
+
+**Shortened seasons** are 2011-12 (66 games from 25 December), 2019-20 (stopped in March, finished by 22 teams, 64 to 75 games) and 2020-21 (72 games from 22 December). Their own rule: their results feed the ratings and the fits of later seasons, but they are never replayed and never scored. A replay date means another thing in them, and in 2019-20 the number of games was not known in advance. 2012-13 has one cancelled game (Boston and Indiana played 81) and lies in the history.
+
+## Replays
+
+- Four dates per season: 1 December, 1 January, 1 February, 1 March. A replay uses only results of earlier dates.
+- The remaining games are the season's own games from that date on, with home team and date. Choice: the calendar as it was finally played. A postponed game therefore stands on its later date, and in December the cup games of two teams are known a little early. Both are the same for every candidate.
+- 10,000 simulations per replay, seed 2027.
+
+## Candidates
+
+Each candidate gives a strength per team **with an uncertainty that is drawn anew in every simulation, and that moves from week to week until the end**. Within a simulation the games are independent given the strengths.
+
+| Name | Strength on the replay date | Chance of a home win, given the drawn strengths | Tuned |
+|---|---|---|---|
+| **Baseline** | share of wins drawn from Beta(W + *k*/2, L + *k*/2): today's win rate shrunk toward 50% | log odds of the home share − log odds of the away share + *c*, with *c* the log odds of the league's home wins in all earlier seasons; no *c* at a neutral site | *k* in 4, 8, 16, 24, 32, 48 |
+| **Elo**, the simple one | the present Elo (K 20, home 100, carry-over 0.75, unchanged), plus a normal error with standard deviation *s* | the Elo formula | *s* in 0, 30, 60, 90 Elo points; weekly move *w* in 0, 5, 10, 15 |
+| **M5b**, the dynamic strength | the filtered state of the [Stage 11](TEAM_STRENGTH_PROTOCOL.md) model with its full covariance, multiplied by *κ* | Φ(margin / √(2σ²(1 − r))), with the schedule effects of the remaining games; the strengths move by its own fitted daily variances | *κ* in 1, 1.5, 2, 3 |
+
+- The baseline has no weekly move. Its Beta already is its uncertainty.
+- Elo starts at 1500 in 2007-08 for the tuning seasons. For the decision and for 2025-26 it is the production Elo, which starts in 2018-19.
+- M5b of a tuning season is fitted on all seasons from 2007-08 to the one before. For the decision and for 2025-26 it is fitted as in Stage 11 and in production, on 2018-19 to the season before (the packaged fits for 2024-25 and 2025-26).
+- Schedule effects of a remaining game use the calendar only, never a result.
+
+**Tuning:** the lowest mean CRPS of final wins over all teams and replays of the tuning seasons, for each candidate on its own. Ties go to the smaller value. An optimum at the edge of a grid is reported and the grid is not extended.
+
+## Metrics
+
+Per team and replay, on 30 teams × 4 dates per season:
+
+- **MAE of final wins**: |mean of the simulated final wins − real final wins|. This is the decision metric. Root mean square error is reported.
+- **Range**: the 10% and 90% quantile of the simulated final wins (inverted distribution function, both ends included). How often it held, next to the share of simulations inside it. Whole numbers make that share larger than 80%, so the fair comparison is between the two.
+- **CRPS** of final wins.
+- **Brier score of reaching the playoffs** (the last 16), only for seasons in the present format with the play-in: 2021-22 and later. In earlier seasons places were given in another way. As a comparison: a constant 16/30. The top 6 and places 7 to 10 are reported in the same way.
+- The conference title and the title: one team a season, so no metric can judge them. They are not tested, and the page says so.
+
+Intervals: 95% bootstrap over whole team-seasons (4 dates together), 5,000 resamples, seed 2027. With 90 team-seasons they are wide. They describe the result and are not part of the rule. Teams of one season are not independent, because one team's win is another's loss, so an interval by seasons would be wider still.
+
+## Rule
+
+On the pooled MAE of final wins of 2022-23 to 2024-25:
+
+1. Take the lower of Elo and M5b. If Elo is higher by at most 1%, take Elo.
+2. If neither is lower than the baseline, show the baseline and say so on the page.
+3. If the range of the chosen strength held more than 5 percentage points less often than its simulations promise, on the decision seasons, the page says how often it really held next to every range. No range is widened after the fact.
+
+**Suspicion check.** A MAE below 60% of the baseline's, or a range that never fails, is investigated as a possible leak before anything is reported.
+
+## The season itself
+
+**Divisions and conferences** are the present ones, unchanged since 2004-05.
+
+**Order in the conference**, from "Play-In and Playoff Tie-Break Procedures" on [nba.com/standings](https://www.nba.com/standings?Season=2025-26), read on 2026-12-30:
+
+| Two teams | More than two teams |
+|---|---|
+| 1. games against each other | 1. division winner |
+| 2. division winner | 2. games among the tied teams |
+| 3. division record, if in the same division | 3. division record, if all are in the same division |
+| 4. conference record | 4. conference record |
+| 5. record against the teams of the own conference that can play in the postseason | 5. the same |
+| 6. record against those of the other conference | – |
+| 7. point difference | 6. point difference |
+
+- Ties for the division are broken first, and that result counts only for who won the division.
+- When a criterion separates only some of the tied teams, those still tied start again from the first criterion.
+- Teams that can play in the postseason are those with one of the ten best records of their conference, ties for tenth place included.
+- **Simplified:** the simulation has no scores, so the point difference is replaced by a random draw. The NBA uses one too, as the very last step. The check on finished seasons uses the real point difference.
+
+**Postseason:** places 1 to 6 go to the playoffs. Play-in: 7 hosts 8, the winner is 7th; 9 hosts 10; the loser of the first game hosts the winner of the second, and the winner is 8th. Then best of seven, 2-2-1-1-1, bracket 1-8/4-5 and 2-7/3-6 without a new order, home court for the higher place. In the Finals it goes to the better record, then the games against each other, then a draw. No source of 2026 names a change for 2026-27.
+
+**Check of the engine:** with the real results of every finished season from 2021-22 on, the computed places have to give the real play-in games, their hosts and all eight first-round pairs. This uses no forecast.
+
+## Not in it
+
+Injuries, trades, coaching changes and resting players before the playoffs. The page says so.
+
+## Order of work
+
+1. `develop`: tuning, the decision, the freeze file with the chosen values and hashes of the code and of the scores. No game of 2025-26 is read.
+2. An independent reviewer without prior context checks leakage, definitions and the rule. Confirmed findings are fixed and `develop` is rerun into a new directory; earlier runs are kept.
+3. `holdout` refuses to run when the code differs from the freeze or when it was completed before. It repeats the decision scores and then scores 2025-26 once.
+
+## Tests
+
+Synthetic data only: a league with known strengths; two-way and multi-way ties for every criterion; a partly broken tie; a team that has already qualified or is out; the play-in and the bracket; results from the replay date on never change a forecast; a missing schedule; two runs on one date.
+
+## Reproduce
+
+```powershell
+python -m nba_win_estimator.season_study develop --data-dir <copy of data> --output <new directory>
+python -m nba_win_estimator.season_study holdout --data-dir <copy of data> --freeze <develop output>/freeze.json --output <new directory>
+```
