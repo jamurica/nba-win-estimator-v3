@@ -365,6 +365,10 @@ def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) ->
                 st.caption(f":material/person_alert: {row.players}.")
             if row.closed or (row.pick and row.pick.decision == proposal.HAVE):
                 st.caption(f"{row.closed or proposal.HAVE}.")
+
+
+def _same_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) -> None:
+    """Whether Summary names the same picks, and why a proposed coupon may hold another one."""
     choices = st.session_state.get(CHOICES)
     view = summary.View(choices["strategy"], choices["stakes"], choices["team"], choices["product"]) if choices else summary.View()
     st.caption(tonight_picks.difference_text(shown.choices.mode, view))
@@ -559,6 +563,8 @@ def _tonight() -> None:
                 _tonights_picks(shown, chosen)
                 if not shown.bets and shown.picks:
                     st.markdown(shown.advice)
+                if chosen:
+                    _same_picks(shown, chosen)
             if shown.fun:
                 st.subheader(f"Fun plan, {shown.fun_placed + 1} of {proposal.FUN_PER_WEEK} this week")
                 _cards([shown.fun])

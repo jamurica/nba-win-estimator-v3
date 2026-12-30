@@ -200,8 +200,8 @@ with st.container(border=True):
                 "The switch opens only after the check of the source has passed.")
     checked, on = odds_step.check_of(entries), odds_step.switched_on(entries)
     if not checked:
-        st.info("1. Create a free account at OddsPapi. 2. Save the key as the Windows user variable `" + odds_source.KEY_ENV + "`. 3. Run "
-                "**Check Closing Line Source** on Operations, under Maintenance.", title="Not checked yet", icon=":material/key:")
+        st.info("1. Create a free account at OddsPapi.\n2. Save the key as the Windows user variable `" + odds_source.KEY_ENV + "`.\n"
+                "3. Run **Check Closing Line Source** on Operations, under Maintenance.", title="Not checked yet", icon=":material/key:")
     else:
         (st.success if checked.get("passed") else st.warning)(
             "\n".join(f"- {line}" for line in checked.get("lines", ())),
