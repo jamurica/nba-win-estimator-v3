@@ -104,6 +104,13 @@ def long_absences(index: CoreIndex, team: str, season: int, before: date) -> lis
     return sorted(found, key=lambda item: (item.returned_on is not None, -item.missed_games, item.name))
 
 
+def minutes_before(index: CoreIndex, athlete: str, day: date, games: int = 10) -> float:
+    """Average minutes of the player's last ten appearances before ``day``, for whatever team."""
+    played = [index.boxes[(game, team)].minutes()[athlete]
+              for when, game, team in index.appearances.get(athlete, ()) if when < day][-games:]
+    return sum(played) / len(played) if played else 0.0
+
+
 def listed_players(index: CoreIndex, team: str, season: int, before: date) -> list[dict]:
     """The eight players by minutes and then the long absences of one team, as the player-list export holds them."""
     eight = index.core(team, season, before, LIST_SIZE)
