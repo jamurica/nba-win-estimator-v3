@@ -48,14 +48,14 @@ def tipoff_of(game: Mapping) -> datetime | None:
         return None
 
 
-def show(current: AppPaths, entries: Sequence[Entry], game: Mapping, *, key: str, enabled: bool, now: datetime) -> None:
+def show(current: AppPaths, entries: Sequence[Entry], game: Mapping, *, key: str, enabled: bool, now: datetime, label: str = LABEL) -> None:
     """The button and the marks of one game."""
     if problem := st.session_state.pop("mark_problem", None):
         st.error(problem, title="The mark was not saved")
     tipoff, day = tipoff_of(game), date.fromisoformat(game["game_date"])
     marks = game_notes.marks_of(entries, game, tipoff)
     with st.container(horizontal=True, vertical_alignment="center"):
-        with st.popover(LABEL, icon=":material/visibility_off:", disabled=not enabled, key=f"{key}_box"):
+        with st.popover(label, icon=":material/visibility_off:", disabled=not enabled, key=f"{key}_box"):
             st.caption("Click the reason. The game then counts as Check, and nothing else changes.")
             teams = [game["away_team_id"], game["home_team_id"]]
             scope = st.segmented_control("For", [THIS_GAME, *teams], default=THIS_GAME, key=f"{key}_scope",

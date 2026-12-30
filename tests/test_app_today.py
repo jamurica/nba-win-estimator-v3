@@ -1,5 +1,7 @@
 """The short tables of the Today page, their switch, the possible lineups and a first game back."""
 
+import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -7,15 +9,18 @@ import pytest
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
-from nba_win_estimator.app import data, notes, player_rows, today_rows  # noqa: E402
+from nba_win_estimator import market_store, market_values  # noqa: E402
+from nba_win_estimator.app import data, market_rows, notes, player_rows, today_rows  # noqa: E402
 from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV, AppPaths  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
 from nba_win_estimator.freshness import STALE  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
-TOTAL_COLUMNS = ["Game", "Home pts", "Away pts", "Line", "Pick", "Cautious EV", "Grade"]
-Q1_COLUMNS = ["Game", "Home Q1", "Away Q1", "Pick", "Cautious EV", "Grade", "Note"]
+MINE = ["Your odds", "EV at your odds", "Wins needed"]
+TOTAL_COLUMNS = ["Game", "Home pts", "Away pts", "Line", "Pick", "Grade", "Cautious EV"]
+Q1_COLUMNS = ["Game", "Home Q1", "Away Q1", "Pick", "Grade", "Cautious EV", "Note"]
+WINNER_COLUMNS = ["Game", "Team", "Our chance", "Our fair odds", "Your odds", "Bookmaker's chance", "Difference", "EV", "Our error?", "Why"]
 
 
 @pytest.fixture
@@ -38,8 +43,10 @@ def _texts(app: AppTest) -> str:
 
 
 def _table(app: AppTest, columns: list[str]) -> list[dict]:
-    found, = (item.value for item in app.table if list(item.value.columns) == columns)
-    return found.to_dict("records")
+    """The rows of a short table without the cells for my own odds and without the grey of a PASS row."""
+    found, = (item.value for item in app.table if [name for name in item.value.columns if name not in MINE or name in columns] == columns)
+    return [{name: re.sub(r"^:gray\[(.*)\]$", r"\1", text) for name, text in row.items() if name in columns}
+            for row in found.to_dict("records")]
 
 
 def _rewrite(folder: Path, key: str, change) -> None:
@@ -60,7 +67,7 @@ def test_today_opens_short_with_one_plain_line_and_the_help_text(demo):
          "Cautious EV": "+0.182", "Grade": "A"}]
     first, second = _table(app, Q1_COLUMNS)
     assert (first["Pick"], first["Grade"], first["Note"]) == (
-        "Away Over 26.5", "PASS", "Demo player DAL-9 returns after 24 missed games")
+        "PASS (away Over 26.5)", "PASS", "Demo player DAL-9 returns after 24 missed games")
     assert (second["Pick"], second["Cautious EV"], second["Grade"], second["Note"]) == (
         "Total Over 54.5", "+0.024", "B", "Depends on Demo player MIA-2")
 
@@ -70,7 +77,7 @@ def test_the_switch_shows_the_full_tables_in_both_tabs_and_is_remembered(demo):
     assert not app.toggle(key="today_advanced_lines").value and not app.toggle(key="today_advanced_q1").value
     app.toggle(key="today_advanced_q1").set_value(True).run()
     assert app.toggle(key="today_advanced_lines").value  # One choice for both tabs.
-    assert not app.table[:] or all(list(item.value.columns) not in (TOTAL_COLUMNS, Q1_COLUMNS) for item in app.table)
+    assert not app.table[:] or all("Cautious EV" not in item.value.columns for item in app.table)
     signal = next(item.value for item in app.dataframe if "EV robust" in item.value.columns)
     assert {"Total line", "Odds", "Side", "P(over)", "EV", "EV robust", notes.TIER_LABEL, "Reason", "Line status",
             "Result", "Recorded"} <= set(signal.columns)
@@ -208,3 +215,88 @@ def test_a_player_who_left_the_list_without_a_known_date_is_only_back(demo):
     row = {"player_group": "long_absence", "athlete_name": "X", "missed_games": "24", "returned_on": "unknown"}
     assert player_rows.detail(row) == "back, 24 games missed before"
     assert player_rows.detail({**row, "returned_on": "2026-01-10"}) == "first game back 2026-01-10, 24 games missed before"
+
+
+# --- My odds, the winner, the radar and the reasons -------------------------------------------------------------
+
+
+def test_my_odds_stand_beside_the_stored_signal_and_change_no_grade(demo):
+    app = _open()
+    first, second = _table(app, [*TOTAL_COLUMNS, *MINE])
+    # The odds of the first game were typed for 225.5, but the journal prices 224.5: they are named and not used.
+    assert (first["Your odds"], first["EV at your odds"], first["Wins needed"]) == ("1.85 (typed for 225.5)", "+0.090", "54.1%")
+    assert first["Cautious EV"] == "+0.090" and first["Grade"] == "A"
+    stored = 0.1821  # The exported cautious EV at 1.85; the same chance at 1.90.
+    assert second["Your odds"] == "1.90" and second["Wins needed"] == "52.6%"
+    assert float(second["EV at your odds"]) == pytest.approx((1 + stored) / 1.85 * 1.9 - 1, abs=0.001)
+    assert list(app.table[0].value.columns).index("Grade") == list(app.table[0].value.columns).index("Pick") + 1
+
+
+def test_without_typed_odds_the_short_tables_have_no_extra_columns(demo):
+    (demo / "market" / "market.sqlite3").unlink()
+    app = _open()
+    assert list(app.table[0].value.columns) == TOTAL_COLUMNS and "Line radar" not in [item.proto.title for item in app.info]
+
+
+def test_a_pass_row_is_grey_and_its_pick_is_only_a_lean(demo):
+    row = next(item.value for item in _open().table if "Home Q1" in item.value.columns).to_dict("records")[0]
+    assert all(text.startswith(":gray[") for text in row.values() if text)
+    assert row["Pick"] == ":gray[PASS (away Over 26.5)]"
+    assert today_rows.lean("Over", "PASS") == "PASS (over)" and today_rows.lean("Over", "A") == "Over"
+
+
+@pytest.mark.parametrize(("line", "side", "p_over", "push"), [(220.0, "OVER", 0.48, 0.03), (220.0, "UNDER", 0.48, 0.03), (220.5, "OVER", 0.5, 0.0)])
+def test_the_ev_at_my_odds_uses_the_stored_chance_also_for_a_whole_line(line, side, p_over, push):
+    chance = p_over if side == "OVER" else 1 - p_over - push
+    ev = chance * 1.85 - (1 - push)
+    own = market_values.Own("full", line, 1.95, 1.95, None, 1)
+    price = market_rows.my_price(own, line, side, default=1.85, stored_odds=1.85, p_over=p_over, ev=ev, robust=ev - 0.02)
+    assert price.typed and price.ev == pytest.approx((ev - 0.02 + 1 - push) / 1.85 * 1.95 - (1 - push))
+    default = market_rows.my_price(None, line, side, default=1.85, stored_odds=1.85, p_over=p_over, ev=ev, robust=ev - 0.02)
+    assert not default.typed and default.ev == pytest.approx(ev - 0.02) and default.needed == pytest.approx(1 / 1.85)
+
+
+def test_odds_for_one_side_only_count_for_that_side():
+    own = market_values.Own("full", 220.5, 1.95, None, None, 1)
+    price = lambda side: market_rows.my_price(own, 220.5, side, default=1.85, stored_odds=1.85, p_over=0.5, ev=-0.075, robust=-0.1)  # noqa: E731
+    assert price("OVER").odds == 1.95 and price("UNDER").odds == 1.85 and not price("UNDER").typed
+
+
+def test_the_winner_tab_is_a_test_with_the_fixed_text_and_the_reasons(demo):
+    app = _open()
+    assert "Winner (Test)" in [tab.label for tab in app.tabs]
+    texts = _texts(app)
+    for part in ("16,082 games", "0.07", "3,679 games", "−0.01 (−0.20 to 0.20)", "almost always our error"):
+        assert part in texts
+    rows = _table(app, WINNER_COLUMNS)
+    home, away = rows[0], rows[1]
+    exported = next(row for row in data.read_table(AppPaths(demo, True), "daily_ensemble").rows if row.get("fixture_id") == "SYNTH-03")
+    chance, sums = float(exported["ensemble_home_win"]), 1 / 1.52 + 1 / 2.55
+    assert home["Team"] == "DEN" and home["Our chance"] == f"{chance:.1%}" and home["Our fair odds"] == f"{1 / chance:.2f}"
+    assert home["Bookmaker's chance"] == f"{1 / 1.52 / sums:.1%}" and away["Bookmaker's chance"] == f"{1 / 2.55 / sums:.1%}"
+    assert float(away["EV"].replace("−", "-")) == pytest.approx((1 - chance) * 2.55 - 1, abs=0.001)
+    assert home["Our error?"] == away["Our error?"] == "Check"
+    assert "Demo player DEN-1" in home["Why"] and "our full-game forecast does not contain" in home["Why"]
+    assert not {"Grade", "Stake"} & set(rows[0])
+    assert "Check: what our forecast may not know" in [item.proto.title for item in app.info]  # Game detail says the same.
+
+
+def test_the_radar_names_the_side_both_lines_and_the_size(demo):
+    box = next(item for item in _open().info if item.proto.title == "Line radar")
+    assert "yours 225.5, market line 227.5 (9 bookmakers). **2.0 points** in favour of **the over 225.5**" in box.value
+    assert "CHI yours +1.5, market line −0.5 (11 bookmakers). **2.0 points** in favour of **CHI +1.5**" in box.value
+
+
+def test_the_radar_reads_the_handicap_for_the_away_team_and_leaves_games_that_started():
+    now = datetime(2026, 1, 17, 18, 0, tzinfo=UTC)
+    game = {"fixture_id": "G", "game_date": "2026-01-17", "away_team_id": "MIA", "home_team_id": "CHI", "matchup": "MIA @ CHI",
+            "tipoff_pl": "2026-01-18T01:30:00"}
+    own = market_values.own_change((), game, "handicap", -6.5, None, None)
+    entries = [market_store.Entry(1, own.kind, own.key, 1, now, own.body)]
+    other = market_values.other_change(entries, game, "handicap", -3.0, 7, -6.5, now)
+    entries.append(market_store.Entry(2, other.kind, other.key, 1, now + timedelta(minutes=9), other.body))
+    (found,), apart = market_rows.radar([game], entries, now)
+    assert found.text.startswith("Check both lines first.") and "in favour of **MIA +6.5**" in found.text and not apart
+    assert market_rows.radar([game], entries, now + timedelta(hours=8)) == ([], [])
+    entries[1] = market_store.Entry(2, other.kind, other.key, 1, now + timedelta(minutes=11), other.body)
+    assert market_rows.radar([game], entries, now) == ([], ["MIA @ CHI handicap"])

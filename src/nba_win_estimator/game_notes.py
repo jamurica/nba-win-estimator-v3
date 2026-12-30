@@ -117,7 +117,7 @@ def reasons(game: Mapping, sides: Mapping[str, Side], facts: Mapping | None, ent
                    and player.get("player_group") != "long_absence"]
         for status in ("Out", "Uncertain"):
             if some := [player for player in missing if player["status"] == status]:
-                found.append(f"{side.team}: {_names(some)} {status}")
+                found.append(f"{side.team}: {_names(some)} {status}, which our full-game forecast does not contain")
         if side.checked and not side.players and side.flag not in (None, "0"):
             found.append(f"{side.team}: {side.flag} core players missing")
         if not side.checked:

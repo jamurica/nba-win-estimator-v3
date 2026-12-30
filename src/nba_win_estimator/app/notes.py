@@ -24,8 +24,17 @@ CASES_TEXT = (
     "favours the other side. The main case, where an uncertain player plays, is a convention and not a measured rate."
 )
 RETURN_TOTAL_TEXT = (
-    "Every Q1 line of the game is graded PASS. The full-game total keeps its grade, but no model knows about the "
-    "return."
+    "After an absence of 10 games or more the Q1 lines of the game are graded PASS when he averaged at least 24 minutes before it; "
+    "otherwise they keep their grade. The full-game total always keeps its grade, but no model knows about the return."
+)
+WINNER_TAB_TEXT = (
+    "**A test, not advice.** In 16,082 games of 2009–10 to January 2023 a plain rating got a weight of only 0.07 beside the "
+    "bookmaker's odds, and in Stage 22 (3,679 games of 2022–23 to 2024–25) our own chance got −0.01 (−0.20 to 0.20). Where the two "
+    "differed by 5 percentage points or more, the bookmaker's chance was right. So a large EV here is almost always our error."
+)
+RADAR_TEXT = (
+    "Your bookmaker's line is at least 1.5 points from the middle line of other bookmakers. No model of ours is used, and this is no "
+    "grade and no stake. In older seasons such sides won 55% to 58%, and odds of 1.85 need 54.1%; the guide says why that is weak evidence."
 )
 
 T2_NOTE = (

@@ -275,7 +275,12 @@ def _dismiss(current: AppPaths, entries: Sequence[Entry], day: str, fixture_id: 
 
 
 def box(current: AppPaths) -> None:
-    """The list at the top of Today and of Operations."""
+    """The list at the top of Today and of Operations. It keeps one place, so a change in it never closes an open tab."""
+    with st.container(gap="small"):
+        _box(current)
+
+
+def _box(current: AppPaths) -> None:
     now, state = ui.now(), ui.input_state(current)
     entries, _ = ui.market_entries(current)
     known = read(current, entries, now)
