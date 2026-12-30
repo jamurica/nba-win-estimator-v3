@@ -197,11 +197,11 @@ def group_states(closed: Iterable[Closed], entries: Iterable[Entry], now: dateti
     return states
 
 
-def reading_changes(states: Mapping[str, GroupState], shares: "Mapping[str, Share]") -> list[Change]:
+def reading_changes(states: Mapping[str, GroupState], shares: "Mapping[str, Share]", prefix: str = "") -> list[Change]:
     """What stores the new readings, those that were refused included, so that they are never made again."""
     return [*(Change(bets_store.READING, f"{state.group}:{reading.lines}", reading.body())
               for state in states.values() for reading in state.fresh),
-            *(Change(bets_store.READING, f"t:{share.family}:{count}", {"keys": list(keys)})
+            *(Change(bets_store.READING, f"t:{prefix}{share.family}:{count}", {"keys": list(keys)})
               for share in shares.values() for count, keys in share.fresh.items())]
 
 
@@ -371,8 +371,10 @@ class Share:
         return (1 - min(1.0, max(self.t, self.high))) * abs(gap)
 
 
-def learn(found: Sequence[Pair], entries: Iterable[Entry] = (), now: datetime | None = None) -> dict[str, Share]:
-    """t of the full game and of the first quarter.
+def learn(found: Sequence[Pair], entries: Iterable[Entry] = (), now: datetime | None = None, *, prefix: str = "",
+          top: float = T_RANGE[1]) -> dict[str, Share]:
+    """t of the full game and of the first quarter. ``prefix`` keeps the stored readings of one bookmaker apart, and
+    ``top`` is the highest t that its pairs may give.
 
     Read only at the first 100, 200, 300... pairs, which are stored by name like those of the closing-line readings.
     When the 99% interval of the slope lies wholly on one side of one half, t becomes its lower end, kept between 0 and
@@ -385,10 +387,10 @@ def learn(found: Sequence[Pair], entries: Iterable[Entry] = (), now: datetime | 
         mine = [pair for pair in found if pair.family == name]
         by_key = {pair.key: pair for pair in mine}
         hundreds = {count for count in range(READ_EVERY, len(mine) + 1, READ_EVERY)}
-        hundreds |= {int(key.split(":")[2]) for key in stored if key.startswith(f"t:{name}:")}
+        hundreds |= {int(key.split(":")[2]) for key in stored if key.startswith(f"t:{prefix}{name}:")}
         t, high, fresh = T_START, T_START, {}
         for count in sorted(hundreds):
-            body = stored.get(f"t:{name}:{count}")
+            body = stored.get(f"t:{prefix}{name}:{count}")
             chosen = mine[:count] if body is None else [by_key[key] for key in body["keys"] if key in by_key]
             if body is None:
                 fresh[count] = tuple(pair.key for pair in chosen)
@@ -396,7 +398,7 @@ def learn(found: Sequence[Pair], entries: Iterable[Entry] = (), now: datetime | 
                 continue
             ends = slope_interval(chosen)
             if ends[0] > T_START or ends[1] < T_START:
-                t, high = min(max(ends[0], T_RANGE[0]), T_RANGE[1]), ends[1]
+                t, high = min(max(ends[0], T_RANGE[0]), top), ends[1]
         books: dict[str, list[Pair]] = defaultdict(list)
         for pair in mine:
             books[pair.book].append(pair)
@@ -422,6 +424,7 @@ class Chance:
     from_gap: float = 0.0
     second: SecondLine | None = None
     verdict: str = NONE  # What the second line says.
+    from_pinnacle: float | None = None  # The gap to Pinnacle in favour of this side, in points; None without one.
 
 
 def chance_of(line: Line, state: GroupState, seconds: Iterable[SecondLine], shares: Mapping[str, Share],

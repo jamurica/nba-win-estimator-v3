@@ -13,15 +13,17 @@ Every proposal is stored as it was shown. It is never computed again with later 
 
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
-from .. import bets_store
+from .. import bets_store, market_values
 from ..bets_store import Change, Entry
 from ..line_value import LineValue
+from ..market_store import Entry as MarketEntry
 from ..market_values import WINNER
+from ..pregame import Offer
 from ..q1_market import CONFIRMED
-from . import portfolio
+from . import pinnacle, portfolio
 from .coupons import (
     FUN,
     LINES,
@@ -53,6 +55,7 @@ from .real_chance import (
     GroupState,
     Share,
     chance_of,
+    family,
     group_states,
     learn,
     needed_chance,
@@ -91,7 +94,8 @@ WHY_APART = {
 NOT_NOW = {
     "started": "The game has started", "stale": "The forecast uses stale data",
     "flags": "Enter the missing players of both teams first", "off": "The game was postponed or moved",
-    "late": "The line was stored too late",
+    "late": "The line was stored too late", "gone": "Your bookmaker no longer shows this line",
+    "changed": "You saved another line on Inputs: import it first",
 }
 
 NOTHING, SINGLES, DOUBLE, NO_GAMES, NO_LINES = "nothing", "singles", "double", "no games", "no lines"
@@ -160,7 +164,8 @@ class Pick:
         return {"my_line": self.line.line, "revision": self.line.revision, "odds": self.line.odds, "grade": self.line.grade,
                 "ev_robust": self.line.ev_robust, "chance": round(self.chance.p, 6), "needed": round(self.needed, 6),
                 "from_closing": round(self.chance.from_closing, 4), "from_gap": round(self.chance.from_gap, 4),
-                "book": self.chance.book, "decision": self.decision, "players": self.players}
+                "book": self.chance.book, "decision": self.decision, "players": self.players,
+                **({} if self.chance.from_pinnacle is None else {"gap_to_pinnacle": round(self.chance.from_pinnacle, 4)})}
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +237,18 @@ def choice_change(entries: Iterable[Entry], name: str, value, night: date) -> Ch
     return bets_store.setting_change(entries, name, {"night": night.isoformat(), "mode": value} if name == MODE else value)
 
 
+def seen_at(shown: "Evening", picks: Iterable[Pick]) -> datetime | None:
+    """When the oldest price behind these picks was typed or fetched."""
+    return min((moment for pick in picks if pick.line.key in shown.compared for moment in shown.compared[pick.line.key].times),
+               default=None)
+
+
+def beside(shown: "Evening", values: Mapping[str, LineValue]) -> list[pinnacle.Row]:
+    """The table of the evening. A side that is a pick of tonight has the chance of the pick."""
+    return pinnacle.table(shown.compared.values(), shown.pinnacle_shares, values, shown.choices.keeps, HIGHEST_ODDS,
+                          {(*pick.line.key, pick.line.side): pick.chance.p for pick in shown.picks if not pick.chance.book})
+
+
 @dataclass(frozen=True, slots=True)
 class Evening:
     """Everything the tab Tonight shows."""
@@ -249,6 +266,10 @@ class Evening:
     states: Mapping[str, GroupState] | None = None
     shares: Mapping[str, Share] | None = None
     fun_block: str = ""  # Why the fun plan offers nothing although it is on.
+    compared: Mapping[tuple[str, str, str], pinnacle.Compared] = field(default_factory=dict)  # Every line beside Pinnacle's.
+    pinnacle_shares: Mapping[str, Share] | None = None
+    usual: Mapping[tuple[str, str, str], float] = field(default_factory=dict)  # The odds of two equal sides, by line.
+    past: tuple[pinnacle.Compared, ...] = ()  # Earlier lines beside Pinnacle's, when I took them.
 
     @property
     def state(self) -> str:
@@ -360,7 +381,8 @@ def known_at(account: Account, moment: datetime) -> Account:
 def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], scores: Scores, now: datetime,
             values: Mapping[str, LineValue], *, choices: Choices | None = None, night: date | None = None,
             lines: Iterable[Line] | None = None, start: date | None = None,
-            my_odds: Mapping[tuple[str, str, str], float] | None = None, usual: Iterable[Line] = ()) -> Evening:
+            my_odds: Mapping[tuple[str, str, str], float] | None = None, usual: Iterable[Line] = (),
+            offers: Sequence[Offer] = (), typed: Iterable[MarketEntry] = ()) -> Evening:
     """The proposal for an NBA date from what was known at ``now``.
 
     Closing lines, results and my own entries from after ``now`` are left out, whatever the exports hold by today.
@@ -368,6 +390,8 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     the first NBA date whose lines enter a reading of closing lines (docs/METHODOLOGY.md). ``my_odds`` are the real odds
     that I typed for the picked side of a line, by line; without them the stored default odds count. ``usual`` holds the
     lines with the odds of two equal sides: a pick whose typed odds are higher starts below one half, as in the form.
+    ``offers`` is what the bookmakers showed at every fetch and ``typed`` what I saved beside my lines: from both comes the
+    comparison with Pinnacle, which also takes a line of Pinnacle that I typed as a second bookmaker.
     """
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
@@ -376,11 +400,21 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     money = portfolio.picture(account, night, now=now)
     closed, seconds = read_closed(clv_rows, now), read_seconds(entries, now)
     states = group_states([line for line in closed if start is None or line.game_date >= start.isoformat()], entries, now)
+    theirs = [one for one in seconds if pinnacle.is_pinnacle(one.book)]  # Pinnacle has rules and a share t of its own.
+    seconds = [one for one in seconds if not pinnacle.is_pinnacle(one.book)]
     shares = learn(pairs(seconds, closed), entries, now)
+    offers, typed = [offer for offer in offers if offer.at <= now], [entry for entry in typed if entry.recorded_at <= now]
+    past = pinnacle.history(book.lines, typed, offers, theirs, values, now)
+    own_shares = pinnacle.shares(past, closed, values, entries, now)
     day = night.isoformat()
     mine = [line for line in (book.lines if lines is None else lines) if line.game_date == day and line.stored <= now
             and not line.known_off]
     equal = {line.key: line.odds for line in usual}
+    compared = pinnacle.tonight(mine, typed, offers, theirs, entries, values, now)
+    real = dict(my_odds or {})
+    for key, one in compared.items():  # The odds of the last fetch that still shows my line are the ones I can get.
+        if one.fetched and one.first and one.second:
+            real[key], equal[key] = one.odds(one.line.side), 2 / market_values.implied_sum(one.first, one.second)
     games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)} | {line.fixture_id for line in mine}
     entered = len(mine) + sum(row.game_date == day for row in book.uncounted)
     picks = []
@@ -388,20 +422,40 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
         if line.grade not in GRADES[:2]:
             continue
         group = GROUP[line.market]
-        chance = chance_of(line, states[group], seconds, shares, values[group])
-        if not chance.book and (typed := (my_odds or {}).get(line.key)):  # Those of another bookmaker's line are not known.
-            begins = start_chance([equal.get(line.key, line.odds)], typed)
+        chance, one = chance_of(line, states[group], seconds, shares, values[group]), compared[line.key]
+        if not chance.book and (odds := real.get(line.key)):  # Those of another bookmaker's line are not known.
+            begins = start_chance([equal.get(line.key, line.odds)], odds)
             chance = replace(chance, p=max(0.0, chance.p + begins - EVEN))
-            line = replace(line, odds=typed)
-        picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or NO_EDGE, players_of(line, book)))
+            line = replace(line, odds=odds)
+        chance = _beside_pinnacle(chance, one, line, own_shares, values[group], states[group].move)
+        wait = {pinnacle.GONE: NOT_NOW["gone"], pinnacle.CHANGED: NOT_NOW["changed"]}.get(one.verdict, "")
+        picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or wait or NO_EDGE, players_of(line, book)))
     # Only a bet on a game line blocks a pick or counts as one. A bet on the winner is a test, and the others stand apart.
     tonight = [one for one in portfolio.proven(account.coupons) if any(leg.game_date == day for leg in one.coupon.legs)]
     picks, bets = _choose(picks, tonight, choices, money)
     placed = sum(one.coupon.origin == PROGRAM for one in tonight)
     fun = fun_nights(account, entries)
     shown = Evening(night, choices, len(games), entered, tuple(sorted(picks, key=lambda pick: pick.order)), tuple(bets), None,
-                    placed, sum(money.week[0] <= one <= money.week[1] for one in fun), money, states, shares)
+                    placed, sum(money.week[0] <= one <= money.week[1] for one in fun), money, states, shares,
+                    compared=compared, pinnacle_shares=own_shares, usual=equal, past=tuple(past))
     return _with_fun(shown, fun) if choices.fun and shown.state == NOTHING and not placed else shown
+
+
+def _beside_pinnacle(chance: Chance, one: pinnacle.Compared, line: Line, shares: Mapping[str, Share], value: LineValue,
+                     move: float) -> Chance:
+    """The chance of a pick with Pinnacle's line taken into account.
+
+    With another bookmaker's line that counts as well, the lower of the two chances holds: the larger of several gaps
+    would be right too rarely. ``move`` stays the points above the start, which the form needs for a line I type there.
+    """
+    if one.verdict not in (pinnacle.USED, pinnacle.CHECK):
+        return chance
+    share, gap = shares[family(line.market)], one.toward(line.side)
+    p = one.chance(line.side, share, value, move)
+    if chance.verdict in (MINE, OTHER, SAME) and chance.p <= p:
+        return replace(chance, from_pinnacle=gap)
+    begins = chance.p - value.d * chance.move
+    return replace(chance, p=p, move=(p - begins) / value.d, from_pinnacle=gap)
 
 
 def _choose(picks: list[Pick], tonight: Sequence[Settled], choices: Choices, money: Picture) -> tuple[list[Pick], list[Bet]]:
@@ -530,6 +584,8 @@ def proposal_body(shown: Evening) -> dict:
             "capital": shown.money.capital, "week_left": shown.money.week_left,
             "moves": {name: round(state.move, 4) for name, state in shown.states.items()},
             "t": {name: round(share.t, 4) for name, share in shown.shares.items()},
+            **({"t_pinnacle": {name: round(share.t, 4) for name, share in shown.pinnacle_shares.items()}}
+               if any(pick.chance.from_pinnacle is not None for pick in shown.picks) else {}),
             "bets": [bet.body for bet in shown.bets], "fun": shown.fun.body if shown.fun else None,
             "picks": [pick.leg(PROGRAM).body() for pick in shown.picks]}
 
@@ -539,7 +595,7 @@ def store_changes(shown: Evening, entries: Iterable[Entry]) -> list[Change]:
 
     An evening without picks is stored only when it takes back an earlier proposal.
     """
-    changes = reading_changes(shown.states, shown.shares)
+    changes = [*reading_changes(shown.states, shown.shares), *reading_changes({}, shown.pinnacle_shares, pinnacle.FAMILY)]
     last = bets_store.latest(entries, bets_store.PROPOSAL).get(shown.night.isoformat())
     if shown.picks or (last and last.body["picks"]):
         body = proposal_body(shown)
@@ -657,8 +713,8 @@ def coupon_chance(legs: Sequence[Leg], shown: Evening, values: Mapping[str, Line
     if any(leg.market in (WINNER, PLAYER) for leg in legs):
         return None
     lines = list(lines)
-    start = EVEN if odds is None else start_chance([usual_odds(leg, lines, default_odds) for leg in legs],
-                                                   odds / shown.choices.keeps)
+    usual = [shown.usual.get((leg.fixture_id, leg.game_date, leg.market)) or usual_odds(leg, lines, default_odds) for leg in legs]
+    start = EVEN if odds is None else start_chance(usual, odds / shown.choices.keeps)
     return math.prod(leg_chance(leg, shown, values, start) for leg in legs)
 
 
