@@ -2,6 +2,7 @@
 
 import io
 import json
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
@@ -282,6 +283,53 @@ def test_the_reserve_a_failure_and_three_tries(world):
         assert len(none.asked) == 2
     none = Service()
     assert odds_step.step(data_dir, output, client=none.client, now=NOW + timedelta(days=4)) == {} and none.asked == []
+
+
+def test_one_bad_game_stops_no_other_and_uses_up_its_own_tries(monkeypatch):
+    games = [odds_step.Wanted({**GAME, "fixture_id": name}, TIP, True, 5) for name in ("a", "b", "c")]
+    monkeypatch.setattr(source, "match", lambda game, _known: source.SourceGame(game["fixture_id"], DAY, "BOS", "PHI", TIP, LATE))
+    monkeypatch.setattr(source, "closes", lambda answer, *_rest: [] if answer == "fine" else answer["x"])
+
+    class Asked:
+        def get(self, path, **params):
+            if path != "/v4/historical-odds":
+                return []
+            if params["fixtureId"] == "a":
+                raise source.GameError("The source answered with error 404: it does not have this")
+            return "fine" if params["fixtureId"] == "c" else {}
+
+    _, _, seen, problem = odds_step._fetch(Asked(), games, {}, "")
+    texts = [seen[store.game_key(one.game)] for one in games]
+    assert problem == "" and "404" in texts[0] and "another form" in texts[1] and "no closing price" in texts[2]
+
+
+def test_updates_of_one_day_are_one_try_and_a_game_given_up_is_named(world):
+    data_dir, output = ready(world)
+    for hour in range(4):
+        text = odds_step.step(data_dir, output, client=Service(**{"/v4/historical-odds": refusal(404)}).client,
+                              now=NOW + timedelta(minutes=hour))["odds_message"]
+        assert "Not asked for again" not in text
+    for day in (1, 2):
+        text = odds_step.step(data_dir, output, client=Service(**{"/v4/fixtures": []}).client, now=NOW + timedelta(days=day))["odds_message"]
+    assert "Not asked for again: PHI @ BOS (2026-12-01)" in text
+
+
+def test_a_busy_journal_is_a_warning(world, monkeypatch):
+    data_dir, output = ready(world)
+
+    def busy(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(odds_step, "append_closing_records", busy)
+    assert "database is locked" in odds_step.step(data_dir, output, client=Service().client, now=NOW)["odds_error"]
+
+
+def test_an_unreadable_file_never_moves_the_start_of_counting(world, tmp_path):
+    ready(world)
+    path = store.store_path(tmp_path)
+    assert odds_step.counted_start(path) == date(2026, 12, 3) and odds_step.counted_start(tmp_path / "none.sqlite3") is None
+    path.write_bytes(b"not a database, but long enough to be read as a damaged one" * 20)
+    assert odds_step.counted_start(path) == odds_step.NEVER
 
 
 def test_the_window_closes_after_seven_days(world):

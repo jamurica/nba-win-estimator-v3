@@ -350,13 +350,14 @@ def known_at(account: Account, moment: datetime) -> Account:
 def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], scores: Scores, now: datetime,
             values: Mapping[str, LineValue], *, choices: Choices | None = None, night: date | None = None,
             lines: Iterable[Line] | None = None, start: date | None = None,
-            my_odds: Mapping[tuple[str, str, str], float] | None = None) -> Evening:
+            my_odds: Mapping[tuple[str, str, str], float] | None = None, usual: Iterable[Line] = ()) -> Evening:
     """The proposal for an NBA date from what was known at ``now``.
 
     Closing lines, results and my own entries from after ``now`` are left out, whatever the exports hold by today.
     ``lines`` replaces the lines of the book, to look at a past evening with the lines as they stood then. ``start`` is
     the first NBA date whose lines enter a reading of closing lines (docs/METHODOLOGY.md). ``my_odds`` are the real odds
-    that I typed for the picked side of a line, by line; without them the stored default odds count.
+    that I typed for the picked side of a line, by line; without them the stored default odds count. ``usual`` holds the
+    lines with the odds of two equal sides: a pick whose typed odds are higher starts below one half, as in the form.
     """
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
@@ -369,6 +370,7 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     day = night.isoformat()
     mine = [line for line in (book.lines if lines is None else lines) if line.game_date == day and line.stored <= now
             and not line.known_off]
+    equal = {line.key: line.odds for line in usual}
     games = {row.fixture_id for row in book.fixtures.values() if not row.off(day)} | {line.fixture_id for line in mine}
     entered = len(mine) + sum(row.game_date == day for row in book.uncounted)
     picks = []
@@ -378,6 +380,8 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
         group = GROUP[line.market]
         chance = chance_of(line, states[group], seconds, shares, values[group])
         if not chance.book and (typed := (my_odds or {}).get(line.key)):  # Those of another bookmaker's line are not known.
+            begins = start_chance([equal.get(line.key, line.odds)], typed)
+            chance = replace(chance, p=max(0.0, chance.p + begins - EVEN))
             line = replace(line, odds=typed)
         picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or NO_EDGE, players_of(line, book)))
     # A bet on the winner is a test: it neither blocks a pick nor counts as one.

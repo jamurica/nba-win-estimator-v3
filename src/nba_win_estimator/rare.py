@@ -5,6 +5,7 @@ and the accepted scores of the journal. Nothing is recorded by hand and nothing 
 a score or a closing value corrects the record too. No case is a proposal and none enters another count of the program.
 """
 
+import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -129,7 +130,7 @@ class Known:
 
     snapshot: LedgerSnapshot
     entries: Sequence[Entry]
-    odds: float  # The default odds, for a case without typed ones.
+    odds: float  # The default odds of today, for a case without typed ones and without a line in the journal.
     now: datetime
     finals: dict[str, dict] = field(default_factory=dict)
     forecasts: dict[str, list[dict]] = field(default_factory=dict)
@@ -143,6 +144,12 @@ class Known:
         for entry in self.entries:
             if entry.kind in (OWN, OTHER, CLOSE, FACTS):
                 self.by_game.setdefault("|".join(entry.key.split("|")[:4]), []).append(entry)
+
+
+def usual_odds(known: Known, game: Mapping, tipoff: datetime) -> float:
+    """The default odds in force before tipoff: those stored with the total line of the game, else those of today."""
+    rows = [row for row in known.snapshot.market_lines if _same_game(row, game) and utc_datetime(row["recorded_at_utc"]) < tipoff]
+    return float(max(rows, key=lambda row: row["revision"])["odds_over"]) if rows else known.odds
 
 
 def _same_game(row: Mapping, game: Mapping) -> bool:
@@ -217,7 +224,7 @@ def _line_case(known: Known, rule: str, game: Mapping, tipoff: datetime, score: 
                           market_values.movement(market, gap.side, gap.mine, row["line"]))
     moved = closings[-1][1] if closings else None
     first = gap.side == market_values.SIDES[market][0]
-    return Case(rule, game, tipoff, gap.side, typed or known.odds, typed is None, gap.mine, gap.line,
+    return Case(rule, game, tipoff, gap.side, typed or usual_odds(known, game, tipoff), typed is None, gap.mine, gap.line,
                 checked=not gap.unchecked,
                 result=market_values.settle(market, gap.side, gap.mine, *score) if score else None, closings=closings,
                 closing=None if moved is None else gap.mine + (moved if first == (market == FULL) else -moved))
@@ -440,6 +447,6 @@ def write_views(data_dir: Path, output: Path, *, now: datetime | None = None) ->
         write_csv(output / SUMMARY_FILE, SUMMARY_COLUMNS, summary_rows(found, moment))
         write_csv(output / WINNER_FILE, WINNER_COLUMNS, winner_rows(games))
         write_csv(output / WINNER_SUMMARY_FILE, WINNER_SUMMARY_COLUMNS, winner_summary(games, moment))
-        return {}
-    except (ValueError, KeyError, TypeError, OSError) as error:
+        return {"rare_written": True}
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as error:
         return {"rare_error": f"The rare situations and the winner test were not written. {error}"}

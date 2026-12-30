@@ -105,7 +105,10 @@ def _plain(path: Path, error: sqlite3.Error) -> MarketError:
 
 
 def _entry(row: Sequence) -> Entry:
-    return Entry(row[0], row[1], row[2], row[3], utc_datetime(row[4]), json.loads(row[5]))
+    try:
+        return Entry(row[0], row[1], row[2], row[3], utc_datetime(row[4]), json.loads(row[5]))
+    except (ValueError, TypeError) as error:
+        raise MarketError(f"A row of the file with your odds is damaged ({row[0]}, {row[1]})") from error
 
 
 def _has_table(connection: sqlite3.Connection) -> bool:

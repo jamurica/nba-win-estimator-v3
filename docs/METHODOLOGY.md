@@ -817,7 +817,7 @@ Closing lines are typed in the app from tipoff until 7 days after it, or fetched
 - **Which price.** The last prices of both sides that were set before the real tipoff, or before the planned one when the source does not know the real one. A price from the tipoff or later is live and never used. A line counts only while both sides could be bet. A market whose last price was taken down more than 60 minutes before the tipoff has no closing line.
 - **The main line** is the one whose two odds are closest to each other, among the lines that could be bet until the last minute.
 - **Which game.** Both teams, the date in US Eastern time and a tipoff within 3 hours must agree, and exactly one game may fit. In any doubt nothing is taken.
-- **Which games are asked for.** Those that tipped off within the last 7 days and have a priced line without a closing line, A and B first, then the oldest, at most three times each. 50 requests of the month stay in reserve.
+- **Which games are asked for.** Those that tipped off within the last 7 days and have a priced line without a closing line, A and B first, then the oldest, on at most three days each. An answer that is missing or unreadable for one game leaves the others alone. While the file that holds the start date cannot be read, no line enters a reading. 50 requests of the month stay in reserve.
 - A closing line typed by hand wins and is never replaced. Each row stores its source, bookmaker, price time and both odds.
 - Handicap and winner prices of the same answer go to `data/market/market.sqlite3`. They are used only by the [trial records](RARE_SITUATIONS_PROTOCOL.md).
 
@@ -882,7 +882,7 @@ The page My bets says what is worth betting tonight and keeps the coupons that w
 
 ### Real chance
 
-The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides:
+The model's P(over) and EV are never used for a stake, because past tests found no edge in them. A pick of the program starts at 50%, because it is priced at the stored odds, which stand for two equal sides (for typed odds see below):
 
 `chance = 0.5 + d × move`
 
@@ -899,7 +899,9 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 
 *Changed on 2026-12-30 (v5.7.0):* when both odds of the priced line were typed on Inputs, the usual odds are those that two equal sides would have at the same margin, `2 / (1/over + 1/under)`.
 
-Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals do not use this rule, and the numbers stored with a coupon are those of the proposal. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
+Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals use the same start when I typed the odds of the picked side for that very line; at the stored default odds they start at 0.5. The numbers stored with a coupon are those of the proposal.
+
+*Changed on 2026-12-30 (v5.7.0):* before, no real odds were known when a proposal was made. With typed odds a start of 0.5 would propose a side only because the bookmaker gives it less than one half: at 2.20 against 1.65 its chance without the margin is 42.9%. The start is never above 0.5, so this rule only removes or lowers bets. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 

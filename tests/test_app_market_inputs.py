@@ -168,6 +168,29 @@ def test_the_table_takes_the_same_extra_fields(app_dir):  # noqa: F811
     assert values.own[market_values.key(game, "handicap")].line == 2.5
 
 
+def test_the_open_table_keeps_the_odds_that_stand_in_it_and_refuses_a_closing_value_too_early(app_dir):  # noqa: F811
+    app = _opened(_open("inputs"))
+    app.radio(key=f"inputs_mode_{SLATE_DAY}").set_value("Table").run()
+    edit = lambda name, row: app.session_state.__setitem__(  # noqa: E731
+        f"{name}_{SLATE_DAY}_{app.session_state[f'inputs_version_{SLATE_DAY}'] if f'inputs_version_{SLATE_DAY}' in app.session_state else 0}",
+        {"edited_rows": {1: row}, "added_rows": [], "deleted_rows": []})
+    edit("inputs", {"Total line": "226.5"})
+    edit("inputs_extra", {"Total over": 1.88, "Total under": 1.92})
+    app.run()
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    edit("inputs", {"Total line": "227.5"})  # Only the line: the odds beside it are visible, so they are saved with it.
+    app.run()
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    assert not app.exception and not app.error, [item.value for item in app.error]
+    own = _values(app_dir).own[market_values.key(_game(app_dir, SECOND), "full")]
+    assert (own.line, own.first, own.second) == (227.5, 1.88, 1.92)
+    before = len(_entries(app_dir))
+    edit("inputs_extra", {"Closing odds home": 1.95, "Closing odds away": 1.92})
+    app.run()
+    _button(app, f"save_{SLATE_DAY}").click().run()
+    assert app.error and len(_entries(app_dir)) == before
+
+
 # --- The search ------------------------------------------------------------------------------------------------
 
 

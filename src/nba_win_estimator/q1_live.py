@@ -472,7 +472,7 @@ def q1_step(
         write_csv(output / LIST_FILE, LIST_COLUMNS, player_lists(context, snapshot, now=now))
         notes = season_players.step(data_dir, output, context.index, _listed_fixtures(snapshot, now),
                                     season=SUPPORTED_SEASON, through=context.boxes_through,
-                                    today=now.astimezone(LEAGUE_ZONE).date(), now=now)
+                                    today=now.astimezone(LEAGUE_ZONE).date(), now=now, known=[*snapshot.fixtures, *snapshot.results])
     listed = lists_by_side(stored_lists(output))
     report = Q1Import()
     if q1 is not None and q1.get("error"):

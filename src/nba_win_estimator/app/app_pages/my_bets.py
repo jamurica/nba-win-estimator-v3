@@ -239,8 +239,8 @@ my_odds, usual_lines = market_rows.odds_for_lines(book.lines, typed_entries)
 
 def _evening(choices: proposal.Choices | None = None) -> proposal.Evening:
     """The proposal for tonight, with the odds I typed and the day from which closing lines count."""
-    return proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices, start=odds_step.start_date(typed_entries),
-                            my_odds=my_odds)
+    start = odds_step.NEVER if unreadable else odds_step.start_date(typed_entries)
+    return proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices, start=start, my_odds=my_odds, usual=usual_lines)
 
 
 if notice := st.session_state.pop(NOTICE, None):

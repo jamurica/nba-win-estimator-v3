@@ -1118,10 +1118,10 @@ def market_step(data_dir: Path, output: Path, market: Mapping | None, *, now: da
 
 def counted_from(data_dir: Path) -> date | None:
     """The first NBA date whose closing lines are read, once the automatic step was switched on (docs/METHODOLOGY.md)."""
-    from .market_store import read_or_empty, store_path
-    from .odds_step import start_date
+    from .market_store import store_path
+    from .odds_step import counted_start
 
-    return start_date(read_or_empty(store_path(data_dir)))
+    return counted_start(store_path(data_dir))
 
 
 def registry_loader(data_dir: Path) -> ModelLoader:

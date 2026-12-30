@@ -156,12 +156,18 @@ def other_change(entries: Iterable[Entry], game: Mapping, market: str, line: flo
             OTHER, entry.key, {**entry.body, "line": None, "books": None, "checked": False}, entry.revision)
     if books is not None and not (float(books).is_integer() and 1 <= books <= MOST_BOOKS):
         raise MarketError(f"The number of bookmakers is a whole number from 1 to {MOST_BOOKS}")
-    body = {**_identity(game, market), "line": check_line(line, market), "books": None if books is None else int(books),
-            "own_line": own_line, "own_at_utc": market_store.text(own_at) if own_at else None, "checked": checked}
-    if entry is not None and now is None and all(entry.body[name] == body[name] for name in ("line", "books")):
+    line, books = check_line(line, market), None if books is None else int(books)
+    same = entry is not None and entry.body["line"] == line
+    both = same and entry.body["own_line"] == own_line  # The two lines that an earlier look was about.
+    known = both and bool(entry.body["checked"])
+    if same and now is None and entry.body["books"] == books and (known or not checked):
         return None  # Nothing typed: a new look at my line alone says nothing about the market line.
-    # ``at_utc`` makes a confirmation of the same two lines a new revision.
-    return Change(OTHER, key(game, market), {**body, **({"at_utc": market_store.text(now)} if now else {})},
+    body = {**_identity(game, market), "line": line, "books": books, "own_line": own_line,
+            "own_at_utc": market_store.text(own_at) if own_at else entry.body["own_at_utc"] if both else None,
+            "checked": checked or known}
+    # ``at_utc`` makes a confirmation of the same two lines a new revision. Another number of bookmakers keeps the last one.
+    at = market_store.text(now) if now else entry.body.get("at_utc") if same else None
+    return Change(OTHER, key(game, market), {**body, **({"at_utc": at} if at else {})},
                   entry.revision if entry else 0)
 
 
@@ -171,8 +177,11 @@ def closing_change(entries: Iterable[Entry], game: Mapping, market: str, *, line
     name = f"{key(game, market)}|{MANUAL}"
     if line is None and first is None and second is None:
         entry = market_store.latest(entries, CLOSE).get(name)
-        return None if entry is None or entry.body.get("withdrawn") else Change(
-            CLOSE, name, {**entry.body, "withdrawn": True}, entry.revision)
+        if entry is None or entry.body.get("withdrawn"):
+            return None
+        if problem := window_error(utc_datetime(game["tipoff_utc"]), now):
+            raise MarketError(problem)
+        return Change(CLOSE, name, {**entry.body, "withdrawn": True}, entry.revision)
     if market == WINNER and (first is None or second is None):
         raise MarketError("Closing odds of the winner: enter both teams")
     body = {**_identity(game, market), "source": MANUAL, "line": None if line is None else check_line(line, market),

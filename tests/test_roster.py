@@ -12,6 +12,7 @@ from nba_win_estimator import (
     roster,
     season_players,
 )
+from nba_win_estimator.current_data import LEAGUE_ZONE
 from nba_win_estimator.market_store import ROSTER, Change, Entry, MarketError
 from nba_win_estimator.q1_absence import CoreIndex
 
@@ -152,15 +153,37 @@ def test_a_move_is_read_from_the_box_scores_and_becomes_a_fact():
 def test_a_player_who_played_ends_his_entry_but_not_by_playing_for_the_new_team():
     appearances = season_players.appearances(world(), 2027)
     start = DAY - 9 * ONE
-    out = [entry(body(start=start))]
+    early = NOW - 20 * ONE
+    out = [entry(body(start=start), at=early)]
     changes, told = roster.played_since(out, appearances, {}, DAY)
     assert changes[0].body["ended"] == DAY.isoformat() and "the entry is ended" in told[0]
-    traded = [entry(body(roster.TRADED, other_team="BOS", start=DAY - 6 * ONE))]
+    traded = [entry(body(roster.TRADED, other_team="BOS", start=DAY - 6 * ONE), at=early)]
     assert roster.played_since(traded, appearances, {}, DAY) == ([], [])
-    by_name = [entry(body(athlete_id="", start=start))]
+    by_name = [entry(body(athlete_id="", start=start), at=early)]
     assert roster.played_since(by_name, appearances, {"7": "Star Player"}, DAY)[1]
     rows = [{"athlete_id": "7", "athlete_name": "Star Player", "team_id": "BOS", "moved_from": "DEN", "was_listed": "Yes"}]
     assert roster.proposals(rows, []) == rows and roster.proposals(rows, roster.items(traded)) == []
+
+
+def test_the_game_in_which_he_was_hurt_does_not_end_the_entry():
+    night = DAY - ONE
+    appearances = {"7": [(night, "DEN")]}
+    during = datetime(night.year, night.month, night.day, 23, tzinfo=LEAGUE_ZONE)
+    out = [entry(body(start=night), at=during)]
+    assert roster.played_since(out, appearances, {}, DAY) == ([], [])
+    assert roster.played_since(out, appearances, {}, DAY, {("DEN", night): during - timedelta(hours=2)}) == ([], [])
+    assert roster.played_since(out, appearances, {}, DAY, {("DEN", night): during + timedelta(minutes=30)})[1]  # Saved before it.
+    assert roster.played_since(out, {"7": [(DAY, "DEN")]}, {}, DAY)[1]
+
+
+def test_the_note_about_a_new_player_ends_with_his_first_game_and_a_wrong_trade_leaves_no_trace():
+    found = roster.items([entry(body(roster.TRADED, other_team="BOS", start=DAY - 6 * ONE))])
+    row = {"athlete_id": "7", "athlete_name": "Star Player", "team_id": "BOS"}
+    assert roster.joined(found, "BOS", DAY, [{**row, "last_played": (DAY - 9 * ONE).isoformat()}]) == found
+    assert roster.joined(found, "BOS", DAY, [{**row, "last_played": (DAY - ONE).isoformat()}]) == []
+    assert roster.window_items(found, "BOS", DAY, None)
+    wrong = roster.items([entry({**body(roster.TRADED, other_team="BOS"), "ended": DAY.isoformat(), "end_reason": "He played on x"})])
+    assert roster.window_items(wrong, "BOS", DAY + ONE, None) == []
 
 
 # --- Clean or Check --------------------------------------------------------------------------------------------
@@ -179,8 +202,8 @@ def test_a_game_is_clean_only_without_any_reason():
     why = lambda *args: game_notes.reasons(GAME, *args)  # noqa: E731
     assert why(sides([player()], [player("Other", "8", "rotation")]), FACTS, []) == []
     assert game_notes.verdict([]) == "Clean" and game_notes.verdict(["x"]) == "Check"
-    assert why(sides([player(status="Uncertain")]), FACTS, []) == ["DEN: Star Player Uncertain"]
-    assert why(sides(away=[player("Six", "9", "rotation", "Out")]), FACTS, []) == ["BOS: Six Out"]
+    assert why(sides([player(status="Uncertain")]), FACTS, []) == ["DEN: Star Player Uncertain, which our full-game forecast does not contain"]
+    assert why(sides(away=[player("Six", "9", "rotation", "Out")]), FACTS, []) == ["BOS: Six Out, which our full-game forecast does not contain"]
     assert why(sides(away_checked=False), FACTS, []) == ["BOS: absences not checked"]
     long = player(group="long_absence", status="Uncertain", missed_games=12)
     assert why(sides([long]), FACTS, []) == ["DEN: Star Player may play for the first time after a long absence"]

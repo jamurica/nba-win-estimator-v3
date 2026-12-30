@@ -60,6 +60,10 @@ class OddsError(ValueError):
     """Why the source gave nothing, in plain words and without the address."""
 
 
+class GameError(OddsError):
+    """This one question has no usable answer; the next one may have."""
+
+
 class QuotaError(OddsError):
     """The month's requests are used up."""
 
@@ -101,15 +105,16 @@ class Client:
                 code, status = _error_code(error), error.code
             if code == "REQUEST_LIMIT_EXCEEDED":
                 raise QuotaError("The source says that this month's requests are used up") from None
-            raise OddsError(f"The source answered with error {status}: {_REASONS.get(status, 'it has a problem')}") from None
+            kind = GameError if status in (400, 404, 422) else OddsError
+            raise kind(f"The source answered with error {status}: {_REASONS.get(status, 'it has a problem')}") from None
         except (URLError, http.client.HTTPException, OSError):
             raise OddsError("The source could not be reached") from None
         if len(content) > MAX_BYTES:
-            raise OddsError("The answer of the source is too large")
+            raise GameError("The answer of the source is too large")
         try:
             return json.loads(content)
         except (ValueError, RecursionError):
-            raise OddsError("The answer of the source could not be read") from None
+            raise GameError("The answer of the source could not be read") from None
 
 
 def _error_code(error: HTTPError) -> str:
@@ -283,7 +288,7 @@ def closes(answer: object, bookmaker: str, markets: Mapping[str, Sequence], cut:
     """
     books = answer.get("bookmakers") if isinstance(answer, Mapping) else None
     if not isinstance(books, Mapping):
-        raise OddsError("The price history has another form than documented")
+        raise GameError("The price history has another form than documented")
     offered = (books.get(bookmaker) or {}).get("markets") or {}
     by_market: dict[str, list[tuple[datetime, Close]]] = {}
     for number, value in offered.items():

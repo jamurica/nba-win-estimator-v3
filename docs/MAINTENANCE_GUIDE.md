@@ -361,7 +361,7 @@ What to know:
 
 - The free plan has 250 requests a month, counted anew on the first day of the month. A normal month needs about 30: one per Daily Update that has games to ask for. The price history itself is not counted.
 - The count is read from the source before anything is asked. The step stops 50 requests before the limit and says how many games are left.
-- A game is asked for at most three times, within 7 days of its tipoff. After that its line stays without a closing line.
+- A game is asked for on at most three days, within 7 days of its tipoff. Then the status line of the update names it once, and you can still type its lines.
 - If a later check fails, the step is off until a check passes again. The start date and the stored lines stay.
 - **Never** change the reference bookmaker because of a result. It is fixed in the code (`REFERENCE` in `odds_source.py`), and another one is a methodology decision. [Closing lines from a source](METHODOLOGY.md#closing-lines-from-a-source)
 
@@ -843,7 +843,7 @@ New line revisions store the odds and thresholds in force when they are imported
 | Odds pair to look at again | Implied chances that add up to less than 1.00 or more than 1.15 |
 | Winner test | Rows EV > 0 and EV ≥ 10%; Clean and Check apart; no conclusion below 300 games each |
 | Rare situations | R1 and R2 from 1.5 points, R3 odds ≥ 5.00 with our fair odds ≤ 3.50; read at 50, 100, 150… cases with a closing value, 99.67% interval, at least 20 dates and 3 blocks |
-| Closing lines from the source | Games of the last 7 days, at most 20 per run and 3 tries per game; 50 requests a month in reserve; the last price before the real tipoff, not older than 60 minutes |
+| Closing lines from the source | Games of the last 7 days, at most 20 per run and 3 days per game; 50 requests a month in reserve; the last price before the real tipoff, not older than 60 minutes |
 | Matchups, player forecasts | From 20 expected minutes and 10 games; the model is built in at most 40 s per Daily Update; no conclusion on Evaluation below 500 player-games; first reading of the player lines at 100 pairs |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
 

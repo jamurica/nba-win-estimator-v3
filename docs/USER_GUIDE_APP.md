@@ -316,7 +316,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Bookmaker**: *No tax* or *12% tax*. The tax takes 12% of the stake, so odds of 1.85 are really 1.63. The page remembers your choice.
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
 - **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
-- **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones.
+- **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones. When your side pays more than the other one, the bookmaker gives it less than half, so the pick starts below 50%: at 2.20 against 1.65 at 42.9%.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
 
 **How the stake is decided** is folded. Inside:
@@ -494,7 +494,7 @@ A tab of its own on Inputs, for news that holds for many games, so that you do n
 - **It counts as soon as you save it**, unlike the default after two missed games: the player is Out in every game from that date, with the reason beside his name, and you confirm the team as checked with one click. A status you set in one game wins, for that game only. A game that has started never changes.
 - **The flag keeps its meaning.** A player of the core five who was traded or is out for the season still counts as missing until the minutes rule drops him, because the Q1 correction was measured that way.
 - A player who joined is only a note, with his minutes per game before, until he has played there. No points are added.
-- **Daily Update checks the list against the box scores.** An entry of a player who played ends, and the evening list names him. A listed player who appeared for another team is proposed as *Traded*, with his new team filled in: press *Confirm* or *Not needed*.
+- **Daily Update checks the list against the box scores.** An entry of a player who played ends, and the evening list names him. A game that had already started when you saved the entry does not count: it may be the one in which he was hurt. A listed player who appeared for another team is proposed as *Traded*, with his new team filled in: press *Confirm* or *Not needed*.
 - *In force* lists the entries, newest first. *End today*, a correction or *Delete, it was a mistake* saves a new version; every earlier one stays stored.
 - Matchups uses the same list, from the next Import now or Daily Update on.
 
@@ -608,7 +608,7 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 
 Three of the one-click operations, as their help says:
 
-- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets` the player forecasts and lines in `data/matchups`, and your odds, market lines, marks and roster changes in `data/market`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
+- **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets`, the player forecasts and lines in `data/matchups`, and your odds, market lines, marks and roster changes in `data/market`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
 - **Check Closing Line Source** asks OddsPapi with at most 5 requests whether it has what the program needs. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
 

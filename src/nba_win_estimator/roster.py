@@ -14,7 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import market_store
-from .current_data import utc_datetime
+from .current_data import LEAGUE_ZONE, utc_datetime
 from .forecast_ledger import utc_text
 from .market_store import ROSTER, Change, Entry, MarketError
 from .player_status import OUT, SIDES, UNCERTAIN, base_status, core_out
@@ -206,9 +206,11 @@ def with_entries(data_dir: Path, rows: Iterable[Mapping], fixtures: Iterable[Map
     return rows, ""
 
 
-def joined(found: Iterable[Item], team: str, day: date) -> list[Item]:
-    """The players who came to this team and have not played for it yet, as far as the entries say."""
-    return [item for item in found if item.new_team == team and item.holds(day)]
+def joined(found: Iterable[Item], team: str, day: date, players: Iterable[Mapping] = ()) -> list[Item]:
+    """The players who came to this team and have not played for it yet. ``players`` are those of the season."""
+    here = [row for row in players if row["team_id"] == team]
+    return [item for item in found if item.new_team == team and item.holds(day) and not any(
+        _same(item, row) and str(row.get("last_played") or "") >= item.start.isoformat() for row in here)]
 
 
 def window_items(found: Iterable[Item], team: str, day: date, since: date | None) -> list[tuple[Item, str]]:
@@ -216,6 +218,8 @@ def window_items(found: Iterable[Item], team: str, day: date, since: date | None
     output = []
     for item in found:
         if item.action not in (*LEAVES, SIGNED) or item.start > day or since is not None and item.start < since:
+            continue
+        if item.end_reason.startswith(PLAYED):  # He stayed: the entry was wrong.
             continue
         if item.new_team == team:
             output.append((item, "joined"))
@@ -228,10 +232,13 @@ def window_items(found: Iterable[Item], team: str, day: date, since: date | None
 
 
 def played_since(entries: Iterable[Entry], appearances: Mapping[str, Sequence[tuple[date, str]]],
-                 names: Mapping[str, str], today: date) -> tuple[list[Change], list[str]]:
+                 names: Mapping[str, str], today: date, tipoffs: Mapping[tuple[str, date], datetime] | None = None,
+                 ) -> tuple[list[Change], list[str]]:
     """The entries to end because the player, marked Out, played for that team after all, and a line for each.
 
     ``appearances`` holds the dates and teams by athlete ID. A traded player who plays for his new team ends nothing.
+    Neither does a game that had begun when the entry was saved: it may be the one in which he was hurt. ``tipoffs`` holds
+    the tipoff by team and date; without it only a later date counts.
     """
     ids = {name.casefold(): athlete for athlete, name in names.items()}
     changes, told = [], []
@@ -240,7 +247,9 @@ def played_since(entries: Iterable[Entry], appearances: Mapping[str, Sequence[tu
         if item.ended is not None or item.action == SIGNED:
             continue
         athlete = item.athlete_id or ids.get(item.athlete_name.casefold(), "")
-        days = [day for day, team in appearances.get(athlete, ()) if team == item.team and day >= item.start]
+        saved = item.saved_at.astimezone(LEAGUE_ZONE).date()
+        days = [day for day, team in appearances.get(athlete, ()) if team == item.team and day >= item.start and (
+            day > saved or (tipoff := (tipoffs or {}).get((team, day))) is not None and tipoff > item.saved_at)]
         if days:
             changes.append(end_change(held[item.key], today, f"{PLAYED} on {days[0]}"))
             told.append(f"{item.athlete_name} ({item.team}) was {item.text} but played on {days[0]}: the entry is ended")

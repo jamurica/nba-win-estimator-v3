@@ -121,6 +121,20 @@ def test_two_lines_count_only_when_typed_or_confirmed_within_ten_minutes(tmp_pat
     assert gap(saved(path, (56, other(mv.FULL, None, 220.5)))) is None
 
 
+def test_another_number_of_bookmakers_keeps_the_confirmation_and_the_check(tmp_path):
+    later = NOW + 180 * MINUTE
+    entries = saved(tmp_path / "a.sqlite3", (0, own(mv.FULL, 221.5)),
+                    (180, other(mv.FULL, 225.5, 221.5, later, now=later, checked=True)), (215, other(mv.FULL, 225.5, 221.5, books=11)))
+    found = mv.read_values(entries)
+    gap = mv.gap_of(found.own[mv.key(GAME, mv.FULL)], found.other[mv.key(GAME, mv.FULL)])
+    assert gap.books == 11 and gap.together and gap.checked
+    moved = mv.other_change(entries, GAME, mv.FULL, 226.5, 11, 221.5, None)  # Another line needs a new look.
+    assert not moved.body["checked"] and "at_utc" not in moved.body and moved.body["own_at_utc"] is None
+    apart = saved(tmp_path / "b.sqlite3", (0, own(mv.FULL, 221.5)), (180, other(mv.FULL, 225.5, 221.5)))
+    change = mv.other_change(apart, GAME, mv.FULL, 225.5, 9, 221.5, None, checked=True)  # The check alone confirms no time.
+    assert change.body["checked"] and "at_utc" not in change.body and change.body["own_at_utc"] is None
+
+
 @pytest.mark.parametrize("market", [mv.FULL, mv.HANDICAP, mv.WINNER])
 def test_settlement_agrees_with_a_separate_count(market):
     """Counted here in halves of a point with whole numbers, not with the formula of the module."""

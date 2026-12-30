@@ -1,6 +1,7 @@
 """The three trial rules and the winner test, as docs/RARE_SITUATIONS_PROTOCOL.md fixes them."""
 
 import csv
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from math import log
 
@@ -209,6 +210,27 @@ def test_the_winner_test_scores_both_chances_and_keeps_two_paper_rows(world):
     assert table["paper", "EV above 0", "Clean"]["games"] == 0 and table["paper", "EV above 0", "Clean"]["profit"] is None
 
 
+def test_a_case_without_typed_odds_keeps_the_default_of_its_time(world):
+    row = world.add(game(), score=(120, 110))
+    world.type(row, mv.FULL, 220.5)
+    world.others(row, mv.FULL, 223.0, 220.5)
+    known = world.known()
+    assert rare.cases(known)[0].odds == known.odds
+    known.snapshot.market_lines.extend({**row, "revision": number, "odds_over": odds, "recorded_at_utc": utc_text(tip(row) + at * HOUR)}
+                                       for number, odds, at in ((1, 1.80, -3), (2, 1.83, -1), (3, 1.99, 1)))
+    assert rare.cases(known)[0].odds == 1.83
+
+
+def test_a_busy_journal_is_a_sentence_too(tmp_path, monkeypatch):
+    store.save(store.store_path(tmp_path), [store.setting_change((), "x", 1)], now=datetime(2026, 12, 1, tzinfo=UTC))
+
+    def busy(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(rare, "read_snapshot", busy)
+    assert "database is locked" in rare.write_views(tmp_path, tmp_path)["rare_error"]
+
+
 def test_one_sided_odds_are_no_winner_game(world):
     row = world.add(game(), chance=0.6, score=(1, 0))
     world.type(row, mv.WINNER, None, 1.9, None)
@@ -218,7 +240,7 @@ def test_one_sided_odds_are_no_winner_game(world):
 def test_the_exports_are_written_even_without_a_file_and_a_failure_is_a_sentence(tmp_path):
     output = tmp_path / "exports"
     output.mkdir()
-    assert rare.write_views(tmp_path, output) == {}
+    assert rare.write_views(tmp_path, output) == {"rare_written": True}
     with (output / rare.SUMMARY_FILE).open(encoding="utf-8-sig") as handle:
         assert [row["rule"] for row in csv.DictReader(handle)] == ["R1", "R2", "R3"]
     path = store.store_path(tmp_path)

@@ -73,9 +73,9 @@ class Built:
 
 
 def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | None], typed: Mapping | None, *,
-          now: datetime, closing: bool = False) -> Built:
+          now: datetime) -> Built:
     """What a save adds for one game. ``typed`` holds the fields, or None while they are folded away; ``lines`` my
-    lines of the total and the Q1 markets; ``closing`` whether closing values may be entered now.
+    lines of the total and the Q1 markets. A closing value outside its window is an error, never dropped in silence.
 
     ``entries`` are those the fields were opened with, so a value that another tab saved since refuses the save.
     ``InputError`` lists everything that is wrong.
@@ -110,7 +110,7 @@ def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | N
         add(lambda: market_values.own_change(entries, game, HANDICAP, handicap, typed["handicap_first"], typed["handicap_second"]))
     except MarketError as error:
         errors.append(str(error))
-    looked = now if typed["both_now"] or typed["checked"] else None
+    looked = now if typed["both_now"] else None  # The tick about typing errors says nothing about the time.
     for market, mine in ((FULL, lines.get(FULL)), (HANDICAP, handicap)):
         line, books = typed[f"market_{market}"], typed[f"books_{market}"]
         if line is None and books is not None:
@@ -119,10 +119,9 @@ def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | N
         checked = bool(typed["checked"]) and _far(market, mine, line)
         add(lambda market=market, mine=mine, line=line, books=books, checked=checked: market_values.other_change(
             entries, game, market, line, books, mine, looked, checked=checked, now=looked if mine is not None else None))
-    if closing:
-        add(lambda: market_values.closing_change(entries, game, WINNER, first=typed["close_winner_first"],
-                                                 second=typed["close_winner_second"], now=now))
-        add(lambda: market_values.closing_change(entries, game, HANDICAP, line=typed["close_handicap_line"], now=now))
+    add(lambda: market_values.closing_change(entries, game, WINNER, first=typed["close_winner_first"],
+                                             second=typed["close_winner_second"], now=now))
+    add(lambda: market_values.closing_change(entries, game, HANDICAP, line=typed["close_handicap_line"], now=now))
     return _built(changes, told, errors)
 
 
@@ -310,8 +309,8 @@ COLUMNS = {
 _TICKS = ("both_now", "checked")
 
 
-def table(games: Sequence[Mapping], entries: Sequence[Entry], *, key: str, enabled: bool) -> dict[str, dict]:
-    """The extra fields of a whole date as one table. Returns what is typed in the rows that were changed, by fixture."""
+def table(games: Sequence[Mapping], entries: Sequence[Entry], *, key: str, enabled: bool) -> tuple[dict[str, dict], set[str]]:
+    """The extra fields of a whole date as one table: what stands in every row, by fixture, and the rows that were changed."""
     rows = [{**opened(entries_of(entries, game), game)} for game in games]
     frame = pd.DataFrame([{COLUMNS[name]: value for name, value in row.items()} for row in rows], columns=list(COLUMNS.values()),
                          index=[game["fixture_id"] for game in games])
@@ -334,20 +333,21 @@ def table(games: Sequence[Mapping], entries: Sequence[Entry], *, key: str, enabl
             config[label] = st.column_config.NumberColumn(min_value=1.01, step=0.01, format="%.2f")
     edited = st.data_editor(frame, key=key, hide_index=True, num_rows="fixed", width="stretch", column_config=config,
                             disabled=["Game"] if enabled else True, alt="Odds, winner, handicap and market line of each game")
-    found = {}
+    found, touched = {}, set()
     for game, before, (_, row) in zip(games, rows, edited.iterrows(), strict=True):
         typed = {}
         for name, label in COLUMNS.items():
             value = row[label]
             typed[name] = bool(value) if name in _TICKS else market_values.half_point(None if pd.isna(value) else value) \
                 if name == "handicap_line" else number(value)
+        found[game["fixture_id"]] = typed
         if typed != before:
-            found[game["fixture_id"]] = typed
+            touched.add(game["fixture_id"])
         for market in PAIRS:
             if text := market_values.odds_question(typed[f"{market}_first"], typed[f"{market}_second"]):
                 st.warning(f"{game['away_team_id']} @ {game['home_team_id']}, {market_values.NAMES[market]}: {text}",
                            icon=":material/rule:")
-    return found
+    return found, touched
 
 
 def path_of(current: AppPaths) -> Path:

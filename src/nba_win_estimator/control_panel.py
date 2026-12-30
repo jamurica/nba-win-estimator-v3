@@ -430,9 +430,9 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
     if details:
         if "q1_inputs_recorded" in details:  # A finished Q1 step: an earlier failure is over.
             values.pop("q1_error", None)
-        for name in FAILED_STEPS if label == OPERATIONS["daily"] else ("rare_error",):
+        for name in FAILED_STEPS if label == OPERATIONS["daily"] else ("rare_error",) if "rare_written" in details else ():
             values.pop(name, None)  # This run did these steps again, so an earlier failure is over.
-        values.update(details)
+        values.update({name: value for name, value in details.items() if name != "rare_written"})
     if label in DATA_REFRESH_OPERATIONS:
         values["refresh_stale"] = status == "Error" or bool(details and details.get("message"))
     if details or label in DATA_REFRESH_OPERATIONS:

@@ -226,9 +226,10 @@ def _table(day: str, saved_rows: dict) -> None:
         entries = market_entries  # Nothing typed: the fields follow what is saved.
     st.session_state[f"inputs_market_{day}"] = (version, entries)
     extras: dict[str, dict] = {}
+    touched: set[str] = set()
     opens = extra_inputs.switch(current, market_entries, state, f"table_{day}", moment)
     if opens:
-        extras = extra_inputs.table(games, entries, key=extra_key, enabled=state.writable)
+        extras, touched = extra_inputs.table(games, entries, key=extra_key, enabled=state.writable)
     players = _players(identities, player_rows.listed(changes))
     statuses: dict[tuple[str, str, str], str] = {}
     if players:
@@ -289,7 +290,7 @@ def _table(day: str, saved_rows: dict) -> None:
         rows = [*(others if chosen == "saved" else typed.values()), *(present_rows[name] for name in sorted(again))]
         dropped = set(conflict) if chosen == "saved" else set()
         try:
-            built = _extras(identities, present_rows, {row["fixture_id"] for row in rows} | set(extras) - dropped, extras, entries)
+            built = _extras(identities, present_rows, {row["fixture_id"] for row in rows} | touched - dropped, extras, entries)
             if rows:
                 app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures,
                                       opened={**opened, **{name: present[name] for name in conflict}}, now=moment)
@@ -300,7 +301,7 @@ def _table(day: str, saved_rows: dict) -> None:
         else:
             st.session_state[f"inputs_version_{day}"] = version + 1
             st.session_state["inputs_problem"] = extra_inputs.store(current, built, moment)
-            if saved_games := {row["fixture_id"] for row in rows} | set(extras) - dropped:
+            if saved_games := {row["fixture_id"] for row in rows} | touched - dropped:
                 count = len(saved_games)
                 st.session_state["inputs_notice"] = " ".join((
                     f"Saved {count} {'game' if count == 1 else 'games'} of {day}." + (
@@ -338,7 +339,7 @@ def _extras(identities: list[dict], rows: Mapping[str, dict], chosen: set[str], 
         lines = {market: number(rows[identifier].get(name)) for market, name in extra_inputs.ROW_OF.items()}
         try:
             built.append(extra_inputs.build(extra_inputs.entries_of(entries, fixture), fixture, lines, extras.get(identifier),
-                                            now=moment, closing=extra_inputs.closing_ready(fixture, moment)))
+                                            now=moment))
         except app_inputs.InputError as error:
             errors += [f"{identity['_standing']['game']}: {text}" for text in error.errors]
     if errors:

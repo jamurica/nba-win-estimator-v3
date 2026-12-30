@@ -212,7 +212,9 @@ def _absences(context: Context, version: int, fixture: Mapping, side: str, playe
     if left := player_rows.untouched(typed):
         st.caption(f"Out by the missed games, not touched by you: {', '.join(left)}. It counts once you have saved this "
                    "team as checked.")
-    for item in roster.joined(context.changes, team, date.fromisoformat(context.day)):
+    season = ui.table("season_players")
+    for item in roster.joined(context.changes, team, date.fromisoformat(context.day),
+                              season.rows if ui.available(season, quiet=True) else []):
         minutes = f", {item.minutes:.1f} min per game before" if item.minutes else ""
         st.caption(f"New here: {item.athlete_name}{minutes} ({item.text}). Only a note until he has played for this team.")
     out = player_status.core_out(typed)
@@ -391,7 +393,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     if chosen == "page" or save and not conflict:
         try:
             built = extra_inputs.build(extra_inputs.entries_of(context.entries, fixture) if chosen else entries, fixture, lines,
-                                       extra, now=context.now, closing=closes)
+                                       extra, now=context.now)
             app_inputs.save_game(context.current.data_dir, context.day, row, fixtures=context.fixtures,
                                  opened={identifier: saved if chosen else opened}, now=context.now)
         except app_inputs.ChangedError:

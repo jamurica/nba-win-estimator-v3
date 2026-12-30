@@ -6,6 +6,7 @@ bookmaker's last pregame line in the journal with its source, bookmaker and pric
 replaced. Whatever fails is a warning and stops nothing.
 """
 
+import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -31,14 +32,23 @@ from .forecast_ledger import (
 )
 from .market_store import CLOSE, SOURCE, STEP, Change, Entry
 from .market_values import FULL, HANDICAP, WINNER
-from .odds_source import REFERENCE, REFERENCE_NAME, Client, Close, OddsError, Quota
+from .odds_source import (
+    REFERENCE,
+    REFERENCE_NAME,
+    Client,
+    Close,
+    GameError,
+    OddsError,
+    Quota,
+)
 from .v41_market import same_meeting
 
 SWITCH, OWN_BOOK, START = "closing_step", "closing_own_book", "closing_start"  # Settings in the market file.
 CHECKED, LAST = "check", "last"
 RESERVE = 50  # Requests of the month that the step never uses.
 GAMES_PER_RUN = 20
-TRIES = 3  # A game without an answer is asked for this often.
+TRIES = 3  # A game without an answer is asked for on this many days.
+NEVER = date.max  # The start of counting while the file that holds it cannot be read: no line counts, so nothing is concluded.
 OVER = timedelta(hours=3)  # After tipoff, when a game has surely ended.
 JOURNAL_MARKETS = {FULL: "total", "q1_total": "q1_total", "q1_home": "q1_home", "q1_away": "q1_away"}
 CHECK_DAYS = 3
@@ -66,6 +76,14 @@ def start_date(entries: Iterable[Entry]) -> date | None:
     """The NBA date from which closing lines count. Its first revision holds for good."""
     first = next((entry for entry in entries if entry.kind == market_store.SETTING and entry.key == START), None)
     return date.fromisoformat(first.body["value"]) if first else None
+
+
+def counted_start(path: Path) -> date | None:
+    """The start date for a reading of closing lines; ``NEVER`` while the file cannot be read."""
+    try:
+        return start_date(market_store.read(path))
+    except (ValueError, OSError):
+        return NEVER
 
 
 def switch_changes(entries: Iterable[Entry], on: bool, now: datetime) -> list[Change]:
@@ -160,7 +178,7 @@ class Wanted:
 
 
 def wanted(snapshot: LedgerSnapshot, entries: Iterable[Entry], now: datetime) -> list[Wanted]:
-    """The games to ask for, A and B first, then the oldest. Games asked for three times in vain are left out."""
+    """The games to ask for, A and B first, then the oldest. Games asked for on three days in vain are left out."""
     states = {row["fixture_id"]: row.get("fixture_state") for row in snapshot.fixtures}
     tried = market_store.latest(entries, SOURCE)
     missing: dict[str, list[closing_lines.Case]] = {}
@@ -234,8 +252,14 @@ def _fetch(client: Client, games: Sequence[Wanted], markets: Mapping, own: str) 
             answer = client.get("/v4/historical-odds", fixtureId=found.id, bookmakers=",".join(filter(None, (REFERENCE, own))))
             prices = odds_source.closes(answer, REFERENCE, markets, found.cut)
             mine = odds_source.closes(answer, own, markets, found.cut) if own else []
+        except GameError as error:  # Only this game: the others may still have an answer.
+            seen[key] = str(error)
+            continue
         except OddsError as error:
             return journal, private, seen, str(error)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            seen[key] = "its price history has another form than documented"
+            continue
         journal += [(one.game, price) for price in prices]
         private += [_private(one.game, price, REFERENCE, odds_source.SOURCE) for price in prices
                     if price.market in (HANDICAP, WINNER)]
@@ -280,6 +304,8 @@ def step(data_dir: Path, output: Path, *, client: Callable[[], Client] | None = 
         return _done(path, entries, moment, Quota(plan.limit, plan.used + 1), report.recorded, open_games, problem, seen)
     except (ValueError, OSError) as error:
         return _done(path, entries, moment, None, 0, left, str(error), {})
+    except sqlite3.Error as error:
+        return _done(path, entries, moment, None, 0, left, f"the journal could not be used ({error})", {})
     except (KeyError, TypeError, AttributeError) as error:
         text = f"an answer or a stored row has another form than expected ({type(error).__name__})"
         return _done(path, entries, moment, None, 0, left, text, {})
@@ -296,16 +322,24 @@ def _done(path: Path, entries: Sequence[Entry], now: datetime, plan: Quota | Non
     if plan is not None:
         before = counted.get(_month(now))
         changes.append(Change(SOURCE, _month(now), {"limit": plan.limit, "used": plan.used}, before.revision if before else 0))
+    day, given_up = now.astimezone(UTC).date().isoformat(), []
     for key, text in seen.items():
         name = f"game|{key}"
         before = counted.get(name)
-        changes.append(Change(SOURCE, name, {"tries": (before.body["tries"] if before else 0) + 1, "text": text},
-                              before.revision if before else 0))
+        tries = before.body["tries"] if before else 0
+        if before is None or before.body.get("day") != day:  # Several updates of one day are one try.
+            tries += 1
+        if text and tries >= TRIES:
+            _, date_, away, home = key.split("|")
+            given_up.append(f"{away} @ {home} ({date_})")
+        changes.append(Change(SOURCE, name, {"tries": tries, "text": text, "day": day}, before.revision if before else 0))
     try:
         market_store.save(path, changes, now=now)
     except (ValueError, OSError) as error:
         problem = problem or str(error)
     games = f"{len(left)} finished {'game has' if len(left) == 1 else 'games have'} no closing line yet"
+    if given_up:
+        games += f". Not asked for again: {', '.join(given_up)}. You can type these lines within 7 days of the tipoff"
     if problem:
         return {"odds_error": f"The closing lines were not all fetched: {problem.rstrip('.')}{f'. {games}' if left else ''}"}
     if not stored and not left:

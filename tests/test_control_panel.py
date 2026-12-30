@@ -131,3 +131,19 @@ def test_provider_failure_preserves_last_good_and_survives_offline_status(tmp_pa
         status = {row["item"]: row["value"] for row in csv.DictReader(handle)}
     assert status["Data Completeness"] == "Stale"
     assert secret not in (output / "operation_log.csv").read_text()
+
+
+def test_only_a_run_that_wrote_the_trial_records_clears_their_failure(tmp_path):
+    import json
+    import time
+
+    from nba_win_estimator.balldontlie import RequestUsage
+
+    def held(details):
+        control_panel._record(tmp_path, "Backup Database", "Success", "Done", RequestUsage(), time.monotonic(), details, {})
+        return json.loads((tmp_path / "control_details.json").read_bytes())
+
+    assert held({"rare_error": "Not written"})["rare_error"]
+    assert "rare_error" in held({"backup_problems": []})
+    values = held({"rare_written": True})
+    assert "rare_error" not in values and "rare_written" not in values

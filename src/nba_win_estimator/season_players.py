@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import market_store, roster
+from .current_data import utc_datetime
 from .forecast_ledger import utc_text, write_csv
 from .market_store import FACTS, IDENTITY, Change
 from .player_status import LIST_SIZE, SIDES
@@ -97,17 +98,19 @@ def appearances(index: CoreIndex, season: int) -> dict[str, list[tuple[date, str
 
 
 def step(data_dir: Path, output: Path, index: CoreIndex, fixtures: Iterable[Mapping], *, season: int, through: str,
-         today: date, now: datetime) -> dict:
+         today: date, now: datetime, known: Iterable[Mapping] = ()) -> dict:
     """Write the season's players, save the facts of the games ahead and end the entries of players who played.
 
-    It never raises: a failure is one sentence under ``notes_error`` and changes nothing else.
+    ``known`` holds the games of the journal, for their tipoffs. It never raises: a failure is one sentence under ``notes_error`` and changes nothing else.
     """
     try:
         found = moves(index, season)
         write_csv(output / PLAYERS_FILE, PLAYERS_COLUMNS, player_rows(index, season, through, found))
         path = market_store.store_path(data_dir)
         entries = market_store.read(path)
-        changes, told = roster.played_since(entries, appearances(index, season), index.names, today)
+        tipoffs = {(row[f"{side}_team_id"], date.fromisoformat(row["game_date"])): utc_datetime(row["tipoff_utc"])
+                   for row in known if row.get("tipoff_utc") for side in SIDES}
+        changes, told = roster.played_since(entries, appearances(index, season), index.names, today, tipoffs)
         held = market_store.latest(entries, FACTS)
         for fixture in fixtures:
             key = market_store.game_key(fixture)

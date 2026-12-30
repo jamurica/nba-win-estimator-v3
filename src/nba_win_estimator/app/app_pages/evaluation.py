@@ -387,15 +387,15 @@ with winner_tab:
         st.metric("Finished games with the odds of both teams", f"{every:.0f}", width="content")
         ui.show(chances, {
             "version": "Games", "games": "Count", "our_log_loss": "Log loss, ours", "book_log_loss": "Log loss, bookmaker",
-            "log_loss_difference": "Ours less bookmaker", "log_loss_low": "95% low", "log_loss_high": "95% high", "our_brier": "Brier, ours",
-            "book_brier": "Brier, bookmaker", "brier_difference": "Ours less bookmaker, Brier", "brier_low": "Brier 95% low",
-            "brier_high": "Brier 95% high", "note": "Note",
+            "log_loss_difference": "Ours less bookmaker", "log_loss_low": "99% low", "log_loss_high": "99% high", "our_brier": "Brier, ours",
+            "book_brier": "Brier, bookmaker", "brier_difference": "Ours less bookmaker, Brier", "brier_low": "Brier 99% low",
+            "brier_high": "Brier 99% high", "note": "Note",
         }, formats={"games": ui.COUNT, **{name: "%.4f" for name in ("our_log_loss", "book_log_loss", "our_brier", "book_brier")},
                     **{name: "%+.4f" for name in ("log_loss_difference", "log_loss_low", "log_loss_high", "brier_difference", "brier_low",
                                                   "brier_high")}},
             key="winner_chances", alt="Log loss and Brier score of our chance and the bookmaker's on the same games")
         st.caption("Lower is better, so a negative difference favours our chance. Both use what was known before tipoff: the last ensemble "
-                   "forecast and your last odds, with the margin removed. The 95% interval is the wider of two, by NBA date and by 14-day "
+                   "forecast and your last odds, with the margin removed. The 99% interval is the wider of two, by NBA date and by 14-day "
                    "block; it needs 20 dates and 3 blocks.")
         st.markdown("**The paper record**: one unit on every side with that EV, at your last odds before tipoff")
         ui.show(ui.rows_where(summary, part="paper"), {

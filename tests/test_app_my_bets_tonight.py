@@ -383,11 +383,15 @@ def test_my_typed_odds_replace_the_default_in_the_proposal(page):
     app = show(page)
     assert headline(app) == PICKS and "**224.5** at 1.70" in texts(app).replace("\u00a0", " ")
     assert list(app.table[0].value["Needed"]) == ["58.8%"] and list(app.table[0].value["Odds"]) == ["1.70"]
-    typed(page, "full", 224.5, 2.10, 1.70)
+    typed(page, "full", 224.5, 1.97, 1.97)  # Two equal sides: it starts at one half.
     app = show(page)
-    assert headline(app) == "One single tonight" and list(app.table[0].value["Needed"]) == ["51.3%"]  # 2.10 counts as 1.95.
+    assert headline(app) == "One single tonight" and list(app.table[0].value["Needed"]) == ["51.3%"]  # 1.97 counts as 1.95.
     bet, = kinds(page, bets_store.PROPOSAL)[-1].body["bets"]
-    assert bet["odds"] == 2.10 and bet["legs"][0]["shown"]["odds"] == 2.10
+    assert bet["odds"] == 1.97 and bet["legs"][0]["shown"]["odds"] == 1.97
+    even = bet["chance"]
+    typed(page, "full", 224.5, 2.20, 1.65)  # The bookmaker itself gives my side 42.9%: the pick starts there.
+    app = show(page)
+    assert headline(app) == PICKS and list(app.table[0].value["Real chance"]) == [f"**{even - 0.5 + 1.65 / 3.85:.1%}**"]
     typed(page, "full", 223.5, 1.60, 2.20)  # For another line than the priced one: the default counts.
     assert list(show(page).table[0].value["Odds"]) == ["1.85 (default)"]
 
