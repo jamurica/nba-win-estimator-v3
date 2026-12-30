@@ -15,6 +15,7 @@ from nba_win_estimator import (
     market_store,
     odds_source,
     odds_step,
+    pregame,
 )
 from nba_win_estimator.app import notes, portfolio, ui
 from nba_win_estimator.bias_pricing import CREDIBLE_LEVEL, MIN_GAMES
@@ -212,10 +213,10 @@ with st.container(border=True):
     offered = odds_step.own_books(entries)
     chosen = st.selectbox("Your own bookmaker, stored beside it as a description", list(offered),
                           index=list(offered).index(book) if book in offered else 0, format_func=offered.get, key="setting_closing_book", disabled=locked, width=420)
-    st.caption("Only bookmakers that the last check found are offered. Betclic is not covered by the source. That changes nothing for the "
+    st.caption("Only bookmakers that your plan allowed in the last check are offered. Betclic is not covered by the source. That changes nothing for the "
                f"reading, which always uses {odds_source.REFERENCE_NAME}.")
     if book not in offered:
-        st.warning(f"The stored bookmaker *{book}* was not found by the last check, so it is not asked for. Choose again and save.")
+        st.warning(f"The stored bookmaker *{book}* was not allowed by the last check, so it is not asked for. Choose again and save.")
     wanted = st.toggle("Fetch closing lines in Daily Update", value=on, key="setting_closing_switch",
                        disabled=locked or not (checked.get("passed") or on))
     start = odds_step.start_date(entries)
@@ -233,4 +234,44 @@ with st.container(border=True):
             ui.errors_box("Nothing was saved", [str(error)])
         else:
             st.session_state["settings_notice"] = f"Saved. Daily Update {'fetches' if wanted else 'does not fetch'} closing lines."
+            st.rerun()
+
+with st.container(border=True):
+    st.subheader("Lines before the games")
+    st.markdown("A button on Inputs can fetch the lines and the exact odds of the evening from the same source. They fill empty fields; you save "
+                "them. Choose **one** bookmaker for your lines and keep it. The page never takes the better of two for a pick: choosing "
+                "after seeing the pick would spoil every later reading of your lines.")
+    set_now, plans = pregame.chosen(entries), odds_step.plan_of(entries)
+    if not plans:
+        st.info("Run **Check Closing Line Source** on Operations first. It tests with one request each which bookmakers your plan allows, and "
+                "only those are offered here.", icon=":material/key:")
+    elif refused := [odds_source.OWN_BOOKS[slug] for slug, answer in plans.items() if answer == odds_step.REFUSED and slug in odds_source.OWN_BOOKS]:
+        st.caption(f"Your plan does not allow {', '.join(refused)}.")
+    names = {slug: name for slug, name in odds_step.own_books(entries).items() if slug and plans}
+    left, right = st.columns(2)
+    with left:
+        mine = st.selectbox("My lines come from", ["", *names], index=["", *names].index(set_now.book), key="setting_pregame_book",
+                            format_func=lambda slug: names.get(slug, "Typed by hand"), disabled=locked)
+    with right:
+        others = ["", *(slug for slug in names if slug != mine)]
+        further = st.selectbox("Further bookmaker", others, index=others.index(set_now.further) if set_now.further in others else 0,
+                               key=f"setting_pregame_further_{mine}", format_func=lambda slug: names.get(slug, "None"), disabled=locked,
+                               help="Your other account. My bets then says where a bet has the better line or odds, and the tab Arbitrage "
+                                    "compares both. It never changes which line is yours, and it costs one more request for each fetch.")
+    hand = st.text_input("Where I bet when I type a line by hand", value=set_now.hand, max_chars=40, key="setting_pregame_hand", disabled=locked, width=420,
+                         help="It is stored with each line that you type, so that Evaluation can describe your lines by bookmaker.").strip()
+    places = list(dict.fromkeys(filter(None, [hand, *names.values(), *set_now.taxed])))
+    taxed = st.multiselect("These bookmakers take 12% tax from my stake", places, default=[name for name in places if set_now.takes_tax(name)],
+                           key="setting_pregame_taxed", disabled=locked,
+                           help="Used only to compare the same bet at two bookmakers and to look for arbitrage pairs.")
+    if st.button("Save the settings for lines before the games", type="primary", icon=":material/save:", key="setting_pregame_save", disabled=locked):
+        wanted_values = {pregame.BOOK: mine, pregame.FURTHER: further, pregame.HAND: hand or pregame.HAND_START, pregame.TAXED: list(taxed)}
+        stored_values = {pregame.BOOK: set_now.book, pregame.FURTHER: set_now.further, pregame.HAND: set_now.hand, pregame.TAXED: list(set_now.taxed)}
+        try:
+            market_store.save(market_store.store_path(current.data_dir), [market_store.setting_change(entries, name, value)
+                              for name, value in wanted_values.items() if value != stored_values[name]], now=ui.now())
+        except (market_store.MarketError, OSError) as error:
+            ui.errors_box("Nothing was saved", [str(error)])
+        else:
+            st.session_state["settings_notice"] = ("Saved. " + (f"Your lines come from {names[mine]}." if mine else "You type your lines by hand."))
             st.rerun()

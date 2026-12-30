@@ -8,14 +8,14 @@ changed line drops the odds that were typed for the old one, and the page says s
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, market_store, market_values
+from nba_win_estimator import app_inputs, market_store, market_values, pregame
 from nba_win_estimator.app import ui
 from nba_win_estimator.app.input_rows import number, show
 from nba_win_estimator.app.paths import AppPaths
@@ -66,6 +66,68 @@ def opened(entries: Iterable[Entry], game: Mapping) -> dict[str, object]:
     return {**fields, "both_now": False, "checked": False}
 
 
+def filled(fill: pregame.Fill | None) -> dict[str, object]:
+    """The fetched values by the name of their field: the lines of the row and the extra fields."""
+    fields: dict[str, object] = {}
+    for market, quote in (fill.quotes if fill else {}).items():
+        if market == HANDICAP:
+            fields["handicap_line"] = market_values.shown_line(quote.line)
+        elif market != WINNER:
+            fields[ROW_OF[market]] = quote.line
+        fields[f"{market}_first"], fields[f"{market}_second"] = quote.first, quote.second
+    return fields
+
+
+def whole(fill: pregame.Fill | None, key: Callable[[str], str]) -> pregame.Fill | None:
+    """A fetch without the markets in whose open fields something else is typed: a line and its two odds stay together."""
+    def fits(market: str, quote: pregame.Quote) -> bool:
+        state = st.session_state
+        if any(state.get(key(f"{market}_{side}")) not in (None, value) for side, value in (("first", quote.first), ("second", quote.second))):
+            return False
+        return market == WINNER or not (typed := state.get(key(ROW_OF.get(market, "handicap_line")))) or _same(typed, quote.line)
+
+    return fill and replace(fill, quotes={market: quote for market, quote in fill.quotes.items() if fits(market, quote)})
+
+
+def without_old_odds(values: Mapping[str, object], came: Mapping[str, "Source"], key: Callable[[str], str]) -> dict[str, object]:
+    """The start values of the extra fields, without fetched odds whose line was changed while the fields were folded away."""
+    kept = dict(values)
+    for market, source in came.items():
+        name, sides = key(ROW_OF.get(market, "handicap_line")), (f"{market}_first", f"{market}_second")
+        if market != WINNER and name in st.session_state and not _same(st.session_state[name], source.line) and (
+                tuple(kept.get(side) for side in sides) == (source.first, source.second)):
+            kept.update(dict.fromkeys(sides))
+    return kept
+
+
+def _same(typed: object, line: float | None) -> bool:
+    try:
+        return market_values.typed_line(market_values.half_point(typed), "") == line
+    except MarketError:
+        return False
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """The fetched line that stands in a field, filled now or saved before."""
+
+    label: str  # For example "Fortuna, 20:41".
+    line: float | None
+    first: float | None
+    second: float | None
+
+
+def sources(entries: Iterable[Entry], game: Mapping, fill: pregame.Fill | None) -> dict[str, Source]:
+    """Where the values of each market came from, for those that a fetch brought."""
+    found = {}
+    for own in market_values.read_values(entries).own.values():
+        if own.source not in ("", market_values.MANUAL):
+            found[own.market] = Source(f"{pregame.book_name(own.book)}, {pregame.poland(own.line_at)}", own.line, own.first, own.second)
+    for market, quote in (fill.quotes if fill else {}).items():
+        found[market] = Source(fill.offer.label, quote.line, quote.first, quote.second)
+    return found
+
+
 @dataclass(frozen=True, slots=True)
 class Built:
     changes: tuple[Change, ...]
@@ -73,14 +135,32 @@ class Built:
 
 
 def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | None], typed: Mapping | None, *,
-          now: datetime) -> Built:
+          now: datetime, fill: pregame.Fill | None = None, hand: Mapping[str, str] | None = None, cleared: bool = False) -> Built:
     """What a save adds for one game. ``typed`` holds the fields, or None while they are folded away; ``lines`` my
     lines of the total and the Q1 markets. A closing value outside its window is an error, never dropped in silence.
 
     ``entries`` are those the fields were opened with, so a value that another tab saved since refuses the save.
     ``InputError`` lists everything that is wrong.
+
+    ``fill`` is what a fetch put into the fields: a market that still holds exactly this is stored with its origin, any
+    other one with ``hand``, the origin of a line I typed. Fetched odds belong to the fetched line: over another line they
+    are dropped, unless the page has done that already (``cleared``) and what stands there was typed since.
     """
     changes, told, errors = [], [], []
+    fetched = sources(entries, game, fill)
+
+    def origin(market: str, line: float | None, first: float | None, second: float | None) -> Mapping[str, str] | None:
+        quote = fill.quotes.get(market) if fill else None
+        return pregame.origin(fill.offer) if quote and (quote.line, quote.first, quote.second) == (line, first, second) else hand
+
+    def own_odds(market: str, line: float | None, first: float | None, second: float | None) -> tuple[float | None, float | None]:
+        """The odds of a line, without those that were fetched for another one."""
+        source = fetched.get(market)
+        if cleared or source is None or source.line == line or (first, second) == (None, None) or (first, second) != (source.first, source.second):
+            return first, second
+        told.append(f"{market_values.NAMES[market]}: the odds {odds_text(first, second)} were fetched for {show(source.line)} "
+                    "and are no longer used")
+        return None, None
 
     def add(make: Callable[[], Change | None]) -> None:
         try:
@@ -93,21 +173,32 @@ def build(entries: Sequence[Entry], game: Mapping, lines: Mapping[str, float | N
     for market in ROW_OF:
         own, line = values.own.get(market_values.key(game, market)), lines.get(market)
         first, second = (typed[f"{market}_first"], typed[f"{market}_second"]) if typed else (own.first, own.second) if own else (None, None)
-        if typed is None and own is not None and own.line != line and (own.first or own.second):
+        quote = fill.quotes.get(market) if fill else None
+        if typed:
+            first, second = own_odds(market, line, first, second)
+        elif quote and quote.line == line:
+            first, second = quote.first, quote.second  # The fields are folded away; the page names these odds beside the line.
+        elif own is not None and own.line != line and (own.first or own.second):
             told.append(f"{market_values.NAMES[market]}: the odds {odds_text(own.first, own.second)} were for {show(own.line)} "
                         "and are no longer used")
             first = second = None
         # The time of the total line is always kept, for the comparison with a market line. A Q1 line only with odds.
         if market == FULL or own is not None or first is not None or second is not None:
             add(lambda market=market, line=line, first=first, second=second: market_values.own_change(
-                entries, game, market, line, first, second))
+                entries, game, market, line, first, second, origin(market, line, first, second)))
     if typed is None:
+        for market in (WINNER, HANDICAP):
+            if fill and (quote := fill.quotes.get(market)):
+                add(lambda market=market, quote=quote: market_values.own_change(entries, game, market, quote.line, quote.first, quote.second,
+                                                                               pregame.origin(fill.offer)))
         return _built(changes, told, errors)
-    add(lambda: market_values.own_change(entries, game, WINNER, None, typed["winner_first"], typed["winner_second"]))
+    add(lambda: market_values.own_change(entries, game, WINNER, None, typed["winner_first"], typed["winner_second"],
+                                         origin(WINNER, None, typed["winner_first"], typed["winner_second"])))
     handicap = None
     try:
         handicap = market_values.typed_line(market_values.half_point(typed["handicap_line"]), "Handicap")
-        add(lambda: market_values.own_change(entries, game, HANDICAP, handicap, typed["handicap_first"], typed["handicap_second"]))
+        first, second = own_odds(HANDICAP, handicap, typed["handicap_first"], typed["handicap_second"])
+        add(lambda: market_values.own_change(entries, game, HANDICAP, handicap, first, second, origin(HANDICAP, handicap, first, second)))
     except MarketError as error:
         errors.append(str(error))
     looked = now if typed["both_now"] else None  # The tick about typing errors says nothing about the time.
@@ -160,16 +251,28 @@ def closing_ready(game: Mapping, now: datetime) -> bool:
 # --- Fields ----------------------------------------------------------------------------------------------------
 
 
-def _halve(key: str) -> None:
+def _halve(key: str, source: Source | None = None, odds: Sequence[str] = ()) -> None:
+    """Give a whole number its half, and take fetched odds away with the line they belong to."""
     st.session_state[key] = market_values.half_point(st.session_state.get(key))
+    if source is None:
+        return
+    try:
+        same = market_values.typed_line(st.session_state[key], "") == source.line
+    except MarketError:
+        return
+    held = tuple(st.session_state.get(name) for name in odds)
+    if not same and held == (source.first, source.second):
+        for name in odds:
+            st.session_state[name] = None
 
 
-def own_line(label: str, value: object, key: str, *, enabled: bool, placeholder: str = "Blank keeps the stored value") -> str:
+def own_line(label: str, value: object, key: str, *, enabled: bool, placeholder: str = "Blank keeps the stored value",
+             source: Source | None = None, odds: Sequence[str] = ()) -> str:
     """A line of my own bookmaker as text: a whole number gets .5 as soon as the field is left, and what will be saved
     stands below."""
     st.session_state.setdefault(key, market_values.shown_line(number(value)))
     with st.container(gap="xsmall"):
-        typed = st.text_input(label, key=key, disabled=not enabled, placeholder=placeholder, on_change=_halve, args=(key,),
+        typed = st.text_input(label, key=key, disabled=not enabled, placeholder=placeholder, on_change=_halve, args=(key, source, odds),
                               help=HALF_HELP)
         try:
             line = market_values.typed_line(market_values.half_point(typed), label)
@@ -177,6 +280,8 @@ def own_line(label: str, value: object, key: str, *, enabled: bool, placeholder:
             st.caption(":orange[Not a number]")
         else:
             st.caption("Nothing to save" if line is None else f"Will be saved: **{line:.1f}**")
+            if source is not None and line is not None and line == source.line:
+                st.caption(f":material/cloud_download: {source.label} · {odds_text(source.first, source.second)}")
     return market_values.half_point(typed)
 
 
@@ -201,15 +306,16 @@ def switch(current: AppPaths, entries: Sequence[Entry], state: ui.InputState, sc
 
 
 def _odds(label: str, name: str, key: Callable[[str], str], values: Mapping, enabled: bool, usual: float | None) -> float | None:
-    return st.number_input(label, value=values[name], min_value=1.01, step=0.01, format="%.2f", key=key(name), disabled=not enabled,
+    st.session_state.setdefault(key(name), values[name])  # A fetch may fill it, or a new line empty it.
+    return st.number_input(label, value=None, min_value=1.01, step=0.01, format="%.2f", key=key(name), disabled=not enabled,
                            placeholder=f"{usual:.2f} (default)" if usual else "Optional")
 
 
 def fields(game: Mapping, values: Mapping, lines: Mapping[str, float | None], *, key: Callable[[str], str],
-           odds: Mapping[str, float | None], enabled: bool, q1: bool, closing: bool) -> dict:
+           odds: Mapping[str, float | None], enabled: bool, q1: bool, closing: bool, fetched: Mapping[str, Source] | None = None) -> dict:
     """The extra fields of one game in the step by step mode. ``values`` are the ones they open with."""
     home, away = game.get("home_team_id"), game.get("away_team_id")
-    typed = dict(values)
+    typed, fetched = dict(values), fetched or {}
     with st.container(border=True):
         st.markdown("**Odds at your bookmaker** · empty means the default odds")
         for market in (FULL, *(Q1 if q1 else ())):
@@ -228,10 +334,13 @@ def fields(game: Mapping, values: Mapping, lines: Mapping[str, float | None], *,
         st.markdown(f"**Handicap of {home}** · −4.5 means that {home} gives 4.5 points")
         columns = st.columns([1.2, 1, 1])
         with columns[0]:
-            typed["handicap_line"] = _handicap(key, values, home, enabled)
+            typed["handicap_line"] = _handicap(key, values, home, enabled, fetched.get(HANDICAP))
         for column, name, team in zip(columns[1:], ("handicap_first", "handicap_second"), (home, away), strict=True):
             with column:
                 typed[name] = _odds(f"{team} with the handicap", name, key, values, enabled, odds["full"])
+        if shown := [f"{market_values.NAMES[market].lower()} from {source.label}" for market in (WINNER, HANDICAP) if (source := fetched.get(market))
+                     and (typed[f"{market}_first"], typed[f"{market}_second"]) == (source.first, source.second)]:
+            st.caption(f":material/cloud_download: {' · '.join(shown).capitalize()}")
         st.markdown("**Market line** · the middle line of other bookmakers", help=MARKET_HELP)
         columns = st.columns(4)
         for place, (market, label) in enumerate(((FULL, "Total, market line"), (HANDICAP, f"Handicap of {home}, market line"))):
@@ -255,10 +364,11 @@ def fields(game: Mapping, values: Mapping, lines: Mapping[str, float | None], *,
     return typed
 
 
-def _handicap(key: Callable[[str], str], values: Mapping, home: object, enabled: bool) -> str:
+def _handicap(key: Callable[[str], str], values: Mapping, home: object, enabled: bool, source: Source | None) -> str:
     name = key("handicap_line")
     st.session_state.setdefault(name, values["handicap_line"])
-    line = st.text_input(f"Handicap of {home}", key=name, disabled=not enabled, placeholder="Optional", on_change=_halve, args=(name,),
+    line = st.text_input(f"Handicap of {home}", key=name, disabled=not enabled, placeholder="Optional", on_change=_halve,
+                         args=(name, source, (key("handicap_first"), key("handicap_second"))),
                          help=HALF_HELP)
     return market_values.half_point(line)
 
@@ -309,10 +419,14 @@ COLUMNS = {
 _TICKS = ("both_now", "checked")
 
 
-def table(games: Sequence[Mapping], entries: Sequence[Entry], *, key: str, enabled: bool) -> tuple[dict[str, dict], set[str]]:
-    """The extra fields of a whole date as one table: what stands in every row, by fixture, and the rows that were changed."""
+def table(games: Sequence[Mapping], entries: Sequence[Entry], *, key: str, enabled: bool,
+          fills: Mapping[str, pregame.Fill] | None = None) -> tuple[dict[str, dict], set[str]]:
+    """The extra fields of a whole date as one table: what stands in every row, by fixture, and the rows that differ from
+    what is saved. ``fills`` puts fetched values into empty cells."""
     rows = [{**opened(entries_of(entries, game), game)} for game in games]
-    frame = pd.DataFrame([{COLUMNS[name]: value for name, value in row.items()} for row in rows], columns=list(COLUMNS.values()),
+    start = [{**row, **{name: value for name, value in filled((fills or {}).get(game["fixture_id"])).items() if name in row}}
+             for game, row in zip(games, rows, strict=True)]
+    frame = pd.DataFrame([{COLUMNS[name]: value for name, value in row.items()} for row in start], columns=list(COLUMNS.values()),
                          index=[game["fixture_id"] for game in games])
     for name, label in COLUMNS.items():
         if name not in (*_TICKS, "handicap_line"):

@@ -36,7 +36,7 @@ ODDS = "/v4/odds-by-tournaments"
 
 
 def run(folder, service, now=NOW, games=GAMES):
-    return pregame.fetch(folder, games, DAY.isoformat(), client=service.client, now=now)
+    return pregame.fetch(folder, games, DAY.isoformat(), client=service.client, clock=lambda: now)
 
 
 def offers(folder):
@@ -220,7 +220,7 @@ def test_no_key_is_one_sentence_and_no_text_holds_one(tmp_path, monkeypatch):
     path = ready(tmp_path)
     monkeypatch.delenv(odds_source.KEY_ENV, raising=False)
     monkeypatch.setattr("nba_win_estimator.launcher.user_variable", lambda _name: None)
-    assert "No key is stored" in pregame.fetch(tmp_path, GAMES, DAY.isoformat(), now=NOW).problem
+    assert "No key is stored" in pregame.fetch(tmp_path, GAMES, DAY.isoformat(), clock=lambda: NOW).problem
     monkeypatch.setattr("nba_win_estimator.launcher.user_variable", lambda _name: KEY)
     assert pregame.open_client().key == KEY and KEY not in repr(pregame.open_client())
     run(tmp_path, source({FORTUNA: both(FORTUNA), PIN: both(PIN)}))

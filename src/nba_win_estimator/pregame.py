@@ -227,9 +227,11 @@ def known_left(entries: Iterable[Entry], now: datetime) -> int | None:
 
 
 def fetch(data_dir: Path, games: Sequence[Mapping], day: str, *, client: Callable[[], Client] | None = None,
-          now: datetime | None = None) -> Fetched:
-    """Ask for the odds of my games of one NBA date and store every line that was shown. It never raises."""
-    clock = (lambda: now) if now else (lambda: datetime.now(UTC))
+          clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> Fetched:
+    """Ask for the odds of my games of one NBA date and store every line that was shown. It never raises.
+
+    ``clock`` is read after every answer: a line counts from the moment it had arrived.
+    """
     path = market_store.store_path(data_dir)
     try:
         entries = market_store.read(path)
@@ -436,6 +438,43 @@ def newest(found: Iterable[Offer], bookmaker: str, before: datetime | None = Non
     """The last answered fetch of a bookmaker, before a moment when one is given."""
     return max((one for one in found if one.bookmaker == bookmaker and (before is None or one.at < before)),
                key=lambda one: one.at, default=None)
+
+
+# --- Filling empty fields --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Fill:
+    """What a fetch puts into the empty fields of one game, and what it does not touch."""
+
+    offer: Offer
+    quotes: Mapping[str, Quote] = field(default_factory=dict)  # By market: the line and both odds to fill in.
+    moved: Mapping[str, tuple[float, Quote]] = field(default_factory=dict)  # A saved line, and the main line shown now.
+
+
+def fill_of(offer: Offer, game: Mapping, lines: Mapping[str, float | None], values: Values, markets: Iterable[str]) -> Fill:
+    """``lines`` are my saved or imported lines by market, ``values`` what is saved beside them, ``markets`` those I may type.
+
+    A field with a value is never filled over. A saved line whose odds are empty gets the odds of the same line only.
+    """
+    name, quotes, moved = market_store.game_key(game), {}, {}
+    for market in markets:
+        quote, own = offer.main(name, market), values.own.get(market_values.key(game, market))
+        if quote is None:
+            continue
+        line = lines.get(market)
+        fits = own is not None and own.line == line
+        odds = fits and (own.first is not None or own.second is not None)
+        if market == WINNER:
+            if not odds:
+                quotes[market] = quote
+        elif line is None:
+            quotes[market] = quote
+        elif line != quote.line:
+            moved[market] = line, quote
+        elif not odds:
+            quotes[market] = quote
+    return Fill(offer, quotes, moved)
 
 
 # --- My line, and the market line it is compared with ----------------------------------------------------------
