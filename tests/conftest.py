@@ -32,3 +32,11 @@ def certain_bias(monkeypatch):
     """A bias known to be zero. Pricing then equals the empirical distribution of centred residuals."""
     exact = {key: bias_pricing.Prior(0.0, 0.0, 0.0, 7) for key in bias_pricing.season_priors()}
     monkeypatch.setattr(bias_pricing, "season_priors", lambda: exact)
+
+
+def pytest_terminal_summary(terminalreporter):
+    """On GitHub, name the failed tests as annotations: they can be read without opening the log."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for report in (terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", []))[:9]:
+            text = f"{report.nodeid} {str(report.longrepr)[-1500:]}".replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+            terminalreporter.write_line(f"::error title=Failed test::{text}")
