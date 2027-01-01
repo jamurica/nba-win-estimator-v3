@@ -14,12 +14,23 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, arbitrage, bets_store, line_value, odds_step
+from nba_win_estimator import (
+    app_inputs,
+    arbitrage,
+    bets_store,
+    line_value,
+    market_store,
+    market_values,
+    odds_step,
+    pregame,
+)
 from nba_win_estimator.app import (
+    accounts,
     coupons,
     demo_bets,
     market_rows,
     notes,
+    pinnacle,
     portfolio,
     proposal,
     real_chance,
@@ -250,12 +261,14 @@ typed_entries, unreadable = ui.market_entries(current)
 if unreadable:
     st.warning(f"Your own odds cannot be read, so the default odds count. {unreadable}", icon=":material/warning:")
 my_odds, usual_lines = market_rows.odds_for_lines(book.lines, typed_entries)
+offers, my_books = ui.offers(current), pregame.chosen(typed_entries)
 
 
 def _evening(choices: proposal.Choices | None = None) -> proposal.Evening:
     """The proposal for tonight, with the odds I typed and the day from which closing lines count."""
     start = odds_step.NEVER if unreadable else odds_step.start_date(typed_entries)
-    return proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices, start=start, my_odds=my_odds, usual=usual_lines)
+    return proposal.evening(book, clv_rows, entries, scores, now, values, choices=choices, start=start, my_odds=my_odds, usual=usual_lines,
+                            offers=offers, typed=typed_entries)
 
 
 if notice := st.session_state.pop(NOTICE, None):
@@ -315,10 +328,11 @@ def _keep(shown: proposal.Evening) -> None:
         st.warning(f"This proposal could not be stored, so a coupon would count as your own choice. {error}")
 
 
-def _fill_bet(body: dict) -> None:
-    """Open the form with a proposed coupon."""
-    _new_form()
-    _set_legs([coupons.leg_of(leg) for leg in body["legs"]], body["stake"], body["payout"])
+def _fill_bet(body: dict, fun: bool) -> None:
+    """Open the form with a proposed coupon: its games, markets, sides and lines. The stake and the payout stay empty,
+    because the odds change until the bet is placed: they are copied from the bookmaker."""
+    _new_form()["proposed"] = {"stake": body["stake"], "lowest_odds": None if fun else body["lowest_odds"]}
+    _set_legs([coupons.leg_of(leg) for leg in body["legs"]])
 
 
 def _fill_pick(line: summary.Line) -> None:
@@ -331,7 +345,29 @@ def _to_portfolio() -> None:
     st.session_state[OPEN_TAB] = PORTFOLIO
 
 
-def _bet_card(bet: proposal.Bet, number: int) -> None:
+def _old(seen: datetime | None) -> str:
+    """The warning about prices that are older than ten minutes; empty for fresh ones."""
+    if seen is None or now - seen <= pregame.OLD:
+        return ""
+    minutes = int((now - seen).total_seconds() // 60)
+    age = f"{minutes} minutes" if minutes < 120 else f"{minutes // 60} hours"
+    return f"These prices are from {seen.astimezone(WARSAW):%H:%M}, {age} ago. Fetch the lines again on Inputs, or look at your bookmaker for a typed one, before you bet."
+
+
+def _better_text(line: summary.Line, side: str, shown: proposal.Evening) -> str:
+    """Where my other account pays more for the same bet; empty when it does not."""
+    one = shown.compared.get(line.key)
+    if one is None or one.verdict in (pinnacle.GONE, pinnacle.CHANGED):
+        return ""
+    found = accounts.better(one, side, one.odds(side) or line.odds, offers, my_books, values[real_chance.GROUP[line.market]])
+    if found is None:
+        return ""
+    tax = ", tax taken off" if found.taxed else ""
+    return (f"**{found.book}** has {SIDES[side].lower()} {found.line:.1f} at {found.odds:.2f}: worth {100 * found.more:.1f} per 100 more than "
+            f"your line{tax}.")
+
+
+def _bet_card(bet: proposal.Bet, number: int, shown: proposal.Evening) -> None:
     with st.container(border=True, height="stretch"):
         kind = "Double" if len(bet.picks) > 1 else "Single"
         st.markdown(f"**{kind}{', for fun' if bet.fun else ''}** · stake")
@@ -341,19 +377,23 @@ def _bet_card(bet: proposal.Bet, number: int) -> None:
             st.markdown(f"**{_whole(pick.text)}**  \n{_whole(pick.line.game)}{where}, grade {pick.line.grade}")
             if pick.players:
                 st.caption(f":material/person_alert: {pick.players}.")
+            if text := "" if pick.chance.book else _better_text(pick.line, pick.line.side, shown):
+                st.caption(f":material/compare_arrows: {text}")
+        if text := _old(proposal.seen_at(shown, bet.picks)):
+            st.warning(text, icon=":material/schedule:")
         lowest = "" if bet.fun else f"  \nSkip it below real odds of **{bet.lowest_odds:.2f}**"
         average = f"Average {'gain' if bet.gain >= 0 else 'cost'}: **{_plain(abs(round(bet.gain)))}**"
         st.markdown(f"Pays if it wins: **{_plain(bet.payout)}**{lowest}  \n{average}{' at a 50% chance' if bet.fun else ''}")
-        st.button("I placed this coupon", key=f"bets_place_{number}", on_click=_fill_bet, args=(bet.body,), width="stretch",
+        st.button("I placed this coupon", key=f"bets_place_{number}", on_click=_fill_bet, args=(bet.body, bet.fun), width="stretch",
                   type="secondary" if bet.fun else "primary", icon=":material/receipt_long:")
 
 
-def _cards(bets: Sequence[proposal.Bet]) -> None:
+def _cards(bets: Sequence[proposal.Bet], shown: proposal.Evening) -> None:
     for start in range(0, len(bets), CARDS):
         for number, column in enumerate(st.columns(CARDS), start):
             if number < len(bets):
                 with column:
-                    _bet_card(bets[number], number)
+                    _bet_card(bets[number], number, shown)
 
 
 def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) -> None:
@@ -364,7 +404,7 @@ def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) ->
         return
     for place, row in enumerate(chosen):
         line = row.line
-        typed = my_odds.get(line.key)
+        typed = row.pick.line.odds if row.pick and not row.pick.chance.book and row.pick.line.odds != line.odds else my_odds.get(line.key)
         with st.container(border=True):
             left, middle, right = st.columns([5, 4, 3], vertical_alignment="center")
             with left:
@@ -378,8 +418,147 @@ def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) ->
                           icon=":material/receipt_long:", disabled=bool(row.closed), help=row.closed or None)
             if row.players:
                 st.caption(f":material/person_alert: {row.players}.")
+            if text := "" if row.closed else _better_text(line, line.side, shown):
+                st.caption(f":material/compare_arrows: {text}")
+            if row.pick and row.pick.decision in (proposal.NOT_NOW["gone"], proposal.NOT_NOW["changed"]):
+                st.caption(f":material/sync_problem: {row.pick.decision}.")
             if row.closed or (row.pick and row.pick.decision == proposal.HAVE):
                 st.caption(f"{row.closed or proposal.HAVE}.")
+
+
+# --- Beside Pinnacle -------------------------------------------------------------------------------------------
+
+
+def _gap_sizes(shown: proposal.Evening) -> str:
+    """How large a gap has to be, at even odds of 1.85: when the learned share of it is real, and with the caution."""
+    odds, names = 1.85, {"full": "the total", "q1_total": "the Q1 total", "q1_home": "one team's Q1 line"}
+
+    def sizes(part: float) -> str:
+        found = {name: pinnacle.needed_gap(odds * shown.choices.keeps, part * shown.pinnacle_shares[real_chance.family(market)].t,
+                                           values[real_chance.GROUP[market]]) for market, name in names.items()}
+        return ", ".join(f"{'no gap is large enough' if size is None else f'{_need(size)} points'} for {name}" for name, size in found.items())
+
+    shares = {share.t for share in shown.pinnacle_shares.values()}
+    part = "half" if shares == {real_chance.T_START} else "the learned share"
+    return (f"How large must a gap be? At even odds of {odds:.2f}{' after 12% tax' if shown.choices.keeps < 1 else ''}, if {part} of it is real: "
+            f"{sizes(1)}. The page asks for more, because the largest gaps are often errors: {sizes(pinnacle.CAUTION)}.")
+
+
+def _pinnacle_box(shown: proposal.Evening) -> None:
+    """My lines of tonight beside Pinnacle's, large gaps first."""
+    open_now = {key: one for key, one in shown.compared.items() if one.line.tipoff > now and not one.line.off}
+    if not any(one.other is not None or one.verdict in (pinnacle.GONE, pinnacle.CHANGED) for one in open_now.values()):
+        return
+    st.markdown("## Your lines beside Pinnacle's")
+    rows = [row for row in proposal.beside(shown, values) if row.compared.key in open_now]
+    ready = [row for row in rows if row.pays and row.compared.verdict == pinnacle.USED]
+    if not ready:
+        st.markdown("No line of yours is far enough from Pinnacle tonight. That is the normal case.")
+    if text := _old(min((moment for row in rows for moment in row.compared.times), default=None)):
+        st.warning(text, icon=":material/schedule:")
+    if rows:
+        _pinnacle_table(rows[:TABLE_ROWS], shown)
+        if len(rows) > TABLE_ROWS:
+            with st.expander(f"{len(rows) - TABLE_ROWS} more with smaller gaps", key="bets_pinnacle_more"):
+                _pinnacle_table(rows[TABLE_ROWS:], shown)
+    for row in rows:
+        if row.compared.verdict == pinnacle.CHECK:
+            _pinnacle_check(row.compared)
+    _not_compared(open_now.values())
+    st.caption(f"{_gap_sizes(shown)} A side without grade A or B gets no stake here.")
+
+
+def _pinnacle_table(rows: Sequence[pinnacle.Row], shown: proposal.Evening) -> None:
+    graded = {(*pick.line.key, pick.line.side) for pick in shown.picks}
+
+    def says(row: pinnacle.Row) -> str:
+        one = row.compared
+        if not one.side:
+            return "No gap"
+        name = f"{'**' if row.pays else ''}{SIDES[one.side]}, {abs(one.gap):.1f} points{'**' if row.pays else ''}"
+        if one.verdict == pinnacle.CHECK:
+            return f"{name}  \nLarge: check both first"
+        if one.verdict == pinnacle.BARE:
+            return f"{name}  \nType your odds first"
+        extra = "" if not row.pays else f"  \nfrom odds of {real_chance.lowest_odds(row.chance):.2f}" + (
+            "" if (*one.key, one.side) in graded else ", but no grade A or B")
+        return f"{name}  \n{summary.percent(row.chance)}, needs {summary.percent(row.needed)}{extra}"
+
+    def odds(first: float | None, second: float | None, missing: str) -> str:
+        return missing if not first and not second else " / ".join(f"{one:.2f}" if one else "–" for one in (first, second))
+
+    st.table(pd.DataFrame([{
+        "Line": f"**{_whole(row.compared.line.game)}**  \n{real_chance.market_name(row.compared.line.market)}",
+        "Yours": f"{row.compared.line.line:.1f}  \n{odds(row.compared.first, row.compared.second, 'odds not typed')}",
+        "Pinnacle": f"{row.compared.other:.1f}  \n{odds(row.compared.other_first, row.compared.other_second, 'typed by you')}",
+        "Pinnacle favours": says(row),
+    } for row in rows]), hide_index=True, border="horizontal", alt="My lines of tonight beside Pinnacle's, large gaps first")
+    assumed = [f"{row.compared.line.game}, {real_chance.market_name(row.compared.line.market)}: {row.compared.assumed}" for row in rows
+               if row.compared.assumed]
+    if assumed:
+        st.caption(f"Assumed. {'; '.join(assumed)}." if len(assumed) < 4 else
+                   f"For {len(assumed)} lines one or both of your odds are missing: equal sides are assumed to pay your default odds.")
+
+
+def _pinnacle_check(one: pinnacle.Compared) -> None:
+    """The button for a large gap: I have looked at both lines again."""
+    line = one.line
+    text = f"I checked both, {line.game} {real_chance.market_name(line.market)}: {line.line:.1f} and {one.other:.1f}"
+    if not st.button(text, key=f"bets_pinnacle_check_{'|'.join(line.key)}", disabled=bool(blocked), icon=":material/rule:",
+                     help=blocked or "A gap this large is often an old or a wrong price. Look at both bookmakers first."):
+        return
+    if one.other_first is None:  # Pinnacle's line was typed here.
+        _save([_second_change(line, _typed_name(line), one.other, checked=True), real_chance.check_change(entries, line, ui.now())], "")
+        return
+    game = {"fixture_id": line.fixture_id, "game_date": line.game_date, "away_team_id": line.away, "home_team_id": line.home}
+    try:
+        market_store.save(market_store.store_path(current.data_dir),
+                          [pregame.check_change(typed_entries, game, line.market, line.line, one.other)], now=ui.now())
+    except (ValueError, OSError) as error:
+        st.error(str(error), title="Nothing was saved")
+        return
+    st.rerun()
+
+
+def _typed_name(line: summary.Line) -> str:
+    """The name under which I typed Pinnacle's newest line."""
+    return max((one for one in real_chance.read_seconds(entries, now) if (one.fixture_id, one.game_date, one.market) == line.key
+                and pinnacle.is_pinnacle(one.book)), key=lambda one: one.typed_at).book
+
+
+def _not_compared(found: Sequence[pinnacle.Compared]) -> None:
+    """Why lines are missing in the table, and one button for typed lines that still stand."""
+    found = list(found)
+    why = {pinnacle.APART: "typed or fetched more than 10 minutes from Pinnacle's", pinnacle.GONE: "no longer shown by your bookmaker",
+           pinnacle.CHANGED: "saved on Inputs but not imported yet", pinnacle.FAR: "too far from every line of Pinnacle, which counts only against your side",
+           pinnacle.MISSING: "without a line of Pinnacle"}
+    counts = [f"{sum(one.verdict == name for one in found)} {text}" for name, text in why.items() if any(one.verdict == name for one in found)]
+    if counts:
+        st.caption(f"Not compared: {'; '.join(counts)}.")
+    old = [one for one in found if one.verdict == pinnacle.APART and not one.fetched and one.other_at and now - one.other_at <= real_chance.TOGETHER]
+    still = [one.line for one in old]
+    if old:
+        st.markdown("Do these lines that you typed still stand, with the same odds? If not, type the new ones on Inputs.  \n" + "; ".join(
+            f"{one.line.game} {real_chance.market_name(one.line.market)} **{one.line.line:.1f}**"
+            + (f" at {one.first or 0:.2f} / {one.second or 0:.2f}".replace("0.00", "–") if one.first or one.second else ", odds not typed")
+            for one in old))
+    if still and st.button(f"My {summary.plural(len(still), 'typed line')} still {'stands' if len(still) == 1 else 'stand'}",
+                           key="bets_pinnacle_still", disabled=bool(blocked), icon=":material/visibility:",
+                           help=blocked or "Look at your bookmaker first. It stores the present time for these lines and their odds."):
+        _save([real_chance.check_change(entries, line, ui.now()) for line in still], "")
+
+
+def _pinnacle_learned(shown: proposal.Evening) -> None:
+    st.markdown("#### Pinnacle")
+    st.caption("How much of a gap to Pinnacle is taken for real: " + "; ".join(
+        f"{real_chance.FAMILIES[share.family].lower()} {share.t:.2f} ({summary.plural(share.pairs, 'pair')}, next read at {share.next_at})"
+        for share in shown.pinnacle_shares.values()) + ". Your closing line is Pinnacle's own, so these pairs show only whether Pinnacle moves "
+        "towards your bookmaker, not that Pinnacle is right. They can only lower the share.")
+    if rows := pinnacle.record(shown.past):
+        st.table(pd.DataFrame([{"Lines with a gap": row.name, "Lines": str(row.games), "The favoured side won": f"{row.won} of {row.won + row.lost}",
+                                "Share": "–" if row.share is None else summary.percent(row.share)} for row in rows]),
+                 hide_index=True, border="horizontal", alt="How the sides that a gap to Pinnacle favoured ended")
+        st.caption("Description only. No rule reads it.")
 
 
 def _same_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) -> None:
@@ -401,11 +580,20 @@ def _picks_table(shown: proposal.Evening) -> None:
     st.table(pd.DataFrame([{
         "Pick": f"{_whole(pick.line.game)}  \n**{_whole(pick.line.market_pick)}**", "Grade": f"**{pick.line.grade}**",
         **({} if shown.equal else {"Real chance": f"**{summary.percent(pick.chance.p)}**"}),
-        "Odds": f"{pick.line.odds:.2f}" + ("" if pick.line.key in my_odds and not pick.chance.book else " (default)"),
+        "Odds": f"{pick.line.odds:.2f}" + _odds_note(pick, shown),
         "Needed": summary.percent(pick.needed),
         "Second line": proposal.second_text(pick) or "–",
         "Decision": pick.decision + (f"  \n{pick.players}." if pick.players else ""),
     } for pick in shown.picks]), hide_index=True, border="horizontal", alt="Tonight's A and B picks with their chance and decision")
+
+
+def _odds_note(pick: proposal.Pick, shown: proposal.Evening) -> str:
+    """Whether the odds of a pick are mine, the default ones, or those that follow from the other side's."""
+    one = shown.compared.get(pick.line.key)
+    if not pick.chance.book and (pick.line.key in my_odds or one is not None and one.odds(pick.line.side)):
+        return ""
+    return " (from the other side)" if not pick.chance.book and one is not None and one.verdict in pinnacle.COUNTS and (
+        one.first or one.second) else " (default)"
 
 
 def _second_box(shown: proposal.Evening) -> None:
@@ -479,7 +667,7 @@ def _second_answer(pick: proposal.Pick, typed: real_chance.SecondLine | None) ->
     line, key = pick.line, "|".join(pick.line.key)
     fresh = now - _looked_at(line) <= real_chance.TOGETHER
     if typed is None:
-        if not fresh and st.button(f"My line is still {line.line:.1f}", key=f"bets_still_{key}", disabled=bool(blocked),
+        if not fresh and st.button(f"My line is still {line.line:.1f}" + (f" at {my_odds[line.key]:.2f}" if line.key in my_odds else ""), key=f"bets_still_{key}", disabled=bool(blocked),
                                    help=blocked or "Look at your bookmaker first. It stores the present time for your line."):
             _save([real_chance.check_change(entries, line, ui.now())], "")
         return
@@ -569,7 +757,7 @@ def _tonight() -> None:
             if shown.bets:
                 st.markdown(f"## {shown.headline}")
                 st.markdown(shown.reason)
-                _cards(shown.bets)
+                _cards(shown.bets, shown)
             chosen = tonight_picks.rows(book, choices.mode, now, shown, tonight_picks.numbers(_rows("market_journal"), _rows("q1_journal")))
             if shown.state in (proposal.NO_GAMES, proposal.NO_LINES):
                 st.markdown(f"## {shown.headline}")
@@ -582,14 +770,17 @@ def _tonight() -> None:
                     _same_picks(shown, chosen)
             if shown.fun:
                 st.subheader(f"Fun plan, {shown.fun_placed + 1} of {proposal.FUN_PER_WEEK} this week")
-                _cards([shown.fun])
+                _cards([shown.fun], shown)
             elif shown.fun_block:
                 st.caption(f"The fun plan offers nothing: {shown.fun_block}.")
+            _pinnacle_box(shown)
             _money_box(shown)
     with st.expander("How the stake is decided", key="bets_how", icon=":material/calculate:"):
         if shown.picks:
             _picks_table(shown)
             _second_box(shown)
+        if shown.compared or shown.past:
+            _pinnacle_learned(shown)
         _distance_box(shown)
 
 
@@ -724,6 +915,9 @@ def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout:
                   help="A bet starts at half when the coupon pays the usual odds of its market or less. Higher odds mean that the "
                        "bookmaker gives your side less than half, so it starts lower. Your closing lines or a second bookmaker "
                        "can raise it; a worse line lowers it.")
+        if chance:
+            st.metric("Lowest real odds worth taking", f"{real_chance.lowest_odds(chance):.2f}",
+                      help="Compare it with the real odds above: below it the coupon loses money on average.")
         if ready and chance is not None:
             average = chance * pays - paid
             st.markdown(f"At this chance such a coupon {'costs' if average < 0 else 'gives'} **{_plain(abs(round(average)))}** on "
@@ -776,6 +970,9 @@ if add_tab.open:
                 with right:
                     payout = st.number_input(f"Coupon pays if it wins, {CURRENCY}", value=None, min_value=0.0, step=0.01,
                                              format="%.2f", key=_key("payout"), placeholder="For example 16.28", **KEEP)
+                if proposed := form.get("proposed"):
+                    lowest = "" if proposed["lowest_odds"] is None else f", at real odds of {proposed['lowest_odds']:.2f} or more"
+                    st.caption(f"Proposed stake: {_plain(proposed['stake'])}{lowest}. Copy the stake and the payout from the bookmaker.")
                 st.caption(TAX_TEXT)
                 placed_at, estimated = _placed_fields(day, chosen, editing.coupon if editing else None)
             legs = chosen
@@ -1239,8 +1436,43 @@ def _pair_result(found: arbitrage.Result, names: Sequence[str], books: Sequence[
         st.caption(f"On a whole line the points can equal it. Then {equal}. Check that a bookmaker with tax gives back the whole stake.")
 
 
+def _found_pairs() -> None:
+    """Real pairs between my accounts, best first."""
+    if not my_books.further:
+        st.markdown("A calculator. To let the page look for pairs, switch on a further bookmaker in Settings, under \"Lines before the games\".")
+        return
+    st.subheader("Pairs between your bookmakers now")
+    names = {}
+    for game in scores.games(today):
+        one = {"fixture_id": game.fixture_id, "game_date": today.isoformat(), "away_team_id": game.away, "home_team_id": game.home,
+               "tipoff": game.tipoff}
+        names[market_store.game_key(one)] = one
+    prices = accounts.rows(names.values(), typed_entries, offers, my_books, now)
+    found = accounts.pairs(prices)
+    where = " and ".join(sorted({price.bookmaker for price in prices})) or "your bookmakers"
+    if not found:
+        st.markdown(f"No pair between {where} wins on both sides now. That is the normal case." if prices else
+                    "No prices of tonight's games yet. Fetch the lines on Inputs first.")
+    else:
+        if text := _old(min(price.at for pair in found for price in (pair.first, pair.second))):
+            st.warning(text, icon=":material/schedule:")
+
+        def cell(price: arbitrage.Quote) -> str:
+            game = names[price.game]
+            name = accounts.side_name(price.market, price.side, game["home_team_id"], game["away_team_id"], price.line)
+            return f"**{name}** at {price.odds:.2f}  \n{price.bookmaker}{', 12% tax' if price.taxed else ''}, {price.at.astimezone(WARSAW):%H:%M}"
+
+        st.table(pd.DataFrame([{
+            "Game": f"**{names[pair.first.game]['away_team_id']} @ {names[pair.first.game]['home_team_id']}**  \n{market_values.NAMES[pair.first.market]}",
+            "First bet": cell(pair.first), "Second bet": cell(pair.second), "Sure profit": f"**{100 * pair.margin:.1f}%**",
+        } for pair in found[:TABLE_ROWS]]), hide_index=True, border="horizontal", alt="Pairs that win on both sides, best first")
+        st.caption("Such a pair is often a price that is about to change. Look at both bookmakers, then use the calculator below for the stakes.")
+    st.caption("Prices more than 10 minutes apart are not compared, and Pinnacle never takes part.")
+    st.subheader("Calculator")
+
+
 def _pair_tab() -> None:
-    st.markdown("A calculator. The app does not search for such odds yet.")
+    _found_pairs()
     games = {game.fixture_id: game for game in scores.games(today) if game.tipoff and game.tipoff > now}
     left, middle, right = st.columns(3)
     with left:

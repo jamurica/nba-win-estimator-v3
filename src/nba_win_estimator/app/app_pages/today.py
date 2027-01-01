@@ -74,13 +74,13 @@ def _radar() -> None:
     with st.container():
         if market_problem:
             st.error(market_problem, title="Your odds and market lines cannot be read")
-        found, apart = market_rows.radar(slate, entries, moment)
+        found, apart = market_rows.radar(slate, entries, moment, ui.offers(current, day))
         if found:
             st.info("\n".join(f"- {item.text}" for item in found) + f"\n\n{notes.RADAR_TEXT}", title="Line radar",
                     icon=":material/radar:")
         if apart:
-            st.caption(f"Your line and the market line were typed more than 10 minutes apart: {', '.join(apart)}. Confirm on Inputs that "
-                       "both are current.")
+            st.caption(f"Your line and the market line are from more than 10 minutes apart: {', '.join(apart)}. Confirm on Inputs that "
+                       "both are current, or fetch tonight's lines again.")
 
 
 _radar()

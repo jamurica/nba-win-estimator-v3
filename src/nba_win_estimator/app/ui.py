@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from .. import app_inputs, market_store, run_state
+from .. import app_inputs, market_store, pregame, pregame_store, run_state
 from ..current_data import LEAGUE_ZONE
 from ..daily_forecast import CURRENT_OUTPUT, learning_games
 from ..model_registry import REGISTRY_DIR
@@ -251,6 +251,21 @@ def start_job(current: AppPaths, steps: Sequence[runs.Step], label: str) -> list
     st.session_state["run_started"] = label
     st.cache_data.clear()
     return []
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _offers(path: str, day: str | None, demo: bool, stamps: tuple) -> list[pregame.Offer]:
+    return pregame.offers(pregame_store.read(Path(path), day=day, read_only=demo))
+
+
+def offers(current: AppPaths, day: str | None = None) -> list[pregame.Offer]:
+    """What the bookmakers showed at every fetch before the games, of one NBA date or of all. Nothing when the file
+    cannot be read: ``market_entries`` says so."""
+    path = market_store.store_path(current.data_dir)
+    try:
+        return _offers(str(path), day, current.demo, (stamp(path), stamp(path.with_name(f"{path.name}-journal"))))
+    except (ValueError, OSError):
+        return []
 
 
 def market_entries(current: AppPaths) -> tuple[tuple[market_store.Entry, ...], str]:

@@ -80,7 +80,7 @@ def test_an_average_game_has_no_parts():
 
 
 def test_the_dynamic_strength_is_split_when_its_parts_were_saved(monkeypatch):
-    rows, history, payload, *_ = _five()
+    rows, history, payload, *_ = _five("equal")  # A fitted weight of M5b is zero here, give or take the rounding of the processor.
     model = _load(payload)
     row, points, fixture = _ensemble_row(model, rows, history)
     stored = points[STRENGTH_MEMBER]

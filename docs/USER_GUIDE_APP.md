@@ -7,7 +7,7 @@ Python computes every value. The app never writes the exports in `data/exports/c
 - `data/inputs`: what you enter (input source, settings, lines and flags, manual scores);
 - `data/bets`: your coupons, payments and confirmed balances from [My bets](#my-bets);
 - `data/matchups`: your player lines from [Matchups](#matchups), beside the player forecasts that Daily Update saves there;
-- `data/market`: everything optional from Inputs, that is your real odds, the winner odds, the handicap, the market lines, your marks and the [roster changes](#roster-changes), beside the closing prices that Daily Update can fetch;
+- `data/market`: everything optional from Inputs, that is your real odds, the winner odds, the handicap, the market lines, your marks and the [roster changes](#roster-changes), beside the lines that the bookmakers showed at your fetches and the closing prices that Daily Update can fetch;
 - `data/app/runs`: one folder per run started from the app, with its log.
 
 For the weekly checks, the model lifecycle, the season calendar, backups and what to do when something goes wrong, see the [Maintenance guide](MAINTENANCE_GUIDE.md).
@@ -63,7 +63,7 @@ The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belo
 
 **The evening list** stands at the top of Today, and also on Operations. It names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line, without Q1 lines or with nobody's status checked, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. On a day without games it names the next date with games.
 
-**The line radar** is a blue box that appears only when it has something to say: a game where your bookmaker's total or handicap is at least 1.5 points from the *market line*, the middle line of other bookmakers that you typed on [Inputs](#your-odds-the-winner-and-the-market-line). Both lines must have been typed, or confirmed, at most 10 minutes apart. It names both lines, the difference and the side it favours. From 3 points on it first asks you to check both lines, because a typing error is then more likely. It uses no model of ours and shows no grade, stake or EV. **How good is it?** In 12 seasons (2006–07 to 2017–18) such sides won 57.8% of 1,536 cases (95% range 54.9% to 60.7%), but only 55.4% of the 498 cases of 2015–18 (50.1% to 60.7%), and odds of 1.85 need 54.1%. The limit of 1.5 was chosen after looking at those data, the old lines had no times, and our own [Stage 16 study](HANDICAP_PROTOCOL.md) did not confirm the lower limit of 1 point. Expect about 14 cases a season at one bookmaker.
+**The line radar** is a blue box that appears only when it has something to say: a game where your bookmaker's total or handicap is at least 1.5 points from the *market line*, the middle line of other bookmakers that you typed on [Inputs](#your-odds-the-winner-and-the-market-line). When you typed none, the Pinnacle line of your last [fetch](#fetch-tonights-lines) stands in, and the box names it. Both lines must have been typed, or confirmed, at most 10 minutes apart. It names both lines, the difference and the side it favours. From 3 points on it first asks you to check both lines, because a typing error is then more likely. It uses no model of ours and shows no grade, stake or EV. **How good is it?** In 12 seasons (2006–07 to 2017–18) such sides won 57.8% of 1,536 cases (95% range 54.9% to 60.7%), but only 55.4% of the 498 cases of 2015–18 (50.1% to 60.7%), and odds of 1.85 need 54.1%. The limit of 1.5 was chosen after looking at those data, the old lines had no times, and our own [Stage 16 study](HANDICAP_PROTOCOL.md) did not confirm the lower limit of 1 point. Expect about 14 cases a season at one bookmaker.
 
 Five tabs follow:
 
@@ -242,6 +242,8 @@ Only one row reads: **Total, As recorded, Fresh, A+B**, chosen before any data c
 
 The figures in the table follow every import and only describe. Every other row is descriptive too, because reading many rows, or one row every day, would find edges by chance. The CLV of each priced line is in the expander under the table. [Closing line value](METHODOLOGY.md#closing-line-value)
 
+**By the bookmaker of your line** shows the same mean for each bookmaker at which your A and B lines were taken, once such a line is stored. It is a description. The closing line is Pinnacle's, so a bookmaker that differs more from Pinnacle shows larger moves both ways.
+
 Once the [automatic closing lines](#closing-lines-by-themselves) are on, only lines from the start date on count for the reading; the tab names that date. The other rows describe all lines.
 
 ![Closing line value on the Demo data](user-guide-assets/app-evaluation-clv.png)
@@ -259,6 +261,8 @@ The **Rare situations** tab records three rules by itself from what you typed be
 - **R1**: your total is at least 1.5 points from the market line; the side it favours at your odds.
 - **R2**: the same for the handicap.
 - **R3**: the winner at odds of 5.00 or more while our fair odds are 3.50 or less.
+
+For R1 and R2 the market line is the middle line that you typed, or else Pinnacle's from your last fetch before tipoff; the list of cases says which.
 
 The table shows the cases, how many won, how many needed to, the profit per unit and how far the closing line moved toward the side. Only that movement is read, at 50, 100, 150… cases with a closing line, with an interval wide enough for three tests. *Line moves the side's way* means that the whole interval is above zero; *Not shown* means that it is not. Without closing lines there are only counts. A rule never becomes a proposal by itself. [Protocol](RARE_SITUATIONS_PROTOCOL.md)
 
@@ -388,9 +392,26 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Capital** is your last confirmed balance with the results since then. **Left this week** is what remains of the weekly limit; every coupon you placed counts. Without a confirmed balance one button stands here, **Start with your balance**, which opens the form on the tab Portfolio.
 - **Bookmaker**: *No tax* or *12% tax*. The tax takes 12% of the stake, so odds of 1.85 are really 1.63. The page remembers your choice.
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
-- **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the filled form of the next tab.
+- **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the form of the next tab with its games, sides and lines.
 - **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones. When your side pays more than the other one, the bookmaker gives it less than half, so the pick starts below 50%: at 2.20 against 1.65 at 42.9%.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
+
+- **These prices are from 20:41** on a coupon means that the lines behind it are older than 10 minutes. Fetch them again on Inputs, or look at your bookmaker when you typed the line, before you bet.
+- **The stake and the payout of a proposed coupon stay empty** in the form. The odds change until you bet, so copy both from the bookmaker. *Lowest real odds worth taking* stands beside the real odds, so you can compare at once.
+
+**Your lines beside Pinnacle's** follows when you have [fetched the lines](#fetch-tonights-lines). For each of your lines of tonight it shows both lines with their odds, the gap in points, the side that Pinnacle favours, and the chance of that side against the chance it needs. Large gaps stand first.
+
+![My bets, your lines beside Pinnacle's, on the Demo data](user-guide-assets/app-bets-pinnacle.png)
+
+- **The gap compares chances, not bare lines.** 26.5 at 2.03 / 1.81 is nearly 26, so against 25.5 at even odds the gap is about 0.6 points and not 1.0.
+- **Usually it says:** *No line of yours is far enough from Pinnacle tonight. That is the normal case.* At even odds of 1.85 a gap must be about 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line, if half of it is real. The page asks for more, because the largest gaps are often errors.
+- **A large gap** says *check both first*. Look at both bookmakers, then press *I checked both*. Until then it cannot make a bet. Your check holds for the odds you looked at: after a new fetch the page asks again.
+- **Without your odds** a gap says *type your odds first*. It cannot make a bet either.
+- **A gap against one of tonight's picks lowers its chance.** The page never tells you to take Pinnacle's line, because you cannot bet there.
+- **A side without grade A or B** gets no stake, however large the gap.
+- *Not compared* names the lines that are missing and why. For lines you typed more than 10 minutes from the fetch, the page names these lines with their odds: look at your bookmaker and press *My typed lines still stand*, or type the new odds on Inputs. New odds for the same line count from the minute you save them, so fetch Pinnacle again after them. When your bookmaker no longer shows a line, take the new one on Inputs.
+
+**Two accounts.** With a further bookmaker switched on in Settings, a pick says where the same bet is worth more: *Superbet has over 224.5 at 1.93*. The line, the odds and the tax you set for each bookmaker count. It never changes which line is yours.
 
 **How the stake is decided** is folded. Inside:
 
@@ -400,7 +421,9 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 
 ![My bets with a confirmed edge, a fictional example of the Demo](user-guide-assets/app-bets-edge.png)
 
-**A second bookmaker (optional)**, in the folded part. Type the bookmaker's name once, then its line beside a pick. The page names the better line and saves it at once with the time; empty the field to remove it. The difference counts for the chance and the stake only when **both lines were typed at most 10 minutes apart**:
+- **Pinnacle**: how much of a gap to Pinnacle is taken for real, and a plain record of how the favoured sides ended. The record is a description; no rule reads it.
+
+**A second bookmaker (optional)**, in the folded part. Pinnacle comes with the fetch, so this is for any other one. Type the bookmaker's name once, then its line beside a pick. The page names the better line and saves it at once with the time; empty the field to remove it. The difference counts for the chance and the stake only when **both lines were typed at most 10 minutes apart**:
 
 - *My line is still 224.5* stores the present time for your own line. Press it after you have looked at your bookmaker again.
 - *Both are still right* does the same for both lines.
@@ -434,7 +457,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 
 ![My bets, the My coupons tab, on the Demo data](user-guide-assets/app-bets-coupons.png)
 
-**Arbitrage** is a calculator. The app does not search for such odds yet. Two bookmakers can disagree so much that a bet on each side earns the same whatever happens.
+**Arbitrage.** Two bookmakers can disagree so much that a bet on each side earns the same whatever happens. With a further bookmaker switched on in Settings, the tab first lists the **pairs between your bookmakers now**, best first, from the last fetch and from what you typed for the bookmaker of your typed lines. Only bookmakers where you can bet take part, never Pinnacle, and only prices at most 10 minutes apart. Usually there is none, and one sentence says so. A pair is often a price that is about to change, so look at both bookmakers first. Below is the calculator for the stakes:
 
 1. Type the market, and for each side the bookmaker, the decimal odds and whether 12% tax is taken from the stake. For a total also the line. Then how much you want to bet in all, or a fixed stake on one side.
 2. The page shows the sum of 1 divided by the odds (after tax). **Below 1 there is an arbitrage.** It shows both stakes, both payouts, and the profit after rounding, always the smaller of the two. *Lowest odds* says how far the other bookmaker may still fall. Without an arbitrage it says what the two bets would cost.
@@ -515,6 +538,24 @@ Odds are not entered per game. A new line is stored at the default odds on the S
 A blank cell keeps the value the journal holds. Q1 values are accepted only for games that have Q1 inputs (regular-season games at a home venue); the Q1 status says when a game has none. On an earlier date only the closing columns can be changed.
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
+
+#### Fetch tonight's lines
+
+One button at the top of each date brings the lines and the exact odds of the whole evening from your bookmaker and puts Pinnacle's beside them. It needs the free OddsPapi key of [Closing lines by themselves](#closing-lines-by-themselves), and the choice of your bookmaker in **Settings → Lines before the games**. Until you choose one, you type your lines by hand as before.
+
+1. **Fetch tonight's lines.** The empty fields of every listed game are filled: total, Q1 total, Q1 home, Q1 away, the handicap and the winner, each with its odds. Beside them stands where they came from, for example *Fortuna, 20:41*. Nothing is saved yet. A whole line stays whole.
+2. **Look at them,** game by game or in the table. A line that you type over a fetched one takes the fetched odds away with it: type your own.
+3. **Save these lines for all games.** One click saves them, and the page lists what it saved. Player statuses, *Absences checked* and flags stay as they are, game by game, and the evening list still asks for them. **Import now** stays your own click.
+
+![Inputs, the box with the fetched lines, on the Demo data](user-guide-assets/app-inputs-fetch.png)
+
+- **What you typed wins.** A field with a value is never filled over. If you bet at Betclic, which the source does not have, type your line there: it is stored as a typed line of Betclic.
+- **A saved line never moves by itself.** After a later fetch the page says *Total was 221.5, now 223.0*. **Use the new line** takes it, for that game only. A line that you saved after that fetch is not named. Take it only when you would bet at it now. If you took every new line until the start, your line would become the closing line and its closing line value would be about zero for a false reason.
+- **A game that is left out** is named with the reason: it has begun, no game of the source fits it with certainty, or your bookmaker has it suspended. A main line that is *closed for the moment* is left out too: the bookmaker is moving it, so fetch again a few minutes later. Games without any odds yet simply stay empty.
+- **A large gap to Pinnacle**, 3 points or more in the total or the handicap, asks you to check both before the radar counts it.
+- **What the bookmakers showed** is folded: the main line of every market side by side, with the time of the fetch. The odds change until you bet, so look at your bookmaker right before it.
+- **Requests.** The first click of a date costs one request for each bookmaker and one for the list of games, a later click one for each bookmaker: 3 and 2 with your bookmaker and Pinnacle, 4 and 3 with a further one. A second click within 3 minutes uses the stored answer. 50 requests of the month stay in reserve for the closing lines. The box says how many are left and for about how many evenings. Nothing is ever fetched by itself.
+- **A failure** is one sentence with the reason. Typing, saving and importing work as always.
 
 #### Your odds, the winner and the market line
 
@@ -636,7 +677,7 @@ Nobody can type closing lines at night, and without them no edge can ever be con
 
 1. Create a free account at <https://oddspapi.io>. The free plan has 250 requests a month.
 2. Save the key as the Windows user variable `ODDSPAPI_API_KEY`, as you did for BALLDONTLIE, and start the app again. The key is never shown, logged or stored by the program.
-3. On Operations, under Maintenance, run **Check Closing Line Source**. It looks at finished games with 3 requests of the month, writes nothing to the journal, and says in plain words what it found: games, teams, the total and Q1 markets and the bookmakers. For one example game it shows the planned start, the real start and the closing prices, so you can compare the total with another page. If it fails, it names the question that failed.
+3. On Operations, under Maintenance, run **Check Closing Line Source**. It looks at finished games with about 7 requests of the month, writes nothing to the journal, and says in plain words what it found: games, teams, the total and Q1 markets, and which bookmakers your plan allows: it asks each of them once. For one example game it shows the planned start, the real start and the closing prices, so you can compare the total with another page. If it fails, it names the question that failed.
 4. When the check has passed, open **Settings → Closing lines by themselves**, choose your own bookmaker if it is offered, and switch it on. Only bookmakers that the last check found are offered. Betclic is not covered by the source. That changes nothing for the reading, which always uses Pinnacle.
 
 From then on every Daily Update asks for games that tipped off in the last 7 days, have a priced line and no closing line yet, grades A and B first, oldest first. What counts is the last price of **Pinnacle** before the planned start, or before the real start if the game began earlier, never a live one. When it shows several lines, the one whose two odds are closest is taken. The line of your own bookmaker is stored beside it as a description. **A line you typed yourself always wins.** Any failure is only a warning: the forecasts are complete, and the next update tries again. The step stops at a reserve of 50 requests and says how many games are left. A normal month needs about one request per Daily Update.
@@ -645,7 +686,7 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 
 **Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 1 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** has six blocks:
+**Settings** has seven blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
@@ -653,6 +694,7 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 - **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
 - **My bets:** the weekly limit, 5% of the capital unless you change it (1 to 10%). It is kept with your coupons and applies at once.
 - **Closing lines by themselves:** the switch and your own bookmaker, see [above](#closing-lines-by-themselves).
+- **Lines before the games:** where your lines come from, typed by hand, Fortuna or Superbet; a further bookmaker if you have two accounts; the bookmaker of the lines you type, Betclic at the start; and which of them take 12% tax. Your lines come from one fixed bookmaker, never from the better of two for a pick: that would spoil every later reading. Only names that your plan allows are offered.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
 
@@ -665,22 +707,23 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 ## The daily routine
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
-   The evening list at the top of Today says what is still missing, now and after every step.
+   The evening list at the top of Today says what is still missing, now and after every step. In short: **Daily Update, fetch the lines, save them, player statuses, Import now, My bets, and a fresh look at the bookmaker right before a bet.**
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
-3. **Enter the lines and flags.** Inputs opens on today's games, game by game:
+3. **Fetch and save the lines.** On Inputs press [Fetch tonight's lines](#fetch-tonights-lines), look at them, and press *Save these lines for all games*. Without a bookmaker in Settings, type them in the next step.
+4. **Enter the player statuses, and what the fetch did not bring.** Inputs opens on today's games, game by game:
    1. News that holds for many games, such as a trade or a season-ending injury, goes once to [Roster changes](#roster-changes).
    2. Open the injury report with the link. Type each name in **Find a player** and set his status there, or for each team mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
-   3. Enter the total line and the Q1 lines of the game; a whole number becomes .5 by itself. If you want, open the optional odds and market lines.
+   3. Enter the total line and the Q1 lines of the game when they were not fetched; a whole number becomes .5 by itself. If you want, open the optional odds and market lines.
    4. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
 
    The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
-4. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
-5. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
-6. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
-7. **After tipoff, the closing lines.** With [the automatic step](#closing-lines-by-themselves) on there is nothing to do. Otherwise note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
-8. **If you bet**, open [My bets](#my-bets) before tipoff, and enter every coupon you place there. On Sunday confirm the balance.
-9. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
-10. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
+5. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
+6. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
+7. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
+8. **If you bet**, open [My bets](#my-bets) before tipoff. When its prices are older than 10 minutes, fetch the lines again. Look at the bookmaker right before you bet, and compare the real odds with the lowest ones worth taking. Enter every coupon you place there. On Sunday confirm the balance.
+9. **After tipoff, the closing lines.** With [the automatic step](#closing-lines-by-themselves) on there is nothing to do. Otherwise note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
+10. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
+11. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 
 ## Operations and confirmations
 
@@ -697,7 +740,7 @@ Three of the one-click operations, as their help says:
 
 - **Backup Database** saves a verified copy of the journal, the models, your inputs in `data/inputs`, your coupons in `data/bets`, the player forecasts and lines in `data/matchups`, and your odds, market lines, marks and roster changes in `data/market`, with a SHA-256 checksum of every file in `receipt.json`, in a new folder under `data/backups`. It does not copy the API cache or the box scores. If a registered model file is missing or damaged, the run ends with Review and names it. [Backups and recovery](MAINTENANCE_GUIDE.md#7-backups-and-recovery)
 - **Check API Key** only checks that `BALLDONTLIE_API_KEY` is set. It sends no request, so a wrong or expired key shows up only in the next operation that calls the API.
-- **Check Closing Line Source** asks OddsPapi with 3 requests of the month whether it has what the program needs. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
+- **Check Closing Line Source** asks OddsPapi with about 7 requests of the month whether it has what the program needs and which bookmakers your plan allows. It writes nothing to the journal. [Closing lines by themselves](#closing-lines-by-themselves)
 
 The steps ask for:
 
@@ -793,6 +836,10 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | A line was saved with .5 although you typed a whole number | Your own bookmaker's lines get .5 by themselves | Type the decimal for a real whole line: 221.0 |
 | A game has odds but no EV at your odds | They were typed for another line than the priced one | Look at the odds again on Inputs for the present line, then Save |
 | Settings says that *the stored bookmaker was not found by the last check* | The source does not list this name, so it is not asked for. The closing lines of Pinnacle are not affected | Choose a bookmaker from the list, or None, and save |
+| *Lines before the games* offers only *Typed by hand* | The plan was not tested yet, or it allows none of the bookmakers | Run Check Closing Line Source on Operations, then look again |
+| *The lines were not all fetched* on Inputs | The reason stands there: no answer, no key, no requests left, or the plan does not allow the bookmaker | Type the lines, or try again later. Everything else works |
+| My bets says *Your bookmaker no longer shows this line* | At the last fetch your bookmaker had another line | On Inputs press *Use the new line* if you would bet at it, then Import now |
+| My bets says *You saved another line on Inputs: import it first* | The journal still holds the earlier line | Press Import now |
 | *Fetch closing lines in Daily Update* cannot be switched on | The check of the source has not passed yet | Run Check Closing Line Source on Operations |
 | The evening list says that closing lines could not be fetched | The source did not answer, the key is missing or the requests of the month are used up | Read the reason there. The next Daily Update tries again within 7 days; you can also type the lines |
 | Two saves: *… changed in another tab* for odds or a roster change | The same value was saved in another tab after this page opened. Nothing was overwritten | Reload the page and save again |

@@ -12,12 +12,21 @@ from datetime import UTC, date, datetime
 from math import log
 from pathlib import Path
 
-from . import app_inputs, game_notes, market_store, market_values, roster
+from . import (
+    app_inputs,
+    game_notes,
+    market_store,
+    market_values,
+    odds_source,
+    pregame,
+    pregame_store,
+    roster,
+)
 from .closing_lines import MANUAL_SOURCE, reading_interval
 from .current_data import INACTIVE_STATES, utc_datetime
 from .forecast_ledger import LedgerSnapshot, read_snapshot, utc_text, write_csv
 from .game_notes import CHECK, CLEAN, Side
-from .market_store import CLOSE, FACTS, IDENTITY, OTHER, OWN, Entry
+from .market_store import CHECKED, CLOSE, FACTS, IDENTITY, OTHER, OWN, Entry
 from .market_values import FULL, HANDICAP, LOSS, PUSH, WIN, WINNER, Values
 from .player_status import SIDES, WITHDRAWN
 from .v41_market import _poland
@@ -37,12 +46,14 @@ ROWS = (("EV above 0", 0.0), ("EV of at least 10%", GOOD_EV))
 ALL = "All"
 VERSIONS = (ALL, CLEAN, CHECK)
 OPEN, UNCHECKED = "Open", "Not checked"
+TYPED_LINE = "typed"
 SMALL = 1e-9
 
 CASES_FILE = "rare_cases.csv"
 CASES_COLUMNS = (
     "rule", *IDENTITY, "matchup", "tipoff_pl", "side", "my_line", "market_line", "gap", "odds", "default_odds",
     "fair_odds", "state", "result", "profit", "closing", "movement", "closing_first_at_utc", "closing_source",
+    "market_source",
 )
 SUMMARY_FILE = "rare_evaluation.csv"
 SUMMARY_COLUMNS = (
@@ -80,6 +91,7 @@ class Case:
     result: str | None = None
     closings: tuple[tuple[datetime, float, str], ...] = ()  # When a movement was known, the movement and its source.
     closing: float | None = None
+    market_source: str = ""  # Of the market line of R1 and R2: typed, or Pinnacle since the change of 2026-12-30.
 
     @property
     def profit(self) -> float | None:
@@ -132,6 +144,7 @@ class Known:
     entries: Sequence[Entry]
     odds: float  # The default odds of today, for a case without typed ones and without a line in the journal.
     now: datetime
+    offers: Sequence[pregame.Offer] = ()  # What the bookmakers showed at every fetch before the games.
     finals: dict[str, dict] = field(default_factory=dict)
     forecasts: dict[str, list[dict]] = field(default_factory=dict)
     by_game: dict[str, list[Entry]] = field(default_factory=dict)
@@ -142,7 +155,7 @@ class Known:
             if row.get("variant") == "ensemble":
                 self.forecasts.setdefault(row["fixture_id"], []).append(row)
         for entry in self.entries:
-            if entry.kind in (OWN, OTHER, CLOSE, FACTS):
+            if entry.kind in (OWN, OTHER, CLOSE, FACTS, CHECKED):
                 self.by_game.setdefault("|".join(entry.key.split("|")[:4]), []).append(entry)
 
 
@@ -224,10 +237,12 @@ def _line_case(known: Known, rule: str, game: Mapping, tipoff: datetime, score: 
                           market_values.movement(market, gap.side, gap.mine, row["line"]))
     moved = closings[-1][1] if closings else None
     first = gap.side == market_values.SIDES[market][0]
+    source = odds_source.REFERENCE_NAME if gap.source else TYPED_LINE
     return Case(rule, game, tipoff, gap.side, typed or usual_odds(known, game, tipoff), typed is None, gap.mine, gap.line,
                 checked=not gap.unchecked,
                 result=market_values.settle(market, gap.side, gap.mine, *score) if score else None, closings=closings,
-                closing=None if moved is None else gap.mine + (moved if first == (market == FULL) else -moved))
+                closing=None if moved is None else gap.mine + (moved if first == (market == FULL) else -moved),
+                market_source=source)
 
 
 def _long_shot(known: Known, game: Mapping, tipoff: datetime, score: tuple[int, int] | None, values: Values) -> Case | None:
@@ -258,8 +273,9 @@ def cases(known: Known) -> list[Case]:
     for game, tipoff, score in games_of(known):
         if tipoff > known.now:
             continue
-        values = market_values.read_values(market_values.before(
-            known.by_game[market_store.game_key(game)], tipoff))
+        entries = known.by_game[market_store.game_key(game)]
+        values = pregame.with_reference(market_values.read_values(market_values.before(entries, tipoff)), known.offers, game,
+                                        entries, tipoff)
         found += [_line_case(known, rule, game, tipoff, score, values) for rule in (R1, R2)]
         found.append(_long_shot(known, game, tipoff, score, values))
     return [case for case in found if case is not None]
@@ -315,7 +331,7 @@ def case_rows(found: Sequence[Case]) -> list[dict]:
         "state": UNCHECKED if not case.checked else OPEN if case.result is None else "Settled",
         "result": case.result, "profit": case.profit, "closing": case.closing, "movement": case.movement,
         "closing_first_at_utc": utc_text(case.closings[0][0]) if case.closings else None,
-        "closing_source": case.closings[-1][2] if case.closings else None,
+        "closing_source": case.closings[-1][2] if case.closings else None, "market_source": case.market_source or None,
     } for case in found]
     return sorted(rows, key=lambda row: (row["game_date"], row["fixture_id"], row["rule"]), reverse=True)
 
@@ -439,9 +455,11 @@ def write_views(data_dir: Path, output: Path, *, now: datetime | None = None) ->
     """Write the four exports. It never raises: a failure is one sentence under ``rare_error``."""
     moment = now or datetime.now(UTC)
     try:
-        entries = market_store.read(market_store.store_path(data_dir))
+        path = market_store.store_path(data_dir)
+        entries = market_store.read(path)
         snapshot = read_snapshot(output / "forecast_ledger.sqlite3", now=moment) if entries else LedgerSnapshot([], [], [], [])
-        known = Known(snapshot, entries, app_inputs.default_odds(data_dir)["full"], moment)
+        known = Known(snapshot, entries, app_inputs.default_odds(data_dir)["full"], moment,
+                      pregame.offers(pregame_store.read(path)))
         found, games = cases(known), winner_games(known)
         write_csv(output / CASES_FILE, CASES_COLUMNS, case_rows(found))
         write_csv(output / SUMMARY_FILE, SUMMARY_COLUMNS, summary_rows(found, moment))

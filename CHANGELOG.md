@@ -1,5 +1,18 @@
 # Changelog
 
+## v5.9.0: The lines of the evening with one click
+
+- **Fetch tonight's lines,** a button on Inputs: the total, the Q1 lines, the handicap and the winner of every game from your bookmaker, Fortuna or Superbet, with exact odds, and Pinnacle's beside them. It fills only empty fields. *Save these lines for all games* saves them in one step and touches no player status and no flag. Typing works as before, and what you typed always wins.
+- **A saved line never moves by itself.** After a later fetch the page says "was 221.5, now 223.0" and offers *Use the new line* for each game.
+- **Settings: Lines before the games.** One bookmaker for your lines, a further one if you have two accounts, the bookmaker of typed lines, and who takes the tax. Start value: typed by hand.
+- **Beside Pinnacle,** a new table on My bets: the gap in points between the chances of the two bookmakers, not between bare lines. Usually it says that no line is far enough. It needs your own odds beside the line. A large gap must be checked first, and prices older than 10 minutes ask for a new fetch. [Method and simulation](docs/METHODOLOGY.md#real-chance)
+- **A proposed coupon no longer fills the stake and the payout.** Copy them from the bookmaker; the page shows the lowest odds that are still worth taking.
+- **Two accounts:** where the same bet is better at your other bookmaker, and a list of real arbitrage pairs between them. Pinnacle never takes part.
+- **Closing line value by the bookmaker of your line** on Evaluation, as a description. The readings keep their rules.
+- **Radar and rare situations:** Pinnacle's line stands in when you typed no market line. [Dated change](docs/RARE_SITUATIONS_PROTOCOL.md)
+- **Fix:** a bookmaker that your plan refuses no longer stops the closing lines. The check asks each bookmaker once, and Settings offers only those that are allowed. Run *Check Closing Line Source* once after the update.
+- The same line gives the same forecast, price and grade as in v5.8.0, whether it was typed or fetched. Fetched lines are kept in `data/market/market.sqlite3`, append-only and in 9 Backup Database. Older versions leave them alone.
+
 ## v5.8.0: Season in View, why this forecast, and the week in review
 
 - **New page: Season in View.** Once per NBA date Daily Update plays the rest of the season 10,000 times: expected record with an 80% range, place, and the chances of the top 6, the play-in, the playoffs, the conference title and the title. A chart over time, tonight's games that matter most for a team, and after the season the saved chances against what happened. Injuries are not in it.

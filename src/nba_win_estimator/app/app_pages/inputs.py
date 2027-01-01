@@ -15,10 +15,11 @@ from collections.abc import Mapping
 import pandas as pd
 import streamlit as st
 
-from nba_win_estimator import app_inputs, market_values, player_status, roster
+from nba_win_estimator import app_inputs, market_values, player_status, pregame, roster
 from nba_win_estimator.app import (
     evening,
     extra_inputs,
+    fetch_box,
     finder,
     input_rows,
     input_wizard,
@@ -46,8 +47,9 @@ ROSTER = "Roster changes"
 ARCHIVE_DATE, WANTED_DATE = "inputs_archive_date", "inputs_archive_wanted"
 
 
-def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
-    """The fixtures of one date in tipoff order, and the editor table: saved values, then what the journal holds."""
+def _rows(day: str, saved_rows: dict, fills: Mapping[str, pregame.Fill]) -> tuple[list[dict], pd.DataFrame, pd.DataFrame]:
+    """The fixtures of one date in tipoff order, and the editor table: saved values, then what the journal holds. The table
+    comes twice: as it is saved, and with fetched values in its empty cells."""
     identities, table = [], []
     for fixture in input_wizard.games_of(fixtures, day):
         identifier = fixture["fixture_id"]
@@ -96,7 +98,12 @@ def _rows(day: str, saved_rows: dict) -> tuple[list[dict], pd.DataFrame]:
         frame[EDITABLE[name]] = pd.to_numeric(frame[EDITABLE[name]], errors="coerce")
     for name in OWN_LINES:
         frame[EDITABLE[name]] = frame[EDITABLE[name]].astype("string")
-    return identities, frame
+    start = frame.copy()
+    for identifier, fill in fills.items():
+        for name, value in extra_inputs.filled(fill).items():
+            if name in OWN_LINES and identifier in start.index:
+                start.loc[identifier, EDITABLE[name]] = market_values.shown_line(value)
+    return identities, frame, start
 
 
 def _tipoff(fixture: Mapping):
@@ -184,9 +191,15 @@ def _submitted(identities: list[dict], edited: pd.DataFrame, players: dict[tuple
     return rows
 
 
-def _table(day: str, saved_rows: dict) -> None:
-    identities, frame = _rows(day, saved_rows)
+def _table(day: str, saved_rows: dict, fills: Mapping[str, pregame.Fill]) -> None:
     version = st.session_state.setdefault(f"inputs_version_{day}", 0)
+    if fills and _edited(day, version) and st.session_state.get(f"inputs_filled_{day}") != version:
+        # Another table would drop what was typed into this one. The fetched values come after it is saved.
+        st.caption("The fetched lines fill the empty cells as soon as you have saved what you typed here.")
+        fills = {}
+    if fills:
+        st.session_state[f"inputs_filled_{day}"] = version
+    identities, frame, start = _rows(day, saved_rows, fills)
     key = f"inputs_{day}_{version}"
     config = {
         EDITABLE["line"]: st.column_config.TextColumn(help=f"Full-game total points line. {extra_inputs.HALF_HELP}"),
@@ -215,7 +228,7 @@ def _table(day: str, saved_rows: dict) -> None:
     locked = list(READ_ONLY) if listed else [*READ_ONLY, *(EDITABLE[name] for name in PRICED), *CHECKS.values()]
     if not listed:
         st.caption("This date is listed for closing lines only: its lines and flags can no longer be changed.")
-    edited = st.data_editor(frame, key=key, hide_index=True, num_rows="fixed", width="stretch",
+    edited = st.data_editor(start, key=key, hide_index=True, num_rows="fixed", width="stretch",
                             column_config=config, disabled=True if not state.writable else locked)
     if halved := _halved(identities, edited):
         st.caption(f"Will be saved: {'; '.join(halved)}.")
@@ -229,7 +242,10 @@ def _table(day: str, saved_rows: dict) -> None:
     touched: set[str] = set()
     opens = extra_inputs.switch(current, market_entries, state, f"table_{day}", moment)
     if opens:
-        extras, touched = extra_inputs.table(games, entries, key=extra_key, enabled=state.writable)
+        extras, touched = extra_inputs.table(games, entries, key=extra_key, enabled=state.writable, fills=fills)
+    touched |= set(fills)
+    if fills:
+        st.caption(f":material/cloud_download: Filled from {next(iter(fills.values())).offer.label}, not saved yet.")
     players = _players(identities, player_rows.listed(changes))
     statuses: dict[tuple[str, str, str], str] = {}
     if players:
@@ -278,8 +294,8 @@ def _table(day: str, saved_rows: dict) -> None:
     unsaved = _edited(day, version)
     with st.container(horizontal=True):
         save = st.button("Save", key=f"save_{day}", type="primary", icon=":material/save:",
-                         disabled=not state.writable or not (unsaved or again))
-        start = st.button("Import now", key=f"import_{day}", icon=":material/upload:",
+                         disabled=not state.writable or not (unsaved or again or fills))
+        import_now = st.button("Import now", key=f"import_{day}", icon=":material/upload:",
                           disabled=not state.writable or unsaved,
                           help="Save the changes first." if unsaved else
                           "Runs Import Market Lines, then Import Q1 Inputs, for every saved date.")
@@ -290,7 +306,7 @@ def _table(day: str, saved_rows: dict) -> None:
         rows = [*(others if chosen == "saved" else typed.values()), *(present_rows[name] for name in sorted(again))]
         dropped = set(conflict) if chosen == "saved" else set()
         try:
-            built = _extras(identities, present_rows, {row["fixture_id"] for row in rows} | touched - dropped, extras, entries)
+            built = _extras(identities, present_rows, {row["fixture_id"] for row in rows} | touched - dropped, extras, entries, fills)
             if rows:
                 app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures,
                                       opened={**opened, **{name: present[name] for name in conflict}}, now=moment)
@@ -301,6 +317,8 @@ def _table(day: str, saved_rows: dict) -> None:
         else:
             st.session_state[f"inputs_version_{day}"] = version + 1
             st.session_state["inputs_problem"] = extra_inputs.store(current, built, moment)
+            for identifier in fills:
+                fetch_box.forget(day, identifier)
             if saved_games := {row["fixture_id"] for row in rows} | touched - dropped:
                 count = len(saved_games)
                 st.session_state["inputs_notice"] = " ".join((
@@ -308,7 +326,7 @@ def _table(day: str, saved_rows: dict) -> None:
                         " Press Import now to record them in the journal." if rows else ""),
                     *(f"{text}." for one in built for text in one.told)))
             st.rerun()
-    if start:
+    if import_now:
         problems = ui.start_job(current, [runs.Step("market"), runs.Step("q1")], "Import now")
         if problems:
             ui.errors_box("Import now did not start", problems)
@@ -329,7 +347,7 @@ def _halved(identities: list[dict], edited: pd.DataFrame) -> list[str]:
 
 
 def _extras(identities: list[dict], rows: Mapping[str, dict], chosen: set[str], extras: Mapping[str, dict],
-            entries) -> list[extra_inputs.Built]:
+            entries, fills: Mapping[str, pregame.Fill]) -> list[extra_inputs.Built]:
     """What the save adds beside the lines: odds, winner, handicap and market line of the games that are saved."""
     built, errors = [], []
     for identity in identities:
@@ -339,7 +357,7 @@ def _extras(identities: list[dict], rows: Mapping[str, dict], chosen: set[str], 
         lines = {market: number(rows[identifier].get(name)) for market, name in extra_inputs.ROW_OF.items()}
         try:
             built.append(extra_inputs.build(extra_inputs.entries_of(entries, fixture), fixture, lines, extras.get(identifier),
-                                            now=moment))
+                                            now=moment, fill=fills.get(identifier), hand=pregame.typed_origin(market_entries)))
         except app_inputs.InputError as error:
             errors += [f"{identity['_standing']['game']}: {text}" for text in error.errors]
     if errors:
@@ -354,17 +372,43 @@ def _date(day: str, *, find: bool = True) -> None:
     except ValueError as error:
         st.error(f"The saved inputs of {day} could not be read: {error}")
         saved_rows = {}
+    lines = fetch_box.Lines(day, ())
     if find:
         games = input_wizard.games_of(fixtures, day)
+        row_of = lambda game: input_wizard.saved_of(saved_rows, game)  # noqa: E731
+        lines = fetch_box.read(current, day, games, row_of, _stored_lines, _open_markets, market_entries, moment)
+        fetch_box.box(current, state, lines, market_entries, fixtures, row_of, _unsaved(day), lambda: _redraw(day), moment)
         finder.box(current, state, day, games, {game["fixture_id"]: input_wizard.saved_of(saved_rows, game) for game in games},
                    player_rows.listed(changes), changes, fixtures, moment)
     mode = st.radio("Entry", MODES, horizontal=True, key=f"inputs_mode_{day}", label_visibility="collapsed",
                     persist_state="page")
     if mode == MODES[0]:
         input_wizard.render(input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds,
-                                                 issues, moment, stored, market_entries))
+                                                 issues, moment, stored, market_entries, lines.fills))
     else:
-        _table(day, saved_rows)
+        _table(day, saved_rows, lines.fills)
+
+
+def _stored_lines(fixture: Mapping) -> dict[str, float | None]:
+    """My lines that the journal holds for a game."""
+    held = stored(fixture)
+    line = input_rows.market_row(fixtures.market.get(fixture["fixture_id"]), held)
+    inputs = input_rows.q1_row(fixtures.q1.get(fixture["fixture_id"]), held)
+    return {market_values.FULL: number((line or {}).get("stored_line")),
+            **{market: number((inputs or {}).get(f"stored_{market.removeprefix('q1_')}_line")) for market in market_values.Q1}}
+
+
+def _open_markets(fixture: Mapping) -> list[str]:
+    """The markets whose lines can still be typed for a game."""
+    listed = {market_values.FULL: fixture["fixture_id"] in fixtures.market,
+              **dict.fromkeys(market_values.Q1, fixture["fixture_id"] in fixtures.q1)}
+    return [market for market in market_values.MARKETS if listed.get(market, True)]
+
+
+def _redraw(day: str) -> None:
+    """Open the fields of a date anew from what is saved, in both modes."""
+    input_wizard.discard(day)
+    st.session_state[f"inputs_version_{day}"] = st.session_state.get(f"inputs_version_{day}", 0) + 1
 
 
 def _edited(day: str, version: int) -> bool:
@@ -379,8 +423,7 @@ def _unsaved(day: str) -> bool:
 
 
 def _discard(day: str, wanted: str) -> None:
-    input_wizard.discard(day)
-    st.session_state[f"inputs_version_{day}"] = st.session_state.get(f"inputs_version_{day}", 0) + 1
+    _redraw(day)
     st.session_state[ARCHIVE_DATE] = wanted
 
 

@@ -131,8 +131,12 @@ def _change(entries: Iterable[Entry], kind: str, name: str, body: Mapping) -> Ch
 
 
 def own_change(entries: Iterable[Entry], game: Mapping, market: str, line: float | None, first: float | None,
-               second: float | None) -> Change | None:
-    """My bookmaker's line and odds of one market; None when nothing changed. Empty fields withdraw what was there."""
+               second: float | None, origin: Mapping[str, str] | None = None) -> Change | None:
+    """My bookmaker's line and odds of one market; None when nothing changed. Empty fields withdraw what was there.
+
+    ``origin`` says where the values came from and at which bookmaker, and for a fetched line when it was fetched. The same
+    values keep the origin they were first saved with, unless a fetch brought them again.
+    """
     label = NAMES[market]
     sides = ("over", "under") if SIDES[market][0] == "OVER" else ("home", "away")
     first, second = (check_odds(value, f"{label}, {side} odds") for value, side in zip((first, second), sides, strict=True))
@@ -141,9 +145,13 @@ def own_change(entries: Iterable[Entry], game: Mapping, market: str, line: float
             raise MarketError(f"{label}: enter the line of these odds")
         line = None if line is None else check_line(line, market)
     body = {**_identity(game, market), "line": line, "first": first, "second": second}
-    if line is None and first is None and second is None and market_store.latest(entries, OWN).get(key(game, market)) is None:
+    held = market_store.latest(entries, OWN).get(key(game, market))
+    if held is None and line is None and first is None and second is None:
         return None
-    return _change(entries, OWN, key(game, market), body)
+    if held is not None and all(held.body[name] == body[name] for name in ("line", "first", "second")) \
+            and "at_utc" not in (origin or {}):
+        return None
+    return _change(entries, OWN, key(game, market), {**body, **(origin or {})})
 
 
 def other_change(entries: Iterable[Entry], game: Mapping, market: str, line: float | None, books: int | None,
@@ -203,8 +211,12 @@ class Own:
     line: float | None
     first: float | None
     second: float | None
-    line_at: datetime
+    line_at: datetime  # When I typed the line, or when it was fetched.
     revision: int
+    source: str = ""  # MANUAL, or the source of a fetched line; empty before v5.9.0.
+    book: str = ""  # The bookmaker: its name when I typed the line, its name at the source when it was fetched.
+    odds_at: datetime | None = None  # When the line got its present odds: a new price for the same line has its own time.
+    saved_at: datetime | None = None  # When the line was saved, also a fetched one.
 
     def odds(self, side: str) -> float | None:
         return self.first if side == SIDES[self.market][0] else self.second
@@ -220,6 +232,7 @@ class Other:
     checked: bool
     line_at: datetime
     revision: int
+    source: str = ""  # Empty: typed by hand.
 
 
 def before(entries: Iterable[Entry], moment: datetime | None) -> list[Entry]:
@@ -240,6 +253,7 @@ def read_values(entries: Iterable[Entry]) -> Values:
     """Every typed line and pair of odds in its newest revision."""
     found = Values()
     since: dict[tuple[str, str], tuple[object, datetime]] = {}
+    priced: dict[str, tuple[object, datetime]] = {}
     for entry in entries:
         if entry.kind not in (OWN, OTHER):
             continue
@@ -250,7 +264,13 @@ def read_values(entries: Iterable[Entry]) -> Values:
             since[slot] = mark, entry.recorded_at
         at = since[slot][1]
         if entry.kind == OWN:
-            found.own[entry.key] = Own(body["market"], body["line"], body["first"], body["second"], at, entry.revision)
+            if body.get("at_utc"):  # The time that counts for a fetched line is the time of fetching.
+                at = min(entry.recorded_at, utc_datetime(body["at_utc"]))
+            odds = (*mark, body["first"], body["second"])
+            if entry.key not in priced or priced[entry.key][0] != odds:
+                priced[entry.key] = odds, at if body.get("at_utc") else entry.recorded_at
+            found.own[entry.key] = Own(body["market"], body["line"], body["first"], body["second"], at, entry.revision,
+                                       body.get("source", ""), body.get("book", ""), priced[entry.key][1], since[slot][1])
         elif body["line"] is None:
             found.other.pop(entry.key, None)
         else:
@@ -270,6 +290,7 @@ class Gap:
     books: int | None
     together: bool
     checked: bool
+    source: str = ""  # Where the market line came from; empty: typed by hand.
 
     @property
     def size(self) -> float:
@@ -295,7 +316,8 @@ def gap_of(own: Own | None, other: Other | None) -> Gap | None:
         return None
     times = [own.line_at] + ([other.own_at] if other.own_at and other.own_line == own.line else [])
     together = any(abs(other.line_at - at) <= TOGETHER for at in times)
-    return Gap(own.market, own.line, other.line, other.books, together, other.checked and other.own_line == own.line)
+    return Gap(own.market, own.line, other.line, other.books, together, other.checked and other.own_line == own.line,
+               other.source)
 
 
 @dataclass(frozen=True, slots=True)

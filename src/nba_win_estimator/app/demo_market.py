@@ -10,10 +10,21 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .. import market_store, market_values, rare, roster, season_players
+from .. import (
+    market_store,
+    market_values,
+    odds_source,
+    odds_step,
+    pregame,
+    pregame_store,
+    rare,
+    roster,
+    season_players,
+)
 from ..forecast_ledger import utc_text, write_csv
-from ..market_store import FACTS, OTHER, OWN, ROSTER, Change, Entry
+from ..market_store import FACTS, OTHER, OWN, ROSTER, SETTING, SOURCE, Change, Entry
 from ..market_values import FULL, HANDICAP, WINNER
+from ..pregame_store import FETCH, LINES, Row
 from . import demo_players
 
 SEED = 21
@@ -27,6 +38,26 @@ MINE = {
     "SYNTH-04": {FULL: (216.5, 1.90, 1.90), HANDICAP: (1.5, 1.88, 1.92), WINNER: (None, 2.05, 1.80)},
 }
 MARKET = {"SYNTH-03": {FULL: (227.5, 9)}, "SYNTH-04": {HANDICAP: (-0.5, 11)}}
+# Tonight at the button "Fetch tonight's lines": invented lines and odds of three bookmakers, by market. The first is mine.
+BOOKS = ("efortuna.pl", "superbet.pl", odds_source.REFERENCE)
+FETCHED = {
+    "SYNTH-03": {
+        FULL: ((225.5, 1.87, 1.93), (225.5, 1.86, 1.90), (226.5, 1.94, 1.92)),
+        "q1_total": ((55.5, 1.86, 1.86), (55.5, 1.84, 1.86), (55.5, 1.90, 1.88)),
+        "q1_home": ((30.5, 1.88, 1.84), (30.5, 1.85, 1.83), (30.5, 1.90, 1.90)),
+        "q1_away": ((26.5, 2.03, 1.81), (26.5, 1.98, 1.80), (25.5, 1.91, 1.91)),
+        HANDICAP: ((-4.5, 1.90, 1.90), (-4.5, 1.88, 1.90), (-4.5, 1.93, 1.93)),
+        WINNER: ((None, 1.52, 2.55), (None, 1.50, 2.60), (None, 1.56, 2.58))},
+    "SYNTH-04": {
+        FULL: ((216.5, 1.90, 1.90), (215.5, 1.86, 1.90), (217.5, 1.93, 1.93)),
+        "q1_total": ((54.5, 1.87, 1.87), (54.5, 1.90, 1.82), (54.5, 1.89, 1.91)),
+        "q1_home": ((27.5, 1.85, 1.87), (27.5, 1.90, 1.82), (28.5, 1.93, 1.89)),
+        "q1_away": ((26.5, 1.88, 1.84), (26.5, 1.86, 1.84), (26.5, 1.92, 1.88)),
+        HANDICAP: ((1.5, 1.88, 1.92), (1.5, 1.88, 1.90), (1.5, 1.94, 1.92)),
+        WINNER: ((None, 2.05, 1.80), (None, 2.28, 1.64), (None, 2.10, 1.80))},
+}
+SAVED = {"SYNTH-03": {"q1_total": (55.5, 1.86, 1.86), "q1_home": (29.5, 1.86, 1.86), "q1_away": (26.5, 2.01, 1.82)},
+         "SYNTH-04": {"q1_total": (54.5, 1.87, 1.87), "q1_home": (27.5, 1.85, 1.87), "q1_away": (26.5, 1.88, 1.84)}}
 
 
 def players(teams: Iterable[str], through: str) -> list[dict]:
@@ -45,7 +76,7 @@ def players(teams: Iterable[str], through: str) -> list[dict]:
 
 
 def entries(games: Sequence[Mapping], now: datetime) -> list[Entry]:
-    """The file of typed values, saved in the hours before ``now``."""
+    """The file of typed and saved values, from the hours before ``now``."""
     found: list[Entry] = []
 
     def save(change: Change | None, moment: datetime) -> None:
@@ -60,6 +91,17 @@ def entries(games: Sequence[Mapping], now: datetime) -> list[Entry]:
             "sides": {side: {"games": SEASON_GAMES, "since": "2025-12-28", "left": [],
                              "joined": [demo_players.name(*STARS[team][0].split("-"))] if (team := game[f"{side}_team_id"]) in STARS
                              else []} for side in ("home", "away")}}), now - timedelta(minutes=30))
+    save(Change(SOURCE, odds_step.CHECKED, {
+        "passed": True, "at_utc": utc_text(now - timedelta(days=9)), "lines": ["Fictional check for the Demo"], "markets": {},
+        "books": list(BOOKS[:2]), "plan": dict.fromkeys(BOOKS, odds_step.ALLOWED) | {"sts.pl": odds_step.REFUSED}, "calls": 7}),
+        now - timedelta(days=9))
+    for name, value in ((pregame.BOOK, BOOKS[0]), (pregame.FURTHER, BOOKS[1])):
+        save(Change(SETTING, name, {"value": value}), now - timedelta(days=9))
+    for game in games:
+        at = now - timedelta(minutes=50)
+        for market, (line, first, second) in SAVED[game["fixture_id"]].items():
+            save(market_values.own_change(found, game, market, line, first, second,
+                                          {"source": odds_source.SOURCE, "book": BOOKS[0], "at_utc": market_store.text(at)}), at)
     for game in games:
         typed = now - timedelta(minutes=12)
         for market, (line, first, second) in MINE[game["fixture_id"]].items():
@@ -67,7 +109,22 @@ def entries(games: Sequence[Mapping], now: datetime) -> list[Entry]:
         for market, (line, books) in MARKET[game["fixture_id"]].items():
             save(market_values.other_change(found, game, market, line, books, MINE[game["fixture_id"]][market][0], typed,
                                             now=typed + timedelta(minutes=2)), typed + timedelta(minutes=2))
-    assert {entry.kind for entry in found} == {ROSTER, FACTS, OWN, OTHER}
+    assert {entry.kind for entry in found} == {ROSTER, FACTS, OWN, OTHER, SOURCE, SETTING}
+    return found
+
+
+def fetched(games: Sequence[Mapping], now: datetime) -> list[Row]:
+    """Two fetches of the evening, 50 and 4 minutes ago. At the second one my bookmaker has moved a line of the first game."""
+    found = []
+    for minutes in (50, 4):
+        at = now - timedelta(minutes=minutes)
+        for place, book in enumerate(BOOKS):
+            for game in games:
+                lines = {market: [[*prices[place], 1, 6 + place]] for market, prices in FETCHED[game["fixture_id"]].items()}
+                if minutes == 50 and place == 0:
+                    lines |= {market: [[*prices, 1, 9]] for market, prices in SAVED[game["fixture_id"]].items()}
+                found.append(Row(LINES, str(game["game_date"]), at, book, market_store.game_key(game), lines))
+            found.append(Row(FETCH, str(game["game_date"]), at, book, "", {"games": len(games), "problem": ""}))
     return found
 
 
@@ -114,7 +171,10 @@ def _records(finished: Sequence[Mapping]) -> tuple[list[rare.WinnerGame], list[r
 def write(data_dir: Path, output: Path, *, teams: Sequence[str], tonight: Sequence[Mapping], finished: Sequence[Mapping],
           now: datetime) -> None:
     """The Demo's market file and the exports that belong to it. An existing file is never replaced."""
-    market_store.create(market_store.store_path(data_dir), entries(tonight, now))
+    path = market_store.store_path(data_dir)
+    if not path.exists():
+        market_store.create(path, entries(tonight, now))
+        pregame_store.save(path, fetched(tonight, now))
     write_csv(output / season_players.PLAYERS_FILE, season_players.PLAYERS_COLUMNS, players(teams, "2026-01-16"))
     write_csv(output / season_players.AHEAD_FILE, season_players.AHEAD_COLUMNS, [
         {"game_date": day, "games": count, "as_of_utc": utc_text(now)} for day, count in AHEAD])

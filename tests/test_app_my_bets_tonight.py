@@ -5,9 +5,10 @@ from datetime import date, timedelta
 import pytest
 from bets_world import at
 from chance_world import poland, season
+from pregame_world import FORTUNA, PIN, SUPERBET, ready
 from test_app_my_bets_page import MAIN, SUN, Page, button, fine, page, texts, widget
 
-from nba_win_estimator import bets_store, market_store, market_values
+from nba_win_estimator import bets_store, market_store, market_values, pregame_store
 from nba_win_estimator.app import coupons, portfolio, proposal, runs
 from nba_win_estimator.app.demo import write_demo
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV
@@ -92,6 +93,15 @@ def test_a_reading_on_too_few_dates_is_named_and_gives_no_bet(page):
     assert "Too few dates at 100 lines: a reading needs 20 NBA dates and 3 blocks of 14 days" in texts(app)
 
 
+def copied(page, app):
+    """The stake and the payout as I read them at the bookmaker: here just those of the proposal."""
+    body = kinds(page, bets_store.PROPOSAL)[-1].body
+    bet = body["bets"][0] if body["bets"] else body["fun"]
+    widget(app, "number_input", "_stake").set_value(bet["stake"] / 100)
+    widget(app, "number_input", "_payout").set_value(bet["payout"] / 100)
+    fine(app.run())
+
+
 def test_a_confirmed_edge_is_proposed_and_opens_the_filled_form(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "B"), clv=season(100, 3.0))
@@ -101,6 +111,9 @@ def test_a_confirmed_edge_is_proposed_and_opens_the_filled_form(page):
     fine(app.run())
     assert app.session_state["bets_tab"] == "Add a coupon"
     assert widget(app, "selectbox", "_game_1").value == "bdl:2" and widget(app, "number_input", "_full_line").value == 224.5
+    assert (widget(app, "number_input", "_stake").value, widget(app, "number_input", "_payout").value) == (None, None)
+    assert "Proposed stake: 10 PLN, at real odds of" in texts(app).replace("\u00a0", " ")
+    copied(page, app)
     assert "This is the program's proposal." in texts(app)
     assert next(one.value for one in app.metric if one.label == "Real chance now") != "50.0%"
     button(app, "Save the coupon").click()
@@ -180,6 +193,7 @@ def test_a_coupon_on_the_later_game_after_the_first_tipoff_follows_the_proposal(
     fine(app.run())
     button(app, "I placed this coupon").click()
     fine(app.run())
+    copied(page, app)
     assert "This is the coupon of the fun plan." in texts(app) and "marked as estimated" not in texts(app)
     button(app, "Save the coupon").click()
     fine(app.run())
@@ -198,6 +212,7 @@ def test_the_fun_plan_offers_one_coupon_with_its_cost(page):
     assert "Average cost: **0.75 PLN** at a 50% chance" in texts(app) and "Skip it below" not in texts(app)
     button(app, "I placed this coupon").click()
     fine(app.run())
+    copied(page, app)
     assert "This is the coupon of the fun plan." in texts(app)
     button(app, "Save the coupon").click()
     fine(app.run())
@@ -300,7 +315,7 @@ def test_the_demo_shows_both_examples_on_every_tab_and_saves_nothing(demo):
     app.button_group(key="bets_example").set_value("edge")
     assert headline(fine(app.run())) == "2 singles tonight"
     app.button(key="bets_place_0").click()
-    assert "This is the program's proposal." in texts(fine(app.run()))
+    assert "Copy the stake and the payout from the bookmaker" in texts(fine(app.run()))
     app.session_state["bets_tab"] = "Tonight"
     fine(app.run())
     app.button_group(key="bets_tax_0").set_value("12")
@@ -419,3 +434,91 @@ def test_a_winner_coupon_is_typed_and_stands_apart(page):
     assert list(kinds_shown["Kind of bet"]) == ["**Winner (test)**"]
     assert row["Reading"] == "None: a test"
     assert proposal.HAVE not in texts(page.tab(app, "Tonight"))  # A test blocks no pick.
+
+
+# --- Beside Pinnacle, and two accounts -------------------------------------------------------------------------
+
+
+def fetched(page, book, *lines, minutes=2, game=2):
+    """A stored fetch of one bookmaker, minutes before now: market, line and both odds."""
+    row = next(row for row in page.world.fixtures if row["fixture_id"] == f"bdl:{game}")
+    when, held = page.moment - timedelta(minutes=minutes), {}
+    for market, *quote in lines:
+        held.setdefault(market, []).append([*quote, 1, 3])
+    pregame_store.save(market_store.store_path(page.folder), [
+        pregame_store.Row(pregame_store.LINES, SUN, when, book, market_store.game_key(row), held),
+        pregame_store.Row(pregame_store.FETCH, SUN, when, book, "", {"games": 1, "problem": ""})])
+
+
+def mine_at(page, line, first, second, *, book=FORTUNA, minutes=2, game=2, market="full"):
+    path, when = market_store.store_path(page.folder), page.moment - timedelta(minutes=minutes)
+    row = next(row for row in page.world.fixtures if row["fixture_id"] == f"bdl:{game}")
+    origin = {"source": "oddspapi", "book": book, "at_utc": market_store.text(when)} if book == FORTUNA else {"source": "manual", "book": book}
+    market_store.save(path, [market_values.own_change(market_store.read(path), row, market, line, first, second, origin)], now=when)
+
+
+def test_the_table_names_the_normal_case_and_how_large_a_gap_must_be(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "PASS"))
+    ready(page.folder)
+    mine_at(page, 224.5, 1.92, 1.88)
+    fetched(page, FORTUNA, ("full", 224.5, 1.92, 1.88))
+    fetched(page, PIN, ("full", 225.5, 1.93, 1.93))
+    app = show(page)
+    text = texts(app)
+    assert "No line of yours is far enough from Pinnacle tonight. That is the normal case." in text
+    assert "if half of it is real: 3.7 points for the total, 1.7 points for the Q1 total, 1.3 points for one team's Q1 line" in text
+    table = next(one.value for one in app.table if "Pinnacle favours" in one.value)
+    assert list(table.columns) == ["Line", "Yours", "Pinnacle", "Pinnacle favours"]
+    assert table["Yours"][0] == "224.5  \n1.92 / 1.88" and table["Pinnacle"][0] == "225.5  \n1.93 / 1.93"
+    assert table["Pinnacle favours"][0].startswith("Over, 1.2 points  \n50.") and "Suggested stake: 0 PLN" in text
+
+
+def test_a_checked_gap_becomes_a_bet_and_an_old_one_asks_for_a_new_fetch(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    ready(page.folder)
+    mine_at(page, 224.5, 1.95, 1.85)
+    fetched(page, FORTUNA, ("full", 224.5, 1.95, 1.85))
+    fetched(page, PIN, ("full", 228.5, 1.9, 1.9))
+    app = show(page)
+    assert "Large: check both first" in str(app.table[0].value) and headline(app) == PICKS
+    next(one for one in app.button if one.label.startswith("I checked both, ")).click()
+    app = fine(app.run())
+    assert headline(app) == "One single tonight" and "These prices are from" not in texts(app)
+    assert kinds(page, bets_store.PROPOSAL)[-1].body["picks"][0]["shown"]["gap_to_pinnacle"] > 4
+    assert not kinds(page, bets_store.LINE)  # Fetched values and checks stay in data/market.
+    app.button(key="bets_place_0").click()
+    app = fine(app.run())
+    assert (widget(app, "number_input", "_full_line").value, widget(app, "number_input", "_stake").value) == (224.5, None)
+    page.moment += timedelta(minutes=9)
+    app = page.tab(show(page), "Tonight")
+    assert "11 minutes ago. Fetch the lines again on Inputs, or look at your bookmaker for a typed one, before you bet." in texts(app)
+
+
+def test_my_other_account_is_named_where_the_same_bet_is_better(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    ready(page.folder, further=SUPERBET)
+    mine_at(page, 224.5, 1.90, 1.90)
+    for book, odds in ((FORTUNA, (1.90, 1.90)), (SUPERBET, (1.99, 1.80)), (PIN, (1.92, 1.92))):
+        fetched(page, book, ("full", 224.5, *odds), ("winner", None, *((2.2, 1.7) if book == FORTUNA else (1.6, 2.0))))
+    app = show(page)
+    assert "**Superbet** has over 224.5 at 1.99: worth 4.5 per 100 more than your line." in texts(app)
+    app = page.tab(app, "Arbitrage")
+    table = app.table[0].value
+    assert table["Sure profit"][0] == "**4.8%**" and "Fortuna" in table["First bet"][0] and "Superbet" in table["Second bet"][0]
+    assert len(table) == 1 and "Pinnacle never takes part" in texts(app)
+
+
+def test_a_typed_line_that_still_stands_is_confirmed_with_one_click(page):
+    capital(page, 1000)
+    lines(page, (2, "OVER", 224.5, "A"))
+    ready(page.folder)
+    mine_at(page, 224.5, 1.90, 1.90, book="Betclic", minutes=30)
+    fetched(page, PIN, ("full", 225.5, 1.93, 1.93))
+    app = show(page)
+    assert "Not compared: 1 typed or fetched more than 10 minutes from Pinnacle's." in texts(app)
+    button(app, "My 1 typed line still stands").click()
+    app = fine(app.run())
+    assert "Not compared" not in texts(app) and "Over, 1.0 points" in str(app.table[0].value)

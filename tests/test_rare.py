@@ -9,7 +9,7 @@ import pytest
 
 from nba_win_estimator import market_store as store
 from nba_win_estimator import market_values as mv
-from nba_win_estimator import rare
+from nba_win_estimator import pregame, rare
 from nba_win_estimator.forecast_ledger import LedgerSnapshot, utc_text
 
 FIRST = date(2026, 11, 2)
@@ -81,6 +81,28 @@ def test_r1_takes_the_favoured_side_at_my_odds_and_settles_it(world):
     assert (case.result, case.profit, case.movement, case.closing) == ("WIN", pytest.approx(0.95), 2.5, 224.0)
     exported, = rare.case_rows([case])
     assert exported["gap"] == 1.5 and exported["state"] == "Settled" and exported["closing_source"] == "oddspapi"
+
+
+def test_without_a_typed_market_line_the_fetched_pinnacle_line_makes_the_case_and_says_so(world):
+    """docs/RARE_SITUATIONS_PROTOCOL.md, change of 2026-12-30."""
+    typed, fetched, late = (world.add(game(number), score=(120, 110)) for number in (1, 2, 3))
+    for row in (typed, fetched, late):
+        world.type(row, mv.FULL, 221.5, at=-1)
+    world.others(typed, mv.FULL, 223.0, 221.5, at=-1)
+    known = world.known()
+
+    def offer(row, at, line):
+        return pregame.Offer("pinnacle+30", tip(row) + at * HOUR, row["game_date"], {
+            store.game_key(row): {"full": (pregame.Quote(line, 1.9, 1.9, True),)}})
+
+    known.offers = [offer(typed, -1, 219.0), offer(fetched, -1, 223.5), offer(late, 0, 223.5)]
+    first, second = rare.cases(known)
+    assert [(case.side, case.market_line, case.market_source) for case in (first, second)] == [
+        ("OVER", 223.0, "typed"), ("OVER", 223.5, "Pinnacle")]
+    assert {row["market_source"] for row in rare.case_rows([first, second])} == {"typed", "Pinnacle"}
+    # The last fetch before tipoff counts: there the lines were level again, and it is no case.
+    known.offers.append(offer(fetched, -0.9, 221.5))
+    assert [case.market_source for case in rare.cases(known)] == ["typed"]
 
 
 def test_r2_of_the_away_team_and_a_push(world):

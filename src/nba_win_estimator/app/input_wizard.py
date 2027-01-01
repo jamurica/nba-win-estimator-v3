@@ -8,14 +8,15 @@ summary of the date ends the steps, with one Import now.
 """
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs, market_values, player_status, roster
+from nba_win_estimator import app_inputs, market_values, player_status, pregame, roster
 from nba_win_estimator.app import (
     extra_inputs,
+    fetch_box,
     input_rows,
     mark_box,
     player_rows,
@@ -117,6 +118,7 @@ class Context:
     now: datetime
     stored: Callable[[Mapping], input_rows.Stored]  # What the journal holds of a game.
     entries: Sequence[Entry] = ()  # What was typed beside the lines, and the roster changes.
+    fills: Mapping[str, pregame.Fill] = field(default_factory=dict)  # Fetched values for empty fields, by fixture.
 
     @property
     def changes(self) -> list[roster.Item]:
@@ -313,11 +315,20 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     values: dict[str, object] = {}
     lines: dict[str, float | None] = {}
     wrong: list[str] = []
+    _let_go(context.day, _fetched_fields(context.fills.get(identifier), key))
+    fill = extra_inputs.whole(context.fills.get(identifier), key)
+    st.session_state[f"wizard_filled_{context.day}"] = _fetched_fields(fill, key)
+    fetched, came = extra_inputs.filled(fill), extra_inputs.sources(entries, fixture, context.fills.get(identifier))
+    start = {**opened, **{name: value for name, value in fetched.items() if name in extra_inputs.LABELS}}
+    extra_values = {**extra_inputs.opened(entries, fixture), **{name: value for name, value in fetched.items() if name not in start}}
+    extra_values = extra_inputs.without_old_odds(extra_values, came, key)  # First: odds of an old line must not come back.
+    _refill(context.day, {key(name): value for name, value in {**_line_texts(start), **extra_values}.items()})
 
     def own(name: str, field_market: str, enabled: bool) -> None:
         """A line of my bookmaker: the typed text, and the number it stands for."""
         label = extra_inputs.LABELS[name]
-        shown = extra_inputs.own_line(label, opened.get(name), key(name), enabled=enabled)
+        shown = extra_inputs.own_line(label, start.get(name), key(name), enabled=enabled, source=came.get(field_market),
+                                      odds=(key(f"{field_market}_first"), key(f"{field_market}_second")))
         try:
             values[name] = lines[field_market] = market_values.typed_line(shown, label)
         except ValueError as error:
@@ -336,10 +347,9 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     st.caption(f"Stored at the default odds: total {show(context.market_odds)}, Q1 {show(context.q1_odds)} "
                "(Settings page). Blank keeps the value the journal holds.")
 
-    extra_values = extra_inputs.opened(entries, fixture)
     opens = extra_inputs.switch(context.current, context.entries, context.state, f"{context.day}_{identifier}", context.now)
     closes = extra_inputs.closing_ready(fixture, context.now)
-    extra = extra_inputs.fields(fixture, extra_values, lines, key=key, enabled=writable, q1=bool(q1), closing=closes,
+    extra = extra_inputs.fields(fixture, extra_values, lines, key=key, enabled=writable, q1=bool(q1), closing=closes, fetched=came,
                                 odds={"full": context.market_odds, "q1": context.q1_odds}) if opens else None
     mark_box.show(context.current, context.entries, fixture, key=key("mark"), enabled=writable, now=context.now)
 
@@ -373,7 +383,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     if closing_enabled:
         row.update({name: values[name] for name in CLOSING})
     st.session_state[f"wizard_opened_{context.day}"] = {key(name): value for name, value in {
-        **_opened(opened, players), **(extra_values if opens else {})}.items()}
+        **_opened(start, players), **(extra_values if opens else {})}.items()}
 
     name = f"{fixture.get('away_team_id')} @ {fixture.get('home_team_id')}"
     conflict = input_rows.conflicts({identifier: row}, {identifier: saved}, {identifier: opened}, input_rows.game_text)
@@ -394,7 +404,7 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     if chosen == "page" or save and not conflict:
         try:
             built = extra_inputs.build(extra_inputs.entries_of(context.entries, fixture) if chosen else entries, fixture, lines,
-                                       extra, now=context.now)
+                                       extra, now=context.now, fill=fill, hand=pregame.typed_origin(context.entries), cleared=True)
             app_inputs.save_game(context.current.data_dir, context.day, row, fixtures=context.fixtures,
                                  opened={identifier: saved if chosen else opened}, now=context.now)
         except app_inputs.ChangedError:
@@ -405,6 +415,8 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
         st.session_state["inputs_problem"] = extra_inputs.store(context.current, [built], context.now)
         st.session_state["inputs_notice"] = " ".join((f"Saved {name}. Import now records it in the journal.",
                                                       *(f"{text}." for text in built.told)))
+        fetch_box.forget(context.day, identifier)
+        st.session_state.pop(f"wizard_filled_{context.day}", None)
         _go(context.day, index + 1)
     elif back:
         _go(context.day, index - 1)
@@ -415,13 +427,44 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
 def _opened(saved: Mapping, players: Mapping[str, list[dict]]) -> dict[str, object]:
     """The value each field of a step opens with, by field name. ``players`` holds their opening statuses."""
     fields: dict[str, object] = {name: number(saved.get(name)) for name in CLOSING}
-    fields.update({name: market_values.shown_line(number(saved.get(name))) for name in extra_inputs.LABELS})
+    fields.update(_line_texts(saved))
     fields.update({name: saved.get(name) or "" for name in ("notes", "q1_notes")})
     for side in SIDES:
         fields[f"{side}_checked"] = bool(saved.get(f"{side}_checked"))
         fields.update({f"{side}_status_{player_status.player_key(player)}": player["status"]
                        for player in players[side]})
     return fields
+
+
+def _line_texts(row: Mapping) -> dict[str, str]:
+    return {name: market_values.shown_line(number(row.get(name))) for name in extra_inputs.LABELS}
+
+
+def _fetched_fields(fill: pregame.Fill | None, key: Callable[[str], str]) -> dict[str, dict[str, object]]:
+    """What a fetch puts into the fields of the open step, by market."""
+    return {market: {key(name): market_values.shown_line(value) if name in extra_inputs.LABELS else value
+                     for name, value in extra_inputs.filled(replace(fill, quotes={market: quote})).items()}
+            for market, quote in (fill.quotes if fill else {}).items()}
+
+
+def _let_go(day: str, fetched: Mapping[str, Mapping[str, object]]) -> None:
+    """Empty the fields that still hold exactly what an earlier fetch put there, so that the newer one, or the saved value,
+    takes their place. Otherwise the old line would look like one that I typed now."""
+    state, opened = st.session_state, dict(st.session_state.get(f"wizard_opened_{day}", {}))
+    for market, held in state.get(f"wizard_filled_{day}", {}).items():
+        here = {key: value for key, value in held.items() if key in state}
+        if here and fetched.get(market) != held and all(state[key] == value for key, value in here.items()):
+            for key, value in here.items():
+                state[key] = opened[key] = "" if isinstance(value, str) else None
+    state[f"wizard_opened_{day}"] = opened
+
+
+def _refill(day: str, values: Mapping[str, object]) -> None:
+    """Put newly fetched values into the open step where a field is empty and was opened empty. What I typed stays."""
+    before = st.session_state.get(f"wizard_opened_{day}", {})
+    for key, value in values.items():
+        if value not in (None, "") and before.get(key, value) in (None, "") and st.session_state.get(key, value) in (None, ""):
+            st.session_state[key] = value
 
 
 def unsaved(day: str) -> bool:

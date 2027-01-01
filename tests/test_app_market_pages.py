@@ -28,6 +28,7 @@ def _checked(folder, passed):
 
 
 def test_the_closing_lines_can_be_switched_on_only_after_a_passed_check(app_dir):  # noqa: F811
+    _path(app_dir).unlink()  # The Demo holds a passed check.
     assert _open("settings").toggle(key=SWITCH).disabled
     _checked(app_dir, False)
     assert _open("settings").toggle(key=SWITCH).disabled
@@ -44,13 +45,14 @@ def test_the_closing_lines_can_be_switched_on_only_after_a_passed_check(app_dir)
 
 
 def test_settings_offers_only_the_bookmakers_that_the_check_found(app_dir):  # noqa: F811
+    _path(app_dir).unlink()  # The Demo holds a passed check.
     assert _open("settings").selectbox(key="setting_closing_book").options == ["None"]
     _checked(app_dir, True)
     entries = market_store.read(_path(app_dir))
     market_store.save(_path(app_dir), [market_store.setting_change(entries, odds_step.OWN_BOOK, "sts-pl")], now=NOW)
     app = _open("settings")
     assert app.selectbox(key="setting_closing_book").options == ["None", "STS"] and app.selectbox(key="setting_closing_book").value == ""
-    assert "Betclic is not covered" in _texts(app) and any("*sts-pl* was not found" in item.value for item in app.warning)
+    assert "Betclic is not covered" in _texts(app) and any("*sts-pl* was not allowed" in item.value for item in app.warning)
     _button(app, SAVE).click().run()
     assert not app.exception and market_store.setting(market_store.read(_path(app_dir)), odds_step.OWN_BOOK) == ""
 

@@ -119,7 +119,8 @@ def test_a_coupon_for_tonight_is_typed_checked_and_saved_once(page):
     app = page.open("Add a coupon")
     fill(app, [(2, "OVER", 224.5)], 10, 16.28)
     metrics = {one.label: one.value for one in app.metric}
-    assert metrics == {"Real odds": "1.63", "It must win at least": "61.4%", "Real chance now": "50.0%"}
+    assert metrics == {"Real odds": "1.63", "It must win at least": "61.4%", "Real chance now": "50.0%",
+                       "Lowest real odds worth taking": "2.00"}
     button(app, "Save the coupon").click()
     fine(app.run())
     assert "Coupon saved. The next Daily Update after the game settles it." in texts(app)
@@ -542,7 +543,7 @@ def odds(app: AppTest, first: float, second: float) -> AppTest:
 
 def test_the_arbitrage_tab_calculates_warns_and_saves_a_pair(page):
     app = odds(page.open("Arbitrage"), 1.90, 1.90)
-    assert "A calculator. The app does not search for such odds yet." in texts(app)
+    assert "A calculator. To let the page look for pairs, switch on a further bookmaker in Settings" in texts(app)
     assert "**No arbitrage.**" in texts(app) and not [one for one in app.button if one.label == "Save the pair"]
     odds(app, 2.10, 2.05)
     assert "**An arbitrage.**" in texts(app) and button(app, "Save the pair").disabled

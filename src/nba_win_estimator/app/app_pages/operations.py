@@ -47,8 +47,8 @@ DESCRIPTIONS = {
     "key": "Checks only that the BALLDONTLIE API key is set. It sends no request, so it cannot tell whether the "
            "key works.",
     "odds-check": "Asks the source of the closing lines about finished games and says in plain words "
-                  "what it has. It writes nothing to the journal. It must pass before Settings can switch the closing "
-                  "lines on.",
+                  "what it has, and with one request for each bookmaker which ones your plan allows: Settings offers only "
+                  "those. It writes nothing to the journal. It must pass before Settings can switch the closing lines on.",
     "train": "Trains a new candidate model with the training settings. It never becomes active by itself.",
     "train-ensemble": "Trains a new ensemble and registers it as the Candidate. It can take a long time and never "
                       "becomes active by itself.",

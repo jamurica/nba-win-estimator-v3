@@ -8,7 +8,7 @@ replaced. Whatever fails is a warning and stops nothing.
 
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -53,6 +53,7 @@ NEVER = date.max  # The start of counting while the file that holds it cannot be
 OVER = timedelta(hours=3)  # After tipoff, when a game has surely ended.
 JOURNAL_MARKETS = {FULL: "total", "q1_total": "q1_total", "q1_home": "q1_home", "q1_away": "q1_away"}
 CHECK_DAYS = 3
+ALLOWED, REFUSED, UNKNOWN = "allowed", "refused", "unknown"
 CHECK_GAMES = 3  # The check asks for the price history of so many games until one has it.
 
 
@@ -70,9 +71,15 @@ def passed(entries: Iterable[Entry]) -> bool:
 
 
 def own_books(entries: Iterable[Entry]) -> dict[str, str]:
-    """The bookmakers to choose from: none, and those that the last check found in the live list of the source."""
+    """The bookmakers to choose from: none, and those that the plan allowed in the last check. A check of v5.8.0 or
+    earlier did not test the plan; its list was the live list of the source."""
     listed = check_of(entries).get("books") or ()
     return {slug: name for slug, name in odds_source.OWN_BOOKS.items() if not slug or slug in listed}
+
+
+def plan_of(entries: Iterable[Entry]) -> dict[str, str]:
+    """What the last check found out about each bookmaker: ``ALLOWED``, ``REFUSED`` or ``UNKNOWN``; empty before it."""
+    return dict(check_of(entries).get("plan") or {})
 
 
 def own_book(entries: Iterable[Entry]) -> str:
@@ -134,10 +141,34 @@ def _clock(moment: datetime | None) -> str:
     return "unknown" if moment is None else f"{moment.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
 
 
+def _allowed(client: Client, slug: str, before: str | None) -> str:
+    """Whether the plan allows the lines of a bookmaker before the games, from one question about tonight.
+
+    Only a refusal says no, and only odds say yes. Anything else, such as a morning without odds, proves nothing: then
+    the answer of an earlier check stays.
+    """
+    try:
+        found = odds_source.has_odds(odds_source.before_games(client, slug), slug)
+    except odds_source.RefusedError:
+        return REFUSED
+    except odds_source.QuotaError:
+        raise
+    except OddsError:
+        found = False
+    return ALLOWED if found else before or UNKNOWN
+
+
+def _plan_text(slug: str, state: str) -> str:
+    name = REFERENCE_NAME if slug == REFERENCE else odds_source.OWN_BOOKS[slug]
+    return {ALLOWED: f"Your plan allows {name}", REFUSED: f"Your plan does NOT allow {name}, so it is not offered",
+            UNKNOWN: f"Not known whether your plan allows {name}: the source had no odds of it. Check again when tonight's games have odds",
+            }[state]
+
+
 def check(data_dir: Path, output: Path, *, client: Client | None = None, now: datetime | None = None) -> tuple[str, dict]:
     """Ask the source about finished games and say what is there. Nothing goes to the journal.
 
-    Three questions count for the month: the bookmakers, the markets and the games.
+    These questions count for the month: the bookmakers, the markets, the games, and one for each bookmaker by name.
     """
     moment = now or datetime.now(UTC)
     path = market_store.store_path(data_dir)
@@ -179,7 +210,8 @@ def check(data_dir: Path, output: Path, *, client: Client | None = None, now: da
             except GameError as error:
                 reason = str(error)
             else:
-                mine = odds_source.closes(answer, own, markets, found.cut) if own else []
+                with suppress(KeyError, TypeError, AttributeError, ValueError):
+                    mine = odds_source.closes(answer, own, markets, found.cut) if own else []
         if prices:
             break
         lines.append(_yes(False, f"the price history of {example}", reason))
@@ -197,10 +229,18 @@ def check(data_dir: Path, output: Path, *, client: Client | None = None, now: da
     known = [slug for slug in odds_source.OWN_BOOKS if slug in slugs]
     lines.append(_yes(REFERENCE in slugs, f"{REFERENCE_NAME}, the reference bookmaker"))
     lines.append(_yes(bool(known), "Polish bookmakers", ", ".join(odds_source.OWN_BOOKS[slug] for slug in known)))
+    before = plan_of(entries)
+    plans = {slug: _allowed(client, slug, before.get(slug)) for slug in ([REFERENCE] if REFERENCE in slugs else []) + known}
+    lines += [_plan_text(slug, state) for slug, state in plans.items()]
     good &= REFERENCE in slugs and FULL in kinds
-    body = {"passed": good, "at_utc": utc_text(moment), "lines": lines, "markets": markets, "books": known, "calls": client.calls}
+    lines.append(f"This check used {client.counted} requests of the month")
+    body = {"passed": good, "at_utc": utc_text(moment), "lines": lines, "markets": markets,
+            "books": [slug for slug in known if plans[slug] == ALLOWED], "plan": plans, "calls": client.calls}
     held = market_store.latest(entries, SOURCE).get(CHECKED)
-    market_store.save(path, [Change(SOURCE, CHECKED, body, held.revision if held else 0)], now=moment)
+    month = market_store.latest(entries, SOURCE).get(_month(moment))
+    market_store.save(path, [Change(SOURCE, CHECKED, body, held.revision if held else 0),
+                             Change(SOURCE, _month(moment), {"limit": plan.limit, "used": plan.used + client.counted},
+                                    month.revision if month else 0)], now=moment)
     verdict = "The source passed the check. You can switch the closing lines on in Settings" if good else \
         "The source did not pass the check, so the closing lines stay off"
     return f"{verdict}. " + ". ".join(lines), {} if good else {"odds_check_failed": True}
@@ -293,7 +333,6 @@ def _fetch(client: Client, games: Sequence[Wanted], markets: Mapping, own: str) 
         try:
             answer = odds_source.price_history(client, found, own)
             prices = odds_source.closes(answer, REFERENCE, markets, found.cut)
-            mine = odds_source.closes(answer, own, markets, found.cut) if own else []
         except GameError as error:  # Only this game: the others may still have an answer.
             seen[key] = str(error)
             continue
@@ -302,6 +341,10 @@ def _fetch(client: Client, games: Sequence[Wanted], markets: Mapping, own: str) 
         except (KeyError, TypeError, AttributeError, ValueError):
             seen[key] = "its price history has another form than documented"
             continue
+        try:
+            mine = odds_source.closes(answer, own, markets, found.cut) if own else []
+        except (KeyError, TypeError, AttributeError, ValueError):
+            mine = []  # Only a description: it never costs the line of the reference bookmaker.
         journal += [(one.game, price) for price in prices]
         private += [_private(one.game, price, REFERENCE, odds_source.SOURCE) for price in prices
                     if price.market in (HANDICAP, WINNER)]

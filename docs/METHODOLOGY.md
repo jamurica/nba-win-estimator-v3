@@ -897,6 +897,10 @@ Closing lines are typed in the app from tipoff until 7 days after it, or fetched
 - A closing line typed by hand wins and is never replaced. Each row stores its source, bookmaker, price time and both odds.
 - Handicap and winner prices of the same answer go to `data/market/market.sqlite3`. They are used only by the [trial records](RARE_SITUATIONS_PROTOCOL.md).
 
+**The bookmaker of my line.** *Added on 2026-12-30 (v5.9.0).* From v5.9.0 on my line can come from another bookmaker than before. A fetched line is that of the one bookmaker chosen in Settings, Fortuna or Superbet; a typed one is that of the bookmaker named there for typed lines. The source and the bookmaker are stored with each line. One bookmaker is fixed in advance, and the page never takes the better of two for a pick: a choice made after seeing the pick would raise the closing line value without any skill. The pre-registered readings keep their rules, their lines and their counts. Evaluation shows the mean closing line value by bookmaker as a description. A change of the bookmaker during the season can move the mean, because the closing line is Pinnacle's and bookmakers follow Pinnacle to different degrees.
+
+A later fetch never replaces a saved line by itself. Evaluation takes the last line that was stored before tipoff. If the page renewed it until the start, my line would become the closing line, and its closing line value would be about zero for a false reason.
+
 **Start of counting.** *Changed on 2026-12-30 (v5.7.0), when no closing line had been recorded and no result had been seen.* The readings below and those of [My bets](#real-chance) ask for a closing line of at least 80% of the A and B lines or start at the first hundred. Lines from the months without any closing line would refuse them for good. So once the automatic step is switched on, only lines from the next NBA date on count, for all three groups of My bets and for the pre-registered reading. The date is stored at the first switch-on and never moved, also when the step is switched off and on again. Without a start date every line counts, as before. The 80%, the 100 lines and the intervals stay. The other rows of the table describe all lines, as before.
 
 ### Evaluation
@@ -1005,6 +1009,35 @@ Against real frequencies: on the same games a line that was better by 1, 2, 3, 4
 - The better line is the one to take, and the chance is that of the better line. When mine is better, its advantage is *t* × gap; when the other one is, (1 − *t*) × gap. Once *t* has been learned, the second formula uses the upper end of its interval instead of *t*, which is stricter. With several bookmakers the best line wins, and the smallest of their gaps counts.
 - *t* learns from pairs of lines and never from wins and losses. It is the slope through the origin of (closing line − my line) on (second line − my line), for pairs at most 10 minutes apart with a gap of at least 0.5 and a closing line. Full game and Q1 are separate, and whole games are resampled together. It is read at 100, 200, 300… pairs. When the 99% interval lies wholly above or wholly below 0.5, *t* becomes its lower end, kept between 0 and 0.9; otherwise it stays as it was.
 
+**Pinnacle.** *Added on 2026-12-30 (v5.9.0), before any line of Pinnacle was stored before a game.* The button on Inputs brings Pinnacle's lines at the same minute as mine. Pinnacle is a second bookmaker by the rules above, with these differences:
+
+- **Chances are compared, not bare lines.** `p_mine` is the chance of over from my two odds, with the margin taken out in proportion. `p_pinnacle` is the same from Pinnacle at my line. When Pinnacle does not show my line, its nearest line is taken and *d* is added for each point between the two; beyond the reach of *d* a gap in favour of a side is not believed, and a gap against it counts as one at the reach. While Pinnacle has its marked main line closed, nothing is compared: it is moving that line, and the lines that stay open may stand far away. The gap is
+
+  `gap = (p_pinnacle − p_mine) / d`, in points, above 0 in favour of over.
+
+  Example: my Q1 line of one team is 26.5 at 2.03 / 1.81, so `p_mine` = 47.1%. Pinnacle has 25.5 at even odds, so at 26.5 it gives over 50% − 6.7 = 43.3%. The gap is −3.8 / 6.7 = −0.57 points, in favour of under. The bare lines are 1.0 apart.
+- **Nothing is counted twice.** The chance of a side starts at my own odds' chance of it, never above one half. What my odds say already is in the start, and the gap holds only the rest. Example: over 26.5 pays 2.03 at my bookmaker, and Pinnacle takes both sides as equal at 26.5. The over starts at 47.1% and the gap is 0.43 points in its favour. Even the whole gap brings it only to 50%, Pinnacle's own number.
+- **Missing odds.** With only one of my two odds, equal sides are taken to pay the default odds: the chance of that side is 0.5 × default odds / its odds. The other side's odds then follow from the same sum, 2 / default = 1 / over + 1 / under, and are not taken as the default odds. Without any of my odds, both sides are taken as equal, and a gap counts only against a side: in favour of one it may be nothing but the odds that I did not type. The page says so. A Pinnacle line that I type has no odds and counts as even.
+- **Time.** A fetched line has the time of its fetch, so the lines of one click are always together. A later fetch that still shows my fetched line confirms it, with its odds of that moment. When my bookmaker no longer shows it, nothing is compared and nothing is proposed until I take the new line. A typed line is confirmed only by me. Odds are half of the comparison, so new odds for the same line have their own time, and Pinnacle has to be fetched again within ten minutes of them. My confirmation of a fetched line brings back neither older odds nor a line that is no longer shown. Of a fetched and a typed line of Pinnacle the newer one counts.
+- **A gap in favour of a side counts with two thirds of *t*, a gap against it with all of *t*, at least one half.** The reason is the simulation below. The larger of this move and that of the closing lines counts, never their sum. A gap of 3 points (1.5 in Q1) must be checked first; until then it counts only against a side. A check holds for the odds that were there when I looked, not for those of a later fetch.
+- **With another second bookmaker as well** the lower of the two chances holds. No pick is ever moved to Pinnacle's line, because no bet can be placed there.
+- **The share *t* of Pinnacle is learned apart** and is stored apart. The closing line is Pinnacle's own. So such pairs show only whether Pinnacle moves towards my bookmaker before tipoff. They cannot show that Pinnacle is right: a Pinnacle that never moves gives *t* = 1, whatever the truth. Therefore *t* starts at one half and its readings may only lower it. A pair is taken at the moment and the odds at which I took my line, not at the last fetch, when Pinnacle would be compared with itself. Lines of Pinnacle that I typed as a second bookmaker no longer enter the *t* of the other bookmakers; readings that are stored stay.
+- **A record** counts how often the sides that a gap favoured really won. It is a description, and no rule reads it.
+
+**How large a gap must be.** At even odds of 1.85 half of the gap has to be worth 4.1 percentage points: 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line. With two thirds of *t* it is 2.5 and 1.8 points in Q1, and for the total more than the page compares. On the evening of 2026-12-30 the main lines of two bookmakers were the same as Pinnacle's in 34 of 48 comparisons and never more than 1.5 points away. A real gap is rare.
+
+**Simulation (Stage 23B).** 6 million games per case with a true line, two bookmakers that miss it by noise and now and then by a gross error, half-point lines, margins as on that evening and odds rounded to 0.01. For the sides that qualify, the shown chance against the true one, in percent, for a team's Q1 line:
+
+| Noise | *t* = 1/2: shown | true | 2/3 of it: shown | true |
+|---|---:|---:|---:|---:|
+| My bookmaker errs twice as much | 53.8 | 56.3 | 53.7 | 58.7 |
+| Both err alike | 53.9 | 54.0 | 53.7 | 56.1 |
+| Pinnacle errs twice as much | 53.8 | 51.5 | 53.7 | 53.2 |
+| Two of three gross errors are Pinnacle's | 54.6 | 53.0 | 53.7 | 53.8 |
+| Every gross error is Pinnacle's | 54.6 | 49.6 | 53.7 | 49.4 |
+
+One half is right on average only when both err alike. As nobody knows who errs, the cautious share is used. The total and the Q1 total behave in the same way. In the last row no share helps: then the check of both lines is the only protection. With noise twice as large as on that evening and a Pinnacle that errs twice as much, even the cautious share shows about 1.8 points too much.
+
 ### Stake
 
 - **Real odds** are payout / stake, so tax is already counted. With *12% tax* the page takes 88% of the stake as played: odds of 1.85 are really 1.63.
@@ -1054,5 +1087,7 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 - The chance rests on closing lines typed by hand from one bookmaker, see [above](#limitations-6).
 - Odds below the usual ones keep the start of 0.5, although such a side wins more often. A group of coupons at low odds can therefore look better than luck.
 - That a better line than the close wins more often by *d* per point is an average over games and lines. It does not know the game.
+- The gap to Pinnacle rests on the assumption that nobody knows which of the two bookmakers errs. If Pinnacle errs more than my bookmaker, the shown chance is too high.
+- The winner and the handicap are compared by the radar with bare lines, not by chances.
 - *t* = 0.5 is an assumption until 100 pairs are read. A bookmaker that is usually off makes the gap look like an edge.
 - The rule finds only large and lasting edges. At odds of 1.85 a single needs a chance of 54.1%, so the lower end of the mean CLV must reach 1.9 points on the full game, 0.9 on the Q1 total and 0.7 on one team in Q1; the mean itself must be higher.
