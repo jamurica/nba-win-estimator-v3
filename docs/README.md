@@ -20,7 +20,7 @@ New here? Start with the [README of the project](../README.md), then [Research](
 - [Methodology](METHODOLOGY.md): how each number is computed, with all results and limits.
 - [Data sources](DATA_SOURCES.md): origin, terms of use, versions and checksums.
 
-Protocols, each written before its results:
+Protocols. Except for the first two, v4.0 and Q1, each was committed before its results:
 
 | Topic | Protocol |
 |---|---|

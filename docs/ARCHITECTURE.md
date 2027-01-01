@@ -53,7 +53,7 @@ flowchart TD
 2. **Time of issue.** The database refuses a forecast whose time is not before tipoff. Lines and player statuses entered later are kept, marked as late, and count for nothing.
 3. **Training cutoff.** Every model carries the date of its last training game. It is never used for a game on or before that date, and it is compared with other models only on later games.
 4. **Which forecast counts.** Several forecasts of one game may be issued before tipoff. Each evaluation has a fixed rule for which of them counts, so nobody can pick the better one afterwards.
-5. **Evaluation in time order.** Models, scaling and calibration are fitted on earlier seasons, chosen on development seasons, and scored once on the next one. [Methodology](METHODOLOGY.md#chronological-evaluation)
+5. **Evaluation in time order.** Models, scaling and calibration are fitted on earlier seasons, chosen on development seasons, and then scored on a later one. Where that later season had been looked at before, the study says so. [Methodology](METHODOLOGY.md#chronological-evaluation)
 6. **Tests.** Automatic tests change the result of a game and check that no earlier forecast, feature or price moves.
 
 One exception is known and stated: research on missing players uses who really played, as a stand-in for what a person would type before the game. Live forecasts use only what was typed. [Q1 research limits](METHODOLOGY.md#limitations-1)

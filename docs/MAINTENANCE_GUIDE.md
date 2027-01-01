@@ -258,7 +258,7 @@ The one page for the training with M5b. Every name in bold is an operation or a 
 | **About 30 March to 7 April 2027** | Daily Update gives the one verdict of this season |
 | Until 1 July 2027 | Last day for **16** and every other training of this season |
 
-**On the day.** About 20 minutes, of which the training takes 6 to 10.
+**On the day.** About 20 minutes, of which the training takes about 7.
 
 | ✓ | Step | Go on only when |
 |---|---|---|
@@ -273,7 +273,7 @@ The one page for the training with M5b. Every name in bold is an operation or a 
 
 The log may say `Finished games corrected since M5b was fitted`. Up to five such games are named, and the training is valid.
 
-**In the weeks after.** Run Daily Update every day before the first tipoff. Once a week look at Models → Ensemble gate: *Common games* grows by about the number of finished games, and *Dropped games* holds only postponed or moved ones.
+**In the weeks after.** Run Daily Update every day before the first tipoff. Once a week look at Models → Ensemble gate: *Common games* grows by about the number of finished games, less on days with late box scores or a game at a neutral site, and *Dropped games* holds only postponed or moved ones.
 
 **What not to do until the verdict**
 

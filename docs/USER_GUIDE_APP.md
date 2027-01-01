@@ -27,8 +27,10 @@ The [Demo](../README.md#try-the-demo) needs none of this. For forecasts of real 
 1. Create a Python 3.13 environment in `.venv` and install the project as above.
 2. Build the frozen v3 models with the [historical evaluation](RESEARCH.md#run-the-historical-evaluation).
 3. Set `BALLDONTLIE_API_KEY` in your Windows user environment.
-4. Start the first **Daily Update** from `update_forecasts.cmd`. After that use the Operations page. Run it before tipoff.
-5. For first-quarter forecasts run **Fit Q1 Model** and **Train Q1 Challenger** once before that first Daily Update.
+4. For first-quarter forecasts run **Fit Q1 Model** and **Train Q1 Challenger** once, from `update_forecasts.cmd`.
+5. Start the first **Daily Update** there too, before tipoff. After that use the Operations page.
+
+On a completely new installation only the Champion forecasts the games. The first ensemble that you train stays a Candidate, because its [gate](ENSEMBLE_GATE_PROTOCOL.md) compares it with an active ensemble and there is none yet. So there are no prices of total lines either. This is a known gap of the program.
 
 Do not train the Challenger again for a new ensemble: only the newest one counts, and its 16-week comparison would start again. Run **Fit Q1 Model** again once a new ensemble may be activated, after a rollback and after a Champion change.
 

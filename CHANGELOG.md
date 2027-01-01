@@ -9,7 +9,7 @@
 - **Q1 lines** of a game whose typed final was chosen in a conflict say that the quarter scores do not count, and why. No count changes.
 - **Summary, Best per day:** a second postponement of a game no longer changes what was known on the first night. The new export `schedule_changes.csv` holds the times.
 - **Tests** for every rule of Summary that had none, and for the operations outside the season. No test depends on the real date any more.
-- **Documents for a first-time reader:** a short [README](README.md), every study in one table in [Research](docs/RESEARCH.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md) and an [index](docs/README.md) for the user, the maintainer and the researcher. The set-up for live forecasts moved to the [app guide](docs/USER_GUIDE_APP.md#set-up-live-forecasts).
+- **Documents for a first-time reader:** a short [README](README.md), the studies in one table in [Research](docs/RESEARCH.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md) and an [index](docs/README.md) for the user, the maintainer and the researcher. The set-up for live forecasts moved to the [app guide](docs/USER_GUIDE_APP.md#set-up-live-forecasts).
 - **February training:** one page with the dates, the steps, what not to do and what to do when it fails. [Checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate)
 - **Public Demo, prepared and not published:** `public_demo/` starts the Demo on a web host. On the Demo every save, download and operation is now refused in the program too, not only by a disabled button. [Steps](docs/MAINTENANCE_GUIDE.md#the-public-demo)
 - The example of Pinnacle's comparison uses invented prices.
