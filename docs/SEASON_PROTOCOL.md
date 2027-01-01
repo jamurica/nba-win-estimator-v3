@@ -143,6 +143,55 @@ The order of the MAE is the same. The range of the baseline was again too narrow
 
 **For later:** M5b's ranges held best in both parts. A rule that also counts the range is a new question for new seasons, not a change of this result.
 
+## Stage 24B, 2027-01-02: strength from the market
+
+Written and committed before any result of this part is computed by this code. The sections above stay as they are.
+
+**The question:** does a strength from closing handicaps give a better expected number of final wins than the present one, the shrunk share of wins, and does its range hold at least as often?
+
+**What was seen before.** A quick test by the maintainer outside this repository: a strength from the closing handicaps of the last 30 days missed the final wins by 3.54 on average and the share of wins by 3.80, over 14 seasons of 2008-09 to 2024-25 and the same four dates. It was better in 13 of 14, and in the last four only by 0.05 to 0.13. So the direction in the decision seasons is known, and this part is a repetition under fixed rules and not a blind test. The ranges were not looked at. Also seen: every result above, and how many games have a handicap (all but three of the regular season).
+
+### Data
+
+- The home margin that the handicap implies, from dataset A of the market benchmark: one line per game, source and time unknown. It is the only source of the decision seasons. Regular-season games only.
+- Dataset B has Pinnacle's handicap for 2007-08 to 2017-18. Because the page would use Pinnacle, the support seasons are repeated with it where it has a correct row (`handicap_data.wrong_rows`). This is a description and decides nothing.
+- Results, seasons, shortened seasons, neutral sites and replays as above. A replay uses only games of earlier dates.
+
+### Candidates
+
+| Name | Strength |
+|---|---|
+| **Baseline** | the present one, *k* = 8, unchanged. Its scores must repeat the result above exactly |
+| **Market** | see below |
+| **Mean of both** | half of the simulated seasons (5,000) come from each of the two, so every expected number is the mean of both |
+
+**Market**, on date *D*:
+
+1. Games of the season from *D* − 30 days to *D* − 1 with a handicap. Weight ½^(age / 30), the age in days.
+2. Weighted least squares: handicap margin = strength of the home team − strength of the visitor + *h*, without *h* at a neutral site. One *h* for the window. The strengths sum to zero.
+3. Fewer than 5 such games for any team: the present strength is used.
+4. Chance of a home win = Φ(margin / σ). σ is the root mean square of (real margin − handicap margin) over the regular-season games of all earlier seasons of dataset A.
+5. Uncertainty: a normal error with standard deviation *s*, drawn once per simulation and team, and a normal weekly move with standard deviation *w*. Tuned like Elo, by the lowest mean CRPS on the same seven tuning seasons: *s* in 0, 1, 2, 3, 4 points and *w* in 0, 0.5, 1, 1.5 points. Ties go to the smaller value; an optimum at the edge is reported and the grid is not extended.
+
+### Rule
+
+On 2022-23 to 2024-25, pooled:
+
+1. A new strength is allowed when its MAE of final wins is lower than that of the baseline **and** its 80% range held in at least as large a share of the cases.
+2. Of the allowed ones the lower MAE is taken. When none is allowed, the present strength stays.
+
+The older seasons (2008-09 to 2021-22 without the shortened ones) are support: reported with the same settings, without a part in the rule. Seven of them were used for tuning. The 95% intervals over team-seasons are reported and are not part of the rule: the difference may well be within luck, and then the page says so.
+
+**2025-26 is spent** and decides nothing. It is scored once, after an independent review of the code, and only reported.
+
+**Suspicion check** as above: an MAE below 60% of the baseline's, or a range that never fails, is investigated first.
+
+### On the page, if the rule allows it
+
+- Live the handicaps are Pinnacle's: the closing price, else the last fetch before tipoff. A handicap typed by hand has no known bookmaker and is not used.
+- While any team has fewer than 5 of them in the last 30 days, the page uses the present strength and says why. It shows which strength a saved day used.
+- A handicap of a game with a missing star says something about that evening and not about the team. The page says so.
+
 ## Tests
 
 Synthetic data only: a league with known strengths; two-way and multi-way ties for every criterion; a partly broken tie; a team that has already qualified or is out; the play-in and the bracket; results from the replay date on never change a forecast; a missing schedule; two runs on one date.
