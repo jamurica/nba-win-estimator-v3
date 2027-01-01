@@ -324,6 +324,8 @@ def _ensemble_decisions(manifest: dict, entries: Mapping) -> list[dict]:
                 raise ValueError("An ensemble activation without a passed gate is recorded")
             if evidence.get("active_model_version") != active:
                 raise ValueError("An ensemble activation on a pass measured against another Active is recorded")
+            if evidence.get("exception") and not (index == 0 and _never_active(manifest, entries)):
+                raise ValueError("A first ensemble is recorded although another one was Active")
             stack.append(active)
             active = version
         else:
@@ -332,6 +334,20 @@ def _ensemble_decisions(manifest: dict, entries: Mapping) -> list[dict]:
             active = stack.pop()
         last = decided
     return rows
+
+
+FIRST_ENSEMBLE = "First ensemble"  # The Candidate of a registry in which no ensemble was ever Active.
+# ``passed`` is the word that every version reads before it accepts an activation. Nothing was measured here, and the
+# other fields say so.
+FIRST_EVIDENCE = {"passed": True, "exception": "first-ensemble-v1", "active_model_version": None, "games": 0,
+                  "reasons": ["No ensemble was ever Active, so there was nothing to compare this one with. No gate ran"]}
+
+
+def _never_active(manifest: Mapping, entries: Mapping) -> bool:
+    """True while no ensemble was ever Active: none from before the gate protocol, and no decision or rollback."""
+    rows = manifest.get("ensemble_decisions") or []
+    return (all(_gated(entry) for entry in entries.values()) and not manifest.get("ensemble_rollbacks")
+            and all(row.get("previous_version") is None for row in rows[:1]))
 
 
 def _gate_verdicts(manifest: dict, entries: Mapping) -> dict:
@@ -355,7 +371,7 @@ class EnsembleRoles:
 
     active: str | None
     candidate: str | None
-    state: str  # "Counting", "Eligible", "Failed" or "No longer valid" for a Candidate; "" without one
+    state: str  # "Counting", "Eligible", "Failed", "No longer valid" or "First ensemble"; "" without a Candidate
     gate_start: datetime | None  # Common forecasts count from here: the later of registration and the last change
     active_since: datetime | None  # The last change of the Active ensemble; None while the earlier rule holds
     restores: str | None  # What a rollback would restore
@@ -368,7 +384,12 @@ class EnsembleRoles:
 
     @property
     def journals_candidate(self) -> bool:
-        return self.candidate is not None and self.state in {"Counting", "Eligible"}
+        return self.candidate is not None and self.state in {"Counting", "Eligible", FIRST_ENSEMBLE}
+
+    @property
+    def can_activate(self) -> bool:
+        """A passed gate, or the first ensemble of an installation: there is nothing to compare it with."""
+        return self.candidate is not None and self.state in {"Eligible", FIRST_ENSEMBLE}
 
 
 def _replay(manifest: dict, entries: Mapping, as_of: datetime) -> tuple[str | None, list, datetime | None, set]:
@@ -425,7 +446,8 @@ def ensemble_roles(data_dir: Path, slate_date: date, *, as_of: datetime) -> Ense
         row = verdicts.get(candidate)
         verdict = row if row is not None and utc_datetime(row["evaluated_at_utc"]) <= as_of else None
         if verdict is None:
-            state = "Counting"
+            first = active is None and not manifest.get("ensemble_decisions") and _never_active(manifest, entries)
+            state = FIRST_ENSEMBLE if first else "Counting"
         elif not verdict["passed"]:
             state = "Failed"  # A failed Candidate is never reopened.
         else:
@@ -485,7 +507,8 @@ def gate_candidate(data_dir: Path, slate_date: date, *, as_of: datetime) -> "tup
 def season_candidates(data_dir: Path, season: int, *, as_of: datetime) -> list[dict]:
     """The gated ensembles registered or judged in one season, oldest first, each with its verdict or None.
 
-    A Candidate that went on counting into the next season gets the verdict of that season.
+    A Candidate that went on counting into the next season gets the verdict of that season. An ensemble that became
+    Active as the first one never had a gate, so it does not take the one verdict of its season.
     """
     from .total_shrink import season_of
 
@@ -495,8 +518,11 @@ def season_candidates(data_dir: Path, season: int, *, as_of: datetime) -> list[d
     manifest = _read_manifest(data_dir / REGISTRY_DIR)
     entries = _ensemble_entries(manifest)
     verdicts = _gate_verdicts(manifest, entries)
+    first = {row["model_version"] for row in _ensemble_decisions(manifest, entries)
+             if (row.get("evidence") or {}).get("exception")}
     rows = [{"model_version": version, "registered_at_utc": entry["registered_at_utc"],
-             "verdict": verdicts.get(version)} for version, entry in entries.items() if _gated(entry)]
+             "verdict": verdicts.get(version)} for version, entry in entries.items()
+            if _gated(entry) and version not in first]
     return sorted((row for row in rows if within(utc_datetime(row["registered_at_utc"])) or (
         row["verdict"] and within(utc_datetime(row["verdict"]["evaluated_at_utc"])))),
         key=lambda row: (row["registered_at_utc"], row["model_version"]))
@@ -592,7 +618,10 @@ def record_gate_verdict(data_dir: Path, slate_date: date, version: str, evidence
 
 def activate_ensemble(data_dir: Path, version: str, slate_date: date, *, approved: bool, reason: str,
                       as_of: datetime | None = None) -> dict:
-    """Make the Eligible Candidate the Active ensemble, only with explicit approval and a B0 on its base."""
+    """Make the Eligible Candidate the Active ensemble, only with explicit approval and a B0 on its base.
+
+    The first ensemble of an installation needs no gate, because there is nothing to compare it with.
+    """
     if approved is not True:
         raise ValueError("Activating an ensemble requires explicit confirmation")
     moment = as_of or datetime.now(UTC)
@@ -605,14 +634,15 @@ def activate_ensemble(data_dir: Path, version: str, slate_date: date, *, approve
             raise ValueError("Select the ensemble Candidate to activate")
         if roles.state == NO_LONGER_VALID:
             raise ValueError(PASS_NO_LONGER_VALID)
-        if roles.state != "Eligible":
+        if not roles.can_activate:
             raise ValueError(f"The Candidate is {roles.state or 'not eligible'}: only an Eligible Candidate, "
                              "which passed its gate, can be activated")
         if not _b0_bases(folder, manifest).get(version):
             raise ValueError("Fit Q1 Model (16) has not fitted a B0 on the Candidate yet. Activation stopped.")
         _read_ensemble(folder, version, entries[version])
         row = {"action": "activate", "previous_version": roles.active, "model_version": version,
-               "reason": _reason(reason), "decided_at_utc": utc_text(moment), "evidence": roles.verdict}
+               "reason": _reason(reason), "decided_at_utc": utc_text(moment),
+               "evidence": dict(FIRST_EVIDENCE) if roles.state == FIRST_ENSEMBLE else roles.verdict}
         manifest.setdefault("ensemble_decisions", []).append(row)
         _ensemble_decisions(manifest, entries)
         _write_manifest(folder, manifest)
@@ -1222,7 +1252,8 @@ def registry_rows(data_dir: Path, *, frozen_v3: FrozenV3Model | None = None) -> 
 def ensemble_names(registry: Iterable[Mapping]) -> dict[str, str]:
     """The Active ensemble and the Candidate with its status in the registry rows, for Data status."""
     versions = {row["status"]: row["model_version"] for row in registry if ENSEMBLE_VERSION.fullmatch(row["model_version"])}
-    candidate = next((f"{versions[status]} ({status})" for status in ("Candidate", "Eligible", "Failed", NO_LONGER_VALID)
+    candidate = next((f"{versions[status]} ({status})" for status in ("Candidate", "Eligible", FIRST_ENSEMBLE, "Failed",
+                                                                                    NO_LONGER_VALID)
                       if status in versions), "None")
     return {"active_ensemble": versions.get("Active ensemble", ""), "gate_candidate": candidate}
 
@@ -1312,17 +1343,15 @@ def activate_model(
 
 
 def rollback_model(data_dir: Path, *, approved: bool, reason: str, as_of: datetime | None = None) -> dict:
-    """Restore the previous verified champion and append the rollback decision."""
+    """Restore the champion before the activation in force; a second rollback goes one further back or is refused."""
     if approved is not True:
         raise ValueError("Rolling back a model requires explicit user approval")
     folder = data_dir / REGISTRY_DIR
     with _locked(folder / "registry.lock"):
         manifest = _read_manifest(folder)
         active, rejected = _registry_state(manifest)
-        previous = next((
-            decision["previous_champion"] for decision in reversed(manifest["decisions"])
-            if decision["action"] in {"activate", "rollback"}
-        ), None)
+        previous = _before_activation(
+            (row for row in manifest["decisions"] if row["action"] in {"activate", "rollback"}), start=BENCHMARK)
         if previous is None or previous in rejected:
             raise ValueError("No previous approved champion is available for rollback")
         if previous != BENCHMARK:

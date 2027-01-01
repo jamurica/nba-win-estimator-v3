@@ -273,7 +273,7 @@ def fit(tmp_path, monkeypatch):
     monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
     monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: active)
     monkeypatch.setattr(model_registry, "gate_candidate", lambda *args, **kwargs: (
-        candidate, SimpleNamespace(state="Eligible")))
+        candidate, SimpleNamespace(state="Eligible", can_activate=True)))
     monkeypatch.setattr(model_registry, "load_models", lambda *args, **kwargs: SimpleNamespace(champion=SimpleNamespace(
         model_version="v3", parameters_sha256="3" * 64, training_cutoff=date(2022, 4, 10))))
     monkeypatch.setattr(q1_operational, "_champion_points", lambda *args: np.zeros((1, 2)))

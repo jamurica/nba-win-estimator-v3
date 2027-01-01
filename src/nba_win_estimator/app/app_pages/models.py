@@ -52,6 +52,8 @@ with full:
                        icon=":material/block:")
         elif state == "No Candidate":
             st.info("No Candidate. 12 Train Ensemble Candidate registers one.", icon=":material/info:")
+        elif state == "First ensemble":
+            st.info(f"**The first ensemble.** {row.get('reasons') or ''}.", icon=":material/info:")
         else:
             st.info(f"**{state}.** {verdict}: the Candidate is journaled beside the Active and judged once its "
                     "sample is complete.", icon=":material/hourglass_top:")

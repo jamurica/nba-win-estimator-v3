@@ -380,8 +380,8 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
             replay["corrected_games"] = list(trained.changes.corrected)
         return replay, trained.changes
 
-    # A passed Candidate needs a B0 on its own base before it can be activated; it is never used before.
-    waiting = candidate if candidate is not None and roles.state == "Eligible" else None
+    # A Candidate that can be activated needs a B0 on its own base first; it is never used before.
+    waiting = candidate if candidate is not None and roles.can_activate else None
     checked = {ensemble.model_version: check(ensemble) for ensemble in (active, waiting) if ensemble is not None}
     confirmed = confirm_changes([(version, changes, replay.get("revision") or {})
                                  for version, (replay, changes) in checked.items()], accepted)
@@ -438,7 +438,7 @@ def fit_from_data(data_dir: Path, *, through: date | None = None, download: bool
     result = {**fit(active, reason, moment), "confirmed": confirmed}
     if waiting is not None:
         # One second earlier, so the Active base's B0 is unambiguously the newest of the run.
-        result["candidate_fit"] = fit(waiting, f"{reason} (Eligible Candidate {waiting.model_version})",
+        result["candidate_fit"] = fit(waiting, f"{reason} ({roles.state} {waiting.model_version})",
                                       moment - timedelta(seconds=1))
     return result
 
