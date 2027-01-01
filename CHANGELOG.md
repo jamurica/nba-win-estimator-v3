@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.10.1: A shorter README
+
+- **README:** the section on how the project was made is gone. The one departure from a rule now stands with the research, with its link.
+- **Demo:** it is opened on your own computer, as the README describes. A public one stays an idea on the [roadmap](docs/ROADMAP.md#ideas-not-decided).
+- Only documents and the version number changed. The program is the same as in v5.10.0.
+
 ## v5.10.0: Clean-up, the rest of the audit, and the project for a first-time reader
 
 - **Inputs:** a number of missed games that cannot be read no longer stops the page. The player is shown with *number of missed games not readable*. A core player then starts as Uncertain, and a first game back keeps the cautious cap. No price becomes less cautious than in v5.9.1.

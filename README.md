@@ -13,7 +13,7 @@ It began as a personal Excel workbook and is now a Python project with a local a
 - **Data.** Results and schedules from an API, historical scores from a public archive, team and player box scores. Each download is checked, dated and stored with its checksum. [Data sources](docs/DATA_SOURCES.md)
 - **Forecasts that cannot be changed afterwards.** A local database keeps every forecast with its time, model version and inputs. It refuses a forecast issued after tipoff, and rows can only be added.
 - **Evaluation in time order.** A model only sees what was known before the game. It is chosen on earlier seasons and scored on a later one. A new ensemble must first be about as good as the one in use on 300 new games. [Methodology](docs/METHODOLOGY.md)
-- **Research with rules fixed in advance.** For all but the first studies the question, the data and the rule for a "yes" were committed before any result was computed. Most answers were "no", and they are all published. [Research](docs/RESEARCH.md)
+- **Research with rules fixed in advance.** For all but the first studies the question, the data and the rule for a "yes" were committed before any result was computed. Most answers were "no", and they are all published. Once I departed from a rule, when I chose the team-strength model after seeing the results; the [protocol](docs/TEAM_STRENGTH_PROTOCOL.md#decision-of-the-maintainer-2026-12-24-after-the-results) says so. [Research](docs/RESEARCH.md)
 - **An app** with 14 pages: forecasts, matchups, a simulation of the season, model quality, inputs and operations. One page keeps a record of my own bets; it usually proposes none. [App guide](docs/USER_GUIDE_APP.md)
 - **Tests and operations.** More than 2,400 automatic test cases, for example that changing the result of a game moves no earlier forecast. Continuous integration, backups, recovery after a crash, and a [maintenance guide](docs/MAINTENANCE_GUIDE.md).
 
@@ -61,10 +61,6 @@ flowchart LR
 ```
 
 Details, and what keeps information from the future out of a forecast: [Architecture](docs/ARCHITECTURE.md).
-
-## How it was made
-
-I developed the project with an AI coding assistant, Claude Code. It wrote most of the code, the tests and the documents. The methodology and the decisions are mine: what to test, which rule decides, what is accepted and what is stopped. Once I departed from a rule, when I chose the team-strength model after seeing the results; the [protocol](docs/TEAM_STRENGTH_PROTOCOL.md#decision-of-the-maintainer-2026-12-24-after-the-results) says so.
 
 ## Read more
 
