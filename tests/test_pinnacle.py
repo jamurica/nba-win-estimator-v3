@@ -81,30 +81,30 @@ def evening(desk, night, *lines, clv=(), now=NOW, choices=None):
 # --- The gap ---------------------------------------------------------------------------------------------------
 
 
-def test_the_example_of_the_task_is_a_gap_of_about_0_6_and_not_of_1():
-    mine = line(1, side="UNDER", market="q1_home", value=26.5)
-    one = Night().own(mine, 2.03, 1.81).show(PIN, mine, (25.5, 1.91, 1.91)).compare(mine)
+def test_the_example_of_the_guide_is_a_gap_of_about_0_5_and_not_of_1():
+    mine = line(1, side="UNDER", market="q1_home", value=25.5)
+    one = Night().own(mine, 2.05, 1.80).show(PIN, mine, (24.5, 1.91, 1.91)).compare(mine)
     assert one.verdict == USED and one.side == "UNDER"
-    assert one.p_mine == pytest.approx(0.4714, abs=1e-4) and one.p_other == pytest.approx(0.433, abs=1e-4)
-    assert abs(one.gap) == pytest.approx(0.57, abs=0.01)
+    assert one.p_mine == pytest.approx(0.4675, abs=1e-4) and one.p_other == pytest.approx(0.433, abs=1e-4)
+    assert abs(one.gap) == pytest.approx(0.515, abs=0.001)
 
 
 def test_nothing_is_counted_twice():
     """The start holds what my own odds say, the gap only the rest: together they never pass Pinnacle's own chance."""
-    mine = line(1, side="UNDER", market="q1_home", value=26.5)
-    one = Night().own(mine, 2.03, 1.81).show(PIN, mine, (25.5, 1.91, 1.91)).compare(mine)
-    # A bare gap of one point at a start of 52.9% would give 0.529 + 0.067 x 1.0 / 2 = 56.2%, above Pinnacle's 55.9% at t = 1 already.
+    mine = line(1, side="UNDER", market="q1_home", value=25.5)
+    one = Night().own(mine, 2.05, 1.80).show(PIN, mine, (24.5, 1.91, 1.91)).compare(mine)
+    # A bare gap of one point at a start of 53.2% would give 0.532 + 0.067 x 1.0 / 2 = 56.6%, close to Pinnacle's 56.7% at half of t.
     assert one.start("UNDER") == 0.5 and one.start("OVER") == one.p_mine
-    assert one.chance("UNDER", Share("q1"), VALUES["q1_team"]) == pytest.approx(0.5 + D * CAUTION * 0.5 * 0.57, abs=2e-4)
-    # The other way round: my over pays 2.03 and Pinnacle takes both sides as equal at my line. The gap is what my odds lack.
-    even = Night().own(mine, 2.03, 1.81).show(PIN, mine, (26.5, 1.91, 1.91)).compare(mine)
+    assert one.chance("UNDER", Share("q1"), VALUES["q1_team"]) == pytest.approx(0.5 + D * CAUTION * 0.5 * 0.515, abs=2e-4)
+    # The other way round: my over pays 2.05 and Pinnacle takes both sides as equal at my line. The gap is what my odds lack.
+    even = Night().own(mine, 2.05, 1.80).show(PIN, mine, (25.5, 1.91, 1.91)).compare(mine)
     assert even.side == "OVER" and even.p_other == 0.5
     whole = even.start("OVER") + D * even.gap
     assert whole == pytest.approx(0.5)  # Even the whole gap brings the over only to Pinnacle's one half.
     assert even.chance("OVER", Share("q1"), VALUES["q1_team"]) < 0.5
 
 
-@pytest.mark.parametrize(("mine_odds", "pin_odds", "side"), [((1.81, 2.03), (1.91, 1.91), "UNDER"), ((2.03, 1.81), (1.91, 1.91), "OVER"),
+@pytest.mark.parametrize(("mine_odds", "pin_odds", "side"), [((1.80, 2.05), (1.91, 1.91), "UNDER"), ((2.05, 1.80), (1.91, 1.91), "OVER"),
                                                              ((1.9, 1.9), (1.8, 2.04), "OVER"), ((1.9, 1.9), (2.04, 1.8), "UNDER")])
 def test_uneven_odds_make_a_gap_at_the_same_line_in_both_directions(mine_odds, pin_odds, side):
     mine = line(1, side="OVER", market="q1_total", value=55.5)

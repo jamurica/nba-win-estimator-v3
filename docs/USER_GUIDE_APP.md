@@ -403,7 +403,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 
 ![My bets, your lines beside Pinnacle's, on the Demo data](user-guide-assets/app-bets-pinnacle.png)
 
-- **The gap compares chances, not bare lines.** 26.5 at 2.03 / 1.81 is nearly 26, so against 25.5 at even odds the gap is about 0.6 points and not 1.0.
+- **The gap compares chances, not bare lines.** For example, 25.5 at 2.05 / 1.80 is nearly 25, so against 24.5 at even odds the gap is about 0.5 points and not 1.0.
 - **Usually it says:** *No line of yours is far enough from Pinnacle tonight. That is the normal case.* At even odds of 1.85 a gap must be about 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line, if half of it is real. The page asks for more, because the largest gaps are often errors.
 - **A large gap** says *check both first*. Look at both bookmakers, then press *I checked both*. Until then it cannot make a bet. Your check holds for the odds you looked at: after a new fetch the page asks again.
 - **Without your odds** a gap says *type your odds first*. It cannot make a bet either.
@@ -601,6 +601,7 @@ The full-game total, its price and the win probability do not use statuses.
 
 **Long absences.** Under the eight, a separate group lists the players whom the minutes rule misses: a player who was in the core five on the date of the first game he missed, has missed at least 10 games of this team in a row in this season, and last played for this team.
 
+- When the list does not say how many games he missed, he is shown with *number of missed games not readable*. His first game back then grades every Q1 line of the game PASS, whatever his minutes were. A core player whose last missed games cannot be read starts as *Uncertain*, so the worst lineup decides. The page stays open in both cases.
 - Until his first game back his default is *Out*. Change it when he may play. He never counts as a missing core player and never changes the flag.
 - Marked *Available* or *Uncertain* for his **first game back**, every Q1 line of that game is graded PASS with the reason *NAME returns after N missed games*, but only when he averaged **at least 24 minutes over his last 10 appearances before the absence**. A player who played less gets a note, and the grades stay. The minutes stand beside his name. The points, probabilities and EVs stay as calculated in both cases. The full-game total keeps its grade and shows the same words as a warning. The 24-minute rule holds for lines priced from v5.7.0 on.
 - From his second game on there is only a note, until the minutes rule puts him among the eight. If the return is cancelled, mark him *Out* again before tipoff.
@@ -785,7 +786,7 @@ Saving inputs is refused as well until the run ends.
 
 ![The step of Train Ensemble Candidate with invented games: the last date of the training data and the games left out](user-guide-assets/app-operations-recipe.png)
 
-**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
+**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. Daily Update names them in its summary too. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
 ## Switching from the workbooks
 

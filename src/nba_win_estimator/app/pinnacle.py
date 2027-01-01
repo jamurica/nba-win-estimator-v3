@@ -1,6 +1,6 @@
 """My lines beside Pinnacle's of the same minutes, compared by their chances. No Streamlit here.
 
-A line says little without its odds: 26.5 at 2.03 / 1.81 is nearly 26. So the two are compared by the chance of over:
+A line says little without its odds: 25.5 at 2.05 / 1.80 is nearly 25. So the two are compared by the chance of over:
 
     p_mine      from my two odds, the margin taken out in proportion
     p_pinnacle  the same from Pinnacle at my line; when it does not show my line, at its nearest one, and d per point between
@@ -8,7 +8,7 @@ A line says little without its odds: 26.5 at 2.03 / 1.81 is nearly 26. So the tw
 
 The gap enters the rules of ``real_chance``: ten minutes apart at most, the share t, the larger of two moves, the check of
 large gaps. The chance of a side starts at p_mine, never above one half, so what my own odds say already is in the start
-and only the rest is in the gap: 26.5 at 2.03 / 1.81 against 25.5 at even odds is a gap of 0.6 points and not of 1.0.
+and only the rest is in the gap: 25.5 at 2.05 / 1.80 against 24.5 at even odds is a gap of 0.5 points and not of 1.0.
 
 Pinnacle has a share t of its own. The closing line is Pinnacle's too, so these pairs only show whether Pinnacle moves
 towards my bookmaker, never that Pinnacle is right. They may lower t below its start, and never raise it above.

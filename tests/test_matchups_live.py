@@ -18,6 +18,7 @@ from nba_win_estimator import matchups_data as data
 from nba_win_estimator import matchups_live as live
 from nba_win_estimator import matchups_models as models
 from nba_win_estimator import matchups_player_model as stored
+from nba_win_estimator.app import matchups_rows
 from nba_win_estimator.matchups_store import EVALUATION, GAME, RESULT, game_key
 from nba_win_estimator.player_props_models import fit_boosting
 
@@ -128,6 +129,15 @@ def test_statuses_decide_and_the_last_game_fills_the_rest():
     assert live.statuses_of(side.players) == [["AAA 0", "Out"], ["AAA 3", "Uncertain"]]
     back = live.lineup(listed("AAA", more=[AWAY]), typed("AAA", [AWAY], AAA8="Available"), recent)
     assert "AAA8" in back.playing
+
+
+@pytest.mark.parametrize("missed", ["n/a", "nan", "", "9.5"])
+def test_a_long_absence_with_an_unreadable_number_is_kept_without_a_number(missed):
+    away = {**AWAY, "missed_games": missed}
+    side = live.lineup(listed("AAA", more=[away]), typed("AAA", [away], AAA8="Available"), {"AAA0"})
+    player = next(row for row in side.players if row["athlete_id"] == "AAA8")
+    assert "AAA8" in side.playing and player["missed_games"] is None
+    assert "after a number of missed games that cannot be read" in matchups_rows.returning({**player, "status": "Available"})
 
 
 def test_statuses_saved_by_name_find_their_player():

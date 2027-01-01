@@ -32,6 +32,7 @@ from nba_win_estimator.forecast_ledger import (
 from nba_win_estimator.journal_views import (
     QUEUE_COLUMNS,
     RESULT_VIEW_COLUMNS,
+    SCHEDULE_CHANGES_FILE,
     write_journal_views,
 )
 
@@ -417,6 +418,47 @@ def test_a_game_known_only_from_an_old_forecast_was_first_seen_when_that_was_iss
         settle_results(ledger, observations=[read], now=read.observed_at)
         assert read_snapshot(ledger, now=MATURE).status_first_seen == {
             FIXTURE.game_id: utc_text(ISSUE + timedelta(hours=expected))}
+
+
+@pytest.mark.parametrize(("reads", "expected"), [
+    ([_at(0), _at(1), _at(9, "final", **FINAL)], {}),
+    ([_at(0), _at(2, "postponed"), _at(3, "postponed")], {DAY: 2}),
+    # A second postponement, of the new date, does not touch the time at which the first evening was off.
+    ([_at(0), _at(2, "postponed"), _moved(30), _moved(90, "postponed")], {DAY: 2, NEXT_DAY.game_date: 90}),
+    ([_at(0), _moved(4), _moved(110, "final", **FINAL)], {DAY: 4}),
+    # Back on the old date: it has not left it. Off once more: from that read on.
+    ([_at(0), _at(1, "postponed"), _at(2)], {}),
+    ([_at(0), _at(1, "postponed"), _at(2), _at(4, "postponed")], {DAY: 4}),
+    ([_at(0), _moved(1), _at(2)], {NEXT_DAY.game_date: 2}),
+    # An unknown state proves nothing, and a game first seen as postponed was never planned.
+    ([_at(0), _at(1, "unknown")], {}), ([_at(0, "postponed")], {})])
+def test_the_journal_gives_the_time_a_game_left_each_of_its_dates(tmp_path, reads, expected):
+    ledger = tmp_path / "journal.sqlite3"
+    for read in reads:
+        settle_results(ledger, observations=[read], now=read.observed_at)
+    now = ISSUE + timedelta(days=9)
+    snapshot = read_snapshot(ledger, now=now)
+    times = {(FIXTURE.game_id, day.isoformat()): utc_text(ISSUE + timedelta(hours=hours)) for day, hours in expected.items()}
+    assert snapshot.dates_left == times
+    assert read_snapshot(ledger, now=ISSUE).dates_left == {}  # A read of the past knows only what was known then.
+    write_journal_views(tmp_path, snapshot, now, [])
+    with (tmp_path / SCHEDULE_CHANGES_FILE).open(encoding="utf-8", newline="") as stream:
+        assert [tuple(row) for row in csv.reader(stream)] == [
+            ("fixture_id", "game_date", "left_first_seen_utc"), *((*key, seen) for key, seen in sorted(times.items()))]
+
+
+def test_a_final_on_another_date_shows_the_change_without_a_stored_read_of_the_schedule(tmp_path):
+    ledger = tmp_path / "journal.sqlite3"
+    settle_results(ledger, observations=[_moved(110, "final", **FINAL)], now=ISSUE + timedelta(hours=110))
+    with closing(sqlite3.connect(ledger)) as conn, conn:
+        conn.execute("INSERT INTO forecasts VALUES (?, ?, ?, ?, ?, ?)",
+                     ("v3-f1", FIXTURE.game_id, "v3", utc_text(ISSUE), utc_text(TIP), json.dumps(forecast())))
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'fixture_observations'").fetchall():
+            conn.execute(f"DROP TRIGGER {trigger}")  # Only here: the journal itself is append-only.
+        conn.execute("DELETE FROM fixture_observations")
+    snapshot = read_snapshot(ledger, now=ISSUE + timedelta(days=9))
+    assert snapshot.dates_left == {(FIXTURE.game_id, DAY.isoformat()): utc_text(ISSUE + timedelta(hours=110))}
+    assert snapshot.status_first_seen == {FIXTURE.game_id: utc_text(ISSUE + timedelta(hours=110))}
 
 
 def test_the_results_queue_ends_with_the_first_read_and_the_opening_time(tmp_path):

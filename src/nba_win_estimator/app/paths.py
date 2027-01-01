@@ -32,10 +32,6 @@ class AppPaths:
     def backups(self) -> Path:
         return self.data_dir / "backups"
 
-    @property
-    def launcher_lock(self) -> Path:
-        return self.exports / "launcher.lock"
-
     def export(self, name: str) -> Path:
         return self.exports / name
 

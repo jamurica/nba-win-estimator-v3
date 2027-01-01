@@ -45,6 +45,8 @@ from ..journal_views import (
     MANUAL_ISSUE_COLUMNS,
     OPERATION_COLUMNS,
     RESULT_VIEW_COLUMNS,
+    SCHEDULE_CHANGE_COLUMNS,
+    SCHEDULE_CHANGES_FILE,
     SUMMARY_FILE,
 )
 from ..learning_monitor import CALIBRATION_COLUMNS as LEARNING_CALIBRATION_COLUMNS
@@ -457,6 +459,7 @@ def write_demo(data_dir: Path) -> AppPaths:
          "result_status": row["result_status"], "can_report": False, "actual_home_score": row.get("actual_home_score"),
          "actual_away_score": row.get("actual_away_score"), "result_source": row.get("result_source")}
         for row in journal])
+    write_csv(out / SCHEDULE_CHANGES_FILE, SCHEDULE_CHANGE_COLUMNS, [])
     write_csv(out / "result_conflicts.csv", CONFLICT_COLUMNS, [])
     write_csv(out / "manual_result_issues.csv", MANUAL_ISSUE_COLUMNS, [])
     control = {

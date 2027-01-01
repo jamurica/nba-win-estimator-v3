@@ -303,7 +303,7 @@ The status is `Pass`, `Fail`, `Insufficient games` or `Insufficient blocks`. Eig
 
 - **Refresh:** **18 Evaluate Q1 Models**. Daily Update refreshes it too.
 - **Activate:** **19 Change Active Q1 Model**: choose the Challenger, give a reason, type CONFIRM. The operation recomputes the gate and refuses a Challenger that fails. Then run Daily Update to price lines with it.
-- **Roll back:** 19 with `ROLLBACK`.
+- **Roll back:** 19 with `ROLLBACK`. It restores the model before the activation in force. A second one goes one activation further back, or says *No previous Q1 Champion is available for rollback*: a model that was rolled back returns only through its gate.
 - **Train one Challenger and leave it.** Only the newest Challenger issues forecasts, and its gate counts games after its own training cutoff. Retraining restarts the 16 weeks.
 
 ### Registry statuses
@@ -372,7 +372,7 @@ What to know:
 
 ## 5. Season calendar
 
-The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 2026-12-11, last regular-season day 2027-04-11, play-in from 2027-04-13, playoffs from 2027-04-17. Daily Update accepts today or tomorrow from opening night through 2027-07-01 and refuses other dates with *Select today or tomorrow on the verified NBA Eastern calendar*.
+The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 2026-12-11, last regular-season day 2027-04-11, play-in from 2027-04-13, playoffs from 2027-04-17. Daily Update accepts today or tomorrow from opening night through 2027-07-01 and refuses other dates with *Select today or tomorrow on the verified NBA Eastern calendar*. Outside these dates only the operations that need no games run: **5 Rebuild Team Ratings**, **9 Backup Database**, **7**, **13** and **18** (the evaluations) and **Check Closing Line Source** (from v5.10.0).
 
 | Phase | What happens | What to do |
 |---|---|---|
@@ -384,12 +384,12 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one does not stop Daily Update: it is forecast as a normal home game, with a home advantage that does not exist | Report an unknown one at once, best before Daily Update issues its forecasts: a stored forecast stays as it is. The calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
 | **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
 | **Play-in and playoffs** | Full-game forecasts and total lines continue. **No Q1 forecasts or Q1 lines**: Q1 covers regular-season games at a home venue only. Model comparisons, readiness and gates count regular-season games at a home venue only | Keep running Daily Update. Expect the gates and readiness to stand still |
-| **Offseason** | No games. The current code stops after 2027-07-01 | See the list below |
+| **Offseason** | No games. After 2027-07-01 imports, updates, trainings and fits stop; backup, rebuild and the evaluations still run | Steps 2, 3 and 7 of the list below **by 2027-07-01**, the rest when you like |
 
 **Offseason checklist:**
 
 1. **9 Backup Database**, then copy `data/backups` to another drive.
-2. Decide on refits. Training, windows and Champion changes are methodology decisions. If you refit: **6** and/or **12**, then **13**, then **16 Fit Q1 Model**; train a new Q1 Challenger with **17** only if you accept restarting its gate.
+2. **By 2027-07-01**, because **6**, **12**, **16** and **17** refuse to run after it. Decide on refits. Training, windows and Champion changes are methodology decisions. If you refit: **6** and/or **12**, then **13**, then **16 Fit Q1 Model**; train a new Q1 Challenger with **17** only if you accept restarting its gate.
 3. Refit the T2 weight once after the regular season, by the rule in `src/nba_win_estimator/total_shrink.json`: the weight on a grid from 0.00 to 1.00 with the highest no-push log likelihood on all earlier seasons with lines, ties to the smaller weight. The Stage 10 study code (`python -m nba_win_estimator.recalibration_study`) computes it. The new value is a methodology decision and a code update of that file; nothing refits it automatically. Until then a later season keeps the committed w, and its lines show *Refit due*.
 4. Check the bias prior. `python -m nba_win_estimator.bias_drift` recomputes the season table read-only and compares it with `src/nba_win_estimator/season_bias.json`; `--output` writes a new table to review. Changing the committed table is a methodology decision.
 5. Rerun the market benchmark only if a newer historical line set is available. `python -m nba_win_estimator.market_history ingest --source <file>` and then `benchmark` write a new folder under `data/market_history/exports/`. [Benchmark protocol](MARKET_BENCHMARK_PROTOCOL.md#reproduce)
@@ -428,7 +428,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | A start is refused: *… is running* or *A launcher operation started outside the app is running* | One operation at a time | Wait; the sidebar follows the run. A console run of `update_forecasts.cmd` blocks the app too |
 | *Not started. A launcher operation is already running* (console) | Another run holds the launcher lock. The message names it, or gives no name when it is a v4.9.1 launcher | Wait for it to finish |
 | *Not started. The input source is still the workbooks*, or *No input source is chosen* | `data/inputs/input_source.json` names the workbooks or is missing | Data status → *Use the app as the input source*. [Switching from the workbooks](USER_GUIDE_APP.md#switching-from-the-workbooks) |
-| *Left by an interrupted run* (app) or *Left by an earlier run* (console) | A crash, a restart or a closed console cut an operation off | It blocks nothing. Read what it says about each file, then run the operation again; see below |
+| *Left by an interrupted run* (app, and from v5.10.0 the summary of Daily Update) or *Left by an earlier run* (console) | A crash, a restart or a closed console cut an operation off | It blocks nothing. Read what it says about each file, then run the operation again; see below |
 | *Timed out waiting for a BALLDONTLIE cache lock* | Another operation held the update lock for 20 minutes | Wait for that operation, then retry |
 | *BALLDONTLIE key is missing* or *Set a valid BALLDONTLIE_API_KEY* | The Windows user variable `BALLDONTLIE_API_KEY` is not set | Set it, restart the app, run **11 Check API Key**. Operation 11 checks only that the key is set, with no request |
 | HTTP 401 | The key is wrong or expired | Check the key at the provider |

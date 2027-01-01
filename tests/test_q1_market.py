@@ -313,6 +313,24 @@ def test_disagreeing_q1_sources_leave_lines_pending_until_resolved(tmp_path):
     assert item.markets["total"]["result"] == "PUSH" and item.markets["total"]["profit"] == 0
 
 
+def test_quarter_scores_of_another_final_are_named_and_change_no_count(tmp_path):
+    ledger = _issued(tmp_path)
+    _import(ledger, [entry(home_missing=0, away_missing=0, total_line=54)])
+    snapshot = _settled(ledger)
+    assert [item.note for item in settle_q1(snapshot)] == ["Settled"]
+    # The accepted final is another one, for example a typed score that was chosen in a conflict.
+    other = dataclasses.replace(snapshot, results=[{**row, "home_score": row["home_score"] + 2} for row in snapshot.results])
+    accepted, conflicts = q1_outcomes(other)
+    item, = settle_q1(other)
+    assert (accepted, conflicts, item.kind, item.used) == ({}, [], "pending", False)
+    assert item.note == "Awaiting Q1 result. Not counted: the quarter scores belong to another final score"
+    row, = results_rows(other, accepted, conflicts)
+    assert (row["q1_status"], row["home_q1"]) == ("Not counted: the quarter scores belong to another final score", None)
+    # Without a final, and without quarter scores, the note is the plain one.
+    for waiting in (dataclasses.replace(snapshot, results=[]), dataclasses.replace(other, q1_results=[])):
+        assert [item.note for item in settle_q1(waiting)] == ["Awaiting Q1 result"]
+
+
 def test_q1_input_window_follows_nba_dates_and_skips_ineligible_fixtures():
     from datetime import UTC, datetime
 

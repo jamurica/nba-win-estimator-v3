@@ -116,7 +116,11 @@ def outdated(players: Iterable[Mapping], saved: Mapping, side: str) -> list[str]
         now = player_status.same_player(row, players)
         label = f"{row['athlete_name']} ({row['status']})"
         if not row.get("clicked"):
-            if (now is not None and player_status.preselected(now) != player_status.preselected(row)
+            if (now is not None and player_status.unreadable(now) and now["player_group"] == CORE
+                    and not now.get("roster_status") and row["status"] != player_status.default_status(now)):
+                found.append(f"{label} now starts as Uncertain: {player_status.NOT_READABLE}")
+            if (now is not None and not player_status.unreadable(now)
+                    and player_status.preselected(now) != player_status.preselected(row)
                     and not now.get("roster_status") and row["status"] != player_status.default_status(now)):
                 missed = player_status.missed_last(now)
                 found.append(f"{label} " + (f"has missed {missed} games in a row since and now starts as Out" if missed
@@ -147,7 +151,8 @@ def _back(player: Mapping) -> str:
 def detail(player: Mapping) -> str:
     """The minutes of a listed player, or what is known about his absence."""
     if player["player_group"] == LONG_ABSENCE:
-        missed = f"{_number(player.get('missed_games')):.0f} games missed"
+        missed = (player_status.NOT_READABLE if player_status.unreadable(player) else
+                  f"{_number(player.get('missed_games')):.0f} games missed")
         minutes = player_status.known_minutes(player)
         before = "" if minutes is None else f", {minutes:.1f} min per game before"
         return f"{_back(player)}, {missed} before" if player.get("returned_on") else missed + before
@@ -156,6 +161,8 @@ def detail(player: Mapping) -> str:
         parts.append(f"{per_game(player):.1f} min per game, {_number(player['window_games']):.0f} of the last {CORE_WINDOW}")
     if missed := player_status.missed_last(player):
         parts.append("missed the last game" if missed == 1 else f"missed the last {missed} games")
+    elif player_status.unreadable(player):
+        parts.append(player_status.NOT_READABLE)
     return ", ".join(parts)
 
 
@@ -199,7 +206,7 @@ def back_note(players: Mapping[str, Iterable[Mapping]]) -> str:
     """The players who have played again but are not yet among the eight."""
     when = lambda row: ("has played again" if row["returned_on"] == player_status.RETURN_UNKNOWN else  # noqa: E731
                         f"played his first game back on {row['returned_on']}")
-    return "; ".join(f"{row['athlete_name']} {when(row)} after {_number(row.get('missed_games')):.0f} missed games"
+    return "; ".join(f"{row['athlete_name']} {when(row)} after {player_status.missed_text(row)}"
                      for side in SIDES for row in player_status.back_already(players.get(side) or ()))
 
 

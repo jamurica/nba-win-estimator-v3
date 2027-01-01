@@ -38,11 +38,11 @@ def panel(monkeypatch):
     seen = []
     state = {"code": 0}
 
-    def main(arguments, *, chosen):
+    def main(arguments, *, chosen, leftovers=""):
         folder = Path(arguments[arguments.index("--data-dir") + 1])
         chosen("backup" if arguments[0] == "menu" else arguments[0])
         seen.append({"arguments": arguments, "locked": run_state.launcher_running(folder),
-                     "mark": run_state.read_mark(folder), "key": os.environ.get(API_KEY_ENV)})
+                     "mark": run_state.read_mark(folder), "key": os.environ.get(API_KEY_ENV), "leftovers": leftovers})
         if isinstance(state["code"], BaseException):
             raise state["code"]
         if state["code"] is not None:
@@ -329,6 +329,23 @@ def test_leftovers_are_named_in_plain_words_and_nothing_is_deleted(data):
     assert "previous.xlsx, your workbook" in found["workbook", ".excel-1"]
     assert "Daily Update, started 2026-12-01 00:00 UTC" in found["run", "active.json"]
     assert sorted(data.parent.rglob("*")) == before
+
+
+def test_the_operation_hears_what_an_interrupted_run_left_and_nothing_is_deleted(data, panel):
+    out = data / "exports" / "current"
+    out.mkdir(parents=True)
+    assert launcher.main(["--data-dir", str(data)]) == 0 and panel.seen[-1]["leftovers"] == ""
+    (data.parent / "outputs" / ".excel-v32-1").mkdir(parents=True)
+    for number in range(5):
+        (out / f"old{number}.csv.tmp").write_text("half", encoding="utf-8")
+        os.utime(out / f"old{number}.csv.tmp", (0, 0))
+    before = sorted(data.parent.rglob("*.tmp"))
+    assert launcher.main(["--data-dir", str(data)]) == 0
+    text = panel.seen[-1]["leftovers"]
+    assert text.startswith("Left by an interrupted run: ") and ".excel-v32-1" in text
+    assert "5 " in text and "old2.csv.tmp and 2 more" in text and "old3" not in text
+    assert "Nothing was deleted" in text and sorted(data.parent.rglob("*.tmp")) == before and len(before) == 5
+    assert run_state.leftover_summary([]) == ""
 
 
 def test_the_owner_of_a_record_is_checked_by_its_start_time_too():

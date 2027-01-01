@@ -171,20 +171,23 @@ def _busy(data_dir: Path) -> str:
             f"process {mark.get('pid')}.")
 
 
-def _report_leftovers(data_dir: Path) -> None:
+def _report_leftovers(data_dir: Path) -> list[run_state.Leftover]:
     """Say what an earlier run left. It only informs, so a file that cannot be read or moved never stops a run."""
+    found = []
     try:
-        for leftover in run_state.leftovers(data_dir):
+        found = run_state.leftovers(data_dir)
+        for leftover in found:
             print(f"Left by an earlier run: {leftover.path}\n  {leftover.text}")
         run_state.keep_old_mark(data_dir)
     except (OSError, ValueError, OverflowError) as error:
         print(f"The records of an earlier run could not be read or moved: {error}\n  The operation runs all the same.")
+    return found
 
 
-def _run_panel(arguments: list[str], data_dir: Path) -> int:
+def _run_panel(arguments: list[str], data_dir: Path, leftovers: str = "") -> int:
     """Run the control panel here and turn every way it can end into 0 or 1."""
     try:
-        control_panel.main(arguments, chosen=lambda operation: run_state.write_mark(data_dir, operation))
+        control_panel.main(arguments, chosen=lambda operation: run_state.write_mark(data_dir, operation), leftovers=leftovers)
     except SystemExit as stop:
         return 0 if stop.code in (None, 0) else 1
     except KeyboardInterrupt:
@@ -202,7 +205,7 @@ def run(options: argparse.Namespace) -> int:
     own = {name: os.environ.get(name) for name in (API_KEY_ENV, ODDS_KEY_ENV)}
     try:
         with run_state.exclusive_lock(run_state.lock_path(data_dir)):
-            _report_leftovers(data_dir)
+            leftovers = run_state.leftover_summary(_report_leftovers(data_dir))
             if new:
                 app_inputs.write_source(data_dir)
                 print(f"New data folder: the input source is the app ({app_inputs.inputs_dir(data_dir)}).")
@@ -221,7 +224,7 @@ def run(options: argparse.Namespace) -> int:
             arguments += ["--confirm"] if options.confirm else []
             run_state.write_mark(data_dir, operation)
             try:
-                code = _run_panel(arguments, data_dir)
+                code = _run_panel(arguments, data_dir, leftovers)
             finally:
                 run_state.clear_mark(data_dir)
     except run_state.LockHeld:

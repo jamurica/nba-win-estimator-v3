@@ -12,7 +12,7 @@ every probability unchanged.
 """
 
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -166,7 +166,3 @@ def robust_normal(margins: np.ndarray, sigma: float, posterior: Posterior) -> np
     scale = -1 / (sigma * math.sqrt(2))
     return np.mean([0.5 * np.vectorize(math.erfc)((np.asarray(margins) + shift) * scale) for shift in posterior.grid],
                    axis=0)
-
-
-def posteriors_by_date(dates: Sequence[date], make: Callable[[date], Posterior]) -> dict[date, Posterior]:
-    return {day: make(day) for day in sorted(set(dates))}

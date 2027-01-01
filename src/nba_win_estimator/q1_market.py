@@ -53,6 +53,7 @@ from .forecast_ledger import (
     fingerprint,
     fixture_key,
     latest_q1_results,
+    q1_of_another_final,
     q1_outcomes,
     utc_text,
     write_csv,
@@ -187,6 +188,7 @@ MARKET_COLUMNS = (
     "log_loss_baseline", "sample_note", "as_of_utc",
 )
 RESULTS_FILE = "q1_results.csv"
+OTHER_FINAL = "Not counted: the quarter scores belong to another final score"
 RESULT_COLUMNS = (
     "fixture_id", "game_date", "matchup", "tipoff_pl", "balldontlie_home_q1", "balldontlie_away_q1",
     "espn_home_q1", "espn_away_q1", "home_q1", "away_q1", "total_q1", "q1_status", "conflict_id",
@@ -896,6 +898,7 @@ class Q1Revision:
     outcome: dict | None = None
     superseded_by: int | None = None
     stale: bool = False  # The priced forecast used stale team box scores.
+    other_final: bool = False  # The stored quarter scores belong to another final than the accepted one.
 
     @property
     def used(self) -> bool:
@@ -908,6 +911,8 @@ class Q1Revision:
             return f"Superseded by revision {self.superseded_by}"
         note = {"evaluated": "Settled", "pending": "Awaiting Q1 result", "late": "Recorded at or after tipoff",
                 "identity": "Fixture date, teams or tipoff changed"}[self.kind]
+        if self.kind == "pending" and self.other_final:
+            note += f". {OTHER_FINAL}"
         return f"{note}. {STALE}: reported separately" if self.stale else note
 
 
@@ -932,7 +937,8 @@ def _priced_forecast(signal: Mapping, rows: Mapping[str, dict]) -> dict | None:
 
 def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = None) -> list[Q1Revision]:
     """Grade the latest valid pre-tipoff revision of each fixture against the accepted Q1 score."""
-    accepted = q1_outcomes(snapshot)[0] if accepted is None else accepted
+    accepted, conflicts = (accepted, q1_outcomes(snapshot)[1]) if accepted is not None else q1_outcomes(snapshot)
+    unusable = q1_of_another_final(snapshot, accepted, conflicts)
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     signals = {row["input_id"]: row for row in snapshot.q1_signals}
     freshness = FreshnessIndex(snapshot)
@@ -975,7 +981,7 @@ def settle_q1(snapshot: LedgerSnapshot, accepted: Mapping[str, dict] | None = No
                     markets[market] = {"kind": "graded", "actual": actual, "result": result, "profit": profit}
             stale = signal.get("status") == STALE or freshness.is_stale(_priced_forecast(signal, issued))
             settled.append(Q1Revision(row, signal, "evaluated" if outcome else "pending", markets, outcome,
-                                      stale=stale))
+                                      stale=stale, other_final=fixture_id in unusable))
     return settled
 
 
@@ -1446,6 +1452,7 @@ def results_rows(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], conflic
     latest = latest_q1_results(snapshot)
     fixtures = {row["fixture_id"]: row for row in snapshot.fixtures}
     open_conflicts = {row["fixture_id"]: row for row in conflicts}
+    unusable = q1_of_another_final(snapshot, accepted, conflicts)
     output = []
     for fixture_id in sorted({key[0] for key in latest}):
         fixture = fixtures.get(fixture_id)
@@ -1460,7 +1467,8 @@ def results_rows(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], conflic
             "espn_home_q1": espn["home_q1"] if espn else None, "espn_away_q1": espn["away_q1"] if espn else None,
             "home_q1": outcome["home_q1"] if outcome else None, "away_q1": outcome["away_q1"] if outcome else None,
             "total_q1": outcome["total_q1"] if outcome else None,
-            "q1_status": outcome["q1_status"] if outcome else "Open conflict" if conflict else "Final score pending",
+            "q1_status": outcome["q1_status"] if outcome else "Open conflict" if conflict else (
+                OTHER_FINAL if fixture_id in unusable else "Final score pending"),
             "conflict_id": conflict["conflict_id"] if conflict else None,
         })
     return sorted(output, key=lambda row: (row["game_date"], row["fixture_id"]), reverse=True)

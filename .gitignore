@@ -227,7 +227,7 @@ __marimo__/
 /data/
 /reports_local/
 /cache/
-/outputs/
+outputs/
 /launcher_workbooks.json
 /tmp/
 /temp/

@@ -40,6 +40,8 @@ from ..journal_views import (
     MANUAL_ISSUE_COLUMNS,
     OPERATION_COLUMNS,
     RESULT_VIEW_COLUMNS,
+    SCHEDULE_CHANGE_COLUMNS,
+    SCHEDULE_CHANGES_FILE,
     SUMMARY_FILE,
 )
 from ..learning_monitor import CALIBRATION_COLUMNS as LEARNING_CALIBRATION_COLUMNS
@@ -77,6 +79,7 @@ def _exports() -> tuple[Export, ...]:
         Export("journal", "forecast_journal.csv", "Forecast journal", JOURNAL_COLUMNS),
         Export("journal_summary", SUMMARY_FILE, "Forecast journal, one row per fixture", JOURNAL_COLUMNS),
         Export("results_queue", "results_queue.csv", "Results queue", RESULT_VIEW_COLUMNS),
+        Export("schedule_changes", SCHEDULE_CHANGES_FILE, "Dates that games left", SCHEDULE_CHANGE_COLUMNS),
         Export("result_conflicts", "result_conflicts.csv", "Result conflicts", CONFLICT_COLUMNS),
         Export("manual_issues", "manual_result_issues.csv", "Manual result issues", MANUAL_ISSUE_COLUMNS),
         Export("control_status", "control_status.csv", "Control status", CONTROL_COLUMNS),
@@ -148,8 +151,6 @@ def _exports() -> tuple[Export, ...]:
 
 
 EXPORTS: dict[str, Export] = {export.key: export for export in _exports()}
-JSON_FILES = ("control_details.json", "learning_status.json", "source_state_v32.json", "elo_provenance.json",
-              "operations_log.json")
 
 
 @dataclass(frozen=True, slots=True)

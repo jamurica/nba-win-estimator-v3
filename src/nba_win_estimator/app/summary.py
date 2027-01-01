@@ -183,6 +183,13 @@ class Book:
     slots: Mapping[str, Mapping[str, Fixture]] = field(default_factory=dict)  # By date, each game once planned for it.
     # The lines as they stood at the first tipoff of their date, for Best per day. None: the same as ``lines``.
     opening: tuple[Line, ...] | None = None
+    # By fixture and date: when the journal first saw that the game had left that date. Empty before v5.10.0.
+    left: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
+
+    def _gone(self, key: str, day: str) -> datetime | None:
+        """When it was known that a game is not played on ``day``; None when it is, or when nobody knows."""
+        fixture = self.fixtures.get(key)
+        return self.left.get((key, day)) or fixture.seen if fixture is not None and fixture.off(day) else None
 
     @property
     def nights(self) -> dict[str, tuple[datetime, frozenset[str]]]:
@@ -204,9 +211,8 @@ class Book:
             known: set[str] = set()
             while True:
                 first = min((tipoff for key, tipoff in games.items() if key not in known), default=None)
-                found = {key for key in games if key not in known and key in self.fixtures
-                         and self.fixtures[key].off(day) and self.fixtures[key].seen is not None
-                         and (first is None or self.fixtures[key].seen < first)}
+                found = {key for key in games if key not in known and (gone := self._gone(key, day)) is not None
+                         and (first is None or gone < first)}
                 if not found:
                     break
                 known |= found
@@ -440,7 +446,9 @@ def read_book(rows: Callable[[str], Iterable[Mapping]]) -> Book:
         tuple(sorted(lines, key=_time_order)), tuple(uncounted), fixtures,
         {row["fixture_id"]: row for row in rows("q1_forecasts") if row.get("row_type") == "game"},
         frozenset(row["fixture_id"] for row in rows("daily_ensemble")
-                  if row.get("fixture_id") and row.get("forecast_data_status") == STALE_DATA), slots)
+                  if row.get("fixture_id") and row.get("forecast_data_status") == STALE_DATA), slots,
+        left={(row["fixture_id"], row["game_date"]): utc_datetime(row["left_first_seen_utc"])
+              for row in rows("schedule_changes") if row.get("left_first_seen_utc")})
     nights = book.nights
     first_tipoffs = {day: first for day, (first, _) in nights.items()}
     scores = _final_scores(rows("results_queue"), rows("q1_results"))

@@ -781,6 +781,54 @@ def test_a_first_game_back_caps_the_lines_only_from_24_minutes_on(tmp_path, minu
     assert "Player star returns after 14 missed games" in row["returning_players"]
 
 
+UNREADABLE = ["", "n/a", "nan", "inf", "3.5"]
+
+
+@pytest.mark.parametrize("text", UNREADABLE)
+def test_an_unreadable_number_of_missed_games_keeps_the_cap_whatever_his_minutes(tmp_path, text):
+    exported = {**away_star(AVAILABLE, missed=text), "minutes_before": "19.1"}
+    saved = clean_players([exported], "home")
+    assert player_status.unreadable(exported) and player_status.unreadable(saved[0]) and saved[0]["missed_games"] is None
+    assert clean_players(saved, "home") == saved  # Saved and opened again it stays the same.
+    found = player_status.case_players(saved)
+    assert found == player_status.case_players([exported]) and list(found) == ["returning"]
+    ledger, plain = _issued(tmp_path), _issued(tmp_path, "plain")
+    _import(ledger, _typed(home=saved, away=[player("x")]))
+    _import(plain, _typed())
+    for market, other in _signal(plain)["markets"].items():
+        price = _signal(ledger)["markets"][market]
+        assert (price["tier"], price["ev_robust"]) == ("PASS", other["ev_robust"])
+        assert price["tier_reason"] == "Player star returns after a number of missed games that cannot be read"
+    row, = journal_rows(settle_q1(read_snapshot(ledger, now=TIP)))
+    assert "cannot be read" in row["returning_players"]
+
+
+@pytest.mark.parametrize("text", ["n/a", "nan", "3.5"])
+def test_a_number_that_becomes_unreadable_brings_the_cap_back(tmp_path, text):
+    """First a light return that caps nothing; then the newer list no longer says how many games he missed."""
+    typed = _typed(home=[{**away_star(AVAILABLE), "minutes_before": 19.1}])
+    ledger = _issued(tmp_path)
+    _import(ledger, typed)
+    assert "returns after" not in str(_signal(ledger)["markets"]["total"]["tier_reason"])
+    _import(ledger, {**entry(MAIN, total_line=55.5)}, minutes=20, listed=_listed(missed_games=text, minutes_before="19.1"))
+    assert _signal(ledger)["markets"]["total"]["tier"] == "PASS"
+    assert "cannot be read" in _signal(ledger)["markets"]["total"]["tier_reason"]
+
+
+@pytest.mark.parametrize("text", ["n/a", "nan", "1.5", "-"])
+def test_a_core_player_with_an_unreadable_number_starts_as_uncertain(text):
+    row = {"athlete_id": "a", "athlete_name": "Player a", "player_group": CORE, "missed_last": text}
+    assert player_status.unreadable(row) and not player_status.preselected(row)
+    assert player_status.default_status(row) == UNCERTAIN and player_status.missed_last(row) == 0
+    assert player_status.default_status({**row, "roster_status": OUT}) == OUT  # A roster change in force still decides.
+    assert player_status.default_status({**row, "player_group": ROTATION}) == AVAILABLE  # He moves no flag.
+    saved, = clean_players([{**row, "status": UNCERTAIN, "clicked": False}], "home")
+    assert saved["missed_last"] == "?" and player_status.default_status(saved) == UNCERTAIN
+    for known in (None, "", "0", "1", 0):  # Lists from before v5.7.0 have no number: nothing changes for them.
+        assert not player_status.unreadable({**row, "missed_last": known})
+        assert player_status.default_status({**row, "missed_last": known}) == AVAILABLE
+
+
 @pytest.mark.parametrize(("text", "minutes"), [("19.1", 19.1), ("24.0", None), ("", None), ("n/a", None), ("nan", None)])
 def test_the_case_players_of_an_export_hold_real_numbers(text, minutes):
     """An export gives every value as text. The same player read from it and from a saved file gives the same case."""
