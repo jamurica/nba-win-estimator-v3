@@ -7,6 +7,7 @@ line is never a task: the list names closing lines only when the automatic step 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 import streamlit as st
 
@@ -34,7 +35,7 @@ ONE_DAY = timedelta(days=1)
 RUN, INPUTS, IMPORT, MY_BETS, RESULTS, STATUS, SETTINGS = "run", "inputs", "import", "my_bets", "results", "status", "settings"
 BUTTONS = {RUN: "Run Daily Update", INPUTS: "Enter", IMPORT: "Import now", MY_BETS: "Open My coupons", RESULTS: "Open Results",
            STATUS: "Open Data status", SETTINGS: "Open Settings"}
-PAGE = "app_pages/{}.py"
+PAGES = Path(__file__).resolve().parent / "app_pages"  # Absolute: the app can also start from public_demo.
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,7 +262,7 @@ def _go(current: AppPaths, known: Known, item: Item, day: str) -> None:
             st.session_state[f"inputs_mode_{known.day}"] = "Game by game"
         elif item.go == MY_BETS:
             st.session_state["bets_tab"] = "My coupons"
-        st.switch_page(PAGE.format(item.go))
+        st.switch_page(PAGES / f"{item.go}.py")
 
 
 def _dismiss(current: AppPaths, entries: Sequence[Entry], day: str, fixture_id: str, gone: bool, now: datetime) -> None:

@@ -1,12 +1,67 @@
 import csv
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
 from nba_win_estimator import app_inputs, control_panel, model_registry
 
 
+def _clock(monkeypatch, moment):
+    """The panel reads this time as now, so no test depends on the day it runs."""
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz)
+
+    monkeypatch.setattr(control_panel, "datetime", Clock)
+
+
+SUMMER, WINTER = datetime(2027, 7, 20, 16, tzinfo=UTC), datetime(2026, 12, 2, 16, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("operation", [name for name in control_panel.OPERATIONS if name != "key"])  # The key has no date.
+def test_after_the_season_only_operations_without_a_slate_run(tmp_path, monkeypatch, capsys, operation):
+    app_inputs.write_source(tmp_path)
+    monkeypatch.setattr(control_panel, "_app_controls", lambda *_: ({}, []))
+    monkeypatch.setattr(control_panel, "estimate_full_requests", lambda *_: 44)
+    monkeypatch.setattr(control_panel, "read_catalogue", lambda *_: [])
+    ran = []
+    monkeypatch.setattr(control_panel, "run_operation", lambda data, name, **options: ran.append((name, options["day"])) or 0)
+    arguments = [operation, "--data-dir", str(tmp_path)]
+    _clock(monkeypatch, SUMMER)
+    all_year = {"backup", "rebuild", "evaluate", "evaluate-ensemble", "evaluate-q1", "odds-check"}
+    if operation in all_year:
+        with pytest.raises(SystemExit) as ended:
+            control_panel.main(arguments)
+        assert ended.value.code == 0 and ran == [(operation, date(2027, 7, 20))]
+    else:
+        with pytest.raises((SystemExit, ValueError)) as ended:
+            control_panel.main(arguments)
+        assert not ran and (isinstance(ended.value, ValueError) or ended.value.code)
+    # Another date than today or tomorrow is refused for every operation, also in the season.
+    _clock(monkeypatch, WINTER)
+    with pytest.raises((SystemExit, ValueError)):
+        control_panel.main([*arguments, "--date", "2026-12-09"])
+    assert len(ran) == (operation in all_year)
+
+
+@pytest.mark.parametrize("operation", ["daily", "rebuild"])
+def test_daily_update_repeats_what_an_interrupted_run_left(tmp_path, monkeypatch, operation):
+    (tmp_path / control_panel.CURRENT_OUTPUT).mkdir(parents=True)
+    result = {"upcoming_forecasts": 3, "settled_forecasts": 1, "conflicts": 0, "manual_issues": 0}
+    monkeypatch.setattr(control_panel, "run_pipeline", lambda *args, **kwargs: dict(result))
+    left = "Left by an interrupted run: 1 half-written file (old.csv.tmp). Nothing was deleted"
+    statuses = []
+    for controls in ({}, {"_leftovers": left}):
+        assert control_panel.run_operation(tmp_path, operation, day=date(2026, 12, 1), controls=controls, entries=[]) == 0
+        with (tmp_path / control_panel.CURRENT_OUTPUT / "operation_log.csv").open(encoding="utf-8-sig", newline="") as handle:
+            statuses.append(list(csv.DictReader(handle))[0])  # The newest run stands first.
+    assert left not in statuses[0]["message"] and (left in statuses[1]["message"]) is (operation == "daily")
+    assert statuses[0]["status"] == statuses[1]["status"]  # A note only: the update itself is as good as without it.
+
+
 def test_full_refresh_requires_explicit_confirmation(tmp_path, monkeypatch, capsys):
+    _clock(monkeypatch, WINTER)
     monkeypatch.setattr(control_panel, "read_catalogue", lambda *_: [])
     monkeypatch.setattr(control_panel, "estimate_full_requests", lambda *_: 44)
     monkeypatch.setattr("builtins.input", lambda *_: "")

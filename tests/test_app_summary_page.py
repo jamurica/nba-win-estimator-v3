@@ -1,5 +1,6 @@
 """The Summary page draws the calculations, keeps the reader's choices and says plainly when there is nothing to show."""
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import product as product_of
 from pathlib import Path
@@ -11,6 +12,7 @@ from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df  # noqa: E
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 from nba_win_estimator.app import data, notes, summary, ui  # noqa: E402
+from nba_win_estimator.app import demo as demo_module  # noqa: E402
 from nba_win_estimator.app.demo import write_demo  # noqa: E402
 from nba_win_estimator.app.paths import DATA_DIR_ENV, DEMO_ENV, AppPaths  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
@@ -26,6 +28,10 @@ def demo(tmp_path, monkeypatch):
     monkeypatch.setenv(DATA_DIR_ENV, str(folder))
     monkeypatch.setenv(DEMO_ENV, "1")
     return folder
+
+
+def ui_now() -> datetime:
+    return datetime.fromisoformat(demo_module.AS_OF)
 
 
 def _open(tab: str = "Results") -> AppTest:
@@ -125,6 +131,36 @@ def test_strategies_are_a_scoreboard_without_a_winner(demo):
     assert {"Return per 100 PLN", "Coin flips per 100 PLN"} <= set(table.columns)
     for word in ("best strategy", "winner", "recommended"):
         assert word not in texts.lower()
+
+
+def test_the_strategies_use_the_stakes_that_were_chosen(demo):
+    app = _open("Strategies")
+    app.slider(key="summary_slider_B").set_value(10).run()
+    table = _fine(app).table[0].value
+    book = summary.read_book(lambda key: data.read_table(AppPaths(demo, True), key).rows)
+    view = summary.View(stakes={"A": 100, "B": 10, "PASS": 0})
+    today = summary.nba_today(ui_now())
+    expected = [summary.money(summary.track(summary.bets(book, replace(view, strategy=name), today), view.stakes).profit)
+                for name in summary.STRATEGIES]
+    plain = [summary.money(summary.track(summary.bets(book, summary.View(strategy=name), today), summary.DEFAULT_STAKES).profit)
+             for name in summary.STRATEGIES]
+    assert list(table["Profit"]) == expected != plain
+
+
+def test_the_page_uses_the_nba_date_and_not_the_date_in_utc(demo, monkeypatch):
+    """At 03:00 UTC it is still the evening before in New York, and the games of that evening are tonight's."""
+    monkeypatch.setattr(demo_module, "AS_OF", "2026-01-18T03:00:00+00:00")
+    late = _texts(_open("Tonight"))
+    assert "## 2 bets tonight" in late
+    monkeypatch.setattr(demo_module, "AS_OF", "2026-01-18T17:00:00+00:00")  # Noon of the next NBA date.
+    assert "## 2 bets tonight" not in _texts(_open("Tonight"))
+    days = []
+    verdict = summary.main_verdict
+    monkeypatch.setattr(summary, "main_verdict", lambda book, today: days.append(today) or verdict(book, today))
+    for moment in ("2026-01-18T03:00:00+00:00", "2026-01-18T17:00:00+00:00"):
+        monkeypatch.setattr(demo_module, "AS_OF", moment)
+        _open()
+        assert days[-1].isoformat() == ("2026-01-17" if "T03" in moment else "2026-01-18")
 
 
 def test_every_bet_lists_all_finished_picks_and_marks_the_skipped_ones(demo):

@@ -147,14 +147,26 @@ def listed_players(index: CoreIndex, team: str, season: int, before: date) -> li
     return rows
 
 
+NOT_READABLE = "number of missed games not readable"
+
+
+def unreadable(player: Mapping) -> bool:
+    """Whether the list gives no usable number of games he missed. He is then shown as not readable. A core player
+    starts as Uncertain, so the worst lineup decides, and a first game back keeps the cap whatever his minutes were."""
+    if player.get("player_group") == LONG_ABSENCE:
+        return _count(player.get("missed_games")) is None
+    return player.get("missed_last") not in (None, "") and _count(player["missed_last"]) is None
+
+
 def base_status(player: Mapping) -> str:
     """Out for a long absence until his first game back, Available for everybody else."""
     return OUT if player.get("player_group") == LONG_ABSENCE and not player.get("returned_on") else AVAILABLE
 
 
 def missed_last(player: Mapping) -> int:
-    """How many of his team's latest games a listed player missed in a row; 0 in lists from before v5.7.0."""
-    return _whole(player.get("missed_last")) or 0
+    """How many of his team's latest games a listed player missed in a row; 0 in lists from before v5.7.0 and for a
+    number that cannot be read, see ``unreadable``."""
+    return _count(player.get("missed_last")) or 0
 
 
 def preselected(player: Mapping) -> bool:
@@ -165,7 +177,8 @@ def preselected(player: Mapping) -> bool:
 
 def default_status(player: Mapping) -> str:
     """The status a player starts with: a roster change in force first, then a long absence, then missed games."""
-    return player.get("roster_status") or (OUT if preselected(player) else base_status(player))
+    unknown = player.get("player_group") == CORE and unreadable(player)
+    return player.get("roster_status") or (OUT if preselected(player) else UNCERTAIN if unknown else base_status(player))
 
 
 # --- Typed statuses -------------------------------------------------------------------------------------------------
@@ -194,6 +207,14 @@ def _whole(value: object) -> int | None:
     if not number.is_integer() or number < 0:
         raise ValueError("Missed games must be a whole number")
     return int(number)
+
+
+def _count(value: object) -> int | None:
+    """A number of games from an export, where every value is text; None when it is missing or cannot be read."""
+    try:
+        return _whole(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def known_minutes(player: Mapping) -> float | None:
@@ -225,14 +246,14 @@ def clean_players(rows: object, side: str) -> list[dict]:
         player = {"athlete_id": str(row.get("athlete_id") or "") or None, "athlete_name": name, "player_group": group,
                   "status": status}
         if group == LONG_ABSENCE:
-            missed = _whole(row.get("missed_games"))
-            if missed is None or missed < RETURN_GAMES:
+            missed = _count(row.get("missed_games"))
+            if missed is not None and missed < RETURN_GAMES:
                 raise ValueError(f"{name} has no long absence")
             player.update(missed_games=missed, returned_on=str(row.get("returned_on") or "") or None)
             if (minutes := known_minutes(row)) is not None:
                 player["minutes_before"] = minutes
-        elif missed_last(row):
-            player["missed_last"] = missed_last(row)
+        elif missed_last(row) or unreadable(row):
+            player["missed_last"] = missed_last(row) or "?"
         if row.get("roster_status"):
             if row["roster_status"] not in (OUT, UNCERTAIN):
                 raise ValueError(f"The roster change of {name} must make him Out or Uncertain")
@@ -262,9 +283,9 @@ def returning(players: Iterable[Mapping]) -> list[Mapping]:
 
 def light_return(player: Mapping) -> bool:
     """Whether his first game back caps nothing: he averaged less than 24 minutes before the absence. Without that
-    number, in a list from before v5.7.0, the cap stays."""
+    number, in a list from before v5.7.0, and without a readable number of missed games the cap stays."""
     minutes = known_minutes(player)
-    return minutes is not None and minutes < CAP_MINUTES
+    return minutes is not None and minutes < CAP_MINUTES and not unreadable(player)
 
 
 def back_already(players: Iterable[Mapping]) -> list[Mapping]:
@@ -286,8 +307,10 @@ def refreshed(players: Iterable[Mapping], listed: Iterable[Mapping] | None) -> l
             if row is None or row.get("player_group") != LONG_ABSENCE:
                 player["over"] = True
             else:
-                minutes = known_minutes(row)
-                player.update(missed_games=_whole(row.get("missed_games")) or player.get("missed_games"),
+                minutes, missed = known_minutes(row), _count(row.get("missed_games")) or player.get("missed_games")
+                if unreadable(row) and row.get("missed_games") not in (None, ""):
+                    missed = None  # The saved number may be old, so it is unknown as well. That keeps the cap.
+                player.update(missed_games=missed,
                               returned_on=row.get("returned_on") or None,
                               **({} if minutes is None else {"minutes_before": minutes}))
         output.append(player)
@@ -322,7 +345,7 @@ def case_players(players: Iterable[Mapping]) -> dict:
     so their numbers are made real numbers here."""
     players = list(players)
     uncertain = [_person(player) for player in with_status(players, UNCERTAIN)]
-    back = [{**_person(player), "missed_games": _whole(player["missed_games"]), "status": player["status"],
+    back = [{**_person(player), "missed_games": _count(player.get("missed_games")), "status": player["status"],
              **({"minutes_before": known_minutes(player)} if light_return(player) else {})}
             for player in returning(players)]
     return {**({"uncertain": uncertain, "out": len(core_out(players))} if uncertain else {}),
@@ -337,13 +360,13 @@ def kept_players(stored: Mapping, listed: Iterable[Mapping] | None) -> dict:
     listed = None if listed is None else list(listed)
     output = {key: value for key, value in stored.items() if key not in RETURNS}
     for name in RETURNS:
-        held = []
         for player in stored.get(name, ()):
             now = refreshed([{"player_group": LONG_ABSENCE, **player}], listed)
             if returning(now):
-                held.append({**player, "missed_games": now[0]["missed_games"]})
-        if held:
-            output[name] = held
+                # Without a readable number of missed games he caps the Q1 lines, whatever his minutes were.
+                capped = {key: value for key, value in player.items() if key != "minutes_before"}
+                group, held = (RETURNS[0], capped) if unreadable(now[0]) else (name, player)
+                output.setdefault(group, []).append({**held, "missed_games": now[0]["missed_games"]})
     return output
 
 
@@ -371,6 +394,11 @@ def uncertain_names(stored: Mapping | None) -> str:
     return names(player for side in SIDES for player in (stored or {}).get(side, {}).get("uncertain", ()))
 
 
+def missed_text(player: Mapping) -> str:
+    missed = _count(player.get("missed_games"))
+    return "a number of missed games that cannot be read" if missed is None else f"{missed} missed games"
+
+
 def light_text(stored: Mapping | None) -> str:
     """The first games back that cap nothing, as a note, or an empty text."""
     return "; ".join(f"{player['athlete_name']} returns after {player['missed_games']} missed games ({player['minutes_before']:.0f} "
@@ -385,7 +413,7 @@ def return_notes(stored: Mapping | None) -> str:
 
 def return_text(stored: Mapping | None) -> str:
     """"NAME returns after N missed games" for each first game back that caps the Q1 lines at PASS, or an empty text."""
-    return "; ".join(f"{player['athlete_name']} returns after {player['missed_games']} missed games"
+    return "; ".join(f"{player['athlete_name']} returns after {missed_text(player)}"
                      for side in SIDES for player in (stored or {}).get(side, {}).get("returning", ()))
 
 

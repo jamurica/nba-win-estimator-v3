@@ -63,7 +63,7 @@ While it runs, the launcher keeps `data/app/launcher.json` with the operation, t
 - an unfinished refresh, `data/cache/*/v32-refresh-*`;
 - `.excel-*` folders in `outputs`, left by a workbook refresh of version 4.
 
-Nothing is deleted, and none of these stops a run. The next start moves the launcher record to `data/app/interrupted` and `active.json` into the folder of its run. If another program holds the launcher record, the launcher says so and runs the operation. Closing the menu before a choice is not an interrupted run and is not reported.
+Daily Update also names them in its summary, at most three of each kind, so they are on Data status and in the operation log. Nothing is deleted, and none of these stops a run. The next start moves the launcher record to `data/app/interrupted` and `active.json` into the folder of its run. If another program holds the launcher record, the launcher says so and runs the operation. Closing the menu before a choice is not an interrupted run and is not reported.
 
 ## The two locks
 

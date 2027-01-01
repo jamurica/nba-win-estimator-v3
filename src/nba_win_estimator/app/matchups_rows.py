@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from .. import handicap_blowout
 from ..matchups_data import TARGETS
-from ..player_status import LONG_ABSENCE, OUT, UNCERTAIN
+from ..player_status import LONG_ABSENCE, OUT, UNCERTAIN, missed_text
 
 LABELS = {"PTS": "Points", "REB": "Rebounds", "AST": "Assists", "3PM": "Threes made", "STOCKS": "Steals + blocks"}
 SHORT = {"PTS": "PTS", "REB": "REB", "AST": "AST", "3PM": "3PM", "STOCKS": "STL + BLK"}
@@ -210,7 +210,7 @@ def returning(player: Mapping) -> str:
     if player.get("player_group") != LONG_ABSENCE or player["status"] == OUT:
         return ""
     since = f" He has played again since {player['returned_on']}." if player.get("returned_on") else ""
-    return (f"{player['athlete_name']} comes back after {float(player.get('missed_games') or 0):.0f} missed games.{since} "
+    return (f"{player['athlete_name']} comes back after {missed_text(player)}.{since} "
             "Nobody knows how many minutes he will get, so read this forecast with great care.")
 
 

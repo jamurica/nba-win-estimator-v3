@@ -1,0 +1,6 @@
+# For a web host only. The same packages as the extras "app" and "ensemble" in pyproject.toml; a test compares them.
+numpy>=2.1,<3
+scikit-learn>=1.6.1,<2
+duckdb>=1.4,<2
+scipy>=1.14.1,<2
+streamlit>=1.68,<2

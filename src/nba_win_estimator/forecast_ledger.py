@@ -249,6 +249,7 @@ class LedgerSnapshot:
     # Q1 base or evaluation can read them; only the ensemble gate does.
     candidate_forecasts: list[dict] = field(default_factory=list)
     status_first_seen: dict[str, str] = field(default_factory=dict)  # By fixture, see _status_first_seen.
+    dates_left: dict[tuple[str, str], str] = field(default_factory=dict)  # By fixture and date, see _dates_left.
     player_statuses: list[dict] = field(default_factory=list)  # Typed before (or, marked late, after) tipoff.
     player_appearances: list[dict] = field(default_factory=list)  # From the player box scores of finished games.
 
@@ -571,17 +572,14 @@ def _latest_fixtures(
     return fixtures
 
 
-def _status_first_seen(
-    connection: sqlite3.Connection, now: str, forecasts: Iterable[dict], stored_results: Iterable[dict],
-    fixtures: Mapping[str, dict],
-) -> dict[str, str]:
-    """When the journal first saw each game with its present date and status.
+type _Reads = dict[str, list[tuple[str, str, bool]]]
 
-    A game that goes from scheduled to live to final keeps its status, and a postponement and the new date that
-    follows it are one change. So this is the first read after the last one that still planned the game for another
-    date, or, for a game that is off now, that still planned it at all. An unknown state proves no change.
-    """
-    reads: dict[str, list[tuple[str, str, bool]]] = {}
+
+def _schedule_reads(
+    connection: sqlite3.Connection, now: str, forecasts: Iterable[dict], stored_results: Iterable[dict],
+) -> _Reads:
+    """Every read of each game in order of time: when, for which date, and whether the game was on."""
+    reads: _Reads = {}
     for row in (*(row for row in forecasts if row.get("forecast_kind", "prospective") == "prospective"),
                 *(row for row in stored_results if row["result_source"] == API_RESULT)):
         seen = (row.get("source_observed_at_utc") or row.get("observed_at_utc") or row["generated_at_utc"])
@@ -593,11 +591,36 @@ def _status_first_seen(
             json_extract(payload, '$.fixture_state') FROM fixture_observations WHERE observed_at <= ?""", (now,),
         ):
             reads.setdefault(fixture_id, []).append((seen, day, state not in INACTIVE_STATES))
+    return {key: sorted(rows, key=lambda read: utc_datetime(read[0])) for key, rows in reads.items()}
+
+
+def _dates_left(reads: _Reads) -> dict[tuple[str, str], str]:
+    """When the journal first saw that a game is not played on a date it was planned for, for each such date. A second
+    postponement does not touch the time of the first one. A game that is back on its old date has not left it."""
+    left: dict[tuple[str, str], str] = {}
+    for fixture_id, rows in reads.items():
+        planned: set[str] = set()
+        for seen, day, on in rows:
+            if on:
+                planned.add(day)
+                left.pop((fixture_id, day), None)
+            for other in planned - ({day} if on else set()):
+                left.setdefault((fixture_id, other), utc_text(utc_datetime(seen)))
+    return left
+
+
+def _status_first_seen(reads: _Reads, fixtures: Mapping[str, dict]) -> dict[str, str]:
+    """When the journal first saw each game with its present date and status.
+
+    A game that goes from scheduled to live to final keeps its status, and a postponement and the new date that
+    follows it are one change. So this is the first read after the last one that still planned the game for another
+    date, or, for a game that is off now, that still planned it at all. An unknown state proves no change.
+    """
     first_seen = {}
     for fixture_id, fixture in fixtures.items():
         day, off = fixture["game_date"], fixture["fixture_state"] in INACTIVE_STATES
         since = None
-        for seen, planned, on in sorted(reads.get(fixture_id, ()), key=lambda read: utc_datetime(read[0])):
+        for seen, planned, on in reads.get(fixture_id, ()):
             if on and (off or planned != day):
                 since = None
             elif since is None:
@@ -965,6 +988,7 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
             players[table] = [json.loads(payload) for (payload,) in connection.execute(
                 f"SELECT payload FROM {table} WHERE recorded_at <= ? ORDER BY recorded_at, fixture_id, {key}", (now,),
             )]
+    reads = _schedule_reads(connection, now, forecasts, stored)
     return LedgerSnapshot(
         forecasts,
         _one_result_per_meeting(results),
@@ -980,7 +1004,8 @@ def _snapshot(connection: sqlite3.Connection, now: str) -> LedgerSnapshot:
         model_forecasts,
         closing_rows,
         [row for row in every if is_candidate(row)],
-        _status_first_seen(connection, now, forecasts, stored, fixtures),
+        _status_first_seen(reads, fixtures),
+        _dates_left(reads),
         **players,
     )
 
@@ -1331,6 +1356,14 @@ def q1_outcomes(snapshot: LedgerSnapshot) -> tuple[dict[str, dict], list[dict]]:
             "sources": sorted(candidates),
         }
     return accepted, sorted(conflicts, key=lambda row: (row["game_date"], row["fixture_id"]))
+
+
+def q1_of_another_final(snapshot: LedgerSnapshot, accepted: Mapping[str, dict], conflicts: Iterable[Mapping]) -> set[str]:
+    """The games whose stored quarter scores all belong to another final than the accepted one, for example after a
+    typed score was chosen in a conflict. They count for nothing, and no Q1 score is used instead."""
+    stored = {row["fixture_id"] for row in snapshot.q1_results}
+    return {row["fixture_id"] for row in snapshot.results if row.get("tipoff_utc") and row["fixture_id"] in stored} - set(
+        accepted) - {row["fixture_id"] for row in conflicts}
 
 
 def resolve_q1_conflict(

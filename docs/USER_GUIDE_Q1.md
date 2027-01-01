@@ -110,7 +110,7 @@ Take a Q1 total line of 54.5 with odds of 1.85 on both sides.
 - **Typed lines** give hit rate with a Wilson 95% interval, profit, ROI, Brier score and log loss by window, market, flag group and tier. Read the rows with **Method** `As recorded`, which grade each line as it was priced. The `Robust bias v1` and `Calibration median` rows grade both pricing methods on the same lines.
 
 In both tables, rows with **Data** `Fresh` are the headline. Forecasts built on stale team box scores are left out of them, counted beside them and summarized in rows with **Data** `Stale`. The model comparison and the gate leave such games out as well and report how many.
-- **Q1 finals and conflicts** list each game's Q1 score by source and its status: `Confirmed` when BALLDONTLIE and ESPN agree, `BALLDONTLIE only` or `ESPN only`, `Resolved (…)` after a decision, `Open conflict` or `Final score pending`.
+- **Q1 finals and conflicts** list each game's Q1 score by source and its status: `Confirmed` when BALLDONTLIE and ESPN agree, `BALLDONTLIE only` or `ESPN only`, `Resolved (…)` after a decision, `Open conflict`, `Final score pending` or `Not counted: the quarter scores belong to another final score`. The last one appears when a typed final was chosen in a conflict: the quarter scores of the other final then count for nothing, and the Q1 lines of that game stay without a result.
 
 Read the sample counts first. Amber counts mark fewer than 30 games, and the **Sample note** marks rolling windows that are not yet full.
 

@@ -1110,6 +1110,50 @@ def test_minutes_that_cannot_be_read_keep_the_cautious_cap(app_dir, tmp_path, mo
     assert "returning" in stored["case_players"]["away"]
 
 
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+@pytest.mark.parametrize("missed", ["", "n/a", "nan", "30.5"])
+def test_a_number_of_missed_games_that_cannot_be_read_keeps_the_page_alive(app_dir, tmp_path, mode, missed):
+    _clear_saved(app_dir)
+    listed = _long_absence(app_dir, "19.1", missed)  # His minutes alone would leave the lines without a cap.
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    else:
+        assert "number of missed games not readable" in _texts(app) and "0 games missed" not in _texts(app)
+    _click_statuses(app, mode, {("away", "DAL-9"): "Available"})
+    assert not app.exception, [error.value for error in app.exception]
+    assert "first game back" in _titles(app).lower() and "a number of missed games that cannot be read" in _texts(app)
+    _press_save(app, mode, 0)
+    assert not app.exception and not app.error
+    assert app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["away_players"][-1]["missed_games"] is None
+    assert not _open("inputs").exception and not _open("today").exception
+    stored, signal = _imported(app_dir, tmp_path / "journal.sqlite3", listed)
+    assert list(stored["case_players"]["away"]) == ["returning"]
+    assert {price["tier"] for price in signal["markets"].values()} == {"PASS"}
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+def test_a_core_player_with_an_unreadable_number_starts_as_uncertain_and_is_named(app_dir, mode):
+    _clear_saved(app_dir)
+    path = app_inputs.exports_dir(app_dir) / "q1_player_list.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    row, = (row for row in rows if row["athlete_name"] == "Demo player DEN-1")
+    row["missed_last"] = "n/a"
+    write_csv(path, tuple(rows[0]), rows)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    else:
+        assert "number of missed games not readable" in _texts(app)
+    assert not app.exception, [error.value for error in app.exception]
+    _click_statuses(app, mode, {("home", "DEN-2"): "Out"})
+    _press_save(app, mode, 0)
+    assert not app.exception and not app.error
+    saved = {row["athlete_name"]: row for row in app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["home_players"]}
+    assert saved["Demo player DEN-1"]["status"] == "Uncertain" and not saved["Demo player DEN-1"]["clicked"]
+
+
 def test_ticks_saved_before_player_statuses_open_as_out(app_dir):
     _clear_saved(app_dir)
     old = {**{key: value for key, value in _priced_game("SYNTH-03", SLATE_DAY).items()}, "away_team_id": "DAL",

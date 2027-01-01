@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from q1_synthetic import CHALLENGER_EFFECTS, challenger_rows, synthetic_payload
 
-from nba_win_estimator import q1_challenger
+from nba_win_estimator import model_registry, q1_challenger
 from nba_win_estimator.data import Game
 from nba_win_estimator.features import EloConfig, FeatureRow, Fixture
 from nba_win_estimator.model_registry import (
@@ -199,3 +199,17 @@ def test_registry_keeps_b0_and_the_challenger_apart_and_gates_activation(tmp_pat
     manifest = json.loads((tmp_path / REGISTRY_DIR / "registry.json").read_bytes())
     assert [row["action"] for row in manifest["q1_decisions"]] == ["activate", "rollback"]
     assert manifest["q1_decisions"][0]["evidence"]["passed"] is True
+    # A second rollback has nothing left to undo: it must not bring the removed Challenger back without a gate.
+    with pytest.raises(ValueError, match="No previous"):
+        rollback_q1_model(tmp_path, approved=True, reason="Once more", as_of=moment + timedelta(hours=2))
+    assert active_q1(tmp_path) == Q1_B0
+
+
+@pytest.mark.parametrize(("history", "expected"), [
+    ("", None), ("+a", "B0"), ("+a -B0", None), ("+a +b", "a"), ("+a +b -a", "B0"), ("+a +b -a -B0", None),
+    ("+a -B0 +b", "B0"), ("+a -B0 +b -B0", None),
+    # A history of v5.9.1 in which the second rollback brought the Challenger back stays readable.
+    ("+a -B0 -a", "B0"), ("+a -B0 -a -B0", None)])
+def test_a_rollback_undoes_the_activation_still_in_force(history, expected):
+    rows = [{"action": "activate" if step[0] == "+" else "rollback", "model_version": step[1:]} for step in history.split()]
+    assert model_registry._before_activation(rows, start="B0") == expected

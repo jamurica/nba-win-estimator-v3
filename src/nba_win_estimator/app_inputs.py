@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import closing_lines, run_state
 from .current_data import LEAGUE_ZONE, utc_datetime
+from .demo_guard import refuse_on_demo
 from .forecast_ledger import fixture_key, manual_scores, utc_text
 from .members import RECIPES
 from .player_status import SIDES, clean_players, core_out
@@ -211,6 +212,7 @@ def operation_running(data_dir: Path) -> str | None:
 
 
 def _refuse_while_running(data_dir: Path) -> None:
+    refuse_on_demo()
     reason = operation_running(data_dir)
     if reason:
         raise InputError([reason])

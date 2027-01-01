@@ -35,6 +35,9 @@ SUMMARY_FILE = "forecast_journal_summary.csv"
 RESULT_VIEW_COLUMNS = (*QUEUE_COLUMNS, "actual_home_score", "actual_away_score", "result_source",
                        # Appended last: exports before v5.2.0 and v5.2.1 do not have them.
                        "status_first_seen_utc", "report_opens_utc")
+# When each game left a date it was planned for. The Summary page needs it for the first tipoff of a night.
+SCHEDULE_CHANGES_FILE = "schedule_changes.csv"
+SCHEDULE_CHANGE_COLUMNS = ("fixture_id", "game_date", "left_first_seen_utc")
 CONFLICT_COLUMNS = (
     "conflict_id", "fixture_id", "game_date", "home_team_id", "away_team_id",
     "api_home_score", "api_away_score", "manual_home_score", "manual_away_score",
@@ -163,6 +166,8 @@ def write_journal_views(
     write_csv(output / SUMMARY_FILE, JOURNAL_COLUMNS, journal_summary(records))
     write_csv(output / "results_queue.csv", RESULT_VIEW_COLUMNS, [
         {**row, "status_first_seen_utc": snapshot.status_first_seen.get(row["fixture_id"])} for row in recent])
+    write_csv(output / SCHEDULE_CHANGES_FILE, SCHEDULE_CHANGE_COLUMNS, [
+        dict(zip(SCHEDULE_CHANGE_COLUMNS, (*key, seen), strict=True)) for key, seen in sorted(snapshot.dates_left.items())])
     write_csv(output / "result_conflicts.csv", CONFLICT_COLUMNS, snapshot.conflicts)
     write_csv(output / "manual_result_issues.csv", MANUAL_ISSUE_COLUMNS, manual_issues)
     return {

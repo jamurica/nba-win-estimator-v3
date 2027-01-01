@@ -58,7 +58,7 @@ def test_the_menu_lists_the_q1_operations(monkeypatch, capsys):
                               ("19", "model-q1")):
         monkeypatch.setattr("builtins.input", lambda *_, number=number: number)
         assert control_panel._select_menu() == operation
-    assert "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0" in capsys.readouterr().out
+    assert capsys.readouterr().out.startswith("NBA Win Estimator\n")
 
 
 def test_daily_update_receives_validated_q1_inputs(tmp_path, monkeypatch):

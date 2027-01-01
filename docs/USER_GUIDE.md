@@ -20,7 +20,7 @@ Open the public `.xlsx` in Microsoft 365 Excel for Windows to explore Demo. Buil
 
 Use the repository folder as the working directory for one-time setup. Daily use takes place in desktop Excel and the double-click launcher.
 
-1. Install Python 3.13 and create `.venv`. Install the project and create the pinned v3 history and frozen model using the commands below. If you already have the verified archive and model file, reuse them. [Historical evaluation](../README.md#run-the-historical-evaluation)
+1. Install Python 3.13 and create `.venv`. Install the project and create the pinned v3 history and frozen model using the commands below. If you already have the verified archive and model file, reuse them. [Historical evaluation](RESEARCH.md#run-the-historical-evaluation)
 
    ```powershell
    py -3.13 -m venv .venv

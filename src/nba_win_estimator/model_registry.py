@@ -828,6 +828,19 @@ def _q1_state(manifest: dict, entries: dict) -> str:
     return champion
 
 
+def _before_activation(decisions: Iterable[Mapping], *, start: str) -> str | None:
+    """What a rollback restores: the Champion before the activation still in force, None when there is none. So a
+    second rollback never brings back a model that the first one removed. A history that did so stays readable."""
+    champion, before = start, []
+    for row in decisions:
+        if row["action"] == "activate" or not before or row["model_version"] != before[-1]:
+            before.append(champion)
+        else:
+            before.pop()
+        champion = row["model_version"]
+    return before[-1] if before else None
+
+
 def active_q1(data_dir: Path) -> str:
     """The Q1 Champion in force: ``B0`` unless an approved activation of a Challenger is recorded."""
     manifest = _read_manifest(data_dir / REGISTRY_DIR)
@@ -868,10 +881,9 @@ def rollback_q1_model(data_dir: Path, *, approved: bool, reason: str, as_of: dat
         manifest = _read_manifest(folder)
         entries = _q1_entries(manifest)
         current = _q1_state(manifest, entries)
-        decisions = manifest.get("q1_decisions", [])
-        if not decisions:
+        previous = _before_activation(manifest.get("q1_decisions", []), start=Q1_B0)
+        if previous is None:
             raise ValueError("No previous Q1 Champion is available for rollback")
-        previous = decisions[-1]["previous_champion"]
         if previous != Q1_B0:
             _read_q1(folder, previous, entries[previous])
         row = _q1_decision(manifest, entries, action="rollback", previous=current, version=previous,

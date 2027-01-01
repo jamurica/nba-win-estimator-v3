@@ -161,7 +161,7 @@ def lineup(listed: Sequence[Mapping], saved: Sequence[Mapping], recent: Iterable
             and player_status.same_player(row, listed) is None] if listed else []
     for row in (*(listed or held), *gone):
         row = {"athlete_id": row.get("athlete_id") or None, "athlete_name": row["athlete_name"],
-               "player_group": row.get("player_group"), "missed_games": row.get("missed_games") or None,
+               "player_group": row.get("player_group"), "missed_games": None if player_status.unreadable(row) else row.get("missed_games") or None,
                "returned_on": row.get("returned_on") or None, "roster_status": row.get("roster_status")}
         old, forced = player_status.same_player(row, held), row.pop("roster_status")
         # A preselected status counts once its team was saved, and only as it was saved.

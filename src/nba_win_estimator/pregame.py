@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import market_store, market_values, odds_source, odds_step, pregame_store
 from .current_data import LEAGUE_ZONE, utc_datetime
+from .demo_guard import DemoIsReadOnly, refuse_on_demo
 from .market_store import CHECKED, SOURCE, Change, Entry, MarketError
 from .market_values import FULL, HANDICAP, MARKETS, WINNER, Other, Values
 from .odds_source import (
@@ -254,6 +255,10 @@ def fetch(data_dir: Path, games: Sequence[Mapping], day: str, *, client: Callabl
     ``clock`` is read after every answer: a line counts from the moment it had arrived.
     """
     path = market_store.store_path(data_dir)
+    try:
+        refuse_on_demo()
+    except DemoIsReadOnly as error:
+        return Fetched(problem=str(error))
     try:
         entries = market_store.read(path)
         rows = pregame_store.read(path, day=day)

@@ -20,6 +20,20 @@ The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install 
 .venv\Scripts\python -m pip install -e ".[app,ensemble]"
 ```
 
+## Set up live forecasts
+
+The [Demo](../README.md#try-the-demo) needs none of this. For forecasts of real games:
+
+1. Create a Python 3.13 environment in `.venv` and install the project as above.
+2. Build the frozen v3 models with the [historical evaluation](RESEARCH.md#run-the-historical-evaluation).
+3. Set `BALLDONTLIE_API_KEY` in your Windows user environment.
+4. For first-quarter forecasts run **Fit Q1 Model** and **Train Q1 Challenger** once, from `update_forecasts.cmd`.
+5. Start the first **Daily Update** there too, before tipoff. After that use the Operations page.
+
+On a completely new installation only the Champion forecasts the games. The first ensemble that you train stays a Candidate, because its [gate](ENSEMBLE_GATE_PROTOCOL.md) compares it with an active ensemble and there is none yet. So there are no prices of total lines either. This is a known gap of the program.
+
+Do not train the Challenger again for a new ensemble: only the newest one counts, and its 16-week comparison would start again. Run **Fit Q1 Model** again once a new ensemble may be activated, after a rollback and after a Champion change.
+
 ## Start and stop
 
 Double-click `start_app.cmd`, or run:
@@ -403,7 +417,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 
 ![My bets, your lines beside Pinnacle's, on the Demo data](user-guide-assets/app-bets-pinnacle.png)
 
-- **The gap compares chances, not bare lines.** 26.5 at 2.03 / 1.81 is nearly 26, so against 25.5 at even odds the gap is about 0.6 points and not 1.0.
+- **The gap compares chances, not bare lines.** For example, 25.5 at 2.05 / 1.80 is nearly 25, so against 24.5 at even odds the gap is about 0.5 points and not 1.0.
 - **Usually it says:** *No line of yours is far enough from Pinnacle tonight. That is the normal case.* At even odds of 1.85 a gap must be about 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line, if half of it is real. The page asks for more, because the largest gaps are often errors.
 - **A large gap** says *check both first*. Look at both bookmakers, then press *I checked both*. Until then it cannot make a bet. Your check holds for the odds you looked at: after a new fetch the page asks again.
 - **Without your odds** a gap says *type your odds first*. It cannot make a bet either.
@@ -601,6 +615,7 @@ The full-game total, its price and the win probability do not use statuses.
 
 **Long absences.** Under the eight, a separate group lists the players whom the minutes rule misses: a player who was in the core five on the date of the first game he missed, has missed at least 10 games of this team in a row in this season, and last played for this team.
 
+- When the list does not say how many games he missed, he is shown with *number of missed games not readable*. His first game back then grades every Q1 line of the game PASS, whatever his minutes were. A core player whose last missed games cannot be read starts as *Uncertain*, so the worst lineup decides. The page stays open in both cases.
 - Until his first game back his default is *Out*. Change it when he may play. He never counts as a missing core player and never changes the flag.
 - Marked *Available* or *Uncertain* for his **first game back**, every Q1 line of that game is graded PASS with the reason *NAME returns after N missed games*, but only when he averaged **at least 24 minutes over his last 10 appearances before the absence**. A player who played less gets a note, and the grades stay. The minutes stand beside his name. The points, probabilities and EVs stay as calculated in both cases. The full-game total keeps its grade and shows the same words as a warning. The 24-minute rule holds for lines priced from v5.7.0 on.
 - From his second game on there is only a note, until the minutes rule puts him among the eight. If the return is cancelled, mark him *Out* again before tipoff.
@@ -785,7 +800,7 @@ Saving inputs is refused as well until the run ends.
 
 ![The step of Train Ensemble Candidate with invented games: the last date of the training data and the games left out](user-guide-assets/app-operations-recipe.png)
 
-**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
+**After an interrupted run**, for example a crash or a restart of the computer, Operations and Data status show the box *Left by an interrupted run*. It names each file or folder that was left, what it means and whether you may delete it. Daily Update names them in its summary too. The app deletes nothing, and none of it blocks a new run. [What to do after a crash](MAINTENANCE_GUIDE.md#6-if--then-)
 
 ## Switching from the workbooks
 

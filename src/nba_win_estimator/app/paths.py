@@ -4,8 +4,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..demo_guard import DEMO_ENV as DEMO_ENV
+
 DATA_DIR_ENV = "NBA_APP_DATA_DIR"
-DEMO_ENV = "NBA_APP_DEMO"
 CURRENT = Path("exports") / "current"
 
 
@@ -31,10 +32,6 @@ class AppPaths:
     @property
     def backups(self) -> Path:
         return self.data_dir / "backups"
-
-    @property
-    def launcher_lock(self) -> Path:
-        return self.exports / "launcher.lock"
 
     def export(self, name: str) -> Path:
         return self.exports / name

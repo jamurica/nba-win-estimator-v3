@@ -98,12 +98,14 @@ ENSEMBLE_OPERATIONS = {"train-ensemble", "evaluate-ensemble"}
 MARKET_OPERATIONS = {"market"}
 Q1_OPERATIONS = {"q1", "fit-q1", "train-q1", "evaluate-q1", "model-q1"}
 Q1_GATE_OPERATIONS = {"evaluate-q1", "model-q1"}
-MENU_TITLE = "NBA Win Estimator v4.1 \u00b7 Q1 Points Estimator v1.0"
+MENU_TITLE = "NBA Win Estimator"
 NO_MARKET_INPUTS = "Import Market Lines needs the inputs saved in the app"
 NO_Q1_INPUTS = "Import Q1 Inputs needs the inputs saved in the app"
 DATA_REFRESH_OPERATIONS = {OPERATIONS[operation] for operation in ("daily", "force", "full")}
 # These take their parameters from a per-run request the app writes.
 APP_ONLY_OPERATIONS = ("model", "model-q1", "force", "resolve")
+# These read what is stored and need no slate, so they also run before opening night and after 1 July.
+ALL_YEAR_OPERATIONS = {"backup", "rebuild", "evaluate", "evaluate-ensemble", "evaluate-q1", "odds-check"}
 Q1_LABELS = {OPERATIONS[operation] for operation in Q1_OPERATIONS}
 
 
@@ -634,6 +636,8 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         elif result.get("q1_inputs_recorded") or result.get("q1_input_issues"):
             message += (f'. {result.get("q1_inputs_recorded", 0)} Q1 input revisions recorded, '
                         f'{result.get("q1_input_issues", 0)} Q1 input issues')
+        if operation == "daily" and controls.get("_leftovers"):
+            message = f'{message.rstrip(".")}. {controls["_leftovers"]}'
         if operation in {"force", "full"}:
             message += ". Run Daily Update to issue new forecasts."
         return message, result
@@ -792,8 +796,9 @@ def _app_controls(data_dir: Path, operation: str, request: dict | None) -> tuple
     return controls, entries
 
 
-def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: None) -> None:
-    """Run the operation of ``argv``. ``chosen`` hears the operation, which a menu choice decides only here."""
+def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: None, leftovers: str = "") -> None:
+    """Run the operation of ``argv``. ``chosen`` hears the operation, which a menu choice decides only here. ``leftovers``
+    is what the launcher found of an interrupted run; Daily Update repeats it in its summary."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("menu", *OPERATIONS), nargs="?", default="daily")
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
@@ -821,11 +826,13 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
             return
         controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
+        controls["_leftovers"] = leftovers
         controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
         controls.update({key: value for key, value in (("reason", args.reason), ("accept", args.accept)) if value})
         today = datetime.now(UTC).astimezone(LEAGUE_ZONE).date()
         day = args.date or today
-        if not today <= day <= today + DAY or not CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1):
+        in_season = CALENDARS[SUPPORTED_SEASON].opening_day <= day <= date(SUPPORTED_SEASON, 7, 1)
+        if not today <= day <= today + DAY or not (in_season or operation in ALL_YEAR_OPERATIONS):
             raise ValueError("Select today or tomorrow on the verified NBA Eastern calendar")
         confirmed = args.confirm
         if request is not None and operation in app_inputs.CONFIRMATION_WORDS:

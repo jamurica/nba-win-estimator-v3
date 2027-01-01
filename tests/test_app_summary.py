@@ -113,6 +113,11 @@ def test_a_result_never_changes_a_choice(strategy):
     assert (result.settled, result.waiting) == (0, 1)
 
 
+def test_a_negative_robust_ev_still_comes_before_an_unknown_one():
+    lines = [_line(market="full", ev=None), _line(market="q1_total", ev=-0.01)]
+    assert _bets(lines, BEST_GAME) == [("G1", "q1_total")]
+
+
 def test_rank_ignores_the_result():
     assert rank(_line(result=WON)) == rank(_line(result=LOST)) == rank(_line())
 
@@ -148,6 +153,9 @@ def test_periods_count_nba_dates_up_to_today_and_the_season_is_that_of_the_newes
     assert picked("season") == ["2026-11-20", "2026-11-21", "2026-12-13", "2026-12-14", "2026-12-20"]
     assert picked("d30") == ["2026-11-21", "2026-12-13", "2026-12-14", "2026-12-20"]
     assert picked("d7") == ["2026-12-14", "2026-12-20"]
+    later = [*lines, _line(day="2026-12-21")]
+    for period in ("d30", "d7"):  # A line for tomorrow belongs to no period that ends today.
+        assert summary.in_period(later, period, TODAY) == summary.in_period(lines, period, TODAY)
     # In the summer the finished season stays; without lines it is the season of today.
     assert summary.season(lines, date(2027, 8, 20)) == 2027 and summary.season([], date(2027, 8, 20)) == 2028
 
@@ -175,8 +183,19 @@ def test_the_biggest_drop_counts_from_the_best_point_day_by_day_and_from_the_sta
              for index, result in enumerate(results)]
     result = track(lines, EQUAL)
     assert [day.profit for day in result.days] == [-1, 0, 1, 0, -1, -2, -1] and result.drop == 3
+    # The start counts as the best point until something was won.
+    losing = [_line(f"G{index}", result=LOST, day=f"2026-12-{index + 1:02d}") for index in range(3)]
+    assert track(losing, EQUAL).drop == 3
     # Two bets of one date are netted before the drop is taken.
     assert track([_line("G1", result=LOST, odds=2.0), _line("G2", result=WON, odds=2.0)], EQUAL).drop == 0
+
+
+def test_the_break_even_mark_of_the_grade_table_leaves_refunds_and_waiting_lines_out():
+    lines = [_line("G1", result=WON, odds=2.0), _line("G2", result=LOST, odds=2.0), _line("G3", result=REFUNDED, odds=9.0),
+             _line("G4", odds=9.0), _line("G5", grade="B", result=REFUNDED)]
+    cells = {cell.grade: cell for cell in next(iter(summary.grade_table(lines, View()).values()))}
+    assert (cells["A"].won, cells["A"].lost, cells["A"].break_even) == (1, 1, 0.5)
+    assert cells["B"].rate is None and cells["B"].break_even is None
 
 
 def test_the_coin_flip_range_adds_the_bets_of_one_game_before_squaring():
@@ -314,6 +333,14 @@ def test_only_the_last_valid_fresh_line_counts():
     assert settled.result == REFUNDED and settled.points == 220
 
 
+def test_odd_values_in_the_exports_stop_nothing_and_raise_no_grade():
+    assert _read(_full_row(tier="C")).lines[0].grade == "PASS" and _read(_full_row(tier=None)).lines[0].grade == "PASS"
+    for moment in ("n/a", "2026-13-45", ""):  # A damaged time of the last read: the same as no time.
+        assert _read(_full_row(), control_status=_verified(moment)) == _read(_full_row())
+    # A line that Evaluation counts as finished but gives no result is in neither count.
+    assert _read(_full_row(used_in_evaluation="Yes", evaluation_note="Settled", result=None)).lines == ()
+
+
 def test_the_age_of_a_line_starts_when_its_value_was_entered_not_when_it_was_priced_again():
     first = _full_row(evaluation_note="Superseded by revision 2", line="219.5", recorded_pl="2026-12-01T09:00:00")
     typed = _full_row(revision="2", evaluation_note="Superseded by revision 3", recorded_pl="2026-12-01T10:00:00")
@@ -415,6 +442,44 @@ def test_the_first_time_a_status_was_seen_shows_the_next_day_that_a_postponement
             assert summary.main_verdict(book, TODAY).settled == 1  # G2, whatever the export can show about G1.
 
 
+def test_the_line_of_a_moved_game_is_the_last_one_before_tipoff():
+    gone = {"evaluation_note": "Fixture date, teams or tipoff changed"}
+    first = _full_row(**gone)
+    late = _full_row(revision="2", line="230.5", late="Yes", recorded_pl="2026-12-02T02:00:00", **gone)
+    moved = _game(day="2026-12-19", tipoff="2026-12-20T00:30:00+00:00", source_observed_at_utc=AFTER)
+    line, = _read(late, first, control_status=_verified(AFTER), results_queue=[moved]).lines
+    assert (line.line, line.void) == (220.5, True)
+    # The forecast journal alone may say that the date changed, whatever state the game has.
+    line, = _read(_full_row(), journal_summary=[_game(result_status="fixture_revised")]).lines
+    assert line.void
+
+
+def test_a_game_without_a_line_that_was_moved_later_still_opened_its_night():
+    """The night began when it was planned to begin, because nobody knew yet that the game would be moved."""
+    late = _full_row(recorded_pl="2026-12-01T20:00:00")  # Stored at 19:00 UTC, after the planned tipoff of G0.
+    early = _game("G0", tipoff="2026-12-01T17:30:00+00:00")
+    moved = _game("G0", day="2026-12-19", tipoff="2026-12-20T00:30:00+00:00", source_observed_at_utc=AFTER)
+    assert _day_bets(_read(late, journal_summary=[early], results_queue=[moved, _game()])) == []
+    in_time = {**moved, "source_observed_at_utc": "2026-12-01T12:00:00+00:00"}
+    assert _day_bets(_read(late, journal_summary=[early], results_queue=[in_time, _game()])) == [("G1", False, None)]
+
+
+@pytest.mark.parametrize(("left", "expected"), [
+    (BEFORE, "G2"), ("2026-12-02T00:29:59+00:00", "G2"), ("2026-12-02T00:30:00+00:00", "G1"), (AFTER, "G1"), (None, "G1")])
+def test_a_second_postponement_does_not_change_when_the_first_one_was_known(left, expected):
+    """G1 left the evening in time, got a new date and was postponed again. The queue knows only the last change."""
+    best, second = _full_row(ev_robust="0.09"), {**_full_row(fixture_id="G2"), **WIN}
+    again = _game(day="2026-12-19", tipoff="2026-12-20T00:30:00+00:00", fixture_state="postponed",
+                  source_observed_at_utc="2026-12-19T12:00:00+00:00", status_first_seen_utc="2026-12-19T12:00:00+00:00")
+    changes = [{"fixture_id": "G1", "game_date": DAY, "left_first_seen_utc": left}] if left else []
+    book = _read(best, second, control_status=_verified(AFTER), results_queue=[again, _game("G2")], schedule_changes=changes)
+    assert [bet[0] for bet in _day_bets(book)] == [expected]
+    # A time stored for another date of the game says nothing about this evening.
+    other = [{**row, "game_date": "2026-12-19"} for row in changes]
+    book = _read(best, second, control_status=_verified(AFTER), results_queue=[again, _game("G2")], schedule_changes=other)
+    assert [bet[0] for bet in _day_bets(book)] == ["G1"]
+
+
 # G1 starts at 23:00 UTC and G2 at 00:30. The line of G2 was changed at 23:30, after the first tipoff.
 EARLY = _game("G1", tipoff="2026-12-01T23:00:00+00:00", fixture_state="final")
 OPENED = _full_row(fixture_id="G2", line="215.5", side="OVER", odds_over="1.80", tier="A", ev_robust="0.07",
@@ -455,6 +520,10 @@ def test_the_latest_version_in_time_counts_and_one_stored_at_the_first_tipoff_do
     changed = {**CHANGED, "revision": "4"}
     book = _read(changed, at_tipoff, in_time, older, results_queue=[EARLY])
     assert [(line.line, line.result) for line in summary.bets(book, View(BEST_DAY), TODAY)] == [(216.5, LOST)]
+    # A revision marked late is no version in time, whatever its time looks like.
+    marked = {**in_time, "revision": "3", "line": "218.5", "late": "Yes"}
+    book = _read(changed, marked, in_time, older, results_queue=[EARLY])
+    assert [line.line for line in summary.bets(book, View(BEST_DAY), TODAY)] == [216.5]
     # A line first stored after the first tipoff has no version in time.
     assert summary.bets(_read(CHANGED, results_queue=[EARLY]), View(BEST_DAY), TODAY) == []
 
@@ -562,12 +631,30 @@ def test_tonight_names_only_facts_the_exports_have():
     assert "core players of the home team are missing" in fresh and "Line entered 30 min ago" in fresh
     assert "check it again" not in fresh
     assert "Line entered 7 hours ago, check it again" in texts([_line()], flags=flags)
+    # The limit is six hours: NOW is 22:00 UTC.
+    for stored, asked in ((16.1, False), (16.0, True), (15.5, True)):
+        assert ("check it again" in texts([_line(stored=stored)], flags=flags)) is asked, stored
     # The lineup note is about the full-game forecast; the Q1 forecast uses the flags.
     assert "core players" not in texts([_line(market="q1_total")], flags=flags)
     assert "Missing players were not entered for both teams" in texts([_line()])
     assert "Missing players were not entered" in texts([_line(market="q1_total", flags="partial")], flags=flags)
     assert "stale data" in texts([_line()], stale=frozenset({"G1"}))
     assert "The game has started" in texts([_line(hour=21, stored=20)])
+
+
+def test_tonight_takes_the_tipoff_and_the_number_of_games_from_the_schedule():
+    line = _line("G1", hour=24.5, stored=20)
+    games = {"G1": Fixture("G1", DAY, "BOS", "NYK", _tip(DAY, 21.5), "scheduled"),
+             "G2": Fixture("G2", DAY, "LAL", "DEN", _tip(DAY, 26), "postponed"),
+             "G3": Fixture("G3", "2026-12-19", "MIA", "CHI", _tip("2026-12-19"), "scheduled"),
+             "G4": Fixture("G4", DAY, "MIA", "CHI", _tip(DAY, 26), "scheduled")}
+    night = _night([line], fixtures=games)
+    row, = night.rows
+    # The game was moved forward after the line was stored: at 22:00 UTC it has begun.
+    assert row.tipoff == _tip(DAY, 21.5) and "The game has started, too late to bet" in row.checks
+    assert night.games == 2  # Neither the postponed game nor the one of another date.
+    later = _night([_line("G1", hour=21.5, stored=20)], fixtures={"G1": replace(games["G1"], tipoff=_tip(DAY, 24.5))})
+    assert later.rows[0].tipoff == _tip(DAY, 24.5) and "The game has started, too late to bet" not in later.rows[0].checks
 
 
 def test_tonight_keeps_a_bet_postponed_later_as_a_refund_and_drops_one_known_before():

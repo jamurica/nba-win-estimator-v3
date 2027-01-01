@@ -14,7 +14,7 @@ as a lock. When a process is killed the file stays, and the next start reports i
 import json
 import os
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -389,3 +389,23 @@ def leftovers(data_dir: Path, outputs: Path | None = None) -> list[Leftover]:
                 "first, and keep previous.xlsx if that one does not open." if kept else
                 "It holds no previous.xlsx; you may delete this folder."))))
     return found
+
+
+KINDS = {  # One and several, for the summary of Daily Update.
+    "launcher": ("unfinished launcher run", "unfinished launcher runs"), "run": ("unfinished run from the app", "unfinished runs from the app"),
+    "journal": ("cut-off journal write", "cut-off journal writes"), "temporary": ("temporary file", "temporary files"),
+    "backup": ("incomplete backup", "incomplete backups"), "download": ("unfinished download", "unfinished downloads"),
+    "workbook": ("workbook folder of version 4", "workbook folders of version 4"),
+}
+NAMED = 3  # Of each kind; the Operations page and the run log list them all.
+
+
+def leftover_summary(found: Sequence[Leftover]) -> str:
+    """One sentence for the summary of an operation, or an empty text."""
+    parts = []
+    for kind, (one, several) in KINDS.items():
+        names = [item.path.name for item in found if item.kind == kind]
+        if names:
+            more = f" and {len(names) - NAMED} more" if len(names) > NAMED else ""
+            parts.append(f"{len(names)} {one if len(names) == 1 else several} ({', '.join(names[:NAMED])}{more})")
+    return f"Left by an interrupted run: {'; '.join(parts)}. Nothing was deleted: the Operations page says what each one means" if parts else ""

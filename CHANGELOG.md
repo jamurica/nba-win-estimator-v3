@@ -1,5 +1,21 @@
 # Changelog
 
+## v5.10.0: Clean-up, the rest of the audit, and the project for a first-time reader
+
+- **Inputs:** a number of missed games that cannot be read no longer stops the page. The player is shown with *number of missed games not readable*. A core player then starts as Uncertain, and a first game back keeps the cautious cap. No price becomes less cautious than in v5.9.1.
+- **Daily Update** names what an interrupted run left behind in its summary. It deletes nothing.
+- **Outside the season** (before opening night and after 1 July) backup, rebuild, the evaluations and the check of the closing-line source run. Updates, imports, trainings and fits still stop.
+- **Q1 rollback:** a second `ROLLBACK` no longer brings back the Challenger that the first one removed. It goes one activation further back, or is refused.
+- **Q1 lines** of a game whose typed final was chosen in a conflict say that the quarter scores do not count, and why. No count changes.
+- **Summary, Best per day:** a second postponement of a game no longer changes what was known on the first night. The new export `schedule_changes.csv` holds the times.
+- **Tests** for every rule of Summary that had none, and for the operations outside the season. No test depends on the real date any more.
+- **Documents for a first-time reader:** a short [README](README.md), the studies in one table in [Research](docs/RESEARCH.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap](docs/ROADMAP.md) and an [index](docs/README.md) for the user, the maintainer and the researcher. The set-up for live forecasts moved to the [app guide](docs/USER_GUIDE_APP.md#set-up-live-forecasts).
+- **February training:** one page with the dates, the steps, what not to do and what to do when it fails. [Checklist](docs/MAINTENANCE_GUIDE.md#february-the-five-member-candidate)
+- **Public Demo, prepared and not published:** `public_demo/` starts the Demo on a web host. On the Demo every save, download and operation is now refused in the program too, not only by a disabled button. [Steps](docs/MAINTENANCE_GUIDE.md#the-public-demo)
+- The example of Pinnacle's comparison uses invented prices.
+- `outputs/` is ignored by Git in every folder. Three unused names are gone.
+- Forecasts, prices, grades, readings and everything stored are identical to v5.9.1.
+
 ## v5.9.1: Inputs no longer stops when a player returns after a long absence
 
 - **Fix:** on Inputs, Game by game, the page stopped before its Save button when a player under *Long absences* with fewer than 24 minutes per game before was set to Available or Uncertain. The player list gives its numbers as text, and the note about him needs a real number. In the app since v5.7.0; Import now was not affected.
