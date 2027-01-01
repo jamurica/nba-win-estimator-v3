@@ -166,3 +166,19 @@ Written before the first Candidate under this protocol was trained, so no live f
 **Pricing after a change.** After an activation or a rollback only the newest forecast of the Active ensemble prices a new total line, and only the Q1 forecast on that ensemble prices a new Q1 line, including every possible lineup. When there is none for the game yet, the entry is not stored and says "Run Daily Update first". Prices stored before the change stay as they are.
 
 **Training backtest rows, corrected.** An earlier section says that a new ensemble shows retrospective rows of its training run from registration on. That holds only for a training that keeps a period apart, as the first ensemble of December 2026 did. Operation 12 fits on every completed game, so its ensembles have no such rows. Nothing about the gate changes.
+
+## Amendment 2027-01-02: the first ensemble of an installation
+
+Written before any installation could use it. No limit, sample size, interval or statistic changed, and nothing changes where an ensemble is or ever was Active.
+
+**The gap.** The gate compares a Candidate with the Active ensemble. On a new installation there is none, so no game ever counts, and the first ensemble stayed a Candidate for good.
+
+**The exception.** When no ensemble is Active and none ever was, the newest registered ensemble has the state *First ensemble*. It becomes Active through operation 8 after the typed `CONFIRM`, with a reason, and as for every activation only when a Q1 B0 model fitted on its base exists (operation 16 fits it). There is nothing to compare it with, so this is no pass: the decision is stored with `exception: "first-ensemble-v1"`, no games and no metric. The pages call it *No gate*.
+
+**What excludes it, for good.** Any ensemble registered before this protocol, any earlier activation and any earlier rollback. So the exception works at most once in an installation. After a rollback of the first ensemble the next one has no Active to be compared with and the exception does not return; a case for the maintainer, not for a rule.
+
+**One verdict per season.** The first ensemble gets no verdict, so it does not use up the verdict of its season. The next Candidate is judged against it by the unchanged gate.
+
+**Older versions.** A version before v5.11.0 reads the decision as an ordinary activation and shows the ensemble as Active.
+
+**Champion, `ROLLBACK`.** Not part of this gate, changed on the same day: a second `ROLLBACK` in a row goes one activation further back or is refused, as v5.10.0 does for the Q1 model. Before, it brought back the model that the first one had removed.

@@ -42,7 +42,7 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Refresh the Q1 comparison and read the Q1 gate | Operations, Models | 18 Evaluate Q1 Models |
 | ☐ | Refresh the ensemble comparison | Operations, Evaluation → Model comparison | 13 Evaluate Ensemble Models |
 | ☐ | Decide on training if a readiness threshold is reached (section 4) | Models | 6, 12, 16 |
-| ☐ | Copy `data/backups` to another drive | – | – |
+| ☐ | Copy the newest folder of `data/backups` to another drive, and [thin out the old ones](#which-backups-to-keep) | – | – |
 | ☐ | Check the journal schema version and the export ages | Data status | – |
 
 ### Per season
@@ -143,7 +143,7 @@ The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 
 
 ### Backups
 
-Run **9 Backup Database** once a week, and always before training, a model change, a Full Data Refresh or a code upgrade. See section 7 for what it saves and what it does not, and for the tested restore.
+Run **9 Backup Database** once a week, and always before training, a model change, a Full Data Refresh or a code upgrade. See section 7 for what it saves and what it does not, for the tested restore, and for [which old backups you may delete](#which-backups-to-keep).
 
 ## 4. Model lifecycle
 
@@ -240,6 +240,8 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 **After an activation or a rollback** run **1 Daily Update** before new lines. Only forecasts of the present Active ensemble price a new line. Until it has forecast a game, a new line of that game is not stored, and the import says *Run Daily Update first*. The typed line stays in the saved inputs and Daily Update imports it. Prices already stored stay.
 
 **Rollback.** A rollback is final for the ensemble it removes: it cannot be activated again, and because of the rule above no other one can be activated in that season. **8 Change Active Model** with `ROLLBACK SHADOW` restores the Active that preceded the last activation, and Q1 follows with the newest B0 of that base. If no B0 on that base exists, the rollback is refused with a notice. `ROLLBACK SHADOW WITHOUT Q1` then rolls back anyway: Q1 has no forecasts and no prices until **16 Fit Q1 Model** fits a B0 on that base. A Q1 model of another base is never used. Before the first activation under v4.9.0, `ROLLBACK SHADOW` keeps its earlier meaning: the shadow returns to the previous registered ensemble.
+
+**The first ensemble of a new installation** has nothing to be compared with. Models shows the state *First ensemble*. Run **16 Fit Q1 Model**, then **8 Change Active Model** with a reason and `CONFIRM`: it becomes Active without a gate. That works only while no ensemble is or ever was Active, so never on an installation that has one. [Dated exception](ENSEMBLE_GATE_PROTOCOL.md#amendment-2027-01-02-the-first-ensemble-of-an-installation)
 
 **If M5b fails.** Only a five-member ensemble needs M5b.
 
@@ -619,6 +621,17 @@ There is no restore operation; you restore by hand in PowerShell. Everything rec
 
 Keep the `before_restore_*` folder until you are sure the restore is what you wanted.
 
+### Which backups to keep
+
+A new backup holds every forecast, coupon and input that an older one holds, because the files are append-only. So a few are enough:
+
+- **keep the newest five** `journal_and_models_*` folders;
+- **keep the newest one of each older week**;
+- **keep every file `*_pre_*`**. Only they lead back to older code;
+- **copy the newest folder to another drive** once a month and after each training. A backup on the same drive does not help when the drive fails.
+
+The rest you may delete by hand, in the Windows Explorer. Delete a whole folder and nothing inside one. **The program never deletes a backup by itself.** When something has just gone wrong, delete nothing until the restore worked.
+
 ### My bets only
 
 To take only the bets file back, stop the app and run this in the project folder. Coupons and payments entered after the backup are lost; type them again.
@@ -634,6 +647,17 @@ Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
 $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
+
+### Going back from v5.11.0 to v5.10.1
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.10.1 (`190d22d`), and start the app again. Every file keeps its format, and what v5.11.0 added waits untouched. While v5.10.1 runs:
+
+- **Season in View** shows the share of games won alone, for every date. It was saved beside the new one;
+- **your views** are not shown;
+- **a coupon of a promotion** is shown as an ordinary one that stays open, because its games have a name that v5.10.1 does not know. It enters no rate and no comparison. Its stake counts as open. A freebet stands there with a stake of 0.01 PLN. Do not correct such a coupon there, and do not confirm a balance while one is open: both would store the wrong amount. They are right again in v5.11.0;
+- the first ensemble of a new installation stays Active. There and everywhere else the registry reads the same.
+
+To return: close the app, `git switch main`.
 
 ### Going back from v5.10.0 to v5.9.1
 
@@ -776,7 +800,7 @@ Keep them until you are sure you will not go back. Lines, flags and settings tha
 - `data/bets/`: your coupons, payments and confirmed balances. They exist nowhere else;
 - `data/matchups/matchups.sqlite3`: your player lines and the player forecasts as they were before each game. They cannot be made again;
 - `data/market/market.sqlite3`: your odds, market lines, marks, roster changes and the start date of the closing-line counts. They exist nowhere else;
-- `data/backups/`, above all the `pre_*` journal copies.
+- the newest backups and every `*_pre_*` journal copy in `data/backups/`. Older ones may go by the [rule for backups](#which-backups-to-keep).
 
 ## 8. Reference
 
@@ -786,7 +810,7 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 
 | # | Operation | Code | What it does | API | Typical duration | Start | When |
 |---:|---|---|---|---|---|---|---|
-| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared. When switched on, it then fetches closing lines from OddsPapi. Last it simulates the rest of the season, once per NBA date | About 1 request, and about 1 counted request to OddsPapi | 10–25 s, and about 3–6 s for the first complete run of a date | One click, today or tomorrow | Every day |
+| 1 | Daily Update | `daily` | Fetches results and the schedule, settles, replays Elo, issues forecasts, imports saved lines, flags, player statuses, closing lines and scores, and records which listed players appeared. When switched on, it then fetches closing lines from OddsPapi. Last it simulates the rest of the season, once per NBA date | About 1 request, and about 1 counted request to OddsPapi | 10–25 s, and about 3–6 s for the first complete run of a date, up to 15 s once the handicaps are enough | One click, today or tomorrow | Every day |
 | 2 | Import Manual Results | `manual` | Records the scores saved on Results | None | Not logged | One click | A game without a result |
 | 3 | Force API Refresh | `force` | Downloads a date range again and validates it | 1 request per page, 15 s apart | Depends on the range | Step: start and end date | Wrong or missing results |
 | 4 | Full Data Refresh | `full` | Downloads every supported season again | Many | Shown before you confirm: requests ÷ 4 minutes | Type FULL | Damaged cache only |
@@ -821,11 +845,11 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/cache/balldontlie-nba-v1/` | Verified API snapshots |
 | `data/v40/`, `data/q1/` | Team box-score and player-box snapshots |
 | `data/inputs/` | App input source, settings, lines, flags and player statuses per date, manual scores |
-| `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings. Append-only: a correction is a new revision. Written only by the app's pages My bets and Settings, never by an operation. Private; made with the first thing you save |
+| `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings; from v5.11.0 your views. Append-only: a correction is a new revision. Written only by the app's pages My bets, My view, Evaluation (the names of a reading) and Settings, never by an operation. Private; made with the first thing you save |
 | `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. It grows by about 30 KB for each saved version of a game, so to some tens of MB in a season. Written by Daily Update, by Import Q1 Inputs and by the page |
 | `data/matchups/model/` | The player model of the season, `player-model-<season>-*.npz`, and its unfinished steps while it is being built. It can be built again from the box scores |
 | `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date; from v5.9.0 also every line the bookmakers showed at your fetches before the games, in the table `quotes`. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
-| `data/season/season.sqlite3` | Season in View: the simulation of each NBA date, the real end of a season, and the parts of the M5b forecasts for *Why this forecast*. Append-only. About 10 to 25 KB per date. Written by Daily Update only. A date that was never saved is not made up later |
+| `data/season/season.sqlite3` | Season in View: the simulation of each NBA date, the real end of a season, and the parts of the M5b forecasts for *Why this forecast*; from v5.11.0 each date a second time with the strength of the market, or why not. Append-only. About 10 to 25 KB per date, twice that with the market. Written by Daily Update only. A date that was never saved is not made up later |
 | `outputs/week_<first>_to_<last>.md` | A week in review you saved. It holds your own coupons, so keep it private. A second file of the same week gets a number |
 | `data/exports/current/winner_evaluation.csv`, `winner_games.csv`, `rare_evaluation.csv`, `rare_cases.csv`, `season_players.csv`, `games_ahead.csv` | The winner test, the rare situations, the players of the season by team and the next dates with games. From v5.7.0 |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |

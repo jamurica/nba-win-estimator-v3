@@ -30,7 +30,9 @@ The [Demo](../README.md#try-the-demo) needs none of this. For forecasts of real 
 4. For first-quarter forecasts run **Fit Q1 Model** and **Train Q1 Challenger** once, from `update_forecasts.cmd`.
 5. Start the first **Daily Update** there too, before tipoff. After that use the Operations page.
 
-On a completely new installation only the Champion forecasts the games. The first ensemble that you train stays a Candidate, because its [gate](ENSEMBLE_GATE_PROTOCOL.md) compares it with an active ensemble and there is none yet. So there are no prices of total lines either. This is a known gap of the program.
+6. Train the first ensemble: **Train Ensemble Candidate**, then **Fit Q1 Model** again, then **Change Active Model** with a reason and the word `CONFIRM`. Then run **Daily Update**.
+
+On a completely new installation only the Champion forecasts the games until step 6, and there are no prices of total lines. The first ensemble needs no [gate](ENSEMBLE_GATE_PROTOCOL.md#amendment-2027-01-02-the-first-ensemble-of-an-installation), because there is nothing to compare it with. Every later one has to pass it.
 
 Do not train the Challenger again for a new ensemble: only the newest one counts, and its 16-week comparison would start again. Run **Fit Q1 Model** again once a new ensemble may be activated, after a rollback and after a Champion change.
 
@@ -340,14 +342,18 @@ Once per NBA date **Daily Update** plays the rest of the regular season, the pla
 - **Tonight's games that matter for a team.** For the team you choose, the chance of the playoffs (or of the top 6) after each result of a game.
 - **Over time.** Up to four teams, one point per saved date. Dates without a Daily Update stay empty; they are not worked out afterwards. A date is saved once, after all earlier results are in. An update in the morning, while last night's games are still being played, therefore saves none; a later one that day does.
 - **After the season** the page compares the saved chances with what happened.
+- **Strength of this day** says which strength the date you look at used, and why not the better one.
 
 ![Season in View on the Demo data](user-guide-assets/app-season.png)
 
 What to keep in mind:
 
-- **Injuries are not in it,** and neither are trades, rest or teams that stop trying. Only results count.
-- **The strength of a team is simple:** its share of games won, moved a little toward 50%, against the strength of its remaining opponents. We tested Elo and the dynamic strength M5b against it on 2022–23 to 2024–25, and neither was better at the final number of wins (3.8 wins off on average, against 3.7). The strength is drawn anew in each simulation, because nobody knows it exactly.
-- **The ranges are too narrow.** The simulations promised that the real wins are inside in 84% of cases. It was 79% in 2022–23 to 2024–25 and 72% in 2025–26.
+- **Nobody checks injuries,** trades, rest or teams that stop trying.
+- **The strength of a team is the mean of two.** One is its share of games won, moved a little toward 50%. The other comes from the market: Pinnacle's closing handicaps of the last 30 days say how many points better than an average team it is. In a test on 2022–23 to 2024–25 the mean missed the final number of wins by 3.5 on average, the share of games won alone by 3.7. In 2025–26 it was 4.0 against 4.1. So the gain is small. Elo and the dynamic strength M5b were no better than the simple share.
+- **It needs handicaps.** Each team must have at least 5 of them from the last 30 days: from your [fetches before the games](#fetch-tonights-lines), or from the [automatic closing lines](#closing-lines-by-themselves) with the winner and the handicap. Until then the page uses the share of games won alone and says how many teams lack them. A handicap you typed is not used, because nobody knows whose it is.
+- **A handicap is about one evening.** When a star is out, it says something about that game and not about the team. A few such games can make a team look weaker than it is for up to 30 days.
+- **The chart can have a step** on the day the strength changed. The caption names that day.
+- **The ranges.** The simulations promised that the real wins are inside in 84% of cases. With both strengths it was 86% in 2022–23 to 2024–25, but only 78% in 2025–26; with the share of games won alone 79% and 72%.
 - The test starts on 1 December. Before that take the numbers with more doubt.
 - The two titles could not be tested, because a season has one champion.
 - **Ties** follow the rules of the NBA. A simulated game has no score, so where the rules come to the point difference a draw decides.
@@ -394,7 +400,7 @@ After the season the lines answer one question: does the closing line move towar
 
 #### My bets
 
-The page has five tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
+The page has six tabs. It never changes a forecast, a price, a grade or the journal, and everything you type there goes to one private file, `data/bets/bets.sqlite3`. A correction is saved as a new version; nothing in the file is overwritten. [How the numbers are made](METHODOLOGY.md#my-bets-real-chance-stake-and-choice)
 
 **Tonight** starts with **Tonight's picks**: the A and B picks by the choice further down the page, best per game or best per day. Each shows the grade, your line with its odds, our number, and the players the grade depends on. **I bet this** opens the filled form of the next tab, where you add only the stake and the payout.
 
@@ -408,6 +414,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Choice for this evening**: *Best per game* allows one bet from each game. *Best per day* allows only the first bet and no double, for this evening only. Neither of them makes a bet where there is no edge.
 - **A proposed coupon** shows the stake, the payout, the lowest real odds that are still worth taking and the average gain. If a grade depends on an uncertain player, the name is there. **I placed this coupon** opens the form of the next tab with its games, sides and lines.
 - **Your real odds.** When you typed odds for the priced line on Inputs, the proposal and the coupon use them in place of the default ones. Odds above 1.95 count as 1.95 in the decision, so that high odds alone never make a bet; the payout uses the real ones. When your side pays more than the other one, the bookmaker gives it less than half, so the pick starts below 50%: at 2.20 against 1.65 at 42.9%.
+- **What it costs.** Under the stake of a coupon stands one sentence, for example *On average this bet costs you about 3.28 PLN*. It comes from the real chance, your odds and the tax. When the coupon brings money on average, it says that instead.
 - **Fun plan** is off when you start. When it is on and nothing has an edge, the page offers one small coupon, 1% of the capital, at most one per night and three per week. It costs money on average, and the page says how much. It is not a recommendation.
 
 - **These prices are from 20:41** on a coupon means that the lines behind it are older than 10 minutes. Fetch them again on Inputs, or look at your bookmaker when you typed the line, before you bet.
@@ -443,7 +450,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - *Both are still right* does the same for both lines.
 - From a difference of 3 points (1.5 in Q1) the page asks you to look at both lines again before it counts them. Usually one of them is a typing error or an old line. After you enter a new line of your own it asks again.
 
-**Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, or the team for **Winner (test)**, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. On the right you see the real odds, how often such a coupon must win, the real chance now and what the coupon costs or gives on average. The page refuses two bets from one game and a payout that is not above the stake.
+**Add a coupon.** Copy it from the bookmaker: the NBA date, single or double, for each bet the game, the market, the side and the line on the coupon, or the team for **Winner (test)**, then the stake and *Coupon pays if it wins*, stake included. The real odds are the payout divided by the stake, so tax is already counted. Under the stake one sentence says what the bet costs or brings on average. On the right you see the real odds, how often such a coupon must win and the real chance now. The page refuses two bets from one game and a payout that is not above the stake.
 
 **Real chance now** starts at 50% only when the coupon pays the usual odds or less. The usual odds are those stored with your line for that market, or the default odds in Settings when you have no line there. Higher odds mean that the bookmaker gives your side less than half: with usual odds of 1.85, a coupon at 1.95 starts at 47.4%. For a double the two usual odds are multiplied and the difference is shared equally between the bets. The tax you chose on *Tonight* is taken out before the comparison. Then a better or worse line is counted. So a coupon without an edge never looks profitable only because its odds are high. The field shows – until every bet has a game.
 
@@ -454,6 +461,7 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - A coupon typed after tipoff is accepted and marked.
 - **A bet on the winner** is settled from the final score, overtime included. It uses the same balance and weekly limit, but it is a test: its profit has a row of its own, *Winner (test)*, and it is in no rate, comparison, simulation or proposal. A double with one such bet counts as a test as a whole. For the winner the page shows no real chance.
 - **A bet on a player** has the market **Player**: choose the player, the statistic, the side and the line. It is settled from the player results of [Matchups](#matchups). A player who did not play makes the bet void, and the stake comes back. A double may join a player bet with a bet on another game, never two bets of one game. It uses the same balance and weekly limit. Its profit has a row of its own, and it is in no rate, comparison, simulation or proposal.
+- **It is a promotion.** Switch it on for a coupon that uses an offer, and choose the kind. For a **freebet** type the freebet as the stake and what the bookmaker pays when it wins, usually without the freebet itself: the coupon costs you nothing. For a **refund** say how much comes back after a loss and whether as cash or as a freebet. Cash is counted after a loss. A freebet that comes back is a coupon of its own when you use it. *The other side that covers an offer* is for the bet at the second bookmaker.
 - The page says whether the coupon follows the program's proposal, follows the fun plan or is your own choice, and why. The proposal counts as it was shown that evening.
 
 **Portfolio** shows the balance (paid in, less paid out, plus the profit), the open stakes, the profit, the coupons won against the rate you need, the biggest drop of the profit, and the balance beside the money you paid in. A top-up raises both lines, so it never looks like a win.
@@ -464,7 +472,8 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 - **Confirm the balance every Sunday.** Type the money your accounts show, without open stakes. A difference is saved as money paid in or out, or as a correction if you say so.
 - **A result changed after you confirmed a balance** appears after a corrected score or a new result by hand. Look at the new difference and press *Save the new difference*. Another entry never accepts it along the way, and if that entry changes the same balance, the page shows both together and asks.
 - **You and the program** compares the program's picks you bet, your own choices, and the program's picks you skipped (on paper). Singles and doubles are apart. There is no verdict before 100 settled coupons. It compares each group with luck: a 50% chance for every bet, and less when its odds before tax are above your usual ones, by the same rule as on the tab *Add a coupon*. The last profit column leaves out the coupons added later, because one remembers winners more easily. *Winner (test)* has its own row and gets no verdict.
-- **By kind of bet** shows the profit of total and Q1 bets, of winner bets (test), of player bets and of arbitrage pairs apart. The balance is one.
+- **Cost and luck** splits the profit of a chosen time: what such coupons cost on average, and the rest, which is luck. In the picture above the coupons should have lost about 16 PLN and lost about 14. It counts total and Q1 coupons that were won or lost. A coupon from before v5.11.0 has no stored chance; one half counts for it, less at high odds, and the page says how many there are.
+- **By kind of bet** shows the profit of total and Q1 bets, of winner bets (test), of player bets, of arbitrage pairs and of promotions apart. The balance is one.
 - **Where this may end** simulates the rest of the season at your recent pace, stakes and odds, without any edge: each bet has a 50% chance, or less when its odds are above your usual ones. High odds therefore no longer make the end of the season look better. It is not a forecast.
 
 **My coupons** lists every coupon with its result, newest first. Choose one to see each bet, to correct it, to remove it or to set the result by hand. A result by hand wins over the scores until you choose *Automatic* again. It counts from the date you give; the page offers the date of the last game, or today when a game was postponed. An amount you typed is there again when you open the coupon. The box at the top names the coupons that wait for you: after a push or a cancelled game in a double, type what the bookmaker paid.
@@ -482,6 +491,21 @@ Directly below stands what they mean for money. Usually it says: **Suggested sta
 ![My bets, the arbitrage calculator, on the Demo data](user-guide-assets/app-bets-arbitrage.png)
 
 How often does it happen? In the local odds of ten foreign bookmakers of 2006–07 to 2017–18, whose times are unknown, the best winner odds gave an arbitrage in about 7% of games, usually below 1%, and the same total line in under 1% of games. With 12% tax on both sides almost none is left. Bookmakers may limit accounts that do this.
+
+**Promotions.** What is an offer of a bookmaker worth? A calculator: it saves nothing and changes no proposal.
+
+1. Choose what the bookmaker gives: a **freebet**, **higher odds**, a **refund** of a lost stake, or **no tax**.
+2. Type the bet: its odds, and the game with its line if it is on tonight's list. Type the terms: the amount, and if the offer has them the lowest odds, the highest stake, what comes back and how, and the turnover.
+3. The page shows what the offer brings on average in PLN and in percent, and how that changes with the odds.
+4. Type the odds of both sides at a second bookmaker to see what is **sure** when you cover the other side there, and with which stake.
+
+![My bets, the Promotions tab, on the Demo data](user-guide-assets/app-bets-promotions.png)
+
+- **The chance** comes from Pinnacle when a fetch of the last 10 minutes has exactly this line, else from the two odds of your second bookmaker. For a line with odds like 1.85 the page takes one half and says so. Otherwise it gives no value. It never asks our model.
+- **A freebet is worth more at high odds,** because its stake is not paid out. It is then lost more often too.
+- **Turnover.** *Three times the bonus* means three further bets, and each of them costs the bookmaker's margin. With a large turnover the page says that the offer is worth nothing.
+- **An offer is no reason for a larger stake than usual.**
+- **I placed it** and **I covered the other side** open the form with the bet, marked as a promotion. Such coupons have a row of their own in the portfolio and count in no edge, reading or comparison. [Formulas with an example of each](METHODOLOGY.md#promotions)
 
 On the Demo a switch above the tabs shows the page without and with a confirmed edge. Both are fictional.
 
@@ -712,6 +736,26 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 - **Lines before the games:** where your lines come from, typed by hand, Fortuna or Superbet; a further bookmaker if you have two accounts; the bookmaker of the lines you type, Betclic at the start; and which of them take 12% tax. Your lines come from one fixed bookmaker, never from the better of two for a pick: that would spoil every later reading. Only names that your plan allows are offered.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
+
+#### My view
+
+What do **you** think of a game? Write it down before it starts, also when you do not bet. Otherwise only your bets would be judged, and those you chose.
+
+1. Tap your side in the game: over or under, a Q1 line, or the winner.
+2. Type your chance in percent.
+3. Tap the reason: absence, rotation or minutes, tired team, style of play, form, the line looks wrong, feeling, or other. A note is optional.
+4. Press **Save my view**.
+
+![My view on the Demo data](user-guide-assets/app-my-view.png)
+
+- **The program stays out of sight.** Its pick and grade are not on this page until you switch them on. The view stores whether they were shown. The page cannot know what you saw elsewhere, so write your view before you open Today.
+- **The line** is filled in from your stored line, else from the one you typed, else from Pinnacle's last fetch. Change it when you mean another one.
+- **You can change or take back a view until the game starts.** Every version stays in the file, and the last one before tipoff counts. After that the page refuses it.
+- **It changes nothing:** no proposal, no stake and no forecast.
+
+**How good are your views?** Evaluation → **My view** compares them with the results and with the chance of the line, both by the Brier score: the squared distance between a chance and what happened, so lower is better. It also counts how often the closing line moved your way, and gives the numbers by reason. There is **no verdict below 100 views** with a result, then one at 100, 200, 300 and so on. By reason there are only numbers. [The rule](METHODOLOGY.md#my-own-view)
+
+![Evaluation, My view, on the Demo data](user-guide-assets/app-evaluation-my-view.png)
 
 ### Run
 

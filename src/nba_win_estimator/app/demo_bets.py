@@ -17,6 +17,7 @@ from ..bets_store import Change, Entry
 from ..current_data import LEAGUE_ZONE
 from ..freshness import FRESH_DATA
 from ..market_values import WINNER
+from ..promotions import CASH, FREEBET, REFUND
 from ..v40_daily_view import WARSAW
 from . import portfolio, proposal, views
 from .coupons import (
@@ -30,6 +31,7 @@ from .coupons import (
     Coupon,
     Leg,
     Scores,
+    make_coupon,
     make_pair,
     nba_date,
     read_scores,
@@ -45,6 +47,7 @@ EXAMPLES = {NO_EDGE: "No edge (today)", EDGE: "Edge confirmed"}
 SEED = 42
 FIRST_NIGHT = date(2025, 11, 23)  # A Sunday: the day the fictional balance starts.
 FORGOTTEN = date(2025, 12, 30)  # The night of the coupon that was typed two days later.
+CHANCES_FROM = datetime(2025, 12, 8, tzinfo=WARSAW)  # Coupons before it have no stored chance, as those from before v5.11.0.
 START, TOP_UP, BOOK = 800, 200, "Betbook"
 MARKETS = {"full": ("Total", ""), "q1_total": ("Q1 total", "total_"), "q1_home": ("Q1 home", "home_"),
            "q1_away": ("Q1 away", "away_")}
@@ -176,7 +179,8 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
                proposed: Mapping | None = None) -> Coupon:
         legs = tuple(replace(one, origin=origin) for one in ([leg] if isinstance(leg, Leg) else leg))
         made = Coupon(f"demo-{legs[0].fixture_id}-{legs[0].market}", legs, stake, round(stake * odds), placed,
-                      estimated=entered is not None, proposal=dict(proposed or {}))
+                      estimated=entered is not None, proposal=dict(proposed or {}),
+                      chance=None if placed < CHANCES_FROM or legs[0].market == WINNER else round(min(0.5, 0.5 * 1.85 / odds) if len(legs) == 1 else 0.25, 4))
         events.append((entered or placed, bets_store.COUPON, made.key, made.body()))
         return made
 
@@ -232,7 +236,7 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
 
 
 def _apart(scores: Scores, total_rows: Iterable[Mapping]) -> list[Coupon]:
-    """Two player bets and an arbitrage pair, which count in no strategy. One of the two players did not play."""
+    """Two player bets, an arbitrage pair and two promotions, which count in no strategy. One of the two players did not play."""
     row = next(row for row in total_rows if row["fixture_id"] == PLAYED)
     found = []
     home, away, tipoff = row["home_team_id"], row["away_team_id"], _poland(row["tipoff_pl"])
@@ -243,6 +247,12 @@ def _apart(scores: Scores, total_rows: Iterable[Mapping]) -> list[Coupon]:
     game = scores.fixtures[PAIRED]
     prices = arbitrage.Price(2.12, False, 236.5, BOOK), arbitrage.Price(2.04, False, 236.5, "Demo Bets")
     stakes = arbitrage.work_out(*prices, amount=2_000)
+    for name, promo, side, stake, payout in (("SYNTH-S150", {"kind": FREEBET}, "OVER", 50, 79.50),
+                                             ("SYNTH-S165", {"kind": REFUND, "refund": 2_000, "refund_as": CASH}, "UNDER", 20, 37)):
+        one = scores.fixtures[name]
+        moment = one.tipoff - timedelta(hours=4)
+        found.append(make_coupon(f"demo-promo-{promo['kind']}", (Leg(name, one.game_date, one.away, one.home, "full", side, 224.5, one.tipoff),), stake, payout,
+                                 moment, estimated=False, scores=scores, now=moment, promo=promo))
     return found + make_pair("demo-pair", [
             (Leg(PAIRED, game.game_date, game.away, game.home, "full", side, price.line, game.tipoff), stake, payout,
              {"bookmaker": price.bookmaker, "odds": price.odds, "taxed": price.taxed})
