@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from .. import bets_store, market_store, market_values
+from .. import bets_store, market_store, market_values, pregame
 from ..bets_store import READING, VIEW, BetsError, Change, Entry
 from ..closing_lines import reading_interval
 from ..current_data import utc_datetime
@@ -112,7 +112,7 @@ def change(entries: Iterable[Entry], game: Fixture, day: str, market: str, *, si
     """
     errors = [text] if (text := closed(game, day, now)) else []
     if market not in VIEW_MARKETS:
-        errors.append("choose a market")
+        errors.append("Choose a market")
     elif side not in SIDES[market]:
         errors.append("Choose your side")
     if market in MARKET and (problem := line_error(line, market)):
@@ -130,7 +130,7 @@ def change(entries: Iterable[Entry], game: Fixture, day: str, market: str, *, si
             "line": None if market == WINNER else float(line), "chance": round(percent / 100, 4), "reason": reason,
             "note": note.strip()[:NOTE_LIMIT], "shown": seen, "tipoff_utc": bets_store.text(game.tipoff),
             "line_chance": None if line_chance is None else round(line_chance, 6), "line_source": line_source}
-    same = held is not None and all(held.body.get(name) == body[name] for name in ("side", "line", "chance", "reason", "note", "shown"))
+    same = held is not None and not held.body.get("removed") and all(held.body.get(name) == body[name] for name in ("side", "line", "chance", "reason", "note", "shown"))
     return None if same else Change(VIEW, key, body, held.revision if held else 0)
 
 
@@ -318,20 +318,112 @@ def by_reason(judged: Iterable[Judged]) -> list[tuple[str, Group]]:
 # --- What the page offers ---------------------------------------------------------------------------------------------
 
 
-def line_for(day: str, game: Fixture, market: str, stored: Iterable[Line], own: Mapping[str, market_values.Own], main: float | None) -> float | None:
-    """The line to start from: my stored one, else the one I typed, else Pinnacle's main line."""
-    if market == WINNER:
-        return None
-    key = (game.fixture_id, day, market)
-    if found := next((line for line in stored if line.key == key), None):
-        return found.line
-    mine = own.get(market_values.key(identity(game, day), market))
-    return mine.line if mine is not None and mine.line is not None else main
-
-
 def identity(game: Fixture, day: str) -> dict:
     return {"fixture_id": game.fixture_id, "game_date": day, "away_team_id": game.away, "home_team_id": game.home}
 
 
+def open_games(fixtures: Mapping[str, Fixture], now: datetime) -> dict[str, list[Fixture]]:
+    """The games that have not started, by NBA date, in tipoff order."""
+    found: dict[str, list[Fixture]] = {}
+    for game in sorted((game for game in fixtures.values() if not closed(game, game.game_date, now)), key=lambda game: (game.tipoff, game.fixture_id)):
+        found.setdefault(game.game_date, []).append(game)
+    return dict(sorted(found.items()))
+
+
+def start_line(game: Fixture, market: str, stored: Iterable[Line], own: Mapping[str, market_values.Own], offers: Iterable[pregame.Offer]) -> float | None:
+    """The line to start from: the stored one, else the one I typed, else Pinnacle's main line. It shows no side and no grade."""
+    if market == WINNER:
+        return None
+    day = game.game_date
+    if found := next((line for line in stored if line.key == (game.fixture_id, day, market)), None):
+        return found.line
+    name = market_store.game_key(identity(game, day))
+    mine = own.get(f"{name}|{market}")
+    if mine is not None and mine.line is not None:
+        return mine.line
+    offer = pregame.newest(pregame.of_day(offers, identity(game, day)), pregame.REFERENCE)
+    quote = offer.main(name, market) if offer else None
+    return quote.line if quote else None
+
+
+def chance_of_line(game: Fixture, market: str, side: str, line: float | None, own: Mapping[str, market_values.Own],
+                   offers: Iterable[pregame.Offer], now: datetime) -> tuple[float | None, str]:
+    """What the market gives my side at this moment, and where that comes from.
+
+    Pinnacle's last fetch of exactly this line, else both odds I typed for it, each without the margin, else one half for a
+    line of points. The winner has no one half: without odds there is nothing to compare with.
+    """
+    name = market_store.game_key(identity(game, game.game_date))
+    offer = pregame.newest(pregame.of_day([one for one in offers if one.at <= now], identity(game, game.game_date)), pregame.REFERENCE)
+    quote = offer.at_line(name, market, line) if offer else None
+    mine = own.get(f"{name}|{market}")
+    first = side == SIDES[market][0]
+    if quote is not None:
+        return quote.over if first else 1 - quote.over, f"Pinnacle, {pregame.poland(offer.at)}"
+    if mine is not None and mine.line == line and (fair := market_values.fair_chances(mine.first, mine.second)):
+        return fair[0 if first else 1], "the odds you typed, without the margin"
+    return (None, "") if market == WINNER else (0.5, "one half, because no odds of this line are stored")
+
+
+def choices(game: Fixture, lines: Mapping[str, float | None]) -> dict[str, str]:
+    """What one tap can say about a game: the market and the side together. A team's Q1 line is offered when it is known."""
+    found = {}
+    for market in ("full", WINNER, "q1_total", "q1_away", "q1_home"):
+        line = lines.get(market)
+        if market == WINNER:
+            found |= {f"{WINNER}|AWAY": f"{game.away} wins", f"{WINNER}|HOME": f"{game.home} wins"}
+        elif market in ("full", "q1_total") or line is not None:
+            name = {"full": "", "q1_total": "Q1 ", "q1_away": f"Q1 {game.away} ", "q1_home": f"Q1 {game.home} "}[market]
+            number = f" {line:.1f}" if line is not None else ""
+            found |= {f"{market}|{side}": f"{name}{side.lower()}{number}".capitalize() if not name else f"{name}{side.lower()}{number}"
+                      for side in SIDES[market]}
+    return found
+
+
+def program_says(game: Fixture, stored: Iterable[Line]) -> str:
+    """The program's picks for a game, for the switch that puts them in sight."""
+    found = [f"{line.market_pick}, {line.grade}" for line in stored if line.key[:2] == (game.fixture_id, game.game_date)]
+    return "; ".join(found) if found else "no stored line"
+
+
+# --- Texts ------------------------------------------------------------------------------------------------------------
+
+
 def percent(value: float) -> str:
     return f"{100 * value:.0f}%"
+
+
+def reading_text(found: Reading, compared: int) -> str:
+    """The verdict in one sentence, or what is still missing for one."""
+    if found.state == TOO_EARLY:
+        return (f"**Too early for a verdict.** {compared} of {READ_EVERY} views have a result and a chance of the line. Before that luck "
+                "decides, so the numbers below say nothing about how good you are.")
+    at = f"Read at the first {found.read_at} views"
+    if found.state == FEW_DATES:
+        return f"**No verdict.** {at}, but they are of too few dates. The next one comes at {found.read_at + READ_EVERY}."
+    ends = f"Your score less that of the line: {found.mean:+.4f}, 99% interval {found.low:+.4f} to {found.high:+.4f}."
+    text = {BETTER: "**Your chances were better than those of the line.**", WORSE: "**Your chances were worse than those of the line.**",
+            NO_DIFFERENCE: "**No difference that luck cannot explain.**"}[found.state]
+    return f"{text} {at}. {ends} The next one comes at {found.read_at + READ_EVERY}.".replace("-", "\u2212").replace("\u2212\u2212", "-")
+
+
+def reason_rows(groups: Sequence[tuple[str, Group]]) -> list[dict]:
+    """By reason only numbers."""
+    score = lambda value: "\u2013" if value is None else f"{value:.3f}"  # noqa: E731
+    return [{"Reason": name, "Views": one.views, "With a result": one.decided, "Right": one.right,
+             "Right, as you expected": "\u2013" if one.expected is None else f"{one.expected * one.decided:.1f}",
+             "Your Brier score": score(one.mine), "The line's": score(one.line),
+             "Closing line moved your way": f"{one.toward} of {one.closed}" if one.closed else "\u2013"} for name, one in groups]
+
+
+def view_rows(judged: Iterable[Judged]) -> list[dict]:
+    """The views one by one, newest first."""
+    rows = []
+    for one in reversed(list(judged)):
+        view = one.view
+        moved = "" if one.moved is None else "no move" if abs(one.moved) <= SMALL else f"{100 * one.moved:+.1f} pp" if view.market == WINNER else f"{one.moved:+.1f} points"
+        rows.append({"Date": view.game_date, "Game": view.game, "Your view": view.text, "Your chance": percent(view.chance),
+                     "The line's": "" if view.line_chance is None else percent(view.line_chance), "Reason": REASONS.get(view.reason, view.reason),
+                     "Result": one.result, "Closing line, your way": moved.replace("-", "\u2212"), "Pick in sight": "Yes" if view.shown else "No",
+                     "Note": view.note})
+    return rows

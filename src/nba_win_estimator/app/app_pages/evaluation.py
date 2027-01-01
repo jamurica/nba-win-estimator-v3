@@ -7,6 +7,7 @@ import streamlit as st
 
 from nba_win_estimator import (
     app_inputs,
+    bets_store,
     closing_lines,
     line_value,
     matchups_store,
@@ -14,18 +15,26 @@ from nba_win_estimator import (
     promised,
     rare,
 )
-from nba_win_estimator.app import clv_books, notes, ui
+from nba_win_estimator.app import (
+    clv_books,
+    coupons,
+    demo_bets,
+    notes,
+    ui,
+    views,
+)
 from nba_win_estimator.app.input_wizard import number
 from nba_win_estimator.app.matchups_rows import LABELS as STATISTICS
 from nba_win_estimator.app.real_chance import needed_move
+from nba_win_estimator.app.summary import plural
 from nba_win_estimator.bias_pricing import CASES_METHOD, METHOD_LABELS
 from nba_win_estimator.matchups_live import MIN_EVALUATED
 from nba_win_estimator.player_status import MIN_PLAYERS
 
 current = ui.page_header("Evaluation", "Every figure here is computed by the pipeline and read from its exports.")
-market, q1, kept, clv, win, comparison, history, player_tab, winner_tab, rare_tab = st.tabs(
+market, q1, kept, clv, win, comparison, history, player_tab, winner_tab, rare_tab, view_tab = st.tabs(
     ["Total lines", "Q1", "Promised and real", "Closing line value", "Win probability", "Model comparison", "History",
-     "Players", "Winner (Test)", "Rare situations"])
+     "Players", "Winner (Test)", "Rare situations", "My view"])
 
 
 REPLAY_IMPUTED = "Imputed (no scoring history yet)"
@@ -462,3 +471,45 @@ with rare_tab:
                 "profit": "Profit", "closing": "Closing value", "movement": "Movement",
             }, formats={"my_line": ui.POINTS, "market_line": ui.POINTS, "odds": ui.ODDS, "fair_odds": ui.ODDS, "profit": "%+.2f",
                         "closing": "%.1f", "movement": "%+.1f"}, key="rare_cases")
+
+with view_tab:
+    st.caption("What you wrote on the page My view before the games. It changes no proposal, stake or forecast: nothing in the program "
+               "reads it.")
+    bets_path = bets_store.bets_path(current.data_dir)
+    try:
+        bets_entries = bets_store.read(bets_path, read_only=current.demo)
+    except bets_store.BetsError as error:
+        st.error(str(error), title="Your views cannot be read")
+        bets_entries = ()
+    rows = lambda key: ui.table(key).rows  # noqa: E731
+    if current.demo:  # The scores of the whole fictional season, as on My bets.
+        rows = demo_bets.reader(rows, demo_bets.NO_EDGE)
+    scores = coupons.read_scores(rows)
+    judged = views.judge(views.read(bets_entries, scores.fixtures), scores, views.closing_lines_of(rows("clv_lines")),
+                         ui.market_entries(current)[0])
+    everything, verdict = views.group(judged), views.reading(judged, bets_entries)
+    if verdict.fresh and not current.demo:  # A reading is made once, from the views it names.
+        try:
+            bets_store.save(bets_path, views.reading_changes(verdict), now=ui.now())
+        except bets_store.BetsError:
+            pass  # The next visit stores it.
+    if not judged:
+        st.info("No view yet. Write one on the page My view before a game starts, also when you do not bet: otherwise only your bets "
+                "would be judged.", icon=":material/psychology:")
+    else:
+        st.markdown(views.reading_text(verdict, everything.compared))
+        if everything.decided:
+            sides = [f"{everything.right} of {everything.decided} were right; with your own chances it would have been "
+                     f"{everything.expected * everything.decided:.1f}."]
+            if everything.compared:
+                sides.append(f"Brier score: you **{everything.mine:.3f}**, the line **{everything.line:.3f}**, from {plural(everything.compared, 'view')}. "
+                             "Lower is better; one half every time gives 0.250.")
+            if everything.closed:
+                sides.append(f"The closing line moved your way in {everything.toward} of {everything.closed}, against you in {everything.away}, "
+                             f"and stayed in {everything.same}.")
+            st.markdown("\n".join(f"- {text}" for text in sides))
+        st.table(pd.DataFrame(views.reason_rows(views.by_reason(judged))), hide_index=True, border="horizontal", alt="My views by reason")
+        st.caption("By reason there are only numbers and never a verdict: eight small groups always hold one that looks good by luck. A push, a "
+                   "postponed game and a moved game do not count. Where no odds were stored, the chance of a line of points is one half.")
+        with st.expander("Every view", key="view_list"):
+            st.dataframe(pd.DataFrame(views.view_rows(judged)), hide_index=True, width="stretch")

@@ -18,7 +18,7 @@ from ..current_data import LEAGUE_ZONE
 from ..freshness import FRESH_DATA
 from ..market_values import WINNER
 from ..v40_daily_view import WARSAW
-from . import portfolio, proposal
+from . import portfolio, proposal, views
 from .coupons import (
     FUN,
     LINES,
@@ -227,6 +227,7 @@ def entries(total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: date
         file.save(kind, key, body, moment)
     _by_hand(file, now)
     _second_lines(file, rows, now)
+    _views(file, lines, now)
     return file.entries
 
 
@@ -281,6 +282,26 @@ def _second_lines(file: _File, rows: Rows, now: datetime) -> None:
             second(row, "q1_home", float(row["home_line"]), row["home_side"], -0.5 if row["home_side"] == "OVER" else 0.5,
                    _poland(row["recorded_pl"]) + timedelta(minutes=3), _poland(row["tipoff_pl"]))
             break
+
+
+def _views(file: _File, lines: Mapping[date, list[tuple[Leg, str, float, datetime]]], now: datetime) -> None:
+    """My own views of some games, also of games without a bet, and one for tonight."""
+    draw = random.Random(SEED + 2)
+    tonight = [row for row in lines.get(nba_today(now), ()) if row[0].market == "full"][:1]
+    for night, rows in lines.items():
+        for leg, _, _, stored in tonight if night == nba_today(now) else rows:
+            game = file.scores.fixtures.get(leg.fixture_id)
+            if game is None or game.tipoff is None or night != nba_today(now) and draw.random() > 0.06:
+                continue
+            home, away = file.scores.finals.get(leg.fixture_id, (1, 0))
+            winner = leg.market == "full" and home != away and draw.random() < 0.3
+            market, side = (WINNER, draw.choice(("HOME", "AWAY"))) if winner else (leg.market, draw.choice(("OVER", "UNDER")))
+            moment = min(now, game.tipoff - timedelta(hours=3))
+            fair = None if winner else 0.5
+            change = views.change((), game, leg.game_date, market, side=side, line=None if winner else leg.line, percent=draw.randint(51, 68),
+                                  reason=draw.choice(list(views.REASONS)), now=moment, shown=draw.random() < 0.25, line_chance=fair,
+                                  line_source="" if winner else "one half, because no odds of this line are stored")
+            file.save(change.kind, change.key, change.body, moment)
 
 
 def write(path: Path, total_rows: Sequence[Mapping], q1_rows: Sequence[Mapping], now: datetime) -> None:
