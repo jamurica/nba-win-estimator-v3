@@ -1,5 +1,11 @@
 # Changelog
 
+## v5.9.1: Inputs no longer stops when a player returns after a long absence
+
+- **Fix:** on Inputs, Game by game, the page stopped before its Save button when a player under *Long absences* with fewer than 24 minutes per game before was set to Available or Uncertain. The player list gives its numbers as text, and the note about him needs a real number. In the app since v5.7.0; Import now was not affected.
+- Minutes before an absence that cannot be read no longer stop a page or a save. They count as unknown, so his first game back keeps the cautious cap: every Q1 line of the game is graded PASS.
+- Forecasts, prices, grades and what an import stores are identical to v5.9.0.
+
 ## v5.9.0: The lines of the evening with one click
 
 - **Fetch tonight's lines,** a button on Inputs: the total, the Q1 lines, the handicap and the winner of every game from your bookmaker, Fortuna or Superbet, with exact odds, and Pinnacle's beside them. It fills only empty fields. *Save these lines for all games* saves them in one step and touches no player status and no flag. Typing works as before, and what you typed always wins.

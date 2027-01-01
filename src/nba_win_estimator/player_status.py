@@ -14,6 +14,7 @@ He is never a missing core player. Before his first game back every Q1 line of t
 least 24 minutes over his last ten appearances before the absence (since 2026-12-30; before that always).
 """
 
+import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -195,6 +196,16 @@ def _whole(value: object) -> int | None:
     return int(number)
 
 
+def known_minutes(player: Mapping) -> float | None:
+    """His minutes per game before a long absence as a number, also from an export, where every value is text. None when
+    they are missing or cannot be read: the cap then stays."""
+    try:
+        minutes = float(player.get("minutes_before"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return minutes if math.isfinite(minutes) and minutes >= 0 else None
+
+
 def clean_players(rows: object, side: str) -> list[dict]:
     """The typed statuses of one team as they are saved: checked, without display columns, in list order."""
     label = f"The {side} player statuses"
@@ -218,8 +229,8 @@ def clean_players(rows: object, side: str) -> list[dict]:
             if missed is None or missed < RETURN_GAMES:
                 raise ValueError(f"{name} has no long absence")
             player.update(missed_games=missed, returned_on=str(row.get("returned_on") or "") or None)
-            if row.get("minutes_before") not in (None, ""):
-                player["minutes_before"] = float(row["minutes_before"])
+            if (minutes := known_minutes(row)) is not None:
+                player["minutes_before"] = minutes
         elif missed_last(row):
             player["missed_last"] = missed_last(row)
         if row.get("roster_status"):
@@ -252,8 +263,8 @@ def returning(players: Iterable[Mapping]) -> list[Mapping]:
 def light_return(player: Mapping) -> bool:
     """Whether his first game back caps nothing: he averaged less than 24 minutes before the absence. Without that
     number, in a list from before v5.7.0, the cap stays."""
-    minutes = player.get("minutes_before")
-    return minutes not in (None, "") and float(minutes) < CAP_MINUTES  # type: ignore[arg-type]
+    minutes = known_minutes(player)
+    return minutes is not None and minutes < CAP_MINUTES
 
 
 def back_already(players: Iterable[Mapping]) -> list[Mapping]:
@@ -275,10 +286,10 @@ def refreshed(players: Iterable[Mapping], listed: Iterable[Mapping] | None) -> l
             if row is None or row.get("player_group") != LONG_ABSENCE:
                 player["over"] = True
             else:
+                minutes = known_minutes(row)
                 player.update(missed_games=_whole(row.get("missed_games")) or player.get("missed_games"),
                               returned_on=row.get("returned_on") or None,
-                              **({"minutes_before": float(row["minutes_before"])}
-                                 if row.get("minutes_before") not in (None, "") else {}))
+                              **({} if minutes is None else {"minutes_before": minutes}))
         output.append(player)
     return output
 
@@ -307,11 +318,12 @@ def _person(player: Mapping) -> dict:
 
 
 def case_players(players: Iterable[Mapping]) -> dict:
-    """The players of one team that open cases or return: empty when there are none."""
+    """The players of one team that open cases or return: empty when there are none. The rows can come from an export,
+    so their numbers are made real numbers here."""
     players = list(players)
     uncertain = [_person(player) for player in with_status(players, UNCERTAIN)]
-    back = [{**_person(player), "missed_games": player["missed_games"], "status": player["status"],
-             **({"minutes_before": player["minutes_before"]} if light_return(player) else {})}
+    back = [{**_person(player), "missed_games": _whole(player["missed_games"]), "status": player["status"],
+             **({"minutes_before": known_minutes(player)} if light_return(player) else {})}
             for player in returning(players)]
     return {**({"uncertain": uncertain, "out": len(core_out(players))} if uncertain else {}),
             **({"returning": [row for row in back if "minutes_before" not in row]}

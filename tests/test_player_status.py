@@ -779,3 +779,16 @@ def test_a_first_game_back_caps_the_lines_only_from_24_minutes_on(tmp_path, minu
             assert signal["markets"][market]["ev_robust"] == other["markets"][market]["ev_robust"]
     row, = journal_rows(settle_q1(read_snapshot(ledger, now=TIP)))
     assert "Player star returns after 14 missed games" in row["returning_players"]
+
+
+@pytest.mark.parametrize(("text", "minutes"), [("19.1", 19.1), ("24.0", None), ("", None), ("n/a", None), ("nan", None)])
+def test_the_case_players_of_an_export_hold_real_numbers(text, minutes):
+    """An export gives every value as text. The same player read from it and from a saved file gives the same case."""
+    exported = {**away_star(AVAILABLE, missed="31"), "minutes_before": text}
+    found = player_status.case_players([exported])
+    name = "returning" if minutes is None else "light_returns"
+    assert found == {name: [{"athlete_id": exported["athlete_id"], "athlete_name": exported["athlete_name"], "missed_games": 31,
+                             "status": AVAILABLE, **({} if minutes is None else {"minutes_before": minutes})}]}
+    assert type(found[name][0]["missed_games"]) is int
+    assert found == player_status.case_players(clean_players([exported], "home"))
+    assert ("19 min per game before, no PASS" in player_status.light_text({"home": found})) is (minutes is not None)

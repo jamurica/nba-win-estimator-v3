@@ -148,7 +148,8 @@ def detail(player: Mapping) -> str:
     """The minutes of a listed player, or what is known about his absence."""
     if player["player_group"] == LONG_ABSENCE:
         missed = f"{_number(player.get('missed_games')):.0f} games missed"
-        before = f", {_number(player['minutes_before']):.1f} min per game before" if player.get("minutes_before") else ""
+        minutes = player_status.known_minutes(player)
+        before = "" if minutes is None else f", {minutes:.1f} min per game before"
         return f"{_back(player)}, {missed} before" if player.get("returned_on") else missed + before
     parts = []
     if player.get("window_minutes") and player.get("window_games"):

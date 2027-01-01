@@ -8,10 +8,23 @@ import csv
 import json
 import os
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from q1_synthetic import (
+    HISTORY,
+    ISSUE,
+    LABELS,
+    base_row,
+    entry,
+    observation,
+    scheduled,
+    synthetic_payload,
+)
+from q1_synthetic import (
+    MAIN as Q1_GAME,
+)
 
 st = pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest  # noqa: E402
@@ -24,6 +37,9 @@ from nba_win_estimator.daily_forecast import LearningGames  # noqa: E402
 from nba_win_estimator.data import Game  # noqa: E402
 from nba_win_estimator.forecast_ledger import write_csv  # noqa: E402
 from nba_win_estimator.player_status import clean_players  # noqa: E402
+from nba_win_estimator.q1_live import Q1Context, base_rows, issue_q1  # noqa: E402
+from nba_win_estimator.q1_market import Q1Settings, import_q1_inputs  # noqa: E402
+from nba_win_estimator.q1_operational import Q1Model  # noqa: E402
 from nba_win_estimator.training_games import SEASON_RULE, TrainingCheck, training_span  # noqa: E402
 
 MAIN = Path(__file__).resolve().parents[1] / "src" / "nba_win_estimator" / "app" / "main.py"
@@ -1015,6 +1031,83 @@ def test_a_first_game_back_is_announced_and_never_moves_the_flag(app_dir, mode):
     assert (saved["away_missing"], saved["away_out"]) == ("0", [])
     back = saved["away_players"][-1]
     assert (back["athlete_name"], back["status"], back["missed_games"]) == ("Demo player DAL-9", "Available", 24)
+
+
+def _long_absence(app_dir, minutes: str, missed: str = "31") -> list[dict]:
+    """Give DAL-9 these numbers in the player list and return its rows as the pages read them: every value is text."""
+    path = app_inputs.exports_dir(app_dir) / "q1_player_list.csv"
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    row, = (row for row in rows if row["athlete_name"] == "Demo player DAL-9")
+    row.update(missed_games=missed, minutes_before=minutes)
+    write_csv(path, tuple(rows[0]), rows)
+    return rows
+
+
+def _imported(app_dir, ledger: Path, listed: list[dict]) -> tuple[dict, dict]:
+    """Import the saved Q1 inputs of SYNTH-03 into a journal with a forecast, under the identity of its game. The Demo's
+    own journal holds no game. Returns the stored input and its signal."""
+    scheduled(ledger)
+    issue_q1(ledger, Q1Context(model=Q1Model.from_bytes(synthetic_payload()), labels=LABELS), upcoming=[observation(Q1_GAME)],
+             bases=base_rows([base_row(Q1_GAME)], [base_row(Q1_GAME, ensemble=True)]), history=HISTORY, issued_at=ISSUE)
+    saved = next(row for row in app_inputs.read_app_inputs(app_dir)[3]["entries"] if row["fixture_id"] == "SYNTH-03")
+    game = {name: value for name, value in entry(Q1_GAME).items() if name != "row"}
+    lists = {(Q1_GAME.game_id, game["game_date"], side): [row for row in listed if (row["fixture_id"], row["side"]) == ("SYNTH-03", side)]
+             for side in ("home", "away")}
+    snapshot, report = import_q1_inputs(ledger, [{**saved, **game, "home_missing": "0", "total_line": 54.5, "home_line": 27.5, "away_line": 27.5}],
+                                        Q1Settings(), load=lambda version: Q1Model.from_bytes(synthetic_payload()), listed=lists,
+                                        now=ISSUE + timedelta(minutes=5))
+    assert not report.issues
+    return snapshot.q1_inputs[-1], snapshot.q1_signals[-1]
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+@pytest.mark.parametrize("status", ["Available", "Uncertain"])
+@pytest.mark.parametrize(("minutes", "caps"), [("19.1", False), ("31.4", True)])
+def test_a_long_absence_from_the_export_is_shown_saved_and_imported(app_dir, tmp_path, mode, status, minutes, caps):
+    """Below 24 minutes the page stopped before its Save button: the export gives the minutes as text."""
+    _clear_saved(app_dir)
+    listed = _long_absence(app_dir, minutes)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    _click_statuses(app, mode, {("away", "DAL-9"): status})
+    assert not app.exception, [error.value for error in app.exception]
+    note = "Demo player DAL-9 returns after 31 missed games (19 min per game before, no PASS)"
+    assert (note in _texts(app)) is not caps
+    assert ("first game back" in _titles(app).lower()) is caps
+    _press_save(app, mode, 0)
+    assert not app.exception and not app.error
+    back = app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["away_players"][-1]
+    assert (back["athlete_name"], back["status"], back["missed_games"], back["minutes_before"]) == (
+        "Demo player DAL-9", status, 31, float(minutes))
+
+    stored, signal = _imported(app_dir, tmp_path / "journal.sqlite3", listed)
+    person = {"athlete_id": "demo-DAL-9", "athlete_name": "Demo player DAL-9", "missed_games": 31, "status": status}
+    assert stored["case_players"] == {"away": {"returning": [person]} if caps else {
+        "light_returns": [{**person, "minutes_before": 19.1}]}}
+    assert all((price["tier_reason"] == "Demo player DAL-9 returns after 31 missed games") is caps
+               for price in signal["markets"].values())
+
+
+@pytest.mark.parametrize("mode", ["Game by game", "Table"])
+@pytest.mark.parametrize("minutes", ["", "n/a", "nan"])
+def test_minutes_that_cannot_be_read_keep_the_cautious_cap(app_dir, tmp_path, mode, minutes):
+    _clear_saved(app_dir)
+    listed = _long_absence(app_dir, minutes)
+    app = _open("inputs")
+    if mode == "Table":
+        _table(app)
+    else:
+        assert "31 games missed" in _texts(app) and "31 games missed, " not in _texts(app)  # No made-up minutes.
+    _click_statuses(app, mode, {("away", "DAL-9"): "Available"})
+    assert not app.exception, [error.value for error in app.exception]
+    assert "first game back" in _titles(app).lower()
+    _press_save(app, mode, 0)
+    assert not app.exception and not app.error
+    assert "minutes_before" not in app_inputs.load_games(app_dir, SLATE_DAY)["SYNTH-03"]["away_players"][-1]
+    stored, _ = _imported(app_dir, tmp_path / "journal.sqlite3", listed)
+    assert "returning" in stored["case_players"]["away"]
 
 
 def test_ticks_saved_before_player_statuses_open_as_out(app_dir):
