@@ -209,7 +209,7 @@ def test_the_fun_plan_offers_one_coupon_with_its_cost(page):
     app.toggle(key="bets_fun_0").set_value(True)
     fine(app.run())
     assert headline(app) == PICKS and "Fun plan, 1 of 3 this week" in texts(app)
-    assert "Average cost: **0.75 PLN** at a 50% chance" in texts(app) and "Skip it below" not in texts(app)
+    assert "On average this bet costs you about **0.75 PLN**, at a 50% chance." in texts(app) and "Skip it below" not in texts(app)
     button(app, "I placed this coupon").click()
     fine(app.run())
     copied(page, app)

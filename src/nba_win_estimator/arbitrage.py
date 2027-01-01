@@ -106,7 +106,7 @@ def work_out(first: Price, second: Price, *, amount: int | None = None, fixed: t
         place, stake = fixed
         if stake <= 0:
             raise ArbitrageError("Enter the stake")
-        other = _round(stake * r[place] / r[1 - place], step)
+        other = covering_stake(stake * r[place], r[1 - place], step)
         stakes = (stake, other) if place == 0 else (other, stake)
     else:
         if not amount or amount <= 0:
@@ -118,6 +118,12 @@ def work_out(first: Price, second: Price, *, amount: int | None = None, fixed: t
     kind = MIDDLE if first.line != second.line else ARBITRAGE if total < 1 - SMALL else NOTHING
     return Result(kind, total, stakes, payouts, (lowest_odds(second, first.taxed), lowest_odds(first, second.taxed)),
                   (first.line, second.line))
+
+
+def covering_stake(difference: float, pays: float, step: int = STEP) -> int:
+    """The stake on the other side that makes both results equal, rounded. ``difference`` is how much more I have when the
+    first bet wins than when it loses; the page My bets uses it for a promotion too."""
+    return _round(difference / pays, step)
 
 
 def _round(value: float, step: int) -> int:

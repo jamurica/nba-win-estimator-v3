@@ -21,6 +21,7 @@ from ..current_data import LEAGUE_ZONE, utc_datetime
 from ..market_values import WINNER, settle
 from ..matchups_data import TARGETS
 from ..matchups_lines import HIGHEST_LINE
+from ..promotions import BOOST, CASH, FREEBET, NO_TAX, REFUND
 from .matchups_rows import LABELS
 from .summary import (
     LOST,
@@ -44,8 +45,12 @@ WINNER_NAME = "Winner (test)"
 WINNER_GAME, WINNER_LINE = "winner:", 0.5
 PLAYER = "player"  # A bet on a player's statistic; stored in the same way for versions before v5.8.0.
 PLAYER_GAME, PLAYER_NAME = "player:", "Player"
+# A coupon of a promotion is stored in the same way for versions before v5.11.0. A freebet costs nothing, so its old fields
+# hold the smallest amounts that those versions can read.
+PROMO_GAME, COVER = "promo:", "cover"
+PROMO_KINDS = (FREEBET, BOOST, REFUND, NO_TAX, COVER)
 # What a coupon is about. Only game lines are in rates, readings, proposals and simulations.
-LINES, TEST, PLAYERS, PAIR = "lines", "winner", "players", "arbitrage"
+LINES, TEST, PLAYERS, PAIR, PROMO = "lines", "winner", "players", "arbitrage", "promotion"
 MAX_BETS = 2
 GAME_TIME = timedelta(hours=2)  # The shortest time after tipoff at which a finished game counts as finished.
 ESTIMATE = timedelta(minutes=1)  # An unknown placing time is this long before the night's first tipoff.
@@ -191,13 +196,19 @@ class Leg:
                 **({"shown": dict(self.shown)} if self.shown else {})}
 
 
+def _apart(body: Mapping, mark: str) -> dict:
+    """A stored bet on a game line that an older version leaves open, because its old field names no real game."""
+    return {**body, "fixture_id": f"{mark}{body['fixture_id']}", "real_fixture_id": body["fixture_id"]}
+
+
 def leg_of(body: Mapping) -> Leg:
     if real := body.get("player"):
         return Leg(real["fixture_id"], body["game_date"], body["away"], body["home"], PLAYER, real["side"], float(real["line"]),
                    utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None, body.get("origin", OWN), {},
                    {name: real[name] for name in ("athlete_id", "name", "team", "statistic")})
     real = body.get("winner")
-    fixture_id, market, side = (real["fixture_id"], WINNER, real["side"]) if real else (body["fixture_id"], body["market"], body["side"])
+    fixture_id, market, side = (real["fixture_id"], WINNER, real["side"]) if real else (
+        body.get("real_fixture_id") or body["fixture_id"], body["market"], body["side"])
     return Leg(fixture_id, body["game_date"], body["away"], body["home"], market, side,
                float(body["line"]), utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None,
                body.get("origin", OWN), body.get("shown") or {})
@@ -216,6 +227,8 @@ class Coupon:
     revision: int = 0
     proposal: Mapping = field(default_factory=dict)  # Which proposal the bets were compared with.
     pair: Mapping = field(default_factory=dict)  # Of an arbitrage: its id, and the bookmaker, odds and tax of this side.
+    promo: Mapping = field(default_factory=dict)  # Of a promotion: its kind, the freebet, and what comes back after a loss.
+    chance: float | None = None  # The real chance that the page used when the coupon was saved.
 
     @property
     def night(self) -> date:
@@ -233,12 +246,23 @@ class Coupon:
 
     @property
     def kind(self) -> str:
-        """LINES, or what keeps it apart from them: half of an arbitrage, a test on the winner, or a player bet."""
-        return PAIR if self.pair else TEST if self.winner else PLAYERS if any(leg.market == PLAYER for leg in self.legs) else LINES
+        """LINES, or what keeps it apart from them: a promotion, half of an arbitrage, a test on the winner, or a player bet."""
+        return PROMO if self.promo else PAIR if self.pair else TEST if self.winner else PLAYERS if any(leg.market == PLAYER for leg in self.legs) else LINES
 
     @property
     def odds(self) -> float:
-        return self.payout / self.stake
+        """What 1 PLN pays. For a freebet, which has no stake of mine, it is the payout for 1 PLN of the freebet."""
+        return self.payout / (self.stake or self.promo["amount"])
+
+    @property
+    def free(self) -> bool:
+        """A freebet: nothing of mine is staked."""
+        return self.promo.get("kind") == FREEBET
+
+    @property
+    def comes_back(self) -> int:
+        """Grosz in cash that come back after a loss. A refund as a freebet is a coupon of its own later."""
+        return self.promo.get("refund", 0) if self.promo.get("refund_as") == CASH else 0
 
     @property
     def origin(self) -> str:
@@ -276,9 +300,14 @@ class Coupon:
         return " + ".join(f"{leg.game}, {leg.pick}" for leg in self.legs)
 
     def body(self) -> dict:
-        return {"legs": [leg.body() for leg in self.legs], "stake": self.stake, "payout": self.payout,
+        legs, real = [leg.body() for leg in self.legs], {}
+        if self.promo:
+            legs = [one if "winner" in one or "player" in one else _apart(one, PROMO_GAME) for one in legs]
+            real = {"promo": {**self.promo, "stake": self.stake, "payout": self.payout}}
+        return {"legs": legs, "stake": self.stake or 1, "payout": self.payout if self.stake else max(2, self.payout), **real,
                 "placed_at_utc": bets_store.text(self.placed_at), "placed_estimated": self.estimated,
-                **({"proposal": dict(self.proposal)} if self.proposal else {}), **({"pair": dict(self.pair)} if self.pair else {})}
+                **({"proposal": dict(self.proposal)} if self.proposal else {}), **({"pair": dict(self.pair)} if self.pair else {}),
+                **({} if self.chance is None else {"chance": round(self.chance, 6)})}
 
 
 def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
@@ -290,10 +319,12 @@ def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
         body = entry.body
         if body.get("removed"):
             continue
+        promo = dict(body.get("promo") or {})
         found.append(Coupon(
-            key, tuple(map(leg_of, body["legs"])), body["stake"], body["payout"], utc_datetime(body["placed_at_utc"]),
+            key, tuple(map(leg_of, body["legs"])), promo.pop("stake", body["stake"]), promo.pop("payout", body["payout"]),
+            utc_datetime(body["placed_at_utc"]),
             body["placed_estimated"], entered[key], entry.recorded_at if entry.revision > 1 else None, entry.revision,
-            body.get("proposal") or {}, body.get("pair") or {}))
+            body.get("proposal") or {}, body.get("pair") or {}, promo, body.get("chance")))
     return sorted(found, key=lambda coupon: (coupon.placed_at, coupon.entered_at, coupon.key))
 
 
@@ -322,11 +353,12 @@ def line_error(line: object, market: str) -> str | None:
 
 
 def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, placed_at: datetime | None, *,
-                estimated: bool, scores: Scores, now: datetime, saved: Sequence[Leg] = ()) -> Coupon:
+                estimated: bool, scores: Scores, now: datetime, saved: Sequence[Leg] = (), promo: Mapping | None = None) -> Coupon:
     """A checked coupon; ``CouponError`` lists everything that is wrong with it.
 
     ``saved`` are the bets of the coupon that is being corrected: their games are accepted even when the exports no
-    longer have them on that date.
+    longer have them on that date. ``promo`` marks a promotion: {"kind", "refund", "refund_as"}. For a freebet ``stake`` is
+    the freebet, and the payout what the bookmaker then pays; the coupon itself costs nothing.
     """
     known = {(leg.fixture_id, leg.game_date): leg for leg in saved}
     errors, complete = [], []
@@ -357,19 +389,39 @@ def make_coupon(key: str, legs: Sequence[Leg], stake: object, payout: object, pl
     if len({leg.fixture_id for leg in legs}) < len(legs):
         errors.append("Two bets from one game are not allowed on a coupon: they often win or lose together")
     paid, pays = grosz(stake), grosz(payout)
+    promo = dict(promo or {})
+    free = promo.get("kind") == FREEBET
     if paid is None or paid <= 0:
-        errors.append("Enter the stake")
+        errors.append("Enter the freebet" if free else "Enter the stake")
     if pays is None or pays <= 0:
         errors.append("Enter what the coupon pays if it wins")
-    elif paid and pays <= paid:
+    elif paid and pays <= paid and not free:
         errors.append("The payout must be higher than the stake: it includes the stake")
     if placed_at is None:
         errors.append("Enter when you placed the coupon")
     elif placed_at > now:
         errors.append("The coupon cannot be placed in the future")
+    if promo:
+        errors += _promo_errors(promo, paid)
     if errors:
         raise CouponError(errors)
-    return Coupon(key, tuple(complete), paid, pays, placed_at, estimated)
+    if promo:
+        promo = {"kind": promo["kind"], "amount": paid, **({name: promo[name] for name in ("refund", "refund_as")}
+                                                          if promo["kind"] == REFUND else {})}
+    return Coupon(key, tuple(complete), 0 if free else paid, pays, placed_at, estimated, promo=promo)
+
+
+def _promo_errors(promo: Mapping, paid: int | None) -> list[str]:
+    if promo.get("kind") not in PROMO_KINDS:
+        return ["Choose the kind of promotion"]
+    if promo["kind"] != REFUND:
+        return []
+    refund = promo.get("refund")
+    if promo.get("refund_as") not in (CASH, FREEBET):
+        return ["Say whether the refund is cash or a freebet"]
+    if not isinstance(refund, int) or refund <= 0:
+        return ["Enter what comes back when the coupon loses"]
+    return ["The refund cannot be more than the stake"] if paid and refund > paid else []
 
 
 def _player_errors(leg: Leg) -> list[str]:
@@ -421,7 +473,7 @@ def twins(coupon: Coupon, coupons: Iterable[Coupon]) -> list[Coupon]:
         return {(*leg.bet, leg.line) for leg in one.legs}
 
     return [one for one in coupons if one.key != coupon.key and not one.pair and bets(one) == bets(coupon)
-            and (one.stake, one.payout) == (coupon.stake, coupon.payout)]
+            and (one.stake, one.payout, one.free) == (coupon.stake, coupon.payout, coupon.free)]
 
 
 # --- Results ---------------------------------------------------------------------------------------------------
@@ -518,7 +570,7 @@ def automatic(coupon: Coupon, scores: Scores) -> Result:
                       max(result.over_at, coupon.placed_at), legs=legs)
 
     if lost := [row for row in rows if row[1].state == LOST]:
-        return ended(lost, LOST, 0, min)
+        return ended(lost, LOST, coupon.comes_back, min)
     notes = "; ".join(dict.fromkeys(leg.note for leg in legs if leg.note and leg.state not in (WON, LOST, PUSH)))
     if any(leg.state == POSTPONED for leg in legs):
         return Result(POSTPONED, legs=legs, note=notes)
@@ -580,8 +632,10 @@ def result_of(coupon: Coupon, manual: Mapping | None, scores: Scores) -> Result:
     found = automatic(coupon, scores)
     if not manual or manual.get("withdrawn"):
         return found
-    paid = {WON: coupon.payout, LOST: 0, REFUNDED: coupon.stake}.get(manual["result"], manual.get("paid"))
+    paid = {WON: coupon.payout, LOST: coupon.comes_back, REFUNDED: coupon.stake}.get(manual["result"], manual.get("paid"))
     state = WON if paid > coupon.stake else REFUNDED if paid == coupon.stake else LOST
+    if coupon.promo and manual["result"] in (WON, LOST, REFUNDED):
+        state = manual["result"]  # A lost freebet costs nothing and is no refund.
     return Result(state, paid, date.fromisoformat(manual["on"]), utc_datetime(manual["at_utc"]), True, found.legs,
                   automatic=found, chosen=manual["result"])
 

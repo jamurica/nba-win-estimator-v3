@@ -33,6 +33,7 @@ from .coupons import (
     PLAYER,
     PLAYERS,
     PROGRAM,
+    PROMO,
     TEST,
     Coupon,
     Leg,
@@ -90,6 +91,7 @@ WHY_APART = {
     TEST: "A bet on the winner is a test. It stands in a row of its own and in no other count.",
     PLAYERS: "A player bet stands in a row of its own. It is in the balance, and in no strategy, rate or reading.",
     PAIR: "Half of an arbitrage pair. It stands in a row of its own and is nobody's pick.",
+    PROMO: "A promotion stands in a row of its own. It is in the balance, and in no edge, reading or comparison with the program.",
 }
 NOT_NOW = {
     "started": "The game has started", "stale": "The forecast uses stale data",
@@ -552,7 +554,7 @@ def fun_nights(account: Account, entries: Iterable[Entry]) -> list[date]:
     offered = {_bet_key(leg_of(leg)) for entry in entries if entry.kind == bets_store.PROPOSAL and entry.body.get("fun")
                for leg in entry.body["fun"]["legs"]}
     return [one.coupon.night for one in account.coupons if one.coupon.origin == FUN or (
-        one.coupon.origin == OWN and one.coupon.kind != PAIR and any(_bet_key(leg) in offered for leg in one.coupon.legs))]
+        one.coupon.origin == OWN and one.coupon.kind not in (PAIR, PROMO) and any(_bet_key(leg) in offered for leg in one.coupon.legs))]
 
 
 def _with_fun(shown: Evening, nights: Sequence[date]) -> Evening:
@@ -737,7 +739,7 @@ def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores
     for entry in entries:
         if entry.kind == bets_store.PROPOSAL and entry.recorded_at <= now:
             versions.setdefault(entry.key, []).append(entry)
-    mine = {_bet_key(leg) for one in coupons if one.coupon.kind != PAIR for leg in one.coupon.legs}
+    mine = {_bet_key(leg) for one in coupons if one.coupon.kind not in (PAIR, PROMO) for leg in one.coupon.legs}
     found = []
     for night, shown in versions.items():
         shown.sort(key=lambda entry: entry.revision)
