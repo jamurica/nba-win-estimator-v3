@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .. import closing_lines
 from ..current_data import utc_datetime
+from ..demo_guard import refuse_on_demo
 from ..forecast_ledger import CLOSING_MARKETS
 from ..matchups_lines import MOVED, VOID
 from ..player_status import OUT
@@ -319,6 +320,7 @@ def markdown(found: Review, made: datetime) -> str:
 
 def save(folder: Path, found: Review, made: datetime) -> Path:
     """Write the review as a new file. An earlier file of the same week is never replaced."""
+    refuse_on_demo()
     folder.mkdir(parents=True, exist_ok=True)
     text, number = markdown(found, made), 1
     while True:

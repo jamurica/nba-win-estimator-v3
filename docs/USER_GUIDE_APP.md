@@ -20,6 +20,18 @@ The app needs the optional `app` dependencies: Streamlit 1.68 or later. Install 
 .venv\Scripts\python -m pip install -e ".[app,ensemble]"
 ```
 
+## Set up live forecasts
+
+The [Demo](../README.md#try-the-demo) needs none of this. For forecasts of real games:
+
+1. Create a Python 3.13 environment in `.venv` and install the project as above.
+2. Build the frozen v3 models with the [historical evaluation](RESEARCH.md#run-the-historical-evaluation).
+3. Set `BALLDONTLIE_API_KEY` in your Windows user environment.
+4. Start the first **Daily Update** from `update_forecasts.cmd`. After that use the Operations page. Run it before tipoff.
+5. For first-quarter forecasts run **Fit Q1 Model** and **Train Q1 Challenger** once before that first Daily Update.
+
+Do not train the Challenger again for a new ensemble: only the newest one counts, and its 16-week comparison would start again. Run **Fit Q1 Model** again once a new ensemble may be activated, after a rollback and after a Champion change.
+
 ## Start and stop
 
 Double-click `start_app.cmd`, or run:

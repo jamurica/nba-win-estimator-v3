@@ -249,42 +249,52 @@ From v4.9.0 a newly trained ensemble never goes live by itself. The rules are in
 
 ### February: the five-member Candidate
 
-Before the regular season ends there is time to judge one more Candidate. That slot is for the ensemble with M5b.
+The one page for the training with M5b. Every name in bold is an operation or a button in the app.
 
-Before training:
+| When | What |
+|---|---|
+| **10 to 24 February 2027** | Train once. The best days are **19 to 24 February**: the All-Star break has no games, so no game is lost for the count. From 25 February to 11 April the schedule has 352 games and the gate needs 300 that count. Earlier leaves more room for lost games; **later than 24 February is too late** |
+| From the next Daily Update on | The Candidate forecasts beside the Active ensemble. You see no change in forecasts, prices or Q1 |
+| **About 30 March to 7 April 2027** | Daily Update gives the one verdict of this season |
+| Until 1 July 2027 | Last day for **16** and every other training of this season |
 
-| ✓ | Step | Check |
+**On the day.** About 20 minutes, of which the training takes 6 to 10.
+
+| ✓ | Step | Go on only when |
 |---|---|---|
-| ☐ | Choose the day: **by 2027-02-24**. The All-Star break, 19 to 24 February, has no games, so training in it costs none | From 25 February to the end on 2027-04-11 the schedule has 352 games; the gate needs 300 that count. An earlier day leaves more room for lost games |
-| ☐ | Run **1 Daily Update** first | `Success`, *Team Box Score Freshness* is `Fresh`, no open conflict and no missing result |
-| ☐ | Models → Ensemble gate: no Candidate is *Counting* | Training replaces a counting Candidate for good, and only for a technical reason |
-| ☐ | Settings → Training: the window is **Expanding** | A Rolling window shapes this training too. The step of **12** warns about it |
-| ☐ | Open the step of **12** and read *Training data through* | The last NBA date with games, 2027-02-18 when you train in the break. No list of games without a result. If there is one, settle those games first |
-| ☐ | **9 Backup Database**, then copy the new folder to another drive | A new folder in `data/backups` with `receipt.json` |
+| ☐ | 1. Run **1 Daily Update** | `Success`. Data status: *Team Box Score Freshness* is `Fresh`, no open conflict, no missing result |
+| ☐ | 2. Settings → Training | The window is **Expanding** |
+| ☐ | 3. Models → Ensemble gate | No Candidate is *Counting* |
+| ☐ | 4. Run **9 Backup Database** and copy the new folder of `data/backups` to another drive | The folder holds `receipt.json` |
+| ☐ | 5. Operations → **12 Train Ensemble Candidate**, recipe **Five members: M1–M4 and M5b** | *Training data through* shows the last NBA date with games, 2027-02-18 in the break, and no game without a result is listed |
+| ☐ | 6. Type a reason and start. Leave the computer on | The log ends with `Registered v40-ensemble-… (5 members: M1–M4 and M5b)` |
+| ☐ | 7. Open Models | The Active has the same version as before. The new one is the Candidate, *5 members: M1–M4 and M5b*, *Counting* |
+| ☐ | 8. Run **1 Daily Update** again | `Success`, and no message that begins with `Candidate:` |
 
-Train:
+The log may say `Finished games corrected since M5b was fitted`. Up to five such games are named, and the training is valid.
 
-| ✓ | Step | Check |
-|---|---|---|
-| ☐ | **12 Train Ensemble Candidate**, recipe **Five members: M1–M4 and M5b** | The run log starts with `Recipe: 5 members: M1–M4 and M5b (the default)` and ends with `Registered v40-ensemble-… (5 members: M1–M4 and M5b)` |
-| ☐ | Models | The Active is the same version as before. The new version is the Candidate with *5 members: M1–M4 and M5b*, state *Counting* |
-| ☐ | Read `Finished games corrected since M5b was fitted` if the log shows it | At most 5 old games were corrected; the log names them. The parameters of M5b stay as they are and the training is valid |
-| ☐ | If it says `Training stopped before it began` | More than 5 old games were corrected, or one is missing or was added. No Candidate was registered. See [If … then …](#6-if--then-) |
+**In the weeks after.** Run Daily Update every day before the first tipoff. Once a week look at Models → Ensemble gate: *Common games* grows by about the number of finished games, and *Dropped games* holds only postponed or moved ones.
 
-Choose **four members** only if training with five fails, or M5b fails again and again in the first days. Then train again with four members by 2027-02-24, so that its count can still finish. A four-member Candidate replaces the five-member one, so the step asks for the technical reason: write what failed. Once a Candidate has its verdict, no other one can be trained this season.
+**What not to do until the verdict**
 
-In the next days:
+- Do not train another ensemble. It replaces the Candidate for good and the count starts at zero.
+- Do not change or roll back the Active ensemble. The count starts again, and after a pass the pass is no longer valid.
+- Do not leave the computer off for more than 72 hours: games without a result by then are lost for the count.
+- Do not look for the Candidate's results, in the journal or anywhere else. Nothing shows them before the verdict, and the rule only works when it is read once.
+- Do not change the limits of the gate after the count has begun.
 
-| ✓ | What to look at | Expected |
-|---|---|---|
-| ☐ | The first Daily Update after training | `Success`. No `Candidate:` message in the status line, no warning on Models |
-| ☐ | Models → Ensemble gate, the day after | **Common games** grows by about the number of finished regular-season games. It stays behind on days with stale box scores or a neutral site |
-| ☐ | Today | The same as before training: forecasts, prices and Q1 still come from the Active ensemble |
-| ☐ | *Dropped games* | Only postponed or moved games |
-| ☐ | Do not train another ensemble and do not roll back the Active | Both restart the count |
-| ☐ | Do not look for the Candidate's results | Nothing shows them before the verdict, and the journal should not be queried for them. The rule only works when it is read once |
+**When something fails**
 
-After about six weeks the Daily Update gives the verdict; continue with step 6 or 7 of [Ensemble](#ensemble).
+| What you see | What to do |
+|---|---|
+| `Training stopped before it began` | Nothing was registered and nothing changed. More than five old games were corrected, or one is missing or new. See [If … then …](#6-if--then-) |
+| The training breaks off or the computer restarts | Look at Models. Without a new Candidate nothing was registered: run **12** again. What the broken run left is named on Data status and blocks nothing |
+| Training with five members fails twice | Train with **four members** by 24 February, so that the count can still finish |
+| Daily Update says `Candidate: M5b could not be computed` | The Active, the prices and Q1 are not affected. Read the reason and run Daily Update again later. Those games do not count. If it stays for days and it is before 24 February, train with four members: the step asks for the technical reason, so write what failed |
+| The Candidate is registered but something else is wrong | Leave it. It is used for nothing. Going back means restoring the backup of step 4, see [Going back to older code](#going-back-to-older-code); every forecast issued after it is then lost |
+| The regular season ends before 300 games | No verdict. The Candidate waits and goes on counting next season |
+
+**After the verdict.** *Eligible*: **16 Fit Q1 Model**, then **8 Change Active Model**, then **1 Daily Update**, in this order. *Failed*: do nothing, the Active stays. Details in step 6 and 7 of [Ensemble](#ensemble). Once there is a verdict, no other ensemble can be trained this season.
 
 ### Q1 Challenger
 
@@ -625,6 +635,12 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.10.0 to v5.9.1
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.9.1 (`a679594`), and start the app again. v5.10.0 stores nothing in a new form. Its new export `data/exports/current/schedule_changes.csv` stays and v5.9.1 ignores it. One rare case: if the number of missed games of a saved player could not be read, v5.9.1 stops Inputs for that game, so set the player again before you go back.
+
+To return: close the app, `git switch main`.
+
 ### Going back from v5.9.0 to v5.8.0
 
 Nothing has to be restored. Close the app, run `git switch --detach` with the commit of v5.8.0 (`55945c4`), and start the app again. The journal, the models and every file keep their format. While v5.8.0 runs:
@@ -899,6 +915,15 @@ New line revisions store the odds and thresholds in force when they are imported
 | Blowout from the handicap | Used whenever a handicap is typed; constants in `handicap_blowout.py`, fitted on 2023–24 to 2025–26; refit after a season by a new dated section of the protocol |
 | Arbitrage | Profit after rounding, step 1 PLN; a warning when the two odds were typed more than 10 minutes apart. The list of pairs holds only prices at most 10 minutes apart, never Pinnacle |
 | Drift warning, total bias | At least 30 games in the last 30 NBA dates; \|b\| > 2.576 √(v0 + SE²) |
+
+### The public Demo
+
+`public_demo/` holds what a web host needs to show the Demo to strangers. Nothing is published, and the app on your computer does not use the folder.
+
+- `streamlit_app.py` writes the invented data to a temporary folder when the server starts and shows the normal app on it. It ignores every private data directory and needs no key. On the Demo each save, download and operation is refused.
+- `requirements.txt` lists the same packages as `pyproject.toml`. A test fails when they differ.
+
+Try it on your computer first: `.venv\Scripts\python -m streamlit run public_demo/streamlit_app.py --server.address 127.0.0.1 --server.port 8601`. To publish it on Streamlit Community Cloud, sign in there with GitHub, choose this repository, the branch `main` and the file `public_demo/streamlit_app.py`, set Python 3.13 in the advanced settings, and enter no secrets. Every push to `main` then updates the page. Deleting the app there takes it offline.
 
 ## 9. What the notes in the app mean
 

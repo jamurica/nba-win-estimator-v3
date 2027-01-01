@@ -29,6 +29,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from .. import app_inputs, run_state
+from ..demo_guard import refuse_on_demo
 from ..forecast_ledger import utc_text
 
 # Every operation code, as in control_panel.OPERATIONS.
@@ -226,6 +227,7 @@ def _claim(data_dir: Path, run_id: str, label: str) -> None:
 def start_run(data_dir: Path, steps: Sequence[Step], *, label: str, root: Path | None = None,
               python: str | None = None, today: date | None = None, spawn: bool = True) -> dict:
     """Check every step, claim the active run and start the detached runner. Returns the run record."""
+    refuse_on_demo()
     data_dir = Path(data_dir)
     root = root or launcher_root()
     errors = [] if steps else ["Select an operation"]

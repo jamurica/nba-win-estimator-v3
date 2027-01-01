@@ -4,8 +4,9 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..demo_guard import DEMO_ENV as DEMO_ENV
+
 DATA_DIR_ENV = "NBA_APP_DATA_DIR"
-DEMO_ENV = "NBA_APP_DEMO"
 CURRENT = Path("exports") / "current"
 
 

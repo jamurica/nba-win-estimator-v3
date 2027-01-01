@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .current_data import utc_datetime
+from .demo_guard import refuse_on_demo
 
 FOLDER, FILE = "market", "market.sqlite3"
 VERSION = 1
@@ -170,6 +171,7 @@ def save(path: Path, changes: Iterable[Change], *, now: datetime) -> tuple[Entry
     changes = list(changes)
     if not changes:
         return ()
+    refuse_on_demo()
     if unknown := {change.kind for change in changes} - set(KINDS):
         raise ValueError(f"Unknown kind of entry: {sorted(unknown)}")
     path.parent.mkdir(parents=True, exist_ok=True)
