@@ -26,5 +26,5 @@ A review of what the season showed. Each point gets a protocol before any result
 
 ## Ideas, not decided
 
-- A public Demo with invented data that opens in the browser without an installation.
+- A public Demo with invented data that opens in the browser without an installation. The folder `public_demo/` is prepared for it; nothing is published.
 - Any other change of a model, a rule or a data source. It starts with a question and a protocol, not with code.
