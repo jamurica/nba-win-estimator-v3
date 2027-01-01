@@ -28,7 +28,7 @@ NOW = datetime(2026, 2, 1, 15, tzinfo=UTC)
 @pytest.fixture(scope="module")
 def league():
     """An invented season, and a season before it: Elo and the home share need one."""
-    played, planned = _league(date(2026, 7, 1))
+    played, planned, _ = _league(date(2026, 7, 1))
     before = [Game(f"B{g.game_id}", SEASON - 1, g.game_date.replace(year=g.game_date.year - 1) if g.game_date.month != 2 or g.game_date.day != 29
                    else date(g.game_date.year - 1, 2, 28), g.home_team_id, g.away_team_id, g.home_score, g.away_score) for g in played]
     return sorted(before, key=lambda g: (g.game_date, g.game_id)), played, planned

@@ -19,16 +19,16 @@ MOST_TEAMS = len(LOOK)
 
 
 @st.cache_data(show_spinner="Reading the saved simulations…", max_entries=4)
-def _saved(path: str, read_only: bool, stamp: object) -> tuple[list[dict], dict]:
-    file = Path(path)
-    days = [entry.body for entry in season_store.read(file, season_store.DAY, read_only=read_only).values()]
-    return days, {key: entry.body for key, entry in season_store.read(file, season_store.OUTCOME, read_only=read_only).items()}
+def _saved(path: str, read_only: bool, stamp: object) -> tuple[list[dict], dict, dict]:
+    days, outcomes, strengths = ({key: entry.body for key, entry in season_store.read(Path(path), kind, read_only=read_only).items()}
+                                 for kind in (season_store.DAY, season_store.OUTCOME, season_store.STRENGTH_OF_DAY))
+    return season_rows.shown(days.values(), strengths), outcomes, strengths
 
 
 current = ui.page_header("Season in View", "The rest of the season, played many times from the records of the morning.")
 path = season_store.store_path(current.data_dir)
 try:
-    days, outcomes = _saved(str(path), current.demo, ui.stamp(path))
+    days, outcomes, strengths = _saved(str(path), current.demo, ui.stamp(path))
 except season_store.SeasonError as error:
     st.error(str(error), title="The simulations cannot be read")
     st.stop()
@@ -46,9 +46,16 @@ with st.container(horizontal=True, vertical_alignment="bottom"):
 body = dates[chosen]
 st.caption(f"The morning of {summary.day_text(body['day'])}: {body['played']} games played, {body['remaining']} left, "
            + f"{body['simulations']:,}".replace(",", summary.SPACE) + " simulations.")
-st.info("**Injuries are not in it.** Neither are trades, rest or a team that stops trying. The strength of a team comes from its "
-        f"results alone and is drawn anew in every simulation, because nobody knows it exactly.{season_rows.MOVES.get(body['method'], '')}",
-        icon=":material/healing:")
+market = body["method"] == "market_mean"
+st.markdown(season_rows.strength_text(body, strengths.get(season_store.day_key(season, chosen))))
+if market:
+    st.info("**Nobody checks who is injured.** Neither are trades, rest or a team that stops trying looked at; they are in it only as "
+            "far as the handicaps of the last weeks moved with them. The strength of a team is drawn anew in every simulation, because "
+            f"nobody knows it exactly.\n\n{season_rows.STARS}", icon=":material/healing:")
+else:
+    st.info("**Injuries are not in it.** Neither are trades, rest or a team that stops trying. The strength of a team comes from its "
+            f"results alone and is drawn anew in every simulation, because nobody knows it exactly.{season_rows.MOVES.get(body['method'], '')}",
+            icon=":material/healing:")
 for text in season_rows.problems(body):
     st.warning(text, icon=":material/event_busy:")
 
@@ -61,7 +68,7 @@ for side, tab in zip(SIDES, st.tabs(list(SIDES), key="season_side"), strict=True
 st.caption("*Expected* is the average final record. In 8 of 10 simulations the wins, and the place, were inside their range. "
            "*Playoffs* counts the teams that come through the play-in too. A chance is a share of the simulations, so it is never "
            "shown as 0% or 100%.")
-if held := season_view.RANGE_NOTE:
+if held := season_view.MEAN_RANGE_NOTE if market else season_view.RANGE_NOTE:
     st.caption(held)
 st.caption(season_view.TESTED_NOTE)
 
@@ -113,14 +120,16 @@ else:
         tooltip=["Team:N", alt.Tooltip("Date:T", format="%-d %b %Y"),
                  alt.Tooltip("Text:N", title=MEASURES[value])])
     st.altair_chart(chart.properties(height=300), width="stretch", alt=f"{MEASURES[value]} of {', '.join(shown)} by date")
-    st.caption(f"One point per saved date, from {summary.day_text(days[0]['day'])}. A date without a Daily Update has none.")
+    st.caption(f"One point per saved date, from {summary.day_text(days[0]['day'])}. A date without a Daily Update has none."
+               + "".join(f" From {summary.day_text(day)} on another strength is used, so a step there can come from the method."
+                         for day in season_rows.changed(days)[-1:]))
 
 # --- How it works, and the end ------------------------------------------------------------------------------------
 
 with st.expander("How it works", icon=":material/calculate:", key="season_how"):
     st.markdown(
         f"- **Strength**: {season_rows.STRENGTHS[body['method']]}, the choice of a test on earlier seasons "
-        f"(docs/SEASON_PROTOCOL.md).{season_rows.WHY_SIMPLE if body['method'] == 'baseline' else ''}\n"
+        f"(docs/SEASON_PROTOCOL.md).{season_rows.WHY_MARKET if market else season_rows.WHY_SIMPLE if body['method'] == 'baseline' else ''}\n"
         "- **Format of this season**: places 1 to 6 go to the playoffs, 7 to 10 to the play-in. Every series is a best of seven "
         "with the home games 2-2-1-1-1.\n"
         "- **Ties** are broken by the official rules of the NBA: head-to-head, the division, the records in the division and the "

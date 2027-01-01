@@ -192,6 +192,37 @@ The older seasons (2008-09 to 2021-22 without the shortened ones) are support: r
 - While any team has fewer than 5 of them in the last 30 days, the page uses the present strength and says why. It shows which strength a saved day used.
 - A handicap of a game with a missing star says something about that evening and not about the team. The page says so.
 
+### Result
+
+**2027-01-02. Both new strengths are allowed, and the mean of both is shown.** The baseline repeated every published number above. No game date fell back to the present strength and nothing looked suspicious.
+
+**Tuning** (840 team dates): *s* = 2 points and *w* = 1 point per week. Neither is at an edge, and the optimum is flat: *s* = 3 with *w* = 0 is almost as good.
+
+**Decision**, 2022-23 to 2024-25, 360 team dates:
+
+| | MAE of final wins | Against the baseline (95%) | CRPS | Range held / promised | Brier, playoffs | Top 6 | Places 7 to 10 |
+|---|---|---|---|---|---|---|---|
+| Baseline | 3.69 | | 2.556 | 78.6% / 84.2% | 0.098 | 0.115 | 0.153 |
+| Market | 3.58 | −0.11 (−0.38 to +0.15) | 2.464 | 85.0% / 84.1% | 0.105 | 0.115 | 0.147 |
+| **Mean of both** | **3.50** | −0.19 (−0.32 to −0.05) | 2.422 | 86.1% / 84.1% | 0.098 | 0.112 | 0.148 |
+
+- MAE by date, baseline / market / mean: 1 December 5.04 / 4.92 / 4.74, 1 January 4.41 / 4.11 / 4.10, 1 February 3.09 / 3.01 / 2.98, 1 March 2.23 / 2.28 / 2.20. The gain is largest early in a season.
+- The mean was better in each of the three seasons, by 0.17 to 0.20 wins.
+
+**Support**, 11 older seasons, 1,320 team dates: baseline 3.84, market 3.52 (−0.48 to −0.17 against the baseline), mean 3.59 (−0.34 to −0.17). In the nine seasons with Pinnacle's own handicaps: market −0.34 (−0.52 to −0.17), mean −0.27 (−0.37 to −0.18). There the market alone was the best, in the decision seasons the mean.
+
+**2025-26, scored once** after the review, 120 team dates, without a part in the choice: baseline 4.07, market 4.03 (−0.70 to +0.58), **mean 3.98** (−0.42 to +0.23). The ranges held in 71.7%, 75.8% and **77.5%** of cases with 84% promised. The order is the same; the gain is half of that in the decision seasons, and the ranges were too narrow again. No fallbacks.
+
+**How to read it.** The gain is small, about a fifth of a win. The direction was known before the test, the decision seasons had been used in Stage 23 already, and the teams of one season depend on each other, so the intervals are rather too narrow. This is a choice by a rule and not a proof.
+
+**The independent review** repeated the numbers with its own simulator and its own least squares and found nothing that changes a result. Worth knowing:
+
+- σ comes from all earlier seasons and was 12.2 to 12.3 in the decision seasons; the real spread around the handicaps was 12.5 to 13.6 in them. The chances are slightly too sharp. Nothing was changed.
+- The expected number of the mean uses half of the seasons of each strength, so it differs from the exact average of the two rows by up to 0.16 wins, which is the noise of the simulation.
+- Dataset B still holds one row with a wrong sign that `handicap_data.wrong_rows` misses (4 February 2017). It is in the support with Pinnacle only, and its effect there is below 0.01.
+
+**Live settings:** *s* = 2, *w* = 1 and, by the same rule, σ = 12.43 from all seasons before 2026-27.
+
 ## Tests
 
 Synthetic data only: a league with known strengths; two-way and multi-way ties for every criterion; a partly broken tie; a team that has already qualified or is out; the play-in and the bracket; results from the replay date on never change a forecast; a missing schedule; two runs on one date.
@@ -201,4 +232,10 @@ Synthetic data only: a league with known strengths; two-way and multi-way ties f
 ```powershell
 python -m nba_win_estimator.season_study develop --data-dir <copy of data> --output <new directory>
 python -m nba_win_estimator.season_study holdout --data-dir <copy of data> --freeze <develop output>/freeze.json --output <new directory>
+```
+
+Stage 24B, with the files of dataset B for the support:
+
+```powershell
+python -m nba_win_estimator.season_market_study develop --data-dir <copy of data> --dataset-b <copy of dataset B> --output <new directory>
 ```

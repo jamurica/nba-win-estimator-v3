@@ -28,7 +28,7 @@ from .season_simulation import Strengths
 from .team_strength import TEAMS
 
 ERROR, WEEKLY = 2.0, 1.0  # Points: the error of a strength and its weekly move, chosen on the tuning seasons.
-SIGMA = 12.34  # Spread of real margins around their handicaps in 2007-08 to 2024-25.
+SIGMA = 12.43  # Spread of real margins around their handicaps in all seasons before 2026-27, by the rule of the study.
 
 
 def stored_handicaps(data_dir: Path, games: Iterable[Game]) -> list[Handicap]:

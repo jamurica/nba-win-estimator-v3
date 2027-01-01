@@ -3,18 +3,27 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from itertools import pairwise
 
+from ..season_live import why_not
 from ..season_rules import CONFERENCES, DIVISIONS, GAMES
+from ..season_store import day_key
 from ..season_view import CHANCES, evaluation
 
 SMALLEST_SWING = 0.01  # Below one point of a percent a difference can be the noise of the simulation.
 NAMES = {"playoffs": "Playoffs", "top6": "Top 6", "play_in": "Play-in", "conference": "Conference title", "title": "Title"}
 MEASURES = {"wins": "Expected wins", **NAMES}
 SIDES = {side: " ".join(DIVISIONS[name] for name in parts).split() for side, parts in CONFERENCES.items()}
-STRENGTHS = {"elo": "Elo", "m5b": "the dynamic strength of Stage 11", "baseline": "the share of games won, shrunk toward 50%"}
+STRENGTHS = {"elo": "Elo", "m5b": "the dynamic strength of Stage 11", "baseline": "the share of games won, shrunk toward 50%",
+             "market_mean": "the mean of two: the share of games won, shrunk toward 50%, and the strength that Pinnacle's closing "
+                            "handicaps of the last 30 days imply"}
 MOVES = dict.fromkeys(("elo", "m5b"), " It also moves on from week to week.")
 WHY_SIMPLE = (" Two real models of strength, Elo and M5b, were tested against it and neither was better at the final number of wins: in "
               "2022-23 to 2024-25 it missed by 3.7 wins on average, Elo and M5b by 3.8.")
+WHY_MARKET = (" In 2022-23 to 2024-25 it missed the final wins by 3.5 on average and the share of games won alone by 3.7; in 2025-26 by 4.0 and "
+              "4.1. That is a small gain, and the direction was known before the test, so it is no proof.")
+STARS = ("**A handicap is about one evening.** When a star is out, it says something about that game and not about the team. A few such "
+         "games can make a team look weaker or stronger than it is for up to 30 days.")
 
 
 def percent(value: float) -> str:
@@ -44,6 +53,26 @@ def table(body: Mapping, side: str) -> list[dict]:
              "80% range of wins": f"{row['low']} to {row['high']}", "Place, 80% range": place_text(row),
              **{NAMES[name]: percent(row[name]) for name in ("top6", "play_in", "playoffs", "conference", "title")}}
             for team, row in rows]
+
+
+def shown(days: Iterable[Mapping], strengths: Mapping[str, Mapping]) -> list[dict]:
+    """The saved days as the page shows them: with the strength of the market in them where the handicaps were enough."""
+    return [found if (found := strengths.get(day_key(body["season"], body["day"]))) and found["used"] else body for body in days]
+
+
+def strength_text(body: Mapping, strength: Mapping | None) -> str:
+    """Which strength a saved day used, and why it was not the one with the market."""
+    if body["method"] == "market_mean":
+        return (f"**Strength of this day:** the mean of the share of games won and of the market, from {body['handicaps']} handicaps of "
+                "Pinnacle in the last 30 days.")
+    if strength is None:
+        return "**Strength of this day:** the share of games won alone. The day was saved before the market strength existed (v5.11.0)."
+    return f"**Strength of this day:** the share of games won alone. {why_not(strength)}"
+
+
+def changed(days: Sequence[Mapping]) -> list[str]:
+    """The dates from which the strength is another one than on the saved date before."""
+    return [now["day"] for before, now in pairwise(days) if before["method"] != now["method"]]
 
 
 def series(days: Iterable[Mapping], teams: Sequence[str], measure: str) -> list[dict]:

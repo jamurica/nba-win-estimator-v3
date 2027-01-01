@@ -20,7 +20,9 @@ VERSION = 1
 TIMEOUT = 10.0  # Seconds to wait for a backup.
 
 DAY, OUTCOME, SPLIT = "day", "outcome", "split"  # Chances of a date, the real end, the parts of an M5b forecast.
-KINDS = (DAY, OUTCOME, SPLIT)
+# The same date with the strength of the market in it, or why not. Versions before v5.11.0 never look at this kind.
+STRENGTH_OF_DAY = "strength"
+KINDS = (DAY, OUTCOME, SPLIT, STRENGTH_OF_DAY)
 _COLUMNS = "id, kind, key, revision, recorded_at_utc, body"
 
 __all__ = ("Change", "Entry", "SeasonError")
