@@ -8,6 +8,7 @@ What is decided, in order of time. Ideas that nobody has decided stand apart at 
 |---|---|---|
 | **10 to 24 February 2027** | Train the ensemble with five members. The new one, M5b, follows each team from game to game. Until it has passed its test it is a *Candidate*: it forecasts beside the active ensemble and is used for nothing. [Checklist](MAINTENANCE_GUIDE.md#february-the-five-member-candidate) | The maintainer starts it |
 | **About the beginning of April 2027** | The one verdict of the gate, after 300 common new games. There is one verdict per season, and it is never repeated. [Gate protocol](ENSEMBLE_GATE_PROTOCOL.md) | The rule gives the verdict; the maintainer activates the ensemble or does not |
+| **12 to 18 April 2027** | Download the odds histories again, in the first week after the regular season, with the maintainer's own script, on an evening without other fetches. Then score the regular season from 1 January 2027 once: the gap to Pinnacle, and the weight of our first-quarter forecast. [Protocol](APRIL_2027_PROTOCOL.md) · [Steps](MAINTENANCE_GUIDE.md#april-the-odds-histories) | The maintainer downloads; the rule that is already written decides, also about the Q1 chances of 2027–28 |
 | **By 1 July 2027** | Everything that trains or fits for this season. After that date only backups, rebuilds and evaluations run. [Season calendar](MAINTENANCE_GUIDE.md#5-season-calendar) | The maintainer |
 
 ## After the season

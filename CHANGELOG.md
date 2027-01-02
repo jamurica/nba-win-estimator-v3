@@ -1,5 +1,17 @@
 # Changelog
 
+## v5.11.1: The tax belongs to the bookmaker, the cost at low odds, and a study on real prices
+
+- **The tax of each line** on My bets is now that of its bookmaker, as Settings says, in the proposal, the table beside Pinnacle, the double, the needed gap and the cost. Before, one switch counted for every line of the evening. The switch is left for lines whose bookmaker is not known. Where Settings has no answer yet, 12% counts and the page asks once; Betclic starts without tax. [Rule](docs/METHODOLOGY.md#stake)
+- **A double** never joins lines of two bookmakers.
+- **A hint:** when only the tax keeps a line from paying, the page names the bookmaker without tax where a look is worth it. It proposes no coupon there.
+- **Settings** asks for each bookmaker whether it takes tax. **Promotions** has a choice of the bookmaker. There, in **Arbitrage** and in the form of a coupon the tax starts from the chosen bookmaker and can be changed.
+- **What a bet costs** now goes by the odds in both directions, so odds below the usual ones no longer look almost twice as expensive as they are. Proposals, stored chances and readings keep the careful one half. [Why they differ](docs/METHODOLOGY.md#what-a-bet-costs)
+- **Research on real bookmaker prices:** the protocol, the code and the two main answers, both "not known". The descriptions of the prices are kept private. [Study](docs/ODDS_HISTORY_PROTOCOL.md)
+- **Q1 grades** have a sentence beside them wherever they are shown: on real lines from 2026, A and B did no better than blind bets. The grades and their label are unchanged.
+- **The next test** is fixed before any of its games was scored, with the decision that follows from it. [Protocol for April 2027](docs/APRIL_2027_PROTOCOL.md)
+- Forecasts, prices, grades and the journal are identical to v5.11.0. A proposal differs only where the tax of a bookmaker is not that of the old switch, or where a double would have joined two bookmakers. v5.11.0 still opens every file.
+
 ## v5.11.0: The market in Season in View, what an offer is worth, what a bet costs, and my own views
 
 - **Season in View** uses the mean of two strengths: the share of games won, as before, and what Pinnacle's closing handicaps of the last 30 days imply. In a test with rules fixed before it missed the final number of wins by 3.5 on average, against 3.7. Until each team has five such handicaps the page keeps the old strength and says why. [Rule and result](docs/SEASON_PROTOCOL.md#stage-24b-2027-01-02-strength-from-the-market)
