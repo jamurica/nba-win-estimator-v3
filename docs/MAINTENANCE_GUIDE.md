@@ -685,9 +685,9 @@ The rest you may delete by hand, in the Windows Explorer. Delete a whole folder 
 **Settings → A second copy of the backup:** type a folder on another drive, for example `E:\NBA backup`. It must exist. Empty means no copy.
 
 - Daily Update copies the newest `journal_and_models_*` folder there, at most once every 7 days, reads every file of the copy again and compares it with the checksums in `receipt.json`. Its summary says so.
-- **It makes no backup itself.** Run **9 Backup Database** once a week as before; when there is nothing newer to copy, the summary says that.
+- **It makes no backup itself.** Run **9 Backup Database** once a week as before; when there is nothing newer to copy, the summary says that. A copy that is gone from the drive is made again.
 - **When the drive is missing** the summary says it and the update goes on. The next Daily Update tries again.
-- **A copy that differs** from the backup ends the update with `Review`. The incomplete copy stays there with `.part` in its name; you may delete it.
+- **A copy that differs** from the backup ends the update with `Review`. The incomplete copy stays there with `.part` in its name; you may delete it. A backup that is damaged itself is not copied and also gives `Review`; make a new one.
 - **It never deletes or overwrites anything**, there or here. The rule above says which copies you may delete by hand.
 
 To restore from the other drive, copy the folder back to `data/backups` and follow [Restoring safely](#restoring-safely).

@@ -183,3 +183,23 @@ def test_two_texts_of_one_file_check_each_other():
             injury_report._agreed([text, other], 1)
     with pytest.raises(ReportError, match="2 pages"):
         injury_report._agreed([text], 2)
+
+
+@pytest.mark.parametrize("lines", [
+    ["Ruhe, Ulf", "Sample, Bruno", "Out", "Questionable Knee", "Hip"],
+    ["Ruhe, Ulf", "Sample, Bruno Out Knee", "Testman, Arvo Questionable Hip", "Probable Toe"],
+    ["Out Testman, Arvo Knee", "Questionable Sample, Bruno Hip"]])
+def test_columns_that_moved_against_each_other_are_refused(lines):
+    with pytest.raises(ReportError, match="layout"):
+        read_text(report(game("BOS", "PHI", BOS=[(one,) for one in lines], PHI=[("Heimer, Zeno", "Out", "Rest")])))
+
+
+def test_pages_in_another_order_are_refused():
+    pages = [page(number, 3, *game("BOS", "PHI", BOS=[("Sample, Bruno", "Out", "Hip")])) for number in (1, 3, 2)]
+    with pytest.raises(ReportError, match="order"):
+        read_text("\n".join(pages))
+
+
+def test_not_yet_submitted_with_a_space_inside_a_word_is_still_read():
+    made = read_text(report(game("BOS", "PHI", BOS=["Sample, Bruno Out Hip", "NOT YET SUBMI TTED"], PHI=[("Heimer, Zeno", "Out", "Rest")])))
+    assert made.games[0].teams["BOS"].state == "waiting"

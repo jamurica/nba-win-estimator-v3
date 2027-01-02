@@ -31,6 +31,7 @@ TASK = "NBA Daily Update"
 POLAND = ZoneInfo("Europe/Warsaw")
 RECORD, LOCK = Path("app") / "auto_daily.json", Path("app") / "auto_daily.lock"
 GRACE = timedelta(minutes=30)  # So long after its time a day without a run counts as missed.
+AHEAD = timedelta(minutes=5)  # A clock may be set back a little between two runs.
 MOST_DAYS = 14
 STARTED, SKIPPED, BROKEN = "started", "Not started", "Ended unexpectedly"
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -65,9 +66,16 @@ def read_record(data_dir: Path) -> dict:
 
 def _moment(value: object) -> datetime | None:
     try:
-        return utc_datetime(str(value))
-    except ValueError:
+        found = utc_datetime(str(value))
+    except (ValueError, OverflowError):
         return None
+    return found if 2000 < found.year < 9000 else None
+
+
+def _last(record: Mapping, now: datetime) -> datetime | None:
+    """When it last ran. A time still to come, from a wrong clock, would stop every later run, so it counts as none."""
+    found = _moment(record.get("at_utc"))
+    return found if found is not None and found <= now + AHEAD else None
 
 
 def _day(moment: datetime) -> date:
@@ -82,7 +90,7 @@ def _since(entries: Sequence[Entry]) -> datetime | None:
 
 def missed_days(entries: Sequence[Entry], record: Mapping, now: datetime) -> list[date]:
     """The days in Poland since the last run on which it should have started and did not, the oldest first."""
-    since, last = _since(entries), _moment(record.get("at_utc"))
+    since, last = _since(entries), _last(record, now)
     if not switched_on(entries) or since is None:
         return []
     hour, minute = map(int, start_time(entries).split(":"))
@@ -130,8 +138,10 @@ def _run(data_dir: Path, entries: Sequence[Entry], clock: Callable[[], datetime]
     )
 
     now, before = clock(), read_record(data_dir)
-    last = _moment(before.get("at_utc"))
-    if last is not None and _day(last) >= _day(now):
+    last = _last(before, now)
+    # The list of runs answers for a record that was lost or damaged.
+    started = [_moment(one.get("started_at_utc")) for one in runs.recent_runs(data_dir, 50) if one.get("label") == LABEL]
+    if last is not None and _day(last) >= _day(now) or any(one is not None and _day(one) == _day(now) for one in started):
         return "It already ran today. Nothing was done."
     record = {"format": 1, "at_utc": now.isoformat(timespec="seconds"), "state": STARTED, "text": "", "ended_at_utc": None, "run_id": None,
               "missed": [day.isoformat() for day in missed_days(entries, before, now) if day < _day(now)]}
@@ -183,8 +193,11 @@ def notes(data_dir: Path, entries: Sequence[Entry], now: datetime) -> list[Note]
     if not switched_on(entries):
         return []
     record, found = read_record(data_dir), []
-    at = _moment(record.get("at_utc"))
-    if at is None:
+    at = _last(record, now)
+    if at is None and record:
+        found.append(Note(f"{LABEL} is on for {start_time(entries)}. When it last ran is not known: the time in its record is still to come or cannot "
+                          "be read. Look at the clock of the computer.", True))
+    elif at is None:
         found.append(Note(f"{LABEL} is on for {start_time(entries)} and has not run yet. It needs the Windows task from the maintenance guide."))
     else:
         state = str(record.get("state") or "")
@@ -194,7 +207,8 @@ def notes(data_dir: Path, entries: Sequence[Entry], now: datetime) -> list[Note]
         words = {STARTED: "is running now", BROKEN: "ended unexpectedly. Run Daily Update, and look at the log on Operations",
                  SKIPPED: f"did not start: {text}"}.get(state, f"ended with {state}{f': {text}' if state != 'Success' and text else ''}")
         found.append(Note(f"{LABEL} {_clock_text(at, now)} {words}.", state in (BROKEN, SKIPPED, "Error")))
-    days = [*map(str, record.get("missed") or ()), *(day.isoformat() for day in missed_days(entries, record, now))]
+    held = record.get("missed")
+    days = [*(map(str, held) if isinstance(held, list) else ()), *(day.isoformat() for day in missed_days(entries, record, now))]
     if days:
         found.append(Note(f"It did not run on {', '.join(days)}: the computer was off, or the Windows task is missing. Nothing is made up for, "
                           "because one Daily Update brings in everything that is missing.", bool(missed_days(entries, record, now))))

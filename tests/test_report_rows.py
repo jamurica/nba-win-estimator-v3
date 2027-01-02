@@ -217,3 +217,55 @@ def test_a_game_that_is_not_in_the_report_is_named():
     made = read_text(report(game("MIA", "CHI", MIA=[("Ruhe, Ulf", "Out", "Rest")], CHI=[("Ruhe, Udo", "Out", "Rest")])))
     preview = rows.compare(made, DAY, GAMES, people(), {})
     assert not preview.ready and not preview.pending and all("is not in this report" in one.text for one in preview.sides)
+
+
+@pytest.mark.parametrize(("listed", "named"), [
+    ("Rui Santos", "Santos Silva, Rui"), ("Emil Probe-Fall", "Probe, Emil"), ("Rui Santos Silva", "Santos, Rui"), ("Emil Probe", "Probe-Fall, Emil"),
+    ("Rui Santos", "SantosSilva, Rui"), ("Nene", "Nene, Hilario"), ("Ed Wu", "Rest Wu, Ed"), ("Ed Wu", "RestWu,Ed"), ("Alf Muster", "Mu?ser, Alf")])
+def test_half_of_a_family_name_is_asked(listed, named):
+    preview = see([(named, "Out", "Hip"), ("Other, Man", "Out", "Rest")], people(names=[listed, "Bruno Sample"]))
+    assert preview.questions and not preview.sides[0].ready and line(preview, listed).kind == rows.ASK
+
+
+def test_the_same_small_word_is_no_sign_of_the_same_family():
+    preview = see([("Van Probe, Ulf", "Out", "Hip")], people(names=["Dario Van Muster"]))
+    assert not preview.questions and [one.name for _, one in preview.unlisted][:1] == ["Van Probe, Ulf"]
+
+
+@pytest.mark.parametrize("words", [["Probe- Out Injury/Illness - Left Knee;", "Fall, Emil Sprain"], ["Van Out Rest", "Muster, Dario"],
+                                   ["Testman Out Rest", "Jr., Arvo"], ["Testman A Out Rest"], ["Testmann, Arvo OUT Rest"]])
+def test_words_that_could_not_be_read_ask_about_the_player_they_may_mean(words):
+    preview = see([("Sample, Bruno", "Out", "Hip"), *((one,) for one in words)])
+    assert not preview.sides[0].ready and len(preview.questions) == 1 and "cannot read" in preview.questions[0].text
+
+
+def test_a_second_row_in_another_spelling_is_asked():
+    preview = see([("Testman, Arvo", "Available", "Hip"), ("Testman, Arv", "Out", "Hip")])
+    question, = preview.questions
+    assert not preview.sides[0].ready
+    both = see([("Testman, Arvo", "Available", "Hip"), ("Testman, Arv", "Out", "Hip")], answers={question.key: "id-Arvo Testman"})
+    assert not both.sides[0].ready and "twice" in both.questions[-1].text
+    assert see([("Testman, Arvo", "Out", "Hip"), ("Testman, Arv", "Out", "Hip")]).sides[0].ready  # They say the same.
+
+
+@pytest.mark.parametrize("name", ["Testman, Arvo", "Testman, A", "Testman, Arv"])
+def test_a_player_named_for_the_opponent_is_asked(name):
+    preview = see([("Sample, Bruno", "Out", "Rest")], phi=[(name, "Out", "Knee")])
+    assert not preview.sides[0].ready and "for PHI" in preview.questions[0].text
+
+
+def test_an_answer_counts_only_for_the_status_it_was_given_for():
+    said = [("Testman, Arvo", "Out", "Knee")]
+    later = AT + timedelta(minutes=5)
+    unsure = people(member("Arvo Testman", UNSURE), member("Bruno Sample"))
+    first = see(said, unsure, saved=checked(unsure, later))
+    answers = {first.questions[0].key: rows.THEIRS}
+    assert proposals(see(said, unsure, saved=checked(unsure, later), answers=answers))["Arvo Testman"] == OUT
+    free = people(member("Arvo Testman", FREE), member("Bruno Sample"))
+    assert proposals(see(said, free, saved=checked(free, later + timedelta(minutes=20)), answers=answers))["Arvo Testman"] == FREE
+
+
+def test_a_name_that_is_new_and_not_listed_is_told_apart():
+    first = see([("Other, Man", "Out", "Rest")])
+    again = see([("Other, Man", "Out", "Rest"), ("Further, Man", "Out", "Hip")], before=[taken(first)], at="12/29/26 06:30 PM")
+    assert [one.name for _, one in again.unlisted_new] == ["Further, Man"] and len(again.unlisted) == 3

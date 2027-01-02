@@ -142,3 +142,42 @@ def test_only_daily_update_copies_and_says_so(folder, drive, monkeypatch, operat
         "message": "", "upcoming_forecasts": 0, "settled_forecasts": 0, "conflicts": 0, "manual_issues": 0})
     message, _ = control_panel._dispatch(folder, operation, date(2026, 12, 29), {}, [], confirmed=False)
     assert ("Second copy of" in message) == (operation == "daily") == bool(list(drive.iterdir()))
+
+
+def test_a_copy_that_is_gone_is_made_again(folder, drive):
+    new = backup(folder, "1")
+    choose(folder, drive)
+    second_copy.step(folder, NOW)
+    (drive / new.name / "journal.sqlite3").unlink()  # Another stick with the same letter, or a file that was lost.
+    assert "saved in" in second_copy.step(folder, NOW + WEEK)["second_copy"]
+    assert "already has the newest backup" in second_copy.step(folder, NOW + 2 * WEEK)["second_copy"]
+
+
+def test_a_backup_that_is_not_complete_is_not_praised(folder, drive):
+    made = backup(folder, "1")
+    receipt = json.loads((made / "receipt.json").read_text(encoding="utf-8"))
+    (made / "receipt.json").write_text(json.dumps({**receipt, "problems": ["journal.sqlite3: not saved"]}), encoding="utf-8")
+    choose(folder, drive)
+    assert "is not complete: journal.sqlite3: not saved" in second_copy.step(folder, NOW)["second_copy"]
+
+
+@pytest.mark.parametrize("sums", [{}, {"/outside.txt": "0"}, {"C:outside.txt": "0"}])
+def test_a_receipt_without_files_or_with_a_root_is_refused(folder, drive, sums):
+    made = backup(folder, "1")
+    (made / "receipt.json").write_text(json.dumps({"sha256": sums}), encoding="utf-8")
+    choose(folder, drive)
+    assert "second_copy_error" in second_copy.step(folder, NOW) and not list(drive.iterdir())
+
+
+def test_a_damaged_backup_leaves_no_half_copy_behind(folder, drive):
+    made = backup(folder, "1")
+    (made / "journal.sqlite3").write_bytes(b"rotten")
+    choose(folder, drive)
+    for day in range(3):
+        assert "itself is damaged" in second_copy.step(folder, NOW + timedelta(days=day))["second_copy_error"]
+    assert not list(drive.iterdir())
+
+
+def test_the_long_form_of_a_windows_path_is_not_taken(folder):
+    with pytest.raises(CopyError):
+        second_copy.check_folder(f"\\\\?\\{folder}", folder)

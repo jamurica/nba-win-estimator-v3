@@ -268,3 +268,23 @@ def test_the_program_downloads_nothing_from_the_nba():
     for module in (injury_report, report_box, report_store):
         words = open(module.__file__, encoding="utf-8").read()
         assert not any(part in words for part in ("urllib", "requests", "http.client", "urlopen"))
+
+
+def test_a_new_name_that_is_not_listed_is_said_openly(world):
+    app = take(read(_open("inputs"), text()))
+    read(app, text("01/17/26 12:45 PM", DAL=[(name("DAL", 2), "Out", "Knee; Sprain"), ("Fremdling, Otto", "Out", "Hip")]))
+    words = _texts(app)
+    assert "New in this report, and not among your listed players" in words and "Fremdling, Otto (DAL, Out)" in words
+    assert "Nothing is new" not in words
+
+
+def test_a_file_taken_out_again_takes_its_preview_with_it(world, monkeypatch):
+    monkeypatch.setattr(report_box.st, "session_state", {f"report_{SLATE_DAY}": "the report", f"report_problem_{SLATE_DAY}": "a problem", "file": None})
+    report_box._dropped(SLATE_DAY, "file")
+    assert report_box.st.session_state == {"file": None}
+
+
+def test_a_damaged_record_is_a_sentence_and_not_a_crash(world):
+    report_store.save(market_store.store_path(world), report_store.Taken(SLATE_DAY, NOW, NOW, {}))
+    app = _open("inputs")
+    assert not app.exception and any("damaged" in error.value for error in app.error)

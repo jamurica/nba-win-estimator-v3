@@ -607,12 +607,12 @@ At the top of each date. The report fills the player statuses of the whole eveni
 | Nothing about a listed player, and his team has submitted | **Available**. The report only lists who is not fully available |
 
 - **A team that has not submitted yet** stays as it is and is named. Read a newer report later.
-- **Names.** Accents, capital letters and suffixes such as Jr. do not matter. Only one clear match counts. A name that could be a listed player is asked, and his team waits for your answer. Names of players who are not listed stand in a folded list.
+- **Names.** Accents, capital letters and suffixes such as Jr. do not matter. Only one clear match counts. A name that could be a listed player is asked, also when only half of a double family name fits, and his team waits for your answer. Names of players who are not listed stand in a folded list.
 - **Your own status wins when it is later than the report.** It stays, and a question lets you take the one of the report instead. An older one of yours is replaced, with a note. A flag that you typed without names stays until you choose *Use the report*.
 - **Long absences and [Roster changes](#roster-changes)** are compared and never changed here.
 - **A possible trade is asked:** a listed player whom the report names for another team, or who last played for another team, is never taken for healthy.
-- **A newer report** shows only what is new since the last one. What you changed in between is asked once.
-- **Refused, with a sentence and without saving anything:** a report of another date, one older than the last one, one with a missing page, and one with another layout. Then set the statuses by hand, as below.
+- **A newer report** shows only what is new since the last one, also a new name that is not among your listed players. What you changed in between is asked once.
+- **Refused, with a sentence and without saving anything:** a report of another date, one older than the last one, one with a missing page or with its pages in another order, and one with another layout. Then set the statuses by hand, as below.
 - **What was read is kept** in your private data, for a review after the season: the time of the report, statuses and reasons.
 
 On the Demo *Show a made-up report* shows the table with invented entries.

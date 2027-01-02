@@ -97,7 +97,8 @@ def _loose(words: str) -> str:
 _STAMP = re.compile(r"Injury\s*Report\s*:\s*(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\s*(\d{1,2}):(\d{2})\s*([AP])\.?\s*M\.?", re.IGNORECASE)
 _PAGE = re.compile(r"Page\s*(\d{1,3})\s*of\s*(\d{1,2})(?!\d)", re.IGNORECASE)
 _HEADING = re.compile(_loose("Game Date Game Time Matchup Team Player Name Current Status Reason"), re.IGNORECASE)
-_NOT_YET = re.compile(_loose("NOT YET SUBMITTED"), re.IGNORECASE)
+_NOT_YET = re.compile(r"\s*".join("NOTYETSUBMITTED"), re.IGNORECASE)  # A space can also stand inside a word.
+_NEARLY = re.compile(r"NOT\s*YET|SUBMIT", re.IGNORECASE)
 _TEAMS = {re.sub(r"\s", "", name).casefold(): code for code, names in TEAM_NAMES.items() for name in names}
 _ANCHOR = re.compile(
     r"(?P<date>(?<!\d)\d{1,2}/\d{1,2}/\d{4})|(?P<time>\d{1,2}:\d{2}\s*(?:[AP]M\s*)?\(\s*ET\s*\))"
@@ -145,6 +146,7 @@ def stamp_of(text: str) -> datetime:
 def _check_pages(text: str) -> int:
     """Every page has to be there once: players of a missing page would look as if nobody had named them."""
     found = [(int(number), int(count)) for number, count in _PAGE.findall(text)]
+    order = [number for number, _ in found]
     if not found:
         raise ReportError("The report has no page numbers here (\"Page 1 of 4\"), so nobody can tell whether all of it was read. "
                           "Copy all pages, or use the PDF file")
@@ -156,6 +158,8 @@ def _check_pages(text: str) -> int:
         raise ReportError(f"Page {', '.join(map(str, missing))} of {count} is missing. Copy all pages, or use the PDF file")
     if numbers != list(range(1, count + 1)):
         raise ReportError("A page of the report is there twice. Copy it once, from the first line to the last")
+    if order != numbers:  # A team can go on on the next page without its name.
+        raise ReportError("The pages of the report are not in their order. Copy them from the first to the last")
     return count
 
 
@@ -177,14 +181,16 @@ def _rows(text: str) -> tuple[list[Row], str]:
             if "," in joined:  # A name and a status, and something between them: no row may be lost in silence.
                 raise ReportError(_UNKNOWN)
         if not name:
-            if not lines[-1].strip() and re.match(r"\s*(\n|$)", text[match.end():]):
-                raise ReportError(_UNKNOWN)  # A status alone in its line, without a name above it.
+            if not lines[-1].strip() and (len(lines) > 1 or not start or re.match(r"\s*(\n|$)", text[match.end():])):
+                raise ReportError(_UNKNOWN)  # A status at the start of a line, or alone in it, without a name: the columns have moved.
             continue  # "Out" inside a reason.
         above = lines[:-used]
         longer = _join([above[-1], *lines[-used:]]) if above and above[-1].strip() else ""
         if found:
             found[-1]["reason"] = _one(" ".join(above))
         elif _one(" ".join(above)):
+            if "," in "".join(above):  # A name without a status over the first row: the statuses may belong to other players.
+                raise ReportError(_UNKNOWN)
             rest.append(_one(" ".join(above)))
         found.append({"name": name, "status": match.group(1), "longer": longer})
         start = match.end()
@@ -264,7 +270,7 @@ def read_text(text: str) -> Report:
 def _team(name: str, text: str) -> Team:
     rows, rest = _rows(_NOT_YET.sub("\n", text))
     # "Not yet submitted" beside names: the team is still at it, so nothing of it counts as complete.
-    state = WAITING if _NOT_YET.search(text) else SUBMITTED if rows else EMPTY
+    state = WAITING if _NOT_YET.search(text) or _NEARLY.search(rest) else SUBMITTED if rows else EMPTY
     if state == EMPTY and rest:
         raise ReportError(_UNKNOWN)
     return Team(name, state, tuple(rows), rest)

@@ -443,9 +443,10 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         for name in FAILED_STEPS if label == OPERATIONS["daily"] else ("rare_error",) if "rare_written" in details else ():
             values.pop(name, None)  # This run did these steps again, so an earlier failure is over.
         values.update({name: value for name, value in details.items() if name != "rare_written"})
+    answered = label == OPERATIONS["train"] and status != "Error" and values.pop("training_question", None) is not None
     if label in DATA_REFRESH_OPERATIONS:
         values["refresh_stale"] = status == "Error" or bool(details and details.get("message"))
-    if details or label in DATA_REFRESH_OPERATIONS:
+    if details or answered or label in DATA_REFRESH_OPERATIONS:
         _write_json(prior, values)
     model = values.get("model", {})
     latest_training = values.get("latest_training", model)

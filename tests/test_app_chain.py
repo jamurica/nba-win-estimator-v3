@@ -180,3 +180,23 @@ def test_today_links_to_the_missing_step(world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(evening, "_needs", lambda *args: ["no total line"])
     text = _texts(_open("today"))
     assert "Tonight: " in text and "**lines** missing for 2 games" in text
+
+
+@pytest.mark.parametrize(("name", "step"), [("fetch", "Fetch"), ("busy", "Save"), ("start", "Import")])
+def test_an_error_of_the_computer_is_a_sentence_and_names_the_step(world, monkeypatch, name, step):  # noqa: F811
+    def broken(*args, **more):
+        raise PermissionError("access denied")
+    real, asked = runs.busy_reason, []
+    monkeypatch.setattr(evening_chain.run, "__kwdefaults__", {**evening_chain.run.__kwdefaults__, "start": broken if name == "start" else None})
+    if name == "fetch":
+        monkeypatch.setattr(pregame, "fetch", broken)
+    if name == "busy":
+        fetched = pregame.fetch
+        monkeypatch.setattr(pregame, "fetch", lambda *args, **more: (asked.append(1), fetched(*args, **more))[1])
+
+        def busy(folder):  # The first look after the fetch fails, the later ones of the page do not.
+            return broken(asked.clear()) if asked else real(folder)
+        monkeypatch.setattr(runs, "busy_reason", busy)
+    app = press(_open("inputs"))
+    assert f"Stopped at: {step}" in str(app.error[0].proto) and "access denied" in app.error[0].value
+    assert (world.saved.get(FIRST, {}).get("line") == 221.5) == (name == "start")

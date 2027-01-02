@@ -46,3 +46,11 @@ def test_a_damaged_row_is_an_error_and_not_an_empty_list(tmp_path):
         connection.commit()
     with pytest.raises(market_store.MarketError, match="damaged"):
         report_store.read(path)
+
+
+def test_a_row_without_its_parts_is_an_error_too(tmp_path):
+    path = tmp_path / "market.sqlite3"
+    now = datetime(2026, 12, 29, 22, tzinfo=UTC)
+    report_store.save(path, report_store.Taken("2026-12-29", now, now, {}))
+    with pytest.raises(market_store.MarketError, match="damaged"):
+        report_store.read(path)

@@ -60,6 +60,9 @@ def run(current: AppPaths, day: str, games: Sequence[Mapping], stored: Mapping[s
             _run(done, current, day, games, stored, markets, client, clock, start)
     except run_state.LockHeld:
         done.failed, done.why = FETCH, fetch_box.BUSY
+    except (OSError, ValueError, RuntimeError) as error:  # A file that cannot be read, for example. What was done stays done.
+        done.failed = (FETCH, SAVE, IMPORT)[min(len(done.steps), 2)]
+        done.why = f"Something on the computer was in the way: {error}"
     return done
 
 
@@ -113,9 +116,10 @@ def _save(current: AppPaths, day: str, games: Sequence[Mapping], stored: Mapping
         return input_wizard.saved_of(rows, game)
 
     fills, moved = {}, 0
-    for game in games:
-        if utc_datetime(str(game["tipoff_utc"])) <= now:
-            continue
+    ahead = [game for game in games if utc_datetime(str(game["tipoff_utc"])) > now]
+    if not ahead:
+        return "", (), "Every game has begun in the meantime, so no line was saved"
+    for game in ahead:
         fill = fetch_box.fill_for(mine, game, saved(game), stored[game["fixture_id"]], entries, markets[game["fixture_id"]])
         moved += bool(fill.moved)
         if fill.quotes:

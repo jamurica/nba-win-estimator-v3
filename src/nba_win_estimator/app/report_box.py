@@ -65,7 +65,10 @@ def _forget(day: str) -> None:
 
 def _dropped(day: str, key: str) -> None:
     file = st.session_state.get(key)
-    if file is not None:
+    if file is None:  # Taken out of the field again: its preview goes with it.
+        for name in ("report", "report_problem"):
+            st.session_state.pop(f"{name}_{day}", None)
+    else:
         content = file.getvalue()
         _hold(day, lambda: injury_report.read_pdf(content))
 
@@ -165,7 +168,10 @@ def _preview(current: AppPaths, state: ui.InputState, day: str, games: Sequence[
                 widths={"player": 140, "team": 55, "now": 80, "report": 100, "after": 115, "reason": 190, "note": 330}, alt="Each listed player with his status now and by the report")
     if again:
         hidden = len(preview.lines) - len(shown)
-        st.caption(f"{'Only what is new since the last report is shown' if shown else 'Nothing is new since the last report'}. "
+        if fresh := preview.unlisted_new:
+            st.markdown(":material/person_search: **New in this report, and not among your listed players:** " + ", ".join(
+                f"{row.name} ({team}, {row.status})" for team, row in fresh) + ". Is one of them a listed player under another name? Then set his status by hand.")
+        st.caption(f"{'Only what is new since the last report is shown' if shown or fresh else 'Nothing is new since the last report'}. "
                    f"{hidden} {'player is' if hidden == 1 else 'players are'} as before.")
     if silent := [line for line in shown if line.kind == report_rows.CHANGE and line.word == report_rows.NOT_NAMED]:
         st.markdown(":material/visibility: **Not named in the report, and not Available until now:** " + ", ".join(

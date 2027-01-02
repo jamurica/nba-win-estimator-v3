@@ -33,6 +33,9 @@ CREATE TABLE reports (
 """
 
 
+_PARTS = {"teams": dict, "rows": list, "players": dict, "names": dict}  # What every stored report has.
+
+
 @dataclass(frozen=True, slots=True)
 class Taken:
     """One report that was taken over."""
@@ -60,8 +63,11 @@ def read(path: Path, *, day: str | None = None, read_only: bool = False) -> tupl
     except sqlite3.Error as error:
         raise _plain(path, error) from error
     try:
-        return tuple(Taken(date, utc_datetime(at), utc_datetime(saved), json.loads(body)) for date, at, saved, body in found)
-    except (ValueError, TypeError) as error:
+        taken = tuple(Taken(date, utc_datetime(at), utc_datetime(saved), json.loads(body)) for date, at, saved, body in found)
+        if any(not isinstance(one.body[name], kind) for one in taken for name, kind in _PARTS.items()):
+            raise TypeError("a part of it has another form")
+        return taken
+    except (ValueError, TypeError, KeyError) as error:
         raise MarketError(f"A stored injury report in {path.name} is damaged") from error
 
 

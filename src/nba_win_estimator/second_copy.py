@@ -10,7 +10,7 @@ import json
 import os
 from collections.abc import Sequence
 from datetime import datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from shutil import copyfile
 
 from . import market_store
@@ -37,7 +37,7 @@ def check_folder(text: str, data_dir: Path) -> str:
     if not text:
         return ""
     path = Path(text)
-    if not path.is_absolute():
+    if text.startswith(("\\\\?\\", "\\\\.\\")) or not path.is_absolute():
         raise CopyError("Write the whole path, for example E:\\NBA backup")
     if not path.is_dir():
         raise CopyError(f"The folder {path} does not exist. Create it first, and connect the drive")
@@ -75,7 +75,9 @@ def _checksums(backup: Path) -> dict[str, str]:
         found = {str(name): str(value) for name, value in receipt["sha256"].items()}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise CopyError(f"The receipt of the backup {backup.name} cannot be read ({type(error).__name__})") from None
-    if any(Path(name).is_absolute() or ".." in Path(name).parts for name in found):
+    if not found:
+        raise CopyError(f"The receipt of the backup {backup.name} names no file. Make a new one with 9 Backup Database")
+    if any(PureWindowsPath(name).drive or PureWindowsPath(name).root or ".." in PureWindowsPath(name).parts for name in found):
         raise CopyError(f"The receipt of the backup {backup.name} names a file outside of it")
     return {**found, RECEIPT: _sum(backup / RECEIPT)}
 
@@ -84,9 +86,26 @@ def _wrong(folder: Path, sums: dict[str, str]) -> list[str]:
     return [name for name, value in sums.items() if not (folder / name).is_file() or _sum(folder / name) != value]
 
 
+def problems_of(backup: Path) -> list[str]:
+    """What the backup itself could not save, in the words of its receipt."""
+    try:
+        found = json.loads((backup / RECEIPT).read_bytes()).get("problems") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    return list(map(str, found)) if isinstance(found, list) else []
+
+
+def is_there(backup: Path, folder: Path) -> bool:
+    """Whether the folder still holds a right copy of this backup."""
+    sums = _checksums(backup)
+    return any(path.is_dir() and not _wrong(path, sums) for path in sorted(folder.glob(f"{backup.name}*")) if ".part" not in path.name)
+
+
 def copy(backup: Path, folder: Path, now: datetime) -> Path:
     """Copy one backup and check every file. Returns where the copy is, also when a right one was there already."""
     sums = _checksums(backup)
+    if wrong := _wrong(backup, sums):  # Looked at first, so that a damaged backup leaves no half copy behind every day.
+        raise CopyError(f"The backup {backup.name} itself is damaged, first {wrong[0]}. Make a new one with 9 Backup Database")
     for number in range(1, 100):
         target = folder / (backup.name if number == 1 else f"{backup.name}-{number}")
         if not target.exists():
@@ -122,14 +141,16 @@ def step(data_dir: Path, now: datetime) -> dict[str, str]:
             return {}
         if backup is None:
             return {"second_copy": "There is no backup yet for the second copy. Run 9 Backup Database"}
-        if backup.name == last.get("backup"):
-            return {"second_copy": f"The second copy already has the newest backup, {backup.name}. Make a new one with 9 Backup Database"}
         if not Path(text).is_dir():
             return {"second_copy": f"No second copy was made, because {text} is not there. Connect the drive; the next Daily Update tries again"}
+        if backup.name == last.get("backup") and is_there(backup, Path(text)):
+            return {"second_copy": f"The second copy already has the newest backup, {backup.name}. Make a new one with 9 Backup Database"}
         target = copy(backup, Path(text), now)
         market_store.save(path, [Change(STEP, LAST, {"at_utc": market_store.text(now), "folder": text, "backup": backup.name},
                                         held.revision if held else 0)], now=now)
-        return {"second_copy": f"Second copy of {backup.name} saved in {target}, every checksum is right"}
+        lacks = problems_of(backup)
+        return {"second_copy": f"Second copy of {backup.name} saved in {target}, every checksum is right" + (
+            f". But the backup itself is not complete: {'; '.join(lacks)}. Make a new one with 9 Backup Database" if lacks else "")}
     except CopyError as error:
         return {"second_copy_error": f"The second copy failed. {error}"}
     except (MarketError, OSError, ValueError, KeyError, TypeError) as error:

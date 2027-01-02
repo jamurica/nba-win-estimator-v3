@@ -7,7 +7,7 @@ has submitted its report and has no open question. The rules:
   submitted report does not name is proposed as Available, with a mark when he had another status.
 - A name counts when it fits exactly one listed player of that team, without accents, capitals, hyphens and suffixes. Any
   other name that could be a listed player is asked. So is a listed player who is named for another team, or in words
-  that could not be read: silence about him proves nothing.
+  that could not be read: silence about him proves nothing. A part of his family name is enough for the question.
 - A status of mine that is later than the report stays, and so does one that I set after the last report when this one
   says the same as before. I can take the report's with one click.
 - Long absences and players on the Roster changes tab are compared and never changed.
@@ -27,6 +27,7 @@ from nba_win_estimator.injury_report import (
     EMPTY,
     SUBMITTED,
     WAITING,
+    Game,
     Report,
     Row,
     Team,
@@ -49,6 +50,8 @@ CHANGE, DECIDE, ASK, SAME, COMPARED = "change", "decide", "ask", "same", "compar
 ORDER = (CHANGE, DECIDE, ASK, COMPARED, SAME)
 MINE, THEIRS, NOBODY = "mine", "report", "nobody"
 NEAR = 0.86  # From this likeness a name may be a listed player spelled in another way, so it is asked.
+ALIKE = 0.65  # The same for the family name alone, when the first name is the same.
+PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "el", "la", "le", "mac", "mc", "san", "st", "van", "von"}  # No sign of the same family.
 SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
 
 
@@ -102,6 +105,7 @@ class Preview:
     sides: tuple[Side, ...] = ()
     questions: tuple[Question, ...] = ()
     unlisted: tuple[tuple[str, Row], ...] = ()
+    unlisted_new: tuple[tuple[str, Row], ...] = ()  # Those that the last report did not name in the same way.
     body: Mapping = field(default_factory=dict)  # What is stored beside the statuses.
     digest: str = ""  # Changes with everything the button would do.
 
@@ -140,6 +144,7 @@ class Name:
     first: str
     last: str
     suffix: str
+    parts: frozenset[str] = frozenset()  # The words of the family name.
 
     @property
     def base(self) -> str:
@@ -155,6 +160,8 @@ def name_of(text: str) -> Name:
     last, comma, first = text.partition(",")
     if not comma:
         first, _, last = text.strip().partition(" ")
+        if not last:
+            first, last = "", first  # A player with one name only.
     words, suffix = plain(f"{last}").split(), ""
     given = plain(first).split()
     for part in (words, given):
@@ -164,7 +171,10 @@ def name_of(text: str) -> Name:
         r"[a-z](Jr|Sr|II|III|IV)\.?\s*$", last) else None
     if fused:  # "JacksonJr.": the space was lost.
         words, suffix = [fused[1]], fused[2]
-    return Name(_squash(" ".join(given)), _squash(" ".join(words)), suffix)
+    # A capital inside a word begins another one: "RestWu" has lost its space.
+    spaced = plain(re.sub(r"(?<=[^\W\d_A-Z])(?=[A-Z])", " ", last))
+    parts = frozenset(part for part in re.split(r"[^a-z0-9]+", f"{' '.join(words)} {spaced}") if len(part) > 1 and part not in PARTICLES | SUFFIXES)
+    return Name(_squash(" ".join(given)), _squash(" ".join(words)), suffix, parts)
 
 
 def _fits(row: Name, members: Mapping[str, Name]) -> tuple[list[str], bool]:
@@ -177,10 +187,22 @@ def _fits(row: Name, members: Mapping[str, Name]) -> tuple[list[str], bool]:
 
 
 def _could_be(row: Name, members: Mapping[str, Name]) -> list[str]:
-    """Listed players of that team whom the name may mean all the same: a short first name, another spelling or order."""
-    return [key for key, name in members.items() if name.last and (
-        name.last == row.last or (row.last.endswith(name.last) or name.last.endswith(row.last)) and min(len(name.last), len(row.last)) > 2
-        or sorted(name.base) == sorted(row.base) or difflib.SequenceMatcher(None, name.base, row.base).ratio() >= NEAR)]
+    """Listed players of that team whom the name may mean all the same: a short first name, half of a double family name,
+    another spelling or order."""
+    return [key for key, name in members.items() if name.last and row.last and (
+        name.last == row.last or (name.last in row.last or row.last in name.last) and min(len(name.last), len(row.last)) > 2
+        or name.parts & row.parts or sorted(name.base) == sorted(row.base) or _alike(name.base, row.base) >= NEAR
+        or len(name.first) > 1 and name.first == row.first and _alike(name.last, row.last) >= ALIKE)]
+
+
+def _alike(one: str, other: str) -> float:
+    return difflib.SequenceMatcher(None, one, other).ratio()
+
+
+def _close(one: Name, other: Name) -> bool:
+    """Nearly the same whole name. Stricter than ``_could_be``, for names beside which there is a better candidate."""
+    return _alike(one.base, other.base) >= NEAR or one.last == other.last and bool(one.first and other.first) and (
+        one.first.startswith(other.first) or other.first.startswith(one.first))
 
 
 @dataclass(slots=True)
@@ -208,9 +230,14 @@ def _match(part: Team, members: Sequence[Found], answers: Mapping[str, str], rem
                 break
         else:
             waiting.append((row, []))
+    clear_rows = {key: list(rows) for key, rows in result.rows.items()}
     for row, keys in waiting:
         free = {key: name for key, name in names.items() if key not in result.rows}
-        could = keys or list(dict.fromkeys(key for text in filter(None, (row.name, row.longer)) for key in _could_be(name_of(text), free)))
+        spelled = [name_of(text) for text in filter(None, (row.name, row.longer))]
+        # A player with a row of his own counts only when this one is nearly his name and says something else.
+        again = [key for key, rows in clear_rows.items() if STATUS_OF[row.status] not in {STATUS_OF[one.status] for one in rows}
+                 and any(_close(one, names[key]) for one in spelled)]
+        could = keys or list(dict.fromkeys([*(key for one in spelled for key in _could_be(one, free)), *again]))
         if not could:
             result.unlisted.append(row)
             continue
@@ -232,7 +259,11 @@ def _match(part: Team, members: Sequence[Found], answers: Mapping[str, str], rem
 
 
 def _mentioned(name: Name, rest: str) -> bool:
-    """Whether words that belong to no row may be about him."""
+    """Whether words that belong to no row may be about him: his name, a word of his family name or one that is nearly it."""
+    words = {word for word in re.split(r"[^a-z0-9]+", plain(rest)) if len(word) > 2}
+    if any(part == word or min(len(part), len(word)) > 3 and (part.startswith(word) or word.startswith(part) or _alike(part, word) >= NEAR)
+           for part in {*name.parts, name.last} if len(part) > 2 for word in words):
+        return True
     letters = re.sub(r"[^a-z0-9,\n]", "", "\n".join(map(plain, rest.split("\n"))))
     return len(name.last) > 1 and (f"{name.last}," in letters or any(
         name.last + part + "," in letters for part in SUFFIXES) or name.base in letters or name.last + name.first in letters)
@@ -259,8 +290,20 @@ def _mine(one: Found, row: Mapping, before: Mapping | None) -> bool:
     return before is None or before["status"] != one.player["status"] or before["hand"]
 
 
-def _elsewhere(name: Name, team: str, report: Report) -> str:
-    """Another team for which the report names him."""
+def _strangers(found: Game, members: Mapping[str, Sequence[Found]]) -> dict[str, list[Row]]:
+    """The names of each team of one game that are no listed player of that team."""
+    strangers = {}
+    for team, part in found.teams.items():
+        names = {one.key: name_of(one.player["athlete_name"]) for one in members.get(team, ())}
+        strangers[team] = [row for row in part.rows if not any(_fits(name_of(text), names)[1] for text in filter(None, (row.name, row.longer)))]
+    return strangers
+
+
+def _elsewhere(name: Name, team: str, report: Report, strangers: Mapping[str, Sequence[Row]]) -> str:
+    """Another team for which the report names him, or nearly names him in the same game."""
+    for other, rows in strangers.items():
+        if other != team and any(_close(name_of(text), name) for row in rows for text in filter(None, (row.name, row.longer))):
+            return other
     for game in report.games:
         for other in game.teams.values():
             if other.team != team and any(name_of(text).base == name.base for row in other.rows for text in filter(None, (row.name, row.longer))):
@@ -280,6 +323,8 @@ def compare(report: Report, day: date, games: Iterable[Mapping], people: Sequenc
     for game in games:
         identifier, pair = game["fixture_id"], f"{game['away_team_id']} @ {game['home_team_id']}"
         found = report.game(day, game["away_team_id"], game["home_team_id"])
+        strangers = _strangers(found, {game[f"{side}_team_id"]: [one for one in people if (one.fixture_id, one.side) == (identifier, side)]
+                                       for side in SIDES}) if found else {}
         row = saved.get(identifier) or {}
         for side in reversed(SIDES):  # The away team first, as in the report.
             team = game[f"{side}_team_id"]
@@ -301,11 +346,11 @@ def compare(report: Report, day: date, games: Iterable[Mapping], people: Sequenc
             stored_rows += [_stored(team, one, "") for one in matched.unlisted]
             stored_rows += [_stored(team, one, key) for key, rows in matched.rows.items() for one in rows]
             for one in members:
-                line, question = _line(one, row, report, part, matched, last, state, latest_team, answers)
+                line, question = _line(one, row, report, part, matched, last, strangers, latest_team, answers)
                 mine.append(line)
                 asked += [question] if question else []
             if row.get(f"{side}_missing") and not checked:
-                asked.append(Question(f"flag|{identifier}|{side}", team, f"You typed the flag **{row[f'{side}_missing']}** for {team} without names.",
+                asked.append(Question(f"flag|{identifier}|{side}|{row[f'{side}_missing']}", team, f"You typed the flag **{row[f'{side}_missing']}** for {team} without names.",
                                       ((MINE, "Keep my flag"), (THEIRS, "Use the report")), MINE))
             waits = any(question.default is None and answers.get(question.key) not in dict(question.options) for question in asked)
             kept = any(question.key.startswith("flag|") and answers.get(question.key, MINE) != THEIRS for question in asked)
@@ -318,7 +363,9 @@ def compare(report: Report, day: date, games: Iterable[Mapping], people: Sequenc
     digest = hashlib.sha256(repr((report.at.isoformat(), shown, [(one.team, one.state, one.ready, one.checked) for one in sides], [
         (game["fixture_id"], sorted((name, repr(value)) for name, value in (saved.get(game["fixture_id"]) or {}).items())) for game in games],
         sorted(answers.items()))).encode()).hexdigest()[:16]
-    return Preview(report, tuple(lines), tuple(sides), tuple(questions), tuple(unlisted), body, digest)
+    told = {(one["team"], one["name"], one["status"]) for one in last.body["rows"]} if last else set()
+    return Preview(report, tuple(lines), tuple(sides), tuple(questions), tuple(unlisted), tuple(
+        (team, one) for team, one in unlisted if (team, one.name, one.status) not in told), body, digest)
 
 
 def _why(state: str, checked: bool, listed: bool) -> str:
@@ -333,7 +380,7 @@ def _stored(team: str, row: Row, key: str) -> dict:
     return {"team": team, "name": row.name, "status": row.status, "reason": row.reason, "athlete": key}
 
 
-def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matched, last: Taken | None, state: str,
+def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matched, last: Taken | None, strangers: Mapping[str, Sequence[Row]],
           latest_team: Mapping[str, tuple[str, str]], answers: Mapping[str, str]) -> tuple[Line, Question | None]:
     player, now, key, name = one.player, one.player["status"], player_status.player_key(one.player), name_of(one.player["athlete_name"])
     rows = matched.rows.get(key, [])
@@ -355,13 +402,13 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
         doubt = f"The report names **{player['athlete_name']}** twice with different statuses."
     elif entry is None and _mentioned(name, part.rest):
         doubt = f"The report names **{player['athlete_name']}** in words this page cannot read."
-    elif entry is None and (other := _elsewhere(name, one.team, report)):
+    elif entry is None and (other := _elsewhere(name, one.team, report, strangers)):
         doubt = f"The report names **{player['athlete_name']}** for {other}, and your list has him at {one.team}. A trade belongs on the Roster changes tab."
     elif entry is None and key in latest_team and latest_team[key][0] != one.team:
         doubt = (f"The report does not name **{player['athlete_name']}** for {one.team}. He last played for {latest_team[key][0]}. "
                  "A trade belongs on the Roster changes tab.")
     if doubt:
-        question = Question(f"status|{one.key}", one.team, f"{doubt} Which status is right?", tuple((status, status) for status in STATUSES))
+        question = Question(f"status|{one.key}|{now}", one.team, f"{doubt} Which status is right?", tuple((status, status) for status in STATUSES))
         answer = answers.get(question.key)
         answer = answer if answer in STATUSES else None
         return Line(one, ASK if answer is None else CHANGE if answer != now else SAME, "?" if len(words) > 1 or entry is None else word, reason,
@@ -375,10 +422,10 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
         if not fresh and before is not None and before["hand"] and before["status"] == now:
             return Line(one, SAME, word, reason, now, "Yours, as you decided before", False, True), None
         if later or not fresh:
-            question = Question(f"keep|{report.at.isoformat()}|{one.key}", one.team, f"**{player['athlete_name']}**: yours is {now}, the report says "
+            question = Question(f"keep|{report.at.isoformat()}|{one.key}|{now}", one.team, f"**{player['athlete_name']}**: yours is {now}, the report says "
                                 f"{word}{f' ({said})' if word != said else ''}.", ((MINE, f"Keep {now}"), (THEIRS, f"Take {said}")), MINE)
             keep = answers.get(question.key, MINE) != THEIRS
-            return Line(one, DECIDE, word, reason, now if keep else said, "Yours is later than this report and stays" if later else
+            return Line(one, DECIDE, word, reason, now if keep else said, "You saved this game after the time of the report, so yours stays" if later else
                         "Yours is later than the last report, which said the same", True, keep), question
         note = "Yours is older than this report. "
     if entry is None:

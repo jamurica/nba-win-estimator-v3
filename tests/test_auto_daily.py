@@ -215,3 +215,39 @@ def test_the_threshold_of_a_training_is_as_before():
     assert daily_forecast._training_due(games, day, selection, {"train_after": 6}) == 0
     assert daily_forecast._auto_train(None, games, day, selection, {"auto_train": True, "train_after": 6}, None, None) is None
     assert daily_forecast._auto_train(None, games, day, selection, {"auto_train": False, "train_after": 1}, None, None) is None
+
+
+def test_a_record_from_a_wrong_clock_stops_nothing(app_dir, root):  # noqa: F811
+    stub(root)
+    entries = switch(app_dir)
+    run_state.write_record(app_dir / auto_daily.RECORD, {"at_utc": "2031-01-01T10:00:00+00:00", "state": "Success"})
+    note = auto_daily.notes(app_dir, entries, RUN)[0]
+    assert note.bad and "is not known" in note.text and "2031" not in note.text
+    assert go(app_dir, root).startswith("Success") and len(calls(root)) == 1
+
+
+@pytest.mark.parametrize("damage", ["[]", "{", "", '{"at_utc": null}'])
+def test_a_damaged_record_gives_no_second_run(app_dir, root, damage, monkeypatch):  # noqa: F811
+    stub(root)
+    switch(app_dir)
+    go(app_dir, root)
+    started = runs.recent_runs(app_dir)[0]["started_at_utc"]  # The run itself has the real time.
+    (app_dir / auto_daily.RECORD).write_text(damage, encoding="utf-8")
+    assert "already ran" in go(app_dir, root, datetime.fromisoformat(started)) and len(calls(root)) == 1
+
+
+@pytest.mark.parametrize("values", [{"missed": 3}, {"at_utc": "9999-12-31T23:59:59+00:00"}, {"at_utc": "0001-01-01T00:00:00+00:00"}, {"missed": [3], "text": 5}])
+def test_odd_values_in_the_record_are_no_error(app_dir, values):  # noqa: F811
+    entries = switch(app_dir)
+    run_state.write_record(app_dir / auto_daily.RECORD, {"at_utc": RUN.isoformat(), "state": "Success", **values})
+    assert auto_daily.notes(app_dir, entries, RUN)
+
+
+def test_a_training_of_mine_answers_the_question(tmp_path):
+    (tmp_path / "control_details.json").write_text(json.dumps({"training_question": "Auto train is on", "upcoming": 3}), encoding="utf-8")
+
+    def done(operation, status):
+        control_panel._record(tmp_path, control_panel.OPERATIONS[operation], status, "Done", control_panel.RequestUsage(), 0.0, None, {})
+        return json.loads((tmp_path / "control_details.json").read_text(encoding="utf-8"))
+    assert "training_question" in done("train", "Error") and "training_question" in done("backup", "Success")
+    assert done("train", "Success") == {"upcoming": 3}
