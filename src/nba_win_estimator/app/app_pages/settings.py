@@ -1,4 +1,5 @@
-"""Settings: training, pricing, the Q1 gate, the links of the app, my weekly limit and the closing lines by themselves.
+"""Settings: training, pricing, the Q1 gate, the links of the app, my weekly limit, the closing lines by themselves, the lines
+before the games, Daily Update by itself and the second copy of the backup.
 
 Each block is saved on its own with the validators the control panel applies; a blank field uses the default. The
 weekly limit of My bets is kept in the bets file, because versions before that page would drop it from the settings.
@@ -11,13 +12,15 @@ import streamlit as st
 
 from nba_win_estimator import (
     app_inputs,
+    auto_daily,
     bets_store,
     market_store,
     odds_source,
     odds_step,
     pregame,
+    second_copy,
 )
-from nba_win_estimator.app import notes, portfolio, ui
+from nba_win_estimator.app import notes, portfolio, runs, ui
 from nba_win_estimator.bias_pricing import CREDIBLE_LEVEL, MIN_GAMES
 from nba_win_estimator.current_data import SUPPORTED_SEASON
 from nba_win_estimator.q1_comparison import GateSettings
@@ -296,3 +299,66 @@ with st.container(border=True):
         else:
             st.session_state["settings_notice"] = ("Saved. " + (f"Your lines come from {names[mine]}." if mine else "You type your lines by hand."))
             st.rerun()
+
+
+def _save_settings(wanted: Mapping[str, object], notice: str) -> None:
+    """Save those settings of the market file that differ from what is stored."""
+    try:
+        market_store.save(market_store.store_path(current.data_dir), [market_store.setting_change(entries, name, value)
+                          for name, value in wanted.items() if value != market_store.setting(entries, name)], now=ui.now())
+    except (market_store.MarketError, OSError) as error:
+        ui.errors_box("Nothing was saved", [str(error)])
+        return
+    st.session_state["settings_notice"] = notice
+    st.rerun()
+
+
+with st.container(border=True):
+    st.subheader("Daily Update by itself")
+    st.markdown("Windows can start Daily Update once a day while the computer is on. The app creates no task: you run the commands below yourself, "
+                "once. The switch decides whether the task does anything. A run by itself trains nothing, activates nothing and confirms "
+                "nothing. A question waits for you at the top of Today.")
+    was_on, was_at = auto_daily.switched_on(entries), auto_daily.start_time(entries)
+    left, right = st.columns(2, vertical_alignment="bottom")
+    with left:
+        by_itself = st.toggle("Let the Windows task run Daily Update", value=was_on, key="setting_auto_switch", disabled=locked)
+    with right:
+        typed_time = st.text_input("Time in Poland", value=was_at, max_chars=5, key="setting_auto_time", disabled=locked, width=160,
+                                   help="The task has its own time. After a change here create the task again with the new command.")
+    for note in auto_daily.notes(current.data_dir, entries, ui.now()):
+        st.caption(note.text)
+    try:
+        at, wrong = auto_daily.check_time(typed_time), ""
+    except ValueError as error:
+        at, wrong = was_at, str(error)
+        st.warning(f"{wrong}.")
+    with st.expander("Commands for PowerShell", icon=":material/terminal:"):
+        st.caption("Open PowerShell from the Start menu, without administrator rights, and paste one block at a time. "
+                   "To change the time, remove the task and create it again.")
+        for title, command in auto_daily.commands("C:\\path\\to\\nba-win-estimator" if current.demo else str(runs.launcher_root()), at).items():
+            st.markdown(f"**{title}**")
+            st.code(command, language="powershell", wrap_lines=True)
+    if st.button("Save Daily Update by itself", type="primary", icon=":material/save:", key="setting_auto_save", disabled=locked or bool(wrong)):
+        _save_settings({auto_daily.SWITCH: by_itself, auto_daily.TIME: at} if by_itself or was_on or at != was_at else {},
+                       f"Saved. Daily Update by itself is {f'on for {at}' if by_itself else 'off'}.")
+
+with st.container(border=True):
+    st.subheader("A second copy of the backup")
+    st.markdown("Daily Update can copy the newest backup of operation **12 Back Up Journal And Models** to a folder on another drive, at most once every "
+                "7 days, and compares every checksum. It deletes nothing, there or here. Without the drive it says so and goes on.")
+    folder = second_copy.folder_of(entries)
+    typed_folder = st.text_input("Folder on another drive", value=folder, max_chars=240, key="setting_copy_folder", disabled=locked,
+                                 placeholder="Empty: no second copy. Example: E:\\NBA backup")
+    if folder and second_copy.same_drive(folder, current.data_dir):
+        st.warning("This folder is on the same drive as the original. If the drive fails, both are lost.")
+    held = market_store.latest(entries, market_store.STEP).get(second_copy.LAST)
+    if held is not None:
+        st.caption(f"Last copy: {held.body['backup']}, {held.body['at_utc'][:10]}, in {held.body['folder']}.")
+    if st.button("Save the folder", type="primary", icon=":material/save:", key="setting_copy_save", disabled=locked):
+        try:
+            wanted_folder = second_copy.check_folder(typed_folder, current.data_dir)
+        except second_copy.CopyError as error:
+            ui.errors_box("Nothing was saved", [str(error)])
+        else:
+            _save_settings({second_copy.FOLDER: wanted_folder} if wanted_folder != folder else {},
+                           f"Saved. The second copy goes to {wanted_folder}." if wanted_folder else "Saved. No second copy is made.")

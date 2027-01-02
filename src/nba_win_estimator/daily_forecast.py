@@ -520,7 +520,11 @@ def run_pipeline(
     eligible_history = before_gap(history, review.gaps)
     candidate = None
     learning_notice = ""
+    training_question = ""
     if operation == "daily":
+        if settings.get("auto_train_ask") and (waiting := _training_due(eligible_history, day, selection, settings)):
+            training_question = (f"Auto train is on and {waiting} new games are there, but Daily Update by itself never trains. "
+                                 "Start Daily Update or Train New Model yourself on Operations")
         try:
             candidate = _auto_train(data_dir, eligible_history, day, selection, settings, sources, settlement.snapshot)
         except (ValueError, OSError) as error:
@@ -725,6 +729,7 @@ def run_pipeline(
         "elo_through": max(game.game_date for game in history).isoformat(),
         "history_games": len(history), "source_through": sources.covered_through.isoformat(),
         "message": reason, "candidate": candidate, "learning_notice": learning_notice,
+        **({"training_question": training_question} if training_question else {}),
         "game_warnings": review.warnings, "game_notes": [*game_notes, *review.notes],
     }
 
@@ -770,9 +775,8 @@ def _open_q1(data_dir: Path, day: date, history: list[Game], slate, *, online: b
         return Q1Context(messages=[f"Q1 inputs could not be read. {error}"])
 
 
-def _auto_train(data_dir, history, day, selection, settings, sources, snapshot):
-    if not settings.get("auto_train"):
-        return None
+def _training_due(history, day, selection, settings) -> int:
+    """The new games for a training, or 0 while the threshold is not reached."""
     last = selection.last_training_cutoff
     start = settings.get("start_season") or 2019
     end = settings.get("end_season") or SUPPORTED_SEASON
@@ -782,7 +786,11 @@ def _auto_train(data_dir, history, day, selection, settings, sources, snapshot):
         and (last is None or game.game_date > last)
         for game in history
     )
-    if newly_eligible < settings.get("train_after", 400):
+    return newly_eligible if newly_eligible >= settings.get("train_after", 400) else 0
+
+
+def _auto_train(data_dir, history, day, selection, settings, sources, snapshot):
+    if not settings.get("auto_train") or not _training_due(history, day, selection, settings):
         return None
     return train_challenger(
         data_dir, history, training_cutoff=max(game.game_date for game in history if game.game_date < day),

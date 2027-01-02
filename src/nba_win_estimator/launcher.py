@@ -80,6 +80,8 @@ def _options(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--data-dir", help="the data folder (default: data in the project folder)")
     parser.add_argument("--date", help="NBA Eastern date, today or tomorrow, as YYYY-MM-DD")
     parser.add_argument("--offline", action="store_true", help="fit Q1 models from the snapshots already saved")
+    parser.add_argument("--unattended", action="store_true",
+                        help="daily only: nobody is there, so nothing is trained and every question waits for the app")
     parser.add_argument("--recipe", choices=tuple(RECIPES),
                         help="train-ensemble only: five members (M1-M4 and M5b, the default) or four (M1-M4)")
     parser.add_argument("--reason", help="train and train-ensemble only: why, for the model registry")
@@ -99,6 +101,8 @@ def _options(argv: list[str]) -> argparse.Namespace:
             raise LauncherError(f"The date {options.date!r} is not valid. Write it as YYYY-MM-DD.") from None
     if options.confirm and (options.menu or not options.request or options.operation not in CONFIRMED):
         raise LauncherError("--confirm applies only to full, model and model-q1 started from the app with --request.")
+    if options.unattended and (options.menu or options.request or options.operation != "daily"):
+        raise LauncherError("--unattended applies only to daily.")
     if options.recipe and (options.menu or options.request or options.operation != "train-ensemble"):
         raise LauncherError("--recipe applies only to train-ensemble started without --request.")
     if options.reason and (options.menu or options.request or options.operation not in ("train", "train-ensemble")):
@@ -202,6 +206,8 @@ def _run_panel(arguments: list[str], data_dir: Path, leftovers: str = "") -> int
 def run(options: argparse.Namespace) -> int:
     data_dir = _data_dir(options.data_dir)
     new = _check_source(data_dir)
+    if new and options.unattended:
+        raise LauncherError("This data folder is new. Run Daily Update once yourself first.")
     own = {name: os.environ.get(name) for name in (API_KEY_ENV, ODDS_KEY_ENV)}
     try:
         with run_state.exclusive_lock(run_state.lock_path(data_dir)):
@@ -217,6 +223,7 @@ def run(options: argparse.Namespace) -> int:
             arguments = [operation, "--data-dir", str(data_dir)]
             arguments += ["--date", options.date] if options.date else []
             arguments += ["--offline"] if options.offline else []
+            arguments += ["--unattended"] if options.unattended else []
             arguments += ["--recipe", options.recipe] if options.recipe else []
             arguments += ["--reason", options.reason] if options.reason else []
             arguments += ["--accept", options.accept] if options.accept else []
