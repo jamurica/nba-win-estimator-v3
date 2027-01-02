@@ -11,7 +11,13 @@ from pathlib import Path
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs, bets_store, market_store, odds_step
+from nba_win_estimator import (
+    app_inputs,
+    auto_daily,
+    bets_store,
+    market_store,
+    odds_step,
+)
 from nba_win_estimator.app import (
     coupons,
     data,
@@ -33,8 +39,10 @@ GAME_TIME = timedelta(hours=3)  # After its tipoff a game has surely ended.
 SETTLED_BY = timedelta(hours=12)  # A coupon or a score that is still open this long after the tipoff needs a look.
 ONE_DAY = timedelta(days=1)
 RUN, INPUTS, IMPORT, MY_BETS, RESULTS, STATUS, SETTINGS = "run", "inputs", "import", "my_bets", "results", "status", "settings"
+OPERATIONS = "operations"
 BUTTONS = {RUN: "Run Daily Update", INPUTS: "Enter", IMPORT: "Import now", MY_BETS: "Open My coupons", RESULTS: "Open Results",
-           STATUS: "Open Data status", SETTINGS: "Open Settings"}
+           STATUS: "Open Data status", SETTINGS: "Open Settings", OPERATIONS: "Open Operations"}
+STATUSES, LINES, IMPORTED = "player statuses", "lines", "import"
 PAGES = Path(__file__).resolve().parent / "app_pages"  # Absolute: the app can also start from public_demo.
 
 
@@ -62,6 +70,7 @@ class Known:
     ran: datetime | None = None  # When Daily Update last ended without an error.
     ended: Sequence[datetime] = ()  # When known games without an accepted score ended.
     failed: Sequence[str] = ()
+    question: str = ""  # What Daily Update by itself left for me to decide.
     closing: Mapping = field(default_factory=dict)  # The last run of the closing-line step, when it failed.
     coupons: int = 0
     reviews: int = 0
@@ -72,9 +81,21 @@ def _count(number: int, one: str, more: str) -> str:
     return f"{number} {one if number == 1 else more}"
 
 
+def steps(known: Known) -> list[tuple[str, str]]:
+    """The three steps of the evening that are still missing, in their order: a name, and what is missing. A game that I
+    skipped asks for nothing."""
+    if not known.day or not known.forecast:
+        return []
+    games = [game for game in known.games if game["fixture_id"] not in known.skipped]
+    unread = [game["name"] for game in games if any("checked" in need for need in game["needs"])]
+    bare = [game["name"] for game in games if any("line" in need for need in game["needs"])]
+    found = [(STATUSES, unread), (LINES, bare), (IMPORTED, [game["name"] for game in known.games if game["waiting"]])]
+    return [(name, _count(len(these), "game", "games")) for name, these in found if these]
+
+
 def missing(known: Known) -> tuple[list[Item], list[str]]:
     """The list, and the games that were left out on purpose."""
-    items, left_out = [], []
+    items, left_out = [Item("question", known.question, OPERATIONS)] if known.question else [], []
     today = known.now.astimezone(LEAGUE_ZONE).date()
     ended = sum(known.ran is None or end > known.ran for end in known.ended if end <= known.now)
     wanted = known.day or (known.next_day if known.next_day and date.fromisoformat(known.next_day) <= today + ONE_DAY else None)
@@ -210,9 +231,13 @@ def _failed(current: AppPaths, log: Sequence[Mapping]) -> list[str]:
     found = []
     if newest is not None and newest.get("status") == "Error":
         found.append(f"{newest.get('operation')} failed: {str(newest.get('message') or '').rstrip('.')}")
-    details = data.read_json(current.exports / "control_details.json") or {}
+    details = _details(current)
     # A failure of the closing-line step has its own row, with the days left.
-    return found + [str(details[name]).rstrip(".") for name in FAILED_STEPS if details.get(name) and name != "odds_error"]
+    return found + [str(details[name]).rstrip(".") for name in FAILED_STEPS if details.get(name) and name not in ("odds_error", "training_question")]
+
+
+def _details(current: AppPaths) -> dict:
+    return data.read_json(current.exports / "control_details.json") or {}
 
 
 def read(current: AppPaths, entries: Sequence[Entry], now: datetime) -> Known:
@@ -231,7 +256,7 @@ def read(current: AppPaths, entries: Sequence[Entry], now: datetime) -> Known:
     return Known(
         now, day, next_day, count, tuple(_games(current, fixtures, day, entries, now)) if day else (),
         any(row.get("row_type") == "game" and row.get("game_date") == day for row in _rows("daily_ensemble")), ran, tuple(ended),
-        tuple(_failed(current, log)), dict(last.body) if last and last.body["problem"] and odds_step.switched_on(entries) else {},
+        tuple(_failed(current, log)), str(_details(current).get("training_question") or ""), dict(last.body) if last and last.body["problem"] and odds_step.switched_on(entries) else {},
         _open_coupons(current, now, ran), _reviews(now, ran),
         frozenset(key.split("|")[2] for key, entry in gone.items() if key.startswith(f"evening|{day}|") and entry.body["dismissed"]))
 
@@ -287,6 +312,8 @@ def _box(current: AppPaths) -> None:
     known = read(current, entries, now)
     items, left_out = missing(known)
     day = known.day or known.next_day or ""
+    for note in auto_daily.notes(current.data_dir, entries, now):
+        st.markdown(f":material/{'error' if note.bad else 'schedule'}: {note.text}" if note.bad else f":small[:material/schedule: {note.text}]")
     if problem := st.session_state.pop("evening_problem", None):
         st.error(problem, title="This was not saved")
     if not items:
@@ -297,6 +324,10 @@ def _box(current: AppPaths) -> None:
     else:
         with st.container(border=True, gap="xsmall"):
             st.markdown(f"**Still to do for {day}**" if known.day else "**Still to do**")
+            if open_steps := steps(known):
+                with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                    st.markdown(_steps_text(open_steps), width="stretch")
+                    st.page_link(PAGES / "inputs.py", label="Go to this step", icon=":material/arrow_forward:")
             for item in items:
                 with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                     st.markdown(item.text, width="stretch")
@@ -315,6 +346,13 @@ def _box(current: AppPaths) -> None:
                 if game["name"] in left_out:
                     st.button(f"Show {game['name']} again", key=f"evening_back_{game['fixture_id']}", type="tertiary",
                               disabled=not state.writable, on_click=_dismiss, args=(current, entries, day, game["fixture_id"], False, now))
+
+
+def _steps_text(open_steps: Sequence[tuple[str, str]]) -> str:
+    """The three steps in one line: done, or for how many games one is missing."""
+    found = dict(open_steps)
+    return "Tonight: " + " · ".join(f":material/radio_button_unchecked: **{name}** missing for {found[name]}" if name in found
+                                    else f":material/check_circle: {name}" for name in (STATUSES, LINES, IMPORTED))
 
 
 def _no_games(known: Known) -> str:

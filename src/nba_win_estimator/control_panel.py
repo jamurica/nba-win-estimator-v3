@@ -18,7 +18,14 @@ from shutil import copy2, rmtree
 from urllib.parse import quote_plus
 from zipfile import BadZipFile
 
-from . import app_inputs, bets_store, market_store, matchups_store, season_store
+from . import (
+    app_inputs,
+    bets_store,
+    market_store,
+    matchups_store,
+    season_store,
+    second_copy,
+)
 from .backtest import _write_json
 from .balldontlie import API_KEY_ENV, RequestUsage, _locked, track_requests
 from .current_data import CALENDARS, DAY, LEAGUE_ZONE, SUPPORTED_SEASON
@@ -436,9 +443,10 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
         for name in FAILED_STEPS if label == OPERATIONS["daily"] else ("rare_error",) if "rare_written" in details else ():
             values.pop(name, None)  # This run did these steps again, so an earlier failure is over.
         values.update({name: value for name, value in details.items() if name != "rare_written"})
+    answered = label == OPERATIONS["train"] and status != "Error" and values.pop("training_question", None) is not None
     if label in DATA_REFRESH_OPERATIONS:
         values["refresh_stale"] = status == "Error" or bool(details and details.get("message"))
-    if details or label in DATA_REFRESH_OPERATIONS:
+    if details or answered or label in DATA_REFRESH_OPERATIONS:
         _write_json(prior, values)
     model = values.get("model", {})
     latest_training = values.get("latest_training", model)
@@ -535,7 +543,8 @@ def _record(output: Path, label: str, status: str, message: str, usage: RequestU
 
 
 FAILED_STEPS = ("drift_error", "ensemble_gate_error", "t2_error", "matchups_error", "notes_error", "odds_error",
-                "season_error", "rare_error")  # Steps that fail without stopping an update.
+                "season_error", "rare_error", "second_copy_error",  # Steps that fail without stopping an update.
+                "training_question")  # No failure: what Daily Update by itself left for me to decide.
 
 
 def _failed_steps(result: Mapping) -> str:
@@ -602,11 +611,15 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
             dates = tuple(_refresh_date(controls.get(name)) for name in ("refresh_start", "refresh_end"))
         if operation == "full" and not confirmed:
             raise ValueError("Full Data Refresh requires confirmation after the page estimate")
+        if controls.get("_unattended"):  # Nobody is there: a training that is due becomes a question.
+            settings.update(auto_train=False, auto_train_ask=bool(settings.get("auto_train")))
         result = run_pipeline(
             data_dir, day, operation=operation if operation in {"daily", "force", "full"} else "offline",
             dates=dates, manual_entries=entries if operation in {"daily", "manual"} else (),
             settings=settings,
         )
+        if operation == "daily":
+            result.update(second_copy.step(data_dir, datetime.now(UTC)))
         message = result.get("message") or (
             f'{result["upcoming_forecasts"]} upcoming, {result["settled_forecasts"]} settled, '
             f'{result["conflicts"]} conflicts, {result["manual_issues"]} input issues'
@@ -621,7 +634,7 @@ def _dispatch(data_dir: Path, operation: str, day: date, controls: dict, entries
         if result.get("ensemble_candidate_problem"):
             message += ". Candidate: " + result["ensemble_candidate_problem"]
         message += _failed_steps(result)
-        for text in (*result.get("roster_ended", ()), result.get("odds_message")):
+        for text in (*result.get("roster_ended", ()), result.get("odds_message"), result.get("second_copy")):
             message = f"{message.rstrip('.')}. {text}" if text else message
         if result.get("market_error"):
             message += ". " + result["market_error"]
@@ -804,6 +817,7 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     parser.add_argument("--offline", action="store_true",
                         help="Fit Q1 models from the player-box snapshots already saved, without downloading")
+    parser.add_argument("--unattended", action="store_true", help="Daily Update by itself: train and confirm nothing")
     parser.add_argument("--date", type=date.fromisoformat, help="NBA Eastern date")
     parser.add_argument("--confirm", action="store_true", help="Confirm an explicitly requested full refresh or model change")
     parser.add_argument("--request", type=Path, help="Per-run parameters written by the local app")
@@ -819,6 +833,8 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
         operation = _select_menu() if args.operation == "menu" else args.operation
         if operation is None:
             return
+        if args.unattended and operation != "daily":
+            raise ValueError("Only Daily Update can run by itself")
         chosen(operation)
         if operation == "key":
             print("BALLDONTLIE key is configured." if os.environ.get(API_KEY_ENV, "").strip()
@@ -826,6 +842,7 @@ def main(argv: list[str], *, chosen: Callable[[str], None] = lambda operation: N
             return
         controls, entries = _app_controls(args.data_dir, operation, request)
         controls["_offline"] = args.offline
+        controls["_unattended"] = args.unattended
         controls["_leftovers"] = leftovers
         controls["recipe"] = args.recipe or ((request or {}).get("values") or {}).get("recipe")
         controls.update({key: value for key, value in (("reason", args.reason), ("accept", args.accept)) if value})

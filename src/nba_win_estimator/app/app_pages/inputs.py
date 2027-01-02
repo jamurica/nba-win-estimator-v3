@@ -6,8 +6,9 @@ saved values and saves to the same file. Save checks every row with the import v
 nothing. Import now runs Import Market Lines and then Import Q1 Inputs as one job. The
 values the journal holds come from the fixture exports and are shown beside each row.
 
-Above both modes stands the search for a player (``finder``), below them the optional fields (``extra_inputs``), and
-after the Archive the tab with the roster changes (``roster_tab``).
+Above both modes stand the injury report (``report_box``), the lines of the evening (``fetch_box``) and the search for a
+player (``finder``), below them the optional fields (``extra_inputs``), and after the Archive the tab with the roster
+changes (``roster_tab``).
 """
 
 from collections.abc import Mapping
@@ -18,12 +19,14 @@ import streamlit as st
 from nba_win_estimator import app_inputs, market_values, player_status, pregame, roster
 from nba_win_estimator.app import (
     evening,
+    evening_chain,
     extra_inputs,
     fetch_box,
     finder,
     input_rows,
     input_wizard,
     player_rows,
+    report_box,
     roster_tab,
     runs,
     ui,
@@ -376,10 +379,14 @@ def _date(day: str, *, find: bool = True) -> None:
     if find:
         games = input_wizard.games_of(fixtures, day)
         row_of = lambda game: input_wizard.saved_of(saved_rows, game)  # noqa: E731
+        own = {game["fixture_id"]: row_of(game) for game in games}
+        unsaved = _unsaved(day) or finder.waiting(day)
+        report_box.box(current, state, day, games, own, player_rows.listed(changes), fixtures, unsaved, lambda: _redraw(day), moment)
         lines = fetch_box.read(current, day, games, row_of, _stored_lines, _open_markets, market_entries, moment)
+        evening_chain.box(current, state, lines, market_entries, _stored_lines, _open_markets, unsaved, f"report_{day}" in st.session_state,
+                          lambda: _redraw(day), moment)
         fetch_box.box(current, state, lines, market_entries, fixtures, row_of, _unsaved(day), lambda: _redraw(day), moment)
-        finder.box(current, state, day, games, {game["fixture_id"]: input_wizard.saved_of(saved_rows, game) for game in games},
-                   player_rows.listed(changes), changes, fixtures, moment)
+        finder.box(current, state, day, games, own, player_rows.listed(changes), changes, fixtures, moment)
     mode = st.radio("Entry", MODES, horizontal=True, key=f"inputs_mode_{day}", label_visibility="collapsed",
                     persist_state="page")
     if mode == MODES[0]:

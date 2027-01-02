@@ -67,6 +67,7 @@ class Step:
     request: Mapping | None = None
     game_date: str | None = None
     offline: bool = False
+    unattended: bool = False  # Only Daily Update by itself: it trains and confirms nothing.
     values: dict = field(default_factory=dict)  # Display only: what the request carries.
 
 
@@ -102,6 +103,8 @@ def step_errors(data_dir: Path, step: Step, *, today: date | None = None) -> lis
     errors = []
     if step.offline and step.operation not in OFFLINE_OPERATIONS:
         errors.append(f"{step.operation} has no offline option")
+    if step.unattended and step.operation != "daily":
+        errors.append("Only Daily Update can run by itself")
     if step.game_date is not None:
         if step.operation not in DATED_OPERATIONS:
             errors.append(f"{step.operation} takes no NBA date")
@@ -132,6 +135,8 @@ def _arguments(data_dir: Path, step: Step, *, request_path: Path | None, python:
         arguments += ["--date", step.game_date]
     if step.offline:
         arguments.append("--offline")
+    if step.unattended:
+        arguments.append("--unattended")
     if request_path is not None:
         arguments += ["--request", str(request_path.resolve())]
         if step.operation in app_inputs.CONFIRMATION_WORDS:
@@ -144,6 +149,10 @@ def _arguments(data_dir: Path, step: Step, *, request_path: Path | None, python:
 
 def _active_path(data_dir: Path) -> Path:
     return app_inputs.runs_dir(data_dir) / run_state.ACTIVE_FILE
+
+
+def run_folder(data_dir: Path, run_id: str) -> Path:
+    return _run_dir(data_dir, run_id)
 
 
 def _run_dir(data_dir: Path, run_id: str) -> Path:

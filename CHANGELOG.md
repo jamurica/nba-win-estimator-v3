@@ -1,5 +1,16 @@
 # Changelog
 
+## v5.12.0: The evening with fewer clicks
+
+- **Read the injury report,** a box on Inputs: drop in the PDF of the official report or paste its text, look at one table of the evening, and take the statuses over with one button. The teams that submitted are ticked as checked, the others are named. An unclear name is asked and never guessed. A status of yours that is later than the report stays. Long absences and Roster changes are only compared. A newer report shows only what is new. The program downloads nothing from the NBA. The reader was checked with real reports: every word is taken by its place on the page, and a second reading has to agree on every player and status. [Guide](docs/USER_GUIDE_APP.md#read-the-injury-report) · [Source](docs/DATA_SOURCES.md#nba-injury-report)
+- **Fetch lines, save and import,** one button for the three steps, with the same checks and the same number of requests. It stops at the first step that fails and never replaces a typed or saved value. [Guide](docs/USER_GUIDE_APP.md#fetch-lines-save-and-import)
+- **The evening list** on Today starts with the three steps of the evening and says which one is still missing.
+- **Daily Update by itself,** off at the start: Windows starts it once a day with a task that you create yourself, or once the computer is on again when it was off at that time. It trains, activates and confirms nothing; a question waits on Today. Today also says when it last ran and names a day on which the computer was never on. [Commands](docs/MAINTENANCE_GUIDE.md#daily-update-by-itself)
+- **A second copy of the backup** in a folder on another drive, off at the start: at most once every 7 days, with every checksum compared. Nothing is ever deleted. [Rule](docs/MAINTENANCE_GUIDE.md#the-second-copy)
+- **Correction in [Research](docs/RESEARCH.md):** the gap study used all 505 games to 31 December 2026. 21 December is the end of the games for our Q1 forecast only.
+- **One new package** in the extra `app`: `pypdf`, which reads the text of a PDF. Without it the text can still be pasted. After an update: `pip install -e ".[app,ensemble]"`.
+- Forecasts, prices, grades, stakes, readings and the journal are identical to v5.11.1 for the same inputs, and that version still opens every file.
+
 ## v5.11.1: The tax belongs to the bookmaker, the cost at low odds, and a study on real prices
 
 - **The tax of each line** on My bets is now that of its bookmaker, as Settings says, in the proposal, the table beside Pinnacle, the double, the needed gap and the cost. Before, one switch counted for every line of the evening. The switch is left for lines whose bookmaker is not known. Where Settings has no answer yet, 12% counts and the page asks once; Betclic starts without tax. [Rule](docs/METHODOLOGY.md#stake)
