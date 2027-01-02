@@ -519,6 +519,8 @@ The flags can come from typed player statuses. An uncertain core player then ope
 
 Q1 scores come from two sources: BALLDONTLIE period fields that sum to the final score, and ESPN linescores verified as in Phase A. Each source counts only when its final score matches the journal's accepted final. Agreeing sources give `Confirmed`. A single source is used alone. A disagreement stays open and keeps the fixture pending until operation `10` **Resolve Result Conflict** records which source to use, with a reason.
 
+**A typed final that won a conflict.** When the sources disagreed about a final score and **Resolve Result Conflict** kept the score typed by hand, the quarter scores of that game belong to the score that was not accepted. No source then has quarters that add up to the accepted final, so the Q1 lines of the game are not settled and stay out of every count. The line says so. This is a decision and not an open fault: quarters typed by hand would be a new source.
+
 For each fixture, the latest revision that is not late and was recorded before both the recorded and the final tipoff is graded, with its frozen signal. Its date and teams must match the accepted final. Earlier revisions are superseded. A settled line returns WIN, LOSS or PUSH with profit `odds − 1`, `−1` or `0`.
 
 ### Evaluation
@@ -642,6 +644,12 @@ The trial takes a stored price and replaces only the line or the odds. The chanc
 The page simulates the rest of the season 10,000 times once per NBA date. The study behind it is in the [season protocol](SEASON_PROTOCOL.md): two strengths, Elo and M5b, against a baseline, the share of games won with eight games of a .500 team added. Neither had a lower mean absolute error of final wins on 2022–23 to 2024–25 (3.81 and 3.78 against 3.69), and 2025–26, scored once, gave the same order (4.32, 4.10, 4.07). So the page shows the baseline. A strength is drawn from its Beta distribution in every simulation, and the chance of a home win is the difference of the two log odds plus that of the league's home wins since 2007–08.
 
 The 80% ranges of the baseline held in 78.6% of cases where the simulations promised 84.2%, and in 71.7% in 2025–26. By the rule fixed before the results they were not widened, and the page says it.
+
+**The strength of the market, from v5.11.0.** A handicap says by how much the market expects the home team to win. Weighted least squares over the closing handicaps of the last 30 days, with a half-life of 30 days and one home advantage, give each team a strength in points. It is drawn with an error of 2 points and moves by 1 point a week; the chance of a home win is Φ(difference / 12.43). Half of the simulated seasons use this strength and half the baseline, so every number is the mean of the two.
+
+On 2022–23 to 2024–25 the mean missed the final wins by 3.50, the market alone by 3.58 and the baseline by 3.69 (mean less baseline −0.19, 95% −0.32 to −0.05). Its ranges held in 86.1% of cases, with 84.1% promised. In 2025–26, scored once and without a part in the choice, it was 3.98 against 4.07, and the ranges held in only 77.5%. The gain is small, the direction was known before the test and these seasons had been used before, so it is a choice by a rule and no proof.
+
+Live, a game counts with Pinnacle's closing handicap, else with the main handicap of the last fetch before tipoff. A handicap typed by hand names no bookmaker and is not used. Until every team has at least 5 in the last 30 days the baseline alone is used, and the page says why. Every saved date keeps the baseline version beside the mean. A handicap of a game with a missing star says something about that evening and not about the team; nothing corrects for it. [Rule and result](SEASON_PROTOCOL.md#stage-24b-2027-01-02-strength-from-the-market)
 
 The order of a conference, the play-in and the bracket follow the rules of the NBA; the order of the criteria and the one simplification are in the protocol. The code gave the real places, play-in and brackets of six finished seasons.
 
@@ -1083,6 +1091,41 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 - **As of.** A past date is rebuilt from all events by their own dates, also those entered later.
 - **Groups.** The program's picks that were bet, own choices, and the program's picks that were skipped, on paper at the stored odds. A pick is not skipped when any coupon has it, at whatever line. Singles and doubles stay apart. A group gets a verdict only at 100, 200, 300… settled coupons, against 99% of what luck would give at the same stakes and real odds. Luck means that each bet wins with its start, as the coupon form computes it: 0.5, or less at odds above the usual ones. The result is shown with and without coupons added later, because one remembers winners more easily.
 - **End of the season.** 4,000 simulated runs at the pace, stakes and odds of the last four weeks, with a fixed seed. Every bet, also of an open coupon, wins with the same start; the middle 90% is shown.
+
+### What a bet costs
+
+On average a bet brings (1 − q) × (p × payout − stake). p is the real chance that the page uses, and q is the chance that the points equal a whole line, which brings the stake back: the same value of a point as above, for singles only. The payout is after tax. Example: 20 PLN that pay 33.44 at one half give 0.5 × 33.44 − 20 = −3.28 PLN.
+
+**Cost and luck** in the portfolio split the profit of the total and Q1 coupons that were won or lost in the chosen time. *Expected cost* is the sum of these averages, *luck* is the profit less that sum. From v5.11.0 a coupon keeps the chance that stood on the form when it was saved. One without it takes the start of its bets: one half, and less at odds above the usual ones. A plain one half would call odds of 3.00 a gift. The page says how many coupons that are. Coupons of promotions, tests on the winner, player bets and arbitrage pairs are not in it. The start is one-sided: below the usual odds it stays at one half, although such a bet wins more often. At odds of 1.50 with tax it calls the cost about 34 PLN of every 100, where about 19 is realistic. The form and the portfolio say so. Luck is no skill: a selection that is really better than the chance used here would show as luck as well.
+
+### Promotions
+
+An offer is worked out as the average of its two ends, with r for what 1 PLN pays (the odds, × 0.88 with tax), p for the chance, S for the stake and q as above:
+
+| Offer | If the bet wins | If it loses | Example with its value |
+|---|---|---|---|
+| **Freebet** F | F × (r − 1), or F × r when the freebet itself is paid out | 0 | 50 PLN at 3.00, p = 32%: 0.32 × 100 = **32.00** |
+| **Higher odds** | S × (higher r − 1) | −S | 50 PLN at 2.50 instead of 2.00, p = 48%: 0.48 × 75 − 0.52 × 50 = **10.00** |
+| **Refund** R of a lost stake, in cash | S × (r − 1) | R − S | 50 PLN at 2.00, p = 48%, all back: 0.48 × 50 = **24.00** |
+| The same as a freebet | S × (r − 1) | R × the value of 1 PLN of a freebet on a bet like this one, less S | 24 − 0.52 × (50 − 24) = **10.48** |
+| **No tax** | S × (odds − 1) | −S | 50 PLN at 1.90, p = 50%: 22.50 − 25 = **−2.50**, so worth nothing |
+
+- **The chance** comes from Pinnacle's two odds of exactly this line, from a fetch at most 10 minutes old, without the margin in proportion. Else from both odds of a second bookmaker. Else one half, only when the odds are within 0.10 of the usual ones. Otherwise there is no value. Our model is never asked.
+- **A turnover** of n times the bonus, or the amount, costs n × that × the margin of an ordinary bet, which is 1 − 0.5 × the default odds × 0.88 with tax. It is taken from the bonus and never below zero, because nobody has to go on. For a refund as a freebet it is due only when that freebet wins. Three times 100 PLN at 5% takes 15 of them, so the first example is worth 0.32 × 85 = 27.20. A turnover often costs more in practice: with a time limit or minimum odds of its own one bets what one would not choose.
+- **Other odds** in the table keep the margin: twice the odds have half the chance.
+- **The other side covered.** The stake makes both ends equal: (win − lose) ÷ what 1 PLN pays on the other side, rounded to whole PLN. The smaller end is called sure only when every part is cash at once.
+- **A coupon of a promotion** has its own row. It is in no edge, rate, reading, comparison or luck. Its money is in the balance, and its own stake counts in the weekly limit. A freebet has no stake of mine.
+
+### My own view
+
+Written before the first view. A view is my side of a total, a Q1 line or the winner, my chance for it from 1% to 99%, and one of eight reasons. It changes no proposal, stake or forecast: no other part of the program reads it.
+
+- **What counts.** The last revision saved before tipoff, by the start that was known then and by the one known now, whichever is earlier. A later entry is refused. Games that were postponed or moved to another date do not count, and neither does a push. Whether the program's pick and grade were in sight on the page is stored, and once true stays true.
+- **The chance of the line** is stored with the view: Pinnacle's last fetch of exactly this line, else my two typed odds, both without the margin in proportion, else one half for a line of points. The winner without odds has none and is not compared.
+- **Scores.** The Brier score is the mean of (chance − 1 or 0)². Lower is better; one half every time gives 0.25. Mine and that of the line are computed on the same views.
+- **The reading.** No verdict below 100 views with a result and a chance of the line. Then at the first 100, 200, 300… by the time of the game: the mean difference, mine less the line's, with the [99% interval](#pre-registered-reading) of the closing-line readings (by NBA date and by 14-day blocks, the wider end counts, at least 20 dates and 3 blocks). Wholly below 0: my chances were better. Wholly above 0: worse. Otherwise no difference that luck cannot explain. The views of a reading are stored by name.
+- **Reasons** get counts and scores and never a verdict. With eight groups one of them always looks good by luck.
+- **The closing line** moved my way when it ended above my line for an over, below it for an under, or with a higher chance of my winner. This too is only a count.
 
 ### Limitations
 

@@ -218,13 +218,13 @@ def operation_dialog(operation: str) -> None:
         ensembles = {row["model_version"]: row.get("status") for row in registry
                      if str(row.get("model_version") or "").startswith("v40-ensemble-")
                      or row.get("model_version") in gated}
-        # An ensemble is offered only while its gate passed (Eligible); the operation checks it again.
+        # An ensemble is offered only while its gate passed, or as the first one; the operation checks it again.
         choices = [row["model_version"] for row in registry
                    if row.get("model_version") and not _active(row.get("is_active"))
-                   and (row.get("status") == "Eligible" if row["model_version"] in ensembles
+                   and (row.get("status") in app_inputs.ENSEMBLE_READY if row["model_version"] in ensembles
                         else row.get("status") != "Active ensemble")] + list(rollback)
         waiting = [f"{version} ({status})" for version, status in ensembles.items()
-                   if status not in ("Active ensemble", "Eligible") and operation == "model"
+                   if status not in ("Active ensemble", *app_inputs.ENSEMBLE_READY) and operation == "model"
                    and version in gated]
         live = [version for version, status in ensembles.items() if status == "Active ensemble"]
         st.caption(f"Active now: {', '.join(active) or 'none recorded'}."
@@ -257,6 +257,10 @@ def operation_dialog(operation: str) -> None:
             if gate and gate[0].get("verdict") == "Pass":
                 st.caption("The gate passed. Activation makes this Candidate the Active ensemble for future "
                            "forecasts; it needs a Q1 model fitted on its base (16 Fit Q1 Model).")
+            elif ensembles[model] == "First ensemble":
+                st.info("No ensemble was ever active here, so there is nothing to compare this one with and no gate runs. "
+                        "It becomes the Active ensemble when you confirm. It needs a Q1 model fitted on its base first "
+                        "(16 Fit Q1 Model). Every later ensemble has to pass the gate.")
             else:
                 st.info("Only a Candidate whose gate passed can be activated; the operation refuses any other "
                         "ensemble.")

@@ -91,7 +91,7 @@ navigation = st.navigation({
               "Tonight's proposal, the coupons you really placed and your balance."),
         _page("journal", "Journal", ":material/menu_book:", "Every issued forecast and its result."),
         _page("evaluation", "Evaluation", ":material/analytics:",
-              "Settled lines, closing line value, calibration, model comparison and the historical replay."),
+              "Settled lines, closing line value, calibration, model comparison, your own views and the historical replay."),
         _page("models", "Models", ":material/model_training:", "The model registry and the promotion gates."),
         _page("teams", "Teams", ":material/groups:", "Elo ratings by date."),
         _page("season", "Season in View", ":material/calendar_month:",
@@ -102,6 +102,8 @@ navigation = st.navigation({
     "Enter": [
         _page("inputs", "Inputs", ":material/edit_note:",
               "Total lines, missing-core flags and Q1 lines for today and tomorrow."),
+        _page("my_view", "My view", ":material/psychology:",
+              "What you think of a game before it starts, also when you do not bet."),
         _page("results", "Results", ":material/scoreboard:", "Manual final scores and open result conflicts."),
         _page("settings", "Settings", ":material/tune:", "Training, pricing and Q1 gate settings."),
     ],

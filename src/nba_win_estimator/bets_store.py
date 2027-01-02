@@ -26,7 +26,8 @@ TIMEOUT = 10.0  # Seconds to wait for a save of another tab or for a backup.
 
 COUPON, RESULT, MONEY, BALANCE = "coupon", "result", "money", "balance"
 LINE, CHECK, PROPOSAL, READING, SETTING = "line", "check", "proposal", "reading", "setting"
-KINDS = (COUPON, RESULT, MONEY, BALANCE, LINE, CHECK, PROPOSAL, READING, SETTING)
+VIEW = "view"  # My own view of a game before tipoff. Versions before v5.11.0 never look at this kind.
+KINDS = (COUPON, RESULT, MONEY, BALANCE, LINE, CHECK, PROPOSAL, READING, SETTING, VIEW)
 ACCOUNT = (COUPON, RESULT, MONEY, BALANCE)  # What the balance is computed from.
 
 _SCHEMA = """

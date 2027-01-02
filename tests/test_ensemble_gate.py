@@ -676,7 +676,7 @@ def test_two_q1_fits_of_one_run_have_an_unambiguous_order(tmp_path, monkeypatch)
     monkeypatch.setattr(v40_model, "advanced_ready", lambda row: True)
     monkeypatch.setattr(model_registry, "active_ensemble", lambda *args, **kwargs: active)
     monkeypatch.setattr(model_registry, "gate_candidate", lambda *args, **kwargs: (
-        candidate, SimpleNamespace(state="Eligible")))
+        candidate, SimpleNamespace(state="Eligible", can_activate=True)))
     monkeypatch.setattr(model_registry, "load_models", lambda *args, **kwargs: SimpleNamespace(champion=SimpleNamespace(
         model_version="v3", parameters_sha256="3" * 64, training_cutoff=date(2022, 4, 10))))
     monkeypatch.setattr(q1_operational, "_champion_points", lambda *args: np.zeros((1, 2)))
@@ -841,3 +841,84 @@ def test_an_unreadable_q1_rule_marks_no_b0_in_force(registry, monkeypatch):
     monkeypatch.setattr(model_registry, "_q1_rule", unreadable)
     statuses = [row["status"] for row in model_registry.q1_registry_rows(registry.path)]
     assert "Q1 Champion" not in statuses
+
+
+# --- The first ensemble of an installation (v5.11.0) ---------------------------------------------------------------
+
+
+@pytest.fixture
+def new_registry(registry):
+    """The same helpers on a registry in which no ensemble was registered yet."""
+    path = registry.path / "models/v32/registry.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["ensembles"] = {}
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return registry
+
+
+def test_the_first_ensemble_of_an_installation_becomes_active_after_a_confirmation(new_registry):
+    registry = new_registry
+    registry.add(FIRST, NOW)
+    moment = NOW + timedelta(hours=1)
+    roles = ensemble_roles(registry.path, DAY, as_of=moment)
+    assert (roles.active, roles.candidate, roles.state) == (None, FIRST, "First ensemble")
+    assert roles.journals_candidate and roles.can_activate
+    with pytest.raises(ValueError, match="explicit confirmation"):
+        activate_ensemble(registry.path, FIRST, DAY, approved=False, reason="r", as_of=moment)
+    with pytest.raises(ValueError, match="Fit Q1 Model"):
+        activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="r", as_of=moment)
+    registry.bases[FIRST] = ["q1"]
+    row = activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="The first one", as_of=moment)
+    assert row["evidence"]["exception"] == "first-ensemble-v1" and row["evidence"]["games"] == 0
+    after = ensemble_roles(registry.path, DAY, as_of=moment + timedelta(seconds=1))
+    assert (after.active, after.candidate, after.q1_by_base) == (FIRST, None, True)
+    # It had no gate, so the one verdict of the season is still there, and the next ensemble has to pass the gate.
+    assert model_registry.season_candidates(registry.path, 2027, as_of=moment + timedelta(days=1)) == []
+    registry.add(SECOND, moment + timedelta(days=1))
+    later = moment + timedelta(days=2)
+    registry.bases[SECOND] = ["q1"]
+    assert ensemble_roles(registry.path, DAY, as_of=later).state == "Counting"
+    with pytest.raises(ValueError, match="Counting"):
+        activate_ensemble(registry.path, SECOND, DAY, approved=True, reason="r", as_of=later)
+
+
+def test_the_exception_never_returns_after_a_rollback(new_registry):
+    registry = new_registry
+    registry.add(FIRST, NOW)
+    registry.bases.update({FIRST: ["q1"], SECOND: ["q1"]})
+    activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="r", as_of=NOW + timedelta(hours=1))
+    assert rollback_active_ensemble(registry.path, DAY, approved=True, reason="r", as_of=NOW + timedelta(hours=2)) is None
+    registry.add(SECOND, NOW + timedelta(hours=3))
+    roles = ensemble_roles(registry.path, DAY, as_of=NOW + timedelta(hours=4))
+    assert (roles.active, roles.state) == (None, "Counting")
+    with pytest.raises(ValueError, match="Counting"):
+        activate_ensemble(registry.path, SECOND, DAY, approved=True, reason="r", as_of=NOW + timedelta(hours=4))
+
+
+def test_the_exception_never_applies_beside_an_earlier_ensemble(registry):
+    registry.add(FIRST, NOW)
+    registry.bases[FIRST] = ["q1"]
+    # Also not when the earlier one was rolled back: it was Active once.
+    rollback_active_ensemble(registry.path, DAY, approved=True, reason="r", as_of=NOW + timedelta(hours=1))
+    roles = ensemble_roles(registry.path, DAY, as_of=NOW + timedelta(hours=2))
+    assert (roles.active, roles.state) == (None, "Counting")
+    with pytest.raises(ValueError, match="Counting"):
+        activate_ensemble(registry.path, FIRST, DAY, approved=True, reason="r", as_of=NOW + timedelta(hours=2))
+    path = registry.path / "models/v32/registry.json"
+    manifest = json.loads(path.read_bytes())
+    manifest["ensemble_decisions"] = [{
+        "action": "activate", "previous_version": None, "model_version": FIRST, "reason": "r",
+        "decided_at_utc": utc_text(NOW + timedelta(hours=3)), "evidence": dict(model_registry.FIRST_EVIDENCE)}]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="another one was Active"):
+        ensemble_roles(registry.path, DAY, as_of=NOW + timedelta(hours=4))
+
+
+def test_operation_8_offers_the_first_ensemble(tmp_path):
+    output = tmp_path / CURRENT_OUTPUT
+    output.mkdir(parents=True)
+    write_csv(output / "model_registry.csv", REGISTRY_COLUMNS,
+              [{"model_version": FIRST, "status": "First ensemble", "is_active": 0}])
+    request = {"operation": "model", "values": {"model_id": FIRST, "reason": "The first one"}, "confirmation": "CONFIRM"}
+    assert request_errors(tmp_path, request) == []
+    assert request_errors(tmp_path, {**request, "confirmation": "yes"}) == ["Type CONFIRM to confirm"]

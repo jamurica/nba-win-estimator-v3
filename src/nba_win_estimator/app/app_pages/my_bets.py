@@ -4,10 +4,10 @@ The page only draws and saves what I type. Every number and every rule is in the
 and proposal of nba_win_estimator.app; what I save goes to data/bets/bets.sqlite3 and nowhere else.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from datetime import date, datetime, time
-from math import ceil, floor
+from datetime import date, datetime, time, timedelta
+from math import ceil, floor, prod
 from uuid import uuid4
 
 import altair as alt
@@ -32,6 +32,8 @@ from nba_win_estimator.app import (
     notes,
     pinnacle,
     portfolio,
+    promo_rows,
+    promotion_tab,
     proposal,
     real_chance,
     runs,
@@ -48,6 +50,7 @@ from nba_win_estimator.app.coupons import (
     PLAYER_NAME,
     PLAYERS,
     POSTPONED,
+    PROMO,
     TEST,
     WINNER_NAME,
     WINNER_SIDES,
@@ -62,9 +65,10 @@ from nba_win_estimator.bets_store import BetsError, Change
 from nba_win_estimator.closing_lines import MIN_DATES, READ_BLOCKS
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.market_values import WINNER
+from nba_win_estimator.promotions import BOOST, CASH, FREEBET, NO_TAX, REFUND
 from nba_win_estimator.v40_daily_view import WARSAW
 
-TONIGHT, ADD, PORTFOLIO, COUPONS, PAIRS = "Tonight", "Add a coupon", "Portfolio", "My coupons", "Arbitrage"
+TONIGHT, ADD, PORTFOLIO, COUPONS, PAIRS, PROMOTIONS = "Tonight", "Add a coupon", "Portfolio", "My coupons", "Arbitrage", "Promotions"
 OPEN_TAB, KEPT_TAB, FORM, NOTICE = "bets_tab", "bets_open_tab", "bets_form", "bets_notice"
 KEEP = {"persist_state": "session"}  # A half-typed coupon survives a look at another tab or page.
 DARK = st.context.theme.type == "dark"
@@ -78,7 +82,9 @@ TABLE_ROWS, TABLE_HEIGHT = 8, 560
 SINGLE, DOUBLE = "Single", "Double"
 SIDES = {"OVER": "Over", "UNDER": "Under"}
 AUTOMATIC = "Automatic"
-CHOSEN_BY = {TEST: WINNER_NAME, PLAYERS: "Player bet", PAIR: "Arbitrage pair"}  # Else who chose it.
+LOW_BY = 0.10  # Odds this much below the usual ones are no longer those of two equal sides.
+LOW_ODDS = " Rather less: at odds this low your side wins more often than the one half that the page takes."
+CHOSEN_BY = {TEST: WINNER_NAME, PLAYERS: "Player bet", PAIR: "Arbitrage pair", PROMO: "Promotion"}  # Else who chose it.
 RESULTS = (AUTOMATIC, WON, LOST, REFUNDED, coupons.OTHER)
 TAX_TEXT = "Copy the amount from the coupon, stake included. Tax is then already counted, whichever bookmaker you use."
 UNSEEN = "This changes a balance that you confirmed, in a way you have not seen yet. Look at the change on the page, then save again."
@@ -162,7 +168,19 @@ def _line_key(number: int, fixture_id: str, market: str) -> str:
 def _fill(coupon: Coupon) -> None:
     """Open the form with a saved coupon, to correct it."""
     _new_form()["coupon"] = coupon.key
-    _set_legs(coupon.legs, coupon.stake, coupon.payout)
+    _set_legs(coupon.legs, coupon.stake or coupon.promo["amount"], coupon.payout)
+    if coupon.promo:
+        _set_promo({**coupon.promo, "refund": None} if coupon.promo.get("refund") == coupon.stake else coupon.promo)
+
+
+def _set_promo(promo: Mapping) -> None:
+    """Mark the open form as a promotion of this kind."""
+    st.session_state[_key("promo")] = True
+    st.session_state[_key("promo_kind")] = promo["kind"]
+    if promo["kind"] == REFUND:
+        if promo["refund"] is not None:  # Empty: the whole stake, also after the stake is corrected.
+            st.session_state[_key("refund")] = promo["refund"] / 100
+        st.session_state[_key("refund_as")] = promo["refund_as"]
 
 
 def _set_legs(legs: Sequence[Leg], stake: int | None = None, payout: int | None = None) -> None:
@@ -275,7 +293,8 @@ if notice := st.session_state.pop(NOTICE, None):
     st.success(notice, icon=":material/check_circle:")
 if OPEN_TAB not in st.session_state:  # Streamlit forgets the open tab on a visit to another page.
     st.session_state[OPEN_TAB] = st.session_state.get(KEPT_TAB, TONIGHT)
-tonight_tab, add_tab, portfolio_tab, coupons_tab, pairs_tab = st.tabs([TONIGHT, ADD, PORTFOLIO, COUPONS, PAIRS], key=OPEN_TAB, on_change="rerun")
+tonight_tab, add_tab, portfolio_tab, coupons_tab, pairs_tab, promotions_tab = st.tabs(
+    [TONIGHT, ADD, PORTFOLIO, COUPONS, PAIRS, PROMOTIONS], key=OPEN_TAB, on_change="rerun")
 st.session_state[KEPT_TAB] = st.session_state[OPEN_TAB]
 
 
@@ -367,11 +386,36 @@ def _better_text(line: summary.Line, side: str, shown: proposal.Evening) -> str:
             f"your line{tax}.")
 
 
+def _cost_text(average: float, legs: Sequence[Leg], *, fun: bool = False) -> str:
+    """What the bet costs on average, beside its stake. ``average`` is in grosz, below 0 for a cost."""
+    amount = _plain(abs(round(average)))
+    if round(average) == 0:
+        text = "On average this bet costs you nothing and brings you nothing."
+    elif average < 0:
+        text = f"On average this bet costs you about **{amount}**{', at a 50% chance' if fun else ''}."
+    else:
+        text = f"On average this bet brings you about **{amount}**."
+    return text + (" On a whole line a push brings the stake back, and that is counted." if _push(legs) else "")
+
+
+def _below_usual(legs: Sequence[Leg], real: float) -> bool:
+    """Whether the coupon pays clearly less than two equal sides would, also with the tax taken. The page still starts at one
+    half then. The payout does not say whether a tax is in it, so without one only lower odds are called low."""
+    usual = prod(proposal.usual_odds(leg, usual_lines, default_odds) for leg in legs)
+    return real / proposal.KEEPS[proposal.TAX_12] < usual - LOW_BY
+
+
+def _push(legs: Sequence[Leg]) -> float:
+    return portfolio.push_chance(legs, {market: values[group].d for market, group in real_chance.GROUP.items()})
+
+
 def _bet_card(bet: proposal.Bet, number: int, shown: proposal.Evening) -> None:
     with st.container(border=True, height="stretch"):
         kind = "Double" if len(bet.picks) > 1 else "Single"
         st.markdown(f"**{kind}{', for fun' if bet.fun else ''}** · stake")
         st.markdown(f"### {_plain(bet.stake)}")
+        legs = [pick.leg(coupons.OWN) for pick in bet.picks]
+        st.markdown(_cost_text(portfolio.average(bet.chance, bet.stake, bet.payout, _push(legs)), legs, fun=bet.fun))
         for pick in bet.picks:
             where = f", at {pick.chance.book}" if pick.chance.book else ""
             st.markdown(f"**{_whole(pick.text)}**  \n{_whole(pick.line.game)}{where}, grade {pick.line.grade}")
@@ -382,8 +426,7 @@ def _bet_card(bet: proposal.Bet, number: int, shown: proposal.Evening) -> None:
         if text := _old(proposal.seen_at(shown, bet.picks)):
             st.warning(text, icon=":material/schedule:")
         lowest = "" if bet.fun else f"  \nSkip it below real odds of **{bet.lowest_odds:.2f}**"
-        average = f"Average {'gain' if bet.gain >= 0 else 'cost'}: **{_plain(abs(round(bet.gain)))}**"
-        st.markdown(f"Pays if it wins: **{_plain(bet.payout)}**{lowest}  \n{average}{' at a 50% chance' if bet.fun else ''}")
+        st.markdown(f"Pays if it wins: **{_plain(bet.payout)}**{lowest}")
         st.button("I placed this coupon", key=f"bets_place_{number}", on_click=_fill_bet, args=(bet.body, bet.fun), width="stretch",
                   type="secondary" if bet.fun else "primary", icon=":material/receipt_long:")
 
@@ -900,14 +943,48 @@ def _placed_fields(day: date, legs: Sequence[Leg], saved: Coupon | None) -> tupl
     return datetime.combine(placed_day, clock, WARSAW), False
 
 
-def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout: float | None, shown: proposal.Evening,
-                     editing: Settled | None) -> None:
+def _promo_fields(stake: float | None) -> dict:
+    """Whether the coupon uses an offer of the bookmaker, and how a loss ends then."""
+    if not st.toggle("It is a promotion", key=_key("promo"), help="A freebet, higher odds, a refund or play without tax. It gets a row "
+                     "of its own in the portfolio. The tab Promotions says what an offer is worth.", **KEEP):
+        return {}
+    kind = st.selectbox("Kind of promotion", list(promo_rows.MARKED), index=None, placeholder="Choose the kind", format_func=promo_rows.MARKED.get,
+                        key=_key("promo_kind"), **KEEP) or ""
+    if kind != REFUND:
+        if kind == FREEBET:
+            st.caption("Type the freebet and what the bookmaker pays when it wins, usually without the freebet itself. The coupon costs you nothing.")
+        return {"kind": kind}
+    left, right = st.columns(2)
+    with left:
+        refund = st.number_input(f"Comes back after a loss, {CURRENCY}", value=None, min_value=0.0, step=1.0, format="%.2f", key=_key("refund"),
+                                 placeholder="The whole stake", **KEEP)
+    with right:
+        way = st.segmented_control("It comes back as", [CASH, FREEBET], format_func=promotion_tab.REFUNDS.get, default=FREEBET,
+                                   key=_key("refund_as"), **KEEP) or FREEBET
+    if way == FREEBET:
+        st.caption("A freebet that comes back is no money yet. Add it as a coupon of its own when you use it.")
+    return {"kind": kind, "refund": coupons.grosz(stake if refund is None else refund), "refund_as": way}
+
+
+def _chance(legs: Sequence[Leg], missing: int, paid: int | None, pays: int | None, shown: proposal.Evening) -> float | None:
+    """The real chance of the coupon in the form; None while a game is missing, or for a bet on the winner or a player."""
+    ready = bool(paid and pays and pays > paid > 0)
+    return proposal.coupon_chance(legs, shown, values, usual_lines, default_odds, pays / paid if ready else None) if legs and not missing else None
+
+
+def _before_you_save(legs: list[Leg], chance: float | None, stake: float | None, payout: float | None, editing: Settled | None,
+                     promo: Mapping) -> None:
     with st.container(border=True):
         st.markdown("**Before you save**")
         paid, pays = coupons.grosz(stake), coupons.grosz(payout)
+        if promo.get("kind") == FREEBET:
+            st.markdown("A freebet costs you nothing, so there are no odds to beat. What it is worth stands on the tab Promotions.")
+            return
+        if promo.get("kind") in (BOOST, NO_TAX):
+            st.markdown("The payout already holds the offer, so it says nothing about the chance. What the offer is worth stands on the tab "
+                        "Promotions, from the normal odds.")
+            return
         ready = bool(paid and pays and pays > paid > 0)
-        chance = proposal.coupon_chance(legs, shown, values, usual_lines, default_odds, pays / paid if ready else None)\
-            if legs and not missing else None
         st.metric("Real odds", f"{pays / paid:.2f}" if ready else "–", help="The payout divided by the stake.")
         st.metric("It must win at least", summary.percent(paid / pays) if ready else "–",
                   help="Below this share of wins such coupons lose money.")
@@ -918,10 +995,8 @@ def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout:
         if chance:
             st.metric("Lowest real odds worth taking", f"{real_chance.lowest_odds(chance):.2f}",
                       help="Compare it with the real odds above: below it the coupon loses money on average.")
-        if ready and chance is not None:
-            average = chance * pays - paid
-            st.markdown(f"At this chance such a coupon {'costs' if average < 0 else 'gives'} **{_plain(abs(round(average)))}** on "
-                        "average.")
+        if promo:
+            st.caption("The chance and the odds are those of the bet alone. What the offer adds stands on the tab Promotions.")
         if paid and shown_week:
             before = editing.coupon.stake if editing and shown_week.week[0] <= editing.coupon.night <= shown_week.week[1] else 0
             used = shown_week.week_used - before + paid
@@ -929,6 +1004,16 @@ def _before_you_save(legs: list[Leg], missing: int, stake: float | None, payout:
             if shown_week.capital is not None and used > limit:
                 st.warning(f"With it this NBA week has {_plain(used)} staked, above your limit of {_plain(limit)}.",
                            icon=":material/speed:")
+
+
+def _stored_chance(made: Coupon, chance: float | None, before: Coupon | None) -> float | None:
+    """The chance that is saved with a coupon on game lines. A correction of anything but the bet or its odds keeps the first one."""
+    if made.kind != LINES:
+        return None
+    if before is not None and not before.promo and [(leg.bet, leg.line) for leg in before.legs] == [(leg.bet, leg.line) for leg in made.legs] \
+            and (before.stake, before.payout) == (made.stake, made.payout):
+        return before.chance
+    return chance
 
 
 if add_tab.open:
@@ -973,26 +1058,34 @@ if add_tab.open:
                 if proposed := form.get("proposed"):
                     lowest = "" if proposed["lowest_odds"] is None else f", at real odds of {proposed['lowest_odds']:.2f} or more"
                     st.caption(f"Proposed stake: {_plain(proposed['stake'])}{lowest}. Copy the stake and the payout from the bookmaker.")
+                cost_line = st.empty()  # Written when the chance is known.
                 st.caption(TAX_TEXT)
+                promo = _promo_fields(stake)
                 placed_at, estimated = _placed_fields(day, chosen, editing.coupon if editing else None)
             legs = chosen
             missing = (2 if shape == DOUBLE else 1) - len(legs)
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
             evening = _evening()
+            paid, pays = coupons.grosz(stake), coupons.grosz(payout)
+            chance = None if promo.get("kind") in (FREEBET, BOOST, NO_TAX) else _chance(legs, missing, paid, pays, evening)
+            if chance is not None and not promo and paid and pays and pays > paid:
+                cost_line.markdown(_cost_text(portfolio.average(chance, paid, pays, _push(legs)), legs)
+                                   + (LOW_ODDS if _below_usual(legs, pays / paid) else ""))
             with aside:
-                _before_you_save(legs, missing, stake, payout, evening, editing)
+                _before_you_save(legs, chance, stake, payout, editing, promo)
             with fields:
                 made, errors = None, []
                 try:
                     made = coupons.make_coupon(form["coupon"] or form["token"], legs, stake, payout, placed_at,
-                                               estimated=estimated, scores=scores, now=now, saved=kept)
+                                               estimated=estimated, scores=scores, now=now, saved=kept, promo=promo)
                 except CouponError as error:
                     errors = error.errors
                 if missing:
                     made, errors = None, ["Choose a game for every bet", *(text for text in errors if "one bet, or two" not in text)]
                 to_save, guard, sure = [], {}, True
                 if made:
-                    made = replace(made, pair=editing.coupon.pair) if editing else made
+                    made = replace(made, pair=editing.coupon.pair if editing and not promo else {},
+                                   chance=_stored_chance(made, chance, editing.coupon if editing else None))
                     # The Demo stores nothing, so there the proposal on the tab Tonight counts as stored.
                     made, why = proposal.with_origin(made, [*entries, *proposal.as_stored(evening, now)] if current.demo else entries)
                     st.caption(why)
@@ -1157,7 +1250,29 @@ def _kinds_table(kinds: list[portfolio.Kind]) -> None:
         "Settled": str(kind.settled), "Staked": _whole(_plain(kind.staked)), "Profit": _coloured(kind.profit),
     } for kind in kinds]), hide_index=True, border="horizontal", alt="The profit of each kind of bet")
     st.caption(f"One balance and one profit for all of them. Won, needed, the profit per 100 {CURRENCY} and the biggest drop above count "
-               "only total and Q1 bets. A double with a player bet stands with the player bets.")
+               "only total and Q1 bets. A double with a player bet stands with the player bets, and a freebet has no stake of yours.")
+
+
+def _cost_box(shown: portfolio.Picture, starts: Mapping[str, float]) -> None:
+    """The profit of a chosen time, of which expected cost and of which luck."""
+    day = shown.day
+    times = {"This week": shown.week[0], "Last 30 days": day - timedelta(days=29), "All": None}
+    with st.container(border=True):
+        st.markdown("**Cost and luck**")
+        chosen = st.segmented_control("Time", list(times), default="All", key="bets_cost_time", label_visibility="collapsed", **KEEP) or "All"
+        found = portfolio.cost(shown.coupons, starts, times[chosen])
+        if not found.coupons:
+            st.caption("No total or Q1 coupon was won or lost in this time.")
+            return
+        columns = st.columns(3)
+        columns[0].metric("Profit of these coupons", _money(found.profit))
+        columns[1].metric("Of which expected cost" if found.expected <= 0 else "Of which expected gain", _money(round(found.expected)))
+        columns[2].metric("Of which luck", _money(found.profit - round(found.expected)))
+        st.markdown("The expected cost is what these coupons would bring on average at their real chances, and luck is everything above or below it.")
+        st.caption(f"{summary.plural(found.coupons, 'total and Q1 coupon')}, won or lost." + (
+            f" {found.without} of them {'has' if found.without == 1 else 'have'} no stored chance, from before v5.11.0 or typed without one: for "
+            f"{'it' if found.without == 1 else 'them'} one half counts for every bet, less at odds above your usual ones." if found.without else "")
+            + " At odds below your usual ones a bet wins more often than one half, so its cost is overstated here and the luck looks too good.")
 
 
 def _portfolio() -> None:
@@ -1209,6 +1324,8 @@ def _portfolio() -> None:
                    f"{summary.READ_EVERY}. Luck means a 50% chance for every bet, and less when the odds before tax are above "
                    "your usual ones, because the bookmaker then gives your side less. Refunds are in no rate. People remember winners more easily, so the table also shows the "
                    "profit without the coupons added later.")
+        if portfolio.proven(shown.coupons):
+            _cost_box(shown, starts)
     if not past:
         _outdated_box()
         left, right = st.columns(2)
@@ -1267,11 +1384,21 @@ def _result_text(one: Settled) -> str:
     return text
 
 
+def _chosen_by(coupon: Coupon) -> str:
+    if coupon.promo:
+        return f"Promotion: {promo_rows.MARKED[coupon.promo['kind']].lower()}"
+    return CHOSEN_BY.get(coupon.kind) or coupons.ORIGINS[coupon.origin]
+
+
+def _stake_text(coupon: Coupon) -> str:
+    return _whole(f"freebet {_plain(coupon.promo['amount'])}" if coupon.free else _plain(coupon.stake))
+
+
 def _coupon_table(rows: list[Settled]) -> None:
     st.table(pd.DataFrame([{
         "Date": one.coupon.night.isoformat().replace("-", "\u2011"),
         "Coupon": "  \n".join(f"{_whole(leg.game)}, {_whole(leg.pick)}" for leg in one.coupon.legs),
-        "Chosen by": CHOSEN_BY.get(one.coupon.kind) or coupons.ORIGINS[one.coupon.origin], "Stake": _whole(_plain(one.coupon.stake)),
+        "Chosen by": _chosen_by(one.coupon), "Stake": _stake_text(one.coupon),
         "Real odds": f"{one.coupon.odds:.2f}", "Result": _result_text(one),
         "Profit": _coloured(one.profit) if one.done else "–", "Marks": ", ".join(one.coupon.marks),
     } for one in rows]), hide_index=True, border="horizontal", alt="Your coupons, newest first",
@@ -1304,7 +1431,11 @@ def _change_coupon(one: Settled) -> None:
             st.markdown(f"- {_leg_text(leg, result)}")
         estimate = " (estimated)" if coupon.estimated else ""
         st.caption(f"Placed {_when(coupon.placed_at)}{estimate}, entered {_when(coupon.entered_at)}, Poland time. Stake "
-                   f"{_plain(coupon.stake)}, pays {_plain(coupon.payout)}.")
+                   f"{_stake_text(coupon)}, pays {_plain(coupon.payout)}.")
+        if coupon.promo.get("kind") == REFUND:
+            back = _plain(coupon.promo["refund"])
+            st.caption(f"After a loss {back} comes back in cash, and that is counted." if coupon.comes_back else
+                       f"After a loss a freebet of {back} comes back. It is a coupon of its own when you use it.")
         if coupon.pair:
             _pair_box(coupon)
         if one.result.by_hand:
@@ -1365,7 +1496,7 @@ if coupons_tab.open:
             _coupon_table(mine)
             st.caption("Results come from the final and first-quarter scores the program already has. Change one by hand when the "
                        "bookmaker settled it differently, for example after a postponed game.")
-            names = {one.coupon.key: f"{summary.day_text(one.coupon.night)}: {one.coupon.text}, {_plain(one.coupon.stake)}" for one in mine}
+            names = {one.coupon.key: f"{summary.day_text(one.coupon.night)}: {one.coupon.text}, {_stake_text(one.coupon)}" for one in mine}
             chosen = st.selectbox("Look at a coupon or change it", list(names), index=None, format_func=names.get, key="bets_chosen",
                                   placeholder="Choose a coupon", **KEEP)
             if found := next((one for one in mine if one.coupon.key == chosen), None):
@@ -1545,3 +1676,21 @@ def _pair_save(found: arbitrage.Result, prices: Sequence[arbitrage.Price], marke
 if pairs_tab.open:
     with pairs_tab:
         _pair_tab()
+
+
+# --- Promotions ------------------------------------------------------------------------------------------------
+
+
+def _fill_promo(leg: Leg | None, promo: Mapping) -> None:
+    """Open the form for a coupon of an offer. The amounts are copied from the bookmaker."""
+    _new_form()
+    _set_legs([leg] if leg else [])
+    _set_promo(promo)
+
+
+if promotions_tab.open:
+    with promotions_tab:
+        promotion_tab.draw(promotion_tab.Around(
+            {game.fixture_id: game for game in scores.games(today) if game.tipoff and game.tipoff > now and not scores.fixtures[game.fixture_id].off(
+                today.isoformat())}, today.isoformat(), offers, default_odds, values, now, proposal.read_choices(entries, today).tax == proposal.TAX_12),
+            _fill_promo, lambda leg: _fill_promo(leg, {"kind": coupons.COVER}))

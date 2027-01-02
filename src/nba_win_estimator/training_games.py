@@ -132,7 +132,9 @@ def training_check(data_dir: Path, found: LearningGames, *, now: datetime | None
             "training replaces it for good and the count starts again at zero"), technical=True)
     roles = ensemble_roles(data_dir, today, as_of=moment)
     if roles.journals_candidate:
-        kept = "is still counting" if roles.state == "Counting" else "passed its gate and can still be activated"
+        kept = "is still counting" if roles.state == "Counting" else (
+            "passed its gate and can still be activated" if roles.state == "Eligible" else
+            "can be activated as the first ensemble")
         return TrainingCheck(span, replaces=(
             f"{roles.candidate}, the Candidate of an earlier season, {kept}. A new training replaces it for good and the "
             "count starts at zero"))

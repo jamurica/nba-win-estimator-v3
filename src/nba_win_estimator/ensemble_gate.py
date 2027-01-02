@@ -268,6 +268,7 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
     this update issued no forecasts: the reason of the last one that did stays.
     """
     from .model_registry import (
+        FIRST_ENSEMBLE,
         NO_LONGER_VALID,
         PASS_NO_LONGER_VALID,
         ensemble_roles,
@@ -297,9 +298,11 @@ def gate_step(data_dir: Path, output: Path, snapshot: LedgerSnapshot, day: date,
                 row.update(state="Eligible" if verdict["passed"] else "Failed")
                 status["ensemble_gate_verdict"] = "Pass" if verdict["passed"] else "Fail"
         elif verdict is None:
-            row.update(reasons="No Active ensemble to compare with")
+            row.update(reasons="No ensemble was ever Active, so there is nothing to compare this one with. 16 Fit Q1 Model "
+                               "and then 8 Change Active Model make it the first one" if roles.state == FIRST_ENSEMBLE
+                       else "No Active ensemble to compare with")
         if verdict is None:
-            row.update(verdict=TOO_EARLY)
+            row.update(verdict="No gate" if roles.state == FIRST_ENSEMBLE else TOO_EARLY)
             if problem is None and roles.active is not None:
                 problem = _last_problem(output / GATE_FILE, roles.active, roles.candidate)
             if problem:

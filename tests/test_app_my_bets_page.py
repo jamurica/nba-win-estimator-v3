@@ -105,14 +105,14 @@ def test_high_odds_alone_never_make_a_coupon_look_profitable(page):
 
     assert chance() == "–"
     fill(app, [(2, "OVER", 224.5)], 10, 18.50)
-    assert chance() == "50.0%" and "such a coupon costs" in texts(app)
+    assert chance() == "50.0%" and "On average this bet costs you about" in texts(app)
     for payout, shown in ((19.50, "47.4%"), (21, "44.0%"), (40, "23.1%")):
         widget(app, "number_input", "_payout").set_value(payout)
         fine(app.run())
-        assert chance() == shown and "such a coupon costs" in texts(app) and "such a coupon gives" not in texts(app)
+        assert chance() == shown and "On average this bet costs you about" in texts(app) and "brings you" not in texts(app)
     widget(app, "button_group", "_shape").set_value("Double")
     fine(app.run())
-    assert chance() == "–" and "such a coupon" not in texts(app)  # The second bet is still missing.
+    assert chance() == "–" and "On average this bet" not in texts(app)  # The second bet is still missing.
 
 
 def test_a_coupon_for_tonight_is_typed_checked_and_saved_once(page):

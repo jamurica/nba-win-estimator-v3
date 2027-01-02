@@ -2,6 +2,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
+from nba_win_estimator import model_registry
 from nba_win_estimator.current_model import FrozenV3Model
 from nba_win_estimator.data import Game
 from nba_win_estimator.features import Fixture, build_fixture_features
@@ -138,6 +139,17 @@ def test_activation_requires_user_approval_and_paired_evidence_and_supports_roll
     restored = rollback_model(tmp_path, approved=True, reason="Synthetic rollback", as_of=now + timedelta(seconds=1))
     assert restored["model_version"] == "v3"
     assert load_models(tmp_path, benchmark).champion is benchmark
+    # A second rollback never brings the removed model back: there is nothing before the first activation.
+    with pytest.raises(ValueError, match="No previous approved champion"):
+        rollback_model(tmp_path, approved=True, reason="Once more", as_of=now + timedelta(seconds=2))
+    assert load_models(tmp_path, benchmark).champion is benchmark
+
+
+def test_a_second_rollback_of_the_champion_goes_one_activation_further_back():
+    rows = [{"action": action, "previous_champion": before, "model_version": after} for action, before, after in (
+        ("activate", "v3", "A"), ("activate", "A", "B"), ("rollback", "B", "A"))]
+    assert model_registry._before_activation(rows[:2], start="v3") == "A"
+    assert model_registry._before_activation(rows, start="v3") == "v3"
 
 
 def test_rejected_candidate_is_kept_for_audit_and_removed_from_shadow_selection(tmp_path, candidate):

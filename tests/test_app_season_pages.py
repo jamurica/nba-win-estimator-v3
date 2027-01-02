@@ -67,10 +67,18 @@ def _table(app: AppTest, column: str):
 def test_the_season_page_names_what_is_not_in_it_and_never_shows_zero(demo):
     app = _open("season")
     texts = _texts(app)
-    assert "Injuries are not in it" in texts and "too narrow" in texts
-    assert season_rows.WHY_SIMPLE.strip() in texts and "Simplified" in texts
+    assert "Nobody checks who is injured" in texts and "in 2025-26 only 78%" in texts and season_rows.STARS in texts
+    assert season_rows.WHY_MARKET.strip() in texts and "Simplified" in texts and "from the method" in texts
     cells = [str(cell) for item in app.table for row in item.value.to_dict("records") for cell in row.values()]
     assert "below 1%" in cells and not {"0%", "100%"} & set(cells)
+
+
+def test_a_day_without_handicaps_says_which_strength_it_used(demo):
+    app = _open("season")
+    chosen = app.selectbox(key="season_day")
+    texts = _texts(_fine(chosen.set_value(chosen.options[-1] if chosen.options[-1] in chosen.options else None).run()))
+    assert "share of games won alone" in texts and "at least 5 handicaps" in texts
+    assert "Injuries are not in it" in texts and "too narrow" in texts and season_rows.WHY_SIMPLE.strip() in texts
 
 
 def test_the_season_page_without_a_file_says_when_it_starts(tmp_path, monkeypatch):
@@ -142,7 +150,7 @@ def test_player_bets_and_pairs_enter_no_count_of_the_game_lines(demo):
     first = _open("summary", summary_tab="Strategies").table[0].value
     entries = bets_store.read(bets_store.bets_path(demo), read_only=True)
     kinds = {coupon.kind for coupon in coupons.read_coupons(entries)}
-    assert {coupons.PLAYERS, coupons.PAIR, coupons.LINES, coupons.TEST} == kinds
+    assert {coupons.PLAYERS, coupons.PAIR, coupons.LINES, coupons.TEST, coupons.PROMO} == kinds
     assert _open("summary", summary_tab="Strategies").table[0].value.equals(first)
 
 

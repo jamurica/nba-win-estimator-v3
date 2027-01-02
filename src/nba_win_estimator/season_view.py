@@ -28,6 +28,7 @@ from .current_data import (
     SeasonCalendar,
 )
 from .data import Game
+from .season_market import MEAN, halves
 from .season_rules import (
     DIRECT,
     EAST,
@@ -56,16 +57,19 @@ from .season_simulation import (
     simulate,
     strength,
 )
-from .season_store import DAY, OUTCOME, SPLIT
+from .season_store import DAY, OUTCOME, SPLIT, STRENGTH_OF_DAY
 from .strength_parts import m5b_rows, parts_of
 from .team_strength import INDEX, TEAMS, N
 
-# The choice of the study (docs/SEASON_PROTOCOL.md, "Result"): the strength on the page and its settings.
+# The choice of the study (docs/SEASON_PROTOCOL.md, "Result"): the strength on the page and its settings. Since v5.11.0 the
+# page shows the mean of it and of the market strength on the days that have enough handicaps (Stage 24B).
 METHOD = BASELINE
 SETTINGS: dict[str, tuple[float, ...]] = {BASELINE: (8.0,), ELO: (60.0, 15.0), STRENGTH: (1.0,)}
 # The ranges of the study held clearly less often than promised, and by the rule none was widened after that.
 RANGE_NOTE = ("The ranges are too narrow: the simulations promised that the real wins are inside in 84% of cases. In 2022-23 to 2024-25 "
               "it was 79%, and in 2025-26 72%.")
+MEAN_RANGE_NOTE = ("The simulations promised that the real wins are inside the range in 84% of cases. In 2022-23 to 2024-25 it was 86%, "
+                   "but in 2025-26 only 78%.")
 # Home wins of 2007-08 to 2017-18, which the study counted too and the local history does not hold (neutral sites left out).
 OLD_HOME_WINS, OLD_GAMES = 7862, 13275
 TESTED_NOTE = "Tested from 1 December on. Before that a season has too few games, so take the chances with more doubt."
@@ -292,8 +296,11 @@ def swings(strengths: Strengths, wins: np.ndarray, remaining: Remaining, tonight
 
 def day_body(history: Sequence[Game], planned: Sequence[Planned], season: int, day: date, *, read_at: str = "",
              method: str = METHOD, simulations: int = SIMULATIONS, swing_simulations: int = SWING_SIMULATIONS,
-             deadline: float = float("inf")) -> dict:
-    """What is saved for one date. ``history`` may hold later results: everything from ``day`` on is dropped first."""
+             deadline: float = float("inf"), second: Strengths | None = None) -> dict:
+    """What is saved for one date. ``history`` may hold later results: everything from ``day`` on is dropped first.
+
+    With a ``second`` strength half of the simulated seasons come from each, so every number is the mean of the two.
+    """
     known = [game for game in history if game.game_date < day and game.season_end_year <= season]
     played = [game for game in known if game.season_end_year == season and game.stage == "regular"]
     rest = rest_of(planned, played, day)
@@ -304,8 +311,9 @@ def day_body(history: Sequence[Game], planned: Sequence[Planned], season: int, d
     remaining = Remaining.of(future, day)
     points = point_difference(known, season)
     seed = [SEED, season, day.toordinal()]
-    found = simulate(strengths, wins, remaining, np.random.default_rng(seed), simulations=simulations,
-                     known=known_postseason(known, season), points=points)
+    both = [strengths] if second is None else [strengths, second]
+    found = [simulate(one, wins, remaining, np.random.default_rng(seed), simulations=simulations,
+                      known=known_postseason(known, season), points=points) for one in both]
     now = standings(wins[None], np.random.default_rng(seed), points)
     dates = {game.game_id: game.game_date for game in rest.games}
     tonight = [number for number, name in enumerate(remaining.ids) if dates[name] == day]
@@ -315,8 +323,37 @@ def day_body(history: Sequence[Game], planned: Sequence[Planned], season: int, d
         "missing": dict(rest.missing), "overdue": [
             {"home": game.home_team_id, "away": game.away_team_id, "planned": game.game_date.isoformat()}
             for game in rest.overdue],
-        "teams": team_rows(found, wins, now), "tonight": swings(
-            strengths, wins, remaining, tonight, seed=seed, deadline=deadline, simulations=swing_simulations), "tonight_games": len(tonight)}
+        "teams": team_rows(found[0] if second is None else halves(*found), wins, now), "tonight": mean_swings([
+            swings(one, wins, remaining, tonight, seed=seed, deadline=deadline, simulations=swing_simulations) for one in both]),
+        "tonight_games": len(tonight)}
+
+
+def mean_swings(found: Sequence[Sequence[Mapping]]) -> list[dict]:
+    """The effect of tonight's games as the mean over the strengths, for the games that all of them had the time for."""
+    return [{**games[0], "teams": {team: [round(sum(game["teams"][team][place] for game in games) / len(games), 4) for place in range(4)]
+                                   for team in games[0]["teams"]}} for games in zip(*found, strict=False)]
+
+
+def strength_body(data_dir: Path, history: Sequence[Game], planned: Sequence[Planned], season: int, day: date, *,
+                  deadline: float = float("inf"), **options) -> dict:
+    """The same date with the mean of the present strength and that of the market, or why it was not possible.
+
+    The body of ``day_body`` is saved beside it in any case, so an older version reads what it always did. A failure here
+    is a sentence on the page and costs nothing else.
+    """
+    from . import season_live
+
+    body = {"season": season, "day": day.isoformat(), "used": False, "handicaps": 0, "few": {}}
+    try:
+        games = [game for game in history if game.season_end_year == season and game.stage == "regular" and game.game_date < day]
+        handicaps = season_live.stored_handicaps(data_dir, games)
+        body |= season_live.coverage(handicaps, day)
+        if (market := season_live.market_strength(handicaps, day)) is not None:
+            body |= {**day_body(history, planned, season, day, second=market, deadline=deadline, **options), "used": True, "method": MEAN,
+                     "settings": [*SETTINGS[METHOD], season_live.ERROR, season_live.WEEKLY, season_live.SIGMA]}
+    except Exception as error:
+        body |= {"used": False, "problem": str(error) or type(error).__name__}
+    return body
 
 
 # --- What the season gave ---------------------------------------------------------------------------------------------
@@ -408,6 +445,8 @@ def season_step(data_dir: Path, history: Sequence[Game], *, day: date, now: date
             else:
                 body = day_body(history, planned, season, day, read_at=read_at, deadline=started + budget)
                 changes.append((DAY, season_store.day_key(season, day), body))
+                changes.append((STRENGTH_OF_DAY, season_store.day_key(season, day), strength_body(
+                    data_dir, history, planned, season, day, read_at=read_at, deadline=started + budget)))
         if outcome := outcome_body([game for game in history if game.game_date < day], season):
             changes.append((OUTCOME, str(season), outcome))
         season_store.save(path, changes, now=now)

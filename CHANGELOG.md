@@ -1,5 +1,17 @@
 # Changelog
 
+## v5.11.0: The market in Season in View, what an offer is worth, what a bet costs, and my own views
+
+- **Season in View** uses the mean of two strengths: the share of games won, as before, and what Pinnacle's closing handicaps of the last 30 days imply. In a test with rules fixed before it missed the final number of wins by 3.5 on average, against 3.7. Until each team has five such handicaps the page keeps the old strength and says why. [Rule and result](docs/SEASON_PROTOCOL.md#stage-24b-2027-01-02-strength-from-the-market)
+- **Promotions,** a new tab of My bets: what a freebet, higher odds, a refund or play without tax is worth, what a turnover takes of it, and what is sure when the other side is covered. The chance comes from Pinnacle or a second bookmaker, never from our model. [Formulas](docs/METHODOLOGY.md#promotions)
+- **A coupon can be marked as a promotion.** It has its own row in the portfolio and is in no edge, reading or comparison.
+- **What a bet costs** stands beside the stake in the form and in the proposal. The portfolio splits the profit into expected cost and luck. A coupon now keeps the chance it was placed with. [Method](docs/METHODOLOGY.md#what-a-bet-costs)
+- **My view,** a new page: write down your side, your chance and a reason before a game, also without a bet. Evaluation compares your views with the results and with the line. No verdict below 100 of them. [Rule](docs/METHODOLOGY.md#my-own-view)
+- **A new installation** can activate its first ensemble after a typed confirmation, because there is nothing to compare it with. Never where one is or was active. [Dated exception](docs/ENSEMBLE_GATE_PROTOCOL.md#amendment-2027-01-02-the-first-ensemble-of-an-installation)
+- **Champion rollback:** a second `ROLLBACK` no longer brings back the model that the first one removed. It goes one activation further back, or is refused.
+- **Backups:** the maintenance guide says which old ones may be deleted. The program never deletes one. [Rule](docs/MAINTENANCE_GUIDE.md#which-backups-to-keep)
+- Forecasts, prices, grades, stakes, readings and the journal are identical to v5.10.1, and that version still opens every file.
+
 ## v5.10.1: A shorter README
 
 - **README:** the section on how the project was made is gone. The one departure from a rule now stands with the research, with its link.

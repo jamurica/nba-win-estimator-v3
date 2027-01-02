@@ -87,6 +87,7 @@ CONFIRMATION_WORDS = {"full": "FULL", "model": "CONFIRM", "model-q1": "CONFIRM"}
 ACCEPT_CODE = re.compile(r"[0-9a-f]{8}")
 CONFIRMATION_FILE = "confirmation.json"  # The list the last operation stopped with, for its step in the app.
 ENSEMBLE_ID = re.compile(r"v40-ensemble-[0-9]{8}-[a-f0-9]{16}")
+ENSEMBLE_READY = ("Eligible", "First ensemble")  # The statuses in which operation 8 offers an ensemble
 FULL_ROLLBACK = ("ROLLBACK", "ROLLBACK SHADOW", "ROLLBACK SHADOW WITHOUT Q1")
 Q1_ROLLBACK = ("ROLLBACK",)
 FULL_PREFERENCES = ("api", "manual")
@@ -770,14 +771,15 @@ def request_errors(data_dir: Path, request: Mapping, *, today: date | None = Non
                 errors.append("The end date must not be in the future")
     if operation == "model":
         model = values.get("model_id", "")
-        # An ensemble can be chosen only while its gate passed (Eligible); a Ridge candidate while it is not active.
+        # An ensemble can be chosen only while its gate passed (Eligible), or as the first one of an installation; a
+        # Ridge candidate while it is not active.
         registered = [row for row in _registered(data_dir, "model_registry.csv") if row.get("model_version")]
         known = {row["model_version"] for row in registered
                  if str(row.get("is_active")) not in ("1", "True", "true")
-                 and (row.get("status") == "Eligible" if ENSEMBLE_ID.fullmatch(row["model_version"])
+                 and (row.get("status") in ENSEMBLE_READY if ENSEMBLE_ID.fullmatch(row["model_version"])
                       else row.get("status") != "Active ensemble")}
         status = next((row.get("status") for row in registered if row["model_version"] == model), None)
-        if ENSEMBLE_ID.fullmatch(model) and status is not None and status != "Eligible":
+        if ENSEMBLE_ID.fullmatch(model) and status is not None and status not in ENSEMBLE_READY:
             errors.append("This ensemble is Active already" if status == "Active ensemble" else
                           f"{model} cannot be activated: its status is {status}. Only a Candidate whose gate passed "
                           "can be activated, and only once: after a rollback a new Candidate is needed")

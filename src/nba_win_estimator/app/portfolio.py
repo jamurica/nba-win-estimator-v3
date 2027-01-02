@@ -29,6 +29,7 @@ from .coupons import (
     PAIR,
     PLAYERS,
     PROGRAM,
+    PROMO,
     TEST,
     WINNER_NAME,
     CouponError,
@@ -333,7 +334,8 @@ def proven(coupons: Iterable[Settled]) -> tuple[Settled, ...]:
     return tuple(one for one in coupons if one.coupon.kind == LINES)
 
 
-KIND_NAMES = {LINES: "Total and Q1 bets", TEST: WINNER_NAME, PLAYERS: "Player bets", PAIR: "Arbitrage pairs"}
+KIND_NAMES = {LINES: "Total and Q1 bets", TEST: WINNER_NAME, PLAYERS: "Player bets", PAIR: "Arbitrage pairs",
+              PROMO: "Promotions"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -363,6 +365,57 @@ def kinds(coupons: Iterable[Settled]) -> list[Kind]:
             found.append(Kind(name, len(members), len(done), sum(one.coupon.stake for parts in done for one in parts),
                               sum(one.profit for parts in members.values() for one in parts)))
     return found
+
+
+# --- What the bets cost ----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Cost:
+    """The profit of settled total and Q1 coupons in two parts: what their chances said, and luck."""
+
+    coupons: int = 0  # Won or lost. A refunded one costs nothing and has no luck.
+    profit: int = 0
+    expected: float = 0.0  # Grosz; below 0 is the cost.
+    without: int = 0  # Those without a stored chance.
+
+    @property
+    def luck(self) -> float:
+        return self.profit - self.expected
+
+
+def average(chance: float, stake: float, payout: float, push: float = 0.0) -> float:
+    """What a bet gives on average, below 0 when it costs. ``chance`` is that of a win when it is no push, and a push
+    brings the stake back."""
+    return (1 - push) * (chance * payout - stake)
+
+
+def push_chance(coupon_legs: Sequence, d: Mapping[str, float]) -> float:
+    """The chance that the points equal the line of a single, from ``d`` of its market, the share of games on one point.
+    A half-point line has none. With a push a double goes on at other odds, which only the bookmaker knows, so it has none
+    here either."""
+    if len(coupon_legs) != 1 or (leg := coupon_legs[0]).market not in d or leg.line is None or not float(leg.line).is_integer():
+        return 0.0
+    return d[leg.market]
+
+
+def cost(coupons: Iterable[Settled], starts: Mapping[str, float], since: date | None = None) -> Cost:
+    """The profit from ``since`` on, of which expected and of which luck. It adds up: a sum over coupons is the sum of both.
+
+    The chance is the one stored with the coupon. One without it takes that of ``starts`` for each bet: one half, less at
+    odds above the usual ones.
+    """
+    count = profit = without = 0
+    expected = 0.0
+    for one in proven(coupons):
+        if not one.decided or (since is not None and one.result.on < since):
+            continue
+        chance = one.coupon.chance
+        if chance is None:
+            chance, without = starts[one.coupon.key] ** len(one.coupon.legs), without + 1
+        count, profit = count + 1, profit + one.profit
+        expected += average(chance, one.coupon.stake, one.coupon.payout)
+    return Cost(count, profit, expected, without)
 
 
 def tally(coupons: Iterable[Settled]) -> Tally:
@@ -434,8 +487,8 @@ class Group:
 
 
 def compare(coupons: Iterable[Settled], skipped: Iterable[Settled], starts: Mapping[str, float]) -> list[Group]:
-    """Me and the program. Singles and doubles stay in rows of their own, and so does the fun plan. Player bets and
-    arbitrage pairs are neither the program's picks nor my own choices here.
+    """Me and the program. Singles and doubles stay in rows of their own, and so does the fun plan. Player bets,
+    arbitrage pairs and promotions are neither the program's picks nor my own choices here.
 
     ``starts`` is the chance of each bet by coupon, from proposal.starts.
     The three groups of the question are always there; a row of doubles or of the fun plan only when it has a coupon.
