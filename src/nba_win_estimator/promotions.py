@@ -97,6 +97,7 @@ class Value:
     value: float
     without: float | None  # The same bet without the offer; None for a freebet, which costs nothing.
     turnover_cost: float  # What the further bets take from the bonus on average.
+    eaten: bool = False  # The turnover takes the whole bonus.
 
     @property
     def percent(self) -> float:
@@ -132,28 +133,32 @@ def check(offer: Offer) -> None:
 
 
 def refund_of(offer: Offer) -> float:
-    """What a lost bet brings back in money. A freebet counts only what it is worth on a bet like this one."""
+    """What a lost bet brings back in money, after the turnover. A freebet counts only what it is worth on a bet like this
+    one, and its turnover is due only when it wins."""
     amount = min(offer.stake, offer.refund if offer.refund is not None else offer.stake)
-    return amount * (1.0 if offer.refund_as == CASH else (1 - offer.push) * offer.chance * max(0.0, offer.pays - 1))
+    if offer.refund_as == CASH:
+        return offer.turnover.left(amount, offer.stake)
+    return (1 - offer.push) * offer.chance * offer.turnover.left(amount * max(0.0, offer.pays - 1), amount)
 
 
 def bonuses(offer: Offer) -> tuple[float, float]:
-    """What the offer adds when the bet wins and when it loses, before any turnover."""
+    """What the offer adds when the bet wins and when it loses, after the turnover."""
     stake = offer.stake
+    if offer.kind == REFUND:
+        return 0.0, refund_of(offer)
     if offer.kind == FREEBET:
-        return stake * (offer.pays if offer.stake_back else max(0.0, offer.pays - 1)), 0.0
-    if offer.kind == BOOST:
-        return stake * (offer.boosted - offer.odds) * (KEEP if offer.taxed else 1.0), 0.0
-    if offer.kind == NO_TAX:
-        return stake * (offer.odds - offer.pays), 0.0
-    return 0.0, refund_of(offer)
+        bonus = stake * (offer.pays if offer.stake_back else max(0.0, offer.pays - 1))
+    elif offer.kind == BOOST:
+        bonus = stake * (offer.boosted - offer.odds) * (KEEP if offer.taxed else 1.0)
+    else:
+        bonus = stake * (offer.odds - offer.pays)
+    return offer.turnover.left(bonus, stake), 0.0
 
 
 def states(offer: Offer) -> tuple[float, float]:
     """What I have more when the bet wins and when it loses, after the turnover."""
     plain = (0.0, 0.0) if offer.kind == FREEBET else (offer.stake * (offer.pays - 1), -float(offer.stake))
-    return tuple(base + offer.turnover.left(bonus, offer.stake)  # type: ignore[return-value]
-                 for base, bonus in zip(plain, bonuses(offer), strict=True))
+    return tuple(base + bonus for base, bonus in zip(plain, bonuses(offer), strict=True))  # type: ignore[return-value]
 
 
 def _mean(offer: Offer, win: float, lose: float) -> float:
@@ -165,9 +170,11 @@ def value(offer: Offer) -> Value:
     check(offer)
     win, lose = states(offer)
     worth = _mean(offer, win, lose)
-    free = states(replace(offer, turnover=Turnover()))
+    easy = replace(offer, turnover=Turnover())
+    free = states(easy)
     without = None if offer.kind == FREEBET else _mean(offer, offer.stake * (offer.pays - 1), -float(offer.stake))
-    return Value(offer.stake, win, lose, worth, without, _mean(offer, *free) - worth)
+    return Value(offer.stake, win, lose, worth, without, _mean(offer, *free) - worth,
+                 max(bonuses(offer)) < 0.5 <= max(bonuses(easy)))
 
 
 def by_odds(offer: Offer, odds: Sequence[float] = TABLE_ODDS) -> list[tuple[float, Value]]:
@@ -200,7 +207,8 @@ class Cover:
 
 
 def cover(offer: Offer, odds: float, taxed: bool, *, step: int = STEP) -> Cover:
-    """Cover the other side so that both results are as equal as the rounding allows."""
+    """Cover the other side so that both results are as equal as the rounding allows. Of the stakes one step apart the one
+    with the larger sure part is taken."""
     check(offer)
     if not LOWEST <= odds <= HIGHEST:
         raise PromotionError(f"The odds of the other side must be decimal odds from {LOWEST:.2f} to {HIGHEST:.0f}")
@@ -208,7 +216,9 @@ def cover(offer: Offer, odds: float, taxed: bool, *, step: int = STEP) -> Cover:
         raise PromotionError("The step must be at least 0.01")
     win, lose = states(offer)
     pays = odds * (KEEP if taxed else 1.0)
-    stake = max(0, covering_stake(win - lose, pays, step))
-    payout = math.floor(stake * pays + 1e-6)
+    best = covering_stake(win - lose, pays, step)
+    paid = lambda stake: math.floor(stake * pays + 1e-6)  # noqa: E731
+    stake = max((max(0, one) for one in (best, best - step, best + step)), key=lambda one: min(win - one, lose + paid(one) - one)) if best > 0 else 0
+    payout = paid(stake)
     exact = not offer.turnover.times and not (offer.kind == REFUND and offer.refund_as == FREEBET)
     return Cover(stake, payout, win - stake, lose + payout - stake, exact)

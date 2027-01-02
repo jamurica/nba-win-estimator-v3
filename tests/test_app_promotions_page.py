@@ -108,11 +108,39 @@ def test_a_promotion_is_saved_from_the_form_and_stays_out_of_the_cost(page):
     assert any("freebet" in cell for cell in cells) and any("Promotion: " in cell for cell in cells)
 
 
-def test_a_gain_is_called_a_gain(page):
+def test_the_kind_has_to_be_chosen(page):
+    """Nothing is called a freebet by itself: its stake would leave no trace in the balance."""
+    app = page.open("Add a coupon")
+    fill(app, [(2, "OVER", 224.5)], 50, 82)
+    widget(app, "toggle", "_promo").set_value(True)
+    fine(app.run())
+    button(app, "Save the coupon").click()
+    fine(app.run())
+    assert "Choose the kind of promotion" in texts(app) and not bets_store.read(bets_store.bets_path(page.folder))
+
+
+@pytest.mark.parametrize("kind", ["boost", "no_tax"])
+def test_a_payout_with_the_offer_in_it_gives_no_chance(page, kind):
+    app = page.open("Add a coupon")
+    fill(app, [(2, "OVER", 224.5)], 50, 125)
+    assert "Real chance now" in {one.label for one in app.metric}
+    widget(app, "toggle", "_promo").set_value(True)
+    fine(app.run())
+    widget(app, "selectbox", "_promo_kind").set_value(kind)
+    fine(app.run())
+    assert "Real chance now" not in {one.label for one in app.metric} and "already holds the offer" in texts(app)
+    assert "On average this bet" not in texts(app)
+
+
+def test_the_cost_is_named_and_low_odds_say_that_it_is_less(page):
     app = page.open("Add a coupon")
     fill(app, [(2, "OVER", 224.5)], 20, 33.44)
     # 0.5 x 33.44 - 20 = -3.28.
     assert "On average this bet costs you about **3.28" in texts(app)
+    assert "Rather less" not in texts(app)  # 1.90 with tax is an ordinary line, whatever tax is chosen on Tonight.
+    widget(app, "number_input", "_payout").set_value(26.0)
+    fine(app.run())
+    assert "Rather less: at odds this low" in texts(app)
 
 
 def test_the_portfolio_splits_the_profit(page):

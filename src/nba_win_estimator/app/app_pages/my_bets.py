@@ -7,7 +7,7 @@ and proposal of nba_win_estimator.app; what I save goes to data/bets/bets.sqlite
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from math import ceil, floor
+from math import ceil, floor, prod
 from uuid import uuid4
 
 import altair as alt
@@ -65,7 +65,7 @@ from nba_win_estimator.bets_store import BetsError, Change
 from nba_win_estimator.closing_lines import MIN_DATES, READ_BLOCKS
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.market_values import WINNER
-from nba_win_estimator.promotions import CASH, FREEBET, REFUND
+from nba_win_estimator.promotions import BOOST, CASH, FREEBET, NO_TAX, REFUND
 from nba_win_estimator.v40_daily_view import WARSAW
 
 TONIGHT, ADD, PORTFOLIO, COUPONS, PAIRS, PROMOTIONS = "Tonight", "Add a coupon", "Portfolio", "My coupons", "Arbitrage", "Promotions"
@@ -82,6 +82,8 @@ TABLE_ROWS, TABLE_HEIGHT = 8, 560
 SINGLE, DOUBLE = "Single", "Double"
 SIDES = {"OVER": "Over", "UNDER": "Under"}
 AUTOMATIC = "Automatic"
+LOW_BY = 0.10  # Odds this much below the usual ones are no longer those of two equal sides.
+LOW_ODDS = " Rather less: at odds this low your side wins more often than the one half that the page takes."
 CHOSEN_BY = {TEST: WINNER_NAME, PLAYERS: "Player bet", PAIR: "Arbitrage pair", PROMO: "Promotion"}  # Else who chose it.
 RESULTS = (AUTOMATIC, WON, LOST, REFUNDED, coupons.OTHER)
 TAX_TEXT = "Copy the amount from the coupon, stake included. Tax is then already counted, whichever bookmaker you use."
@@ -168,7 +170,7 @@ def _fill(coupon: Coupon) -> None:
     _new_form()["coupon"] = coupon.key
     _set_legs(coupon.legs, coupon.stake or coupon.promo["amount"], coupon.payout)
     if coupon.promo:
-        _set_promo(coupon.promo)
+        _set_promo({**coupon.promo, "refund": None} if coupon.promo.get("refund") == coupon.stake else coupon.promo)
 
 
 def _set_promo(promo: Mapping) -> None:
@@ -176,7 +178,8 @@ def _set_promo(promo: Mapping) -> None:
     st.session_state[_key("promo")] = True
     st.session_state[_key("promo_kind")] = promo["kind"]
     if promo["kind"] == REFUND:
-        st.session_state[_key("refund")] = promo["refund"] / 100
+        if promo["refund"] is not None:  # Empty: the whole stake, also after the stake is corrected.
+            st.session_state[_key("refund")] = promo["refund"] / 100
         st.session_state[_key("refund_as")] = promo["refund_as"]
 
 
@@ -393,6 +396,13 @@ def _cost_text(average: float, legs: Sequence[Leg], *, fun: bool = False) -> str
     else:
         text = f"On average this bet brings you about **{amount}**."
     return text + (" On a whole line a push brings the stake back, and that is counted." if _push(legs) else "")
+
+
+def _below_usual(legs: Sequence[Leg], real: float) -> bool:
+    """Whether the coupon pays clearly less than two equal sides would, also with the tax taken. The page still starts at one
+    half then. The payout does not say whether a tax is in it, so without one only lower odds are called low."""
+    usual = prod(proposal.usual_odds(leg, usual_lines, default_odds) for leg in legs)
+    return real / proposal.KEEPS[proposal.TAX_12] < usual - LOW_BY
 
 
 def _push(legs: Sequence[Leg]) -> float:
@@ -938,7 +948,8 @@ def _promo_fields(stake: float | None) -> dict:
     if not st.toggle("It is a promotion", key=_key("promo"), help="A freebet, higher odds, a refund or play without tax. It gets a row "
                      "of its own in the portfolio. The tab Promotions says what an offer is worth.", **KEEP):
         return {}
-    kind = st.selectbox("Kind of promotion", list(promo_rows.MARKED), format_func=promo_rows.MARKED.get, key=_key("promo_kind"), **KEEP)
+    kind = st.selectbox("Kind of promotion", list(promo_rows.MARKED), index=None, placeholder="Choose the kind", format_func=promo_rows.MARKED.get,
+                        key=_key("promo_kind"), **KEEP) or ""
     if kind != REFUND:
         if kind == FREEBET:
             st.caption("Type the freebet and what the bookmaker pays when it wins, usually without the freebet itself. The coupon costs you nothing.")
@@ -969,6 +980,10 @@ def _before_you_save(legs: list[Leg], chance: float | None, stake: float | None,
         if promo.get("kind") == FREEBET:
             st.markdown("A freebet costs you nothing, so there are no odds to beat. What it is worth stands on the tab Promotions.")
             return
+        if promo.get("kind") in (BOOST, NO_TAX):
+            st.markdown("The payout already holds the offer, so it says nothing about the chance. What the offer is worth stands on the tab "
+                        "Promotions, from the normal odds.")
+            return
         ready = bool(paid and pays and pays > paid > 0)
         st.metric("Real odds", f"{pays / paid:.2f}" if ready else "–", help="The payout divided by the stake.")
         st.metric("It must win at least", summary.percent(paid / pays) if ready else "–",
@@ -995,7 +1010,7 @@ def _stored_chance(made: Coupon, chance: float | None, before: Coupon | None) ->
     """The chance that is saved with a coupon on game lines. A correction of anything but the bet or its odds keeps the first one."""
     if made.kind != LINES:
         return None
-    if before is not None and [(leg.bet, leg.line) for leg in before.legs] == [(leg.bet, leg.line) for leg in made.legs] \
+    if before is not None and not before.promo and [(leg.bet, leg.line) for leg in before.legs] == [(leg.bet, leg.line) for leg in made.legs] \
             and (before.stake, before.payout) == (made.stake, made.payout):
         return before.chance
     return chance
@@ -1052,9 +1067,10 @@ if add_tab.open:
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
             evening = _evening()
             paid, pays = coupons.grosz(stake), coupons.grosz(payout)
-            chance = None if promo.get("kind") == FREEBET else _chance(legs, missing, paid, pays, evening)
+            chance = None if promo.get("kind") in (FREEBET, BOOST, NO_TAX) else _chance(legs, missing, paid, pays, evening)
             if chance is not None and not promo and paid and pays and pays > paid:
-                cost_line.markdown(_cost_text(portfolio.average(chance, paid, pays, _push(legs)), legs))
+                cost_line.markdown(_cost_text(portfolio.average(chance, paid, pays, _push(legs)), legs)
+                                   + (LOW_ODDS if _below_usual(legs, pays / paid) else ""))
             with aside:
                 _before_you_save(legs, chance, stake, payout, editing, promo)
             with fields:
@@ -1249,13 +1265,14 @@ def _cost_box(shown: portfolio.Picture, starts: Mapping[str, float]) -> None:
             st.caption("No total or Q1 coupon was won or lost in this time.")
             return
         columns = st.columns(3)
-        columns[0].metric("Profit", _money(found.profit))
+        columns[0].metric("Profit of these coupons", _money(found.profit))
         columns[1].metric("Of which expected cost" if found.expected <= 0 else "Of which expected gain", _money(round(found.expected)))
         columns[2].metric("Of which luck", _money(found.profit - round(found.expected)))
         st.markdown("The expected cost is what these coupons would bring on average at their real chances, and luck is everything above or below it.")
         st.caption(f"{summary.plural(found.coupons, 'total and Q1 coupon')}, won or lost." + (
             f" {found.without} of them {'has' if found.without == 1 else 'have'} no stored chance, from before v5.11.0 or typed without one: for "
-            f"{'it' if found.without == 1 else 'them'} one half counts for every bet, less at odds above your usual ones." if found.without else ""))
+            f"{'it' if found.without == 1 else 'them'} one half counts for every bet, less at odds above your usual ones." if found.without else "")
+            + " At odds below your usual ones a bet wins more often than one half, so its cost is overstated here and the luck looks too good.")
 
 
 def _portfolio() -> None:
@@ -1479,7 +1496,7 @@ if coupons_tab.open:
             _coupon_table(mine)
             st.caption("Results come from the final and first-quarter scores the program already has. Change one by hand when the "
                        "bookmaker settled it differently, for example after a postponed game.")
-            names = {one.coupon.key: f"{summary.day_text(one.coupon.night)}: {one.coupon.text}, {_plain(one.coupon.stake)}" for one in mine}
+            names = {one.coupon.key: f"{summary.day_text(one.coupon.night)}: {one.coupon.text}, {_stake_text(one.coupon)}" for one in mine}
             chosen = st.selectbox("Look at a coupon or change it", list(names), index=None, format_func=names.get, key="bets_chosen",
                                   placeholder="Choose a coupon", **KEEP)
             if found := next((one for one in mine if one.coupon.key == chosen), None):

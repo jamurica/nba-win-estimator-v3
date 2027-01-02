@@ -92,10 +92,16 @@ def percent(value: float) -> str:
 def verdict(offer: Offer, found: Value) -> str:
     """What the offer is worth in one sentence."""
     if found.nothing:
-        eaten = found.turnover_cost > 0 and (offer.kind == FREEBET or found.value + found.turnover_cost >= 0.5)
-        why = "the turnover costs as much as the bonus brings" if eaten else "even with it the bet costs money on average"
         cost = f", about {plain(-round(found.value) / 100)}" if found.value <= -0.5 else ""
-        return f"**This offer is worth nothing:** {why}{cost}."
+        if found.eaten:
+            why = "the turnover costs as much as the bonus brings" + (f", and the bet itself costs money on average{cost}" if cost else "")
+        elif offer.kind == FREEBET:
+            why = "at these odds its winnings do not cover the tax"
+        elif found.value + found.turnover_cost >= 0.5:
+            why = f"after the turnover the bet still costs money on average{cost}"
+        else:
+            why = f"even with it the bet costs money on average{cost}"
+        return f"**This offer is worth nothing:** {why}."
     return f"On average this offer brings you about **{plain(round(found.value) / 100)}**, {percent(found.percent)} of the {'freebet' if offer.kind == FREEBET else 'stake'}."
 
 

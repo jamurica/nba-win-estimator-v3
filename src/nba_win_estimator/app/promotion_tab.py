@@ -127,11 +127,11 @@ def draw(around: Around, place: Callable[[Leg | None, Mapping], None], cover: Ca
                 lowest = _odds("Lowest odds", "lowest", example="None")
             with right:
                 highest = None if kind == FREEBET else _money("Highest stake", "highest", example="None")
-                back = st.toggle("The freebet itself is paid out too", key=_key("back"), help="Usually it is not: you get only the winnings.",
-                                 **KEEP) if kind == FREEBET else False
                 refund = _money("At most comes back", "refund", example="The whole stake") if kind == REFUND else None
                 refund_as = (st.segmented_control("It comes back as", list(REFUNDS), format_func=REFUNDS.get, default=FREEBET, key=_key("refund_as"),
                                                   **KEEP) or FREEBET) if kind == REFUND else CASH
+            back = st.toggle("The freebet itself is paid out too", key=_key("back"), help="Usually it is not: you get only the winnings.",
+                             **KEEP) if kind == FREEBET else False
             usual = around.default_odds["q1" if bet.market in market_values.Q1 else "full"]
             keeps = KEEPS[TAX_12 if taxed else NO_TAX]
             turnover = _turnover(keeps, around.default_odds["full"])
@@ -162,7 +162,7 @@ def draw(around: Around, place: Callable[[Leg | None, Mapping], None], cover: Ca
         _table(offer)
         _cover(offer, other, other_taxed)
         st.markdown(f"**{promo_rows.WARNING}**")
-        comes = {"refund": min(offer.stake, refund or offer.stake), "refund_as": refund_as} if kind == REFUND else {}
+        comes = {"refund": None if refund is None or refund >= offer.stake else refund, "refund_as": refund_as} if kind == REFUND else {}
         with st.container(horizontal=True):
             st.button("I placed it", key=_key("place"), type="primary", icon=":material/receipt_long:", on_click=place,
                       args=(leg, {"kind": kind, **comes}), help="Opens the form with this bet, marked as a promotion.")
@@ -179,10 +179,10 @@ def _opposite(leg: Leg | None) -> Leg | None:
 
 
 def _answer(offer: Offer, found: promotions.Value, chance: promo_rows.Chance, why: str) -> None:
-    left, middle, right = st.columns(3)
-    left.metric("Worth on average", summary.money(round(found.value) / 100), border=True)
-    middle.metric("Of the amount", promo_rows.percent(found.percent), border=True)
-    right.metric("Chance to win", summary.percent(chance.p), border=True)
+    with st.container(horizontal=True):  # They go below each other when there is no room.
+        st.metric("Worth on average", summary.money(round(found.value) / 100), width="content")
+        st.metric("Of the amount", promo_rows.percent(found.percent), width="content")
+        st.metric("Chance to win", summary.percent(chance.p), width="content")
     st.markdown(promo_rows.verdict(offer, found))
     st.caption(f"The chance is {chance.text}." + (f" Pinnacle was not used: {why}." if why else "") + " It never comes from our model.")
     for text in promo_rows.notes_of(offer, found):
@@ -209,7 +209,8 @@ def _cover(offer: Offer, other: float | None, taxed: bool) -> None:
         st.error(f"{error}.", icon=":material/block:")
         return
     if not found.stake:
-        st.caption("The offer brings no more when your bet wins than when it loses, so there is nothing to cover.")
+        st.caption("The amount is too small to cover the other side with whole PLN." if found.win > found.lose else
+                   "The offer brings no more when your bet wins than when it loses, so there is nothing to cover.")
         return
     stake, sure = summary.plain(found.stake / 100), summary.plain(abs(round(found.sure)) / 100)
     word = "sure" if found.exact else "left on average, because a part of the offer is no cash at once"
@@ -217,5 +218,6 @@ def _cover(offer: Offer, other: float | None, taxed: bool) -> None:
         f"whoever wins, **{sure}** is {word}." if found.sure > 0.5 else f"then you lose about **{sure}** whoever wins, so do not cover it."
         if found.sure < -0.5 else "then you win and lose nothing."))
     st.caption(f"If your bet wins: {summary.money(round(found.win) / 100)}. If it loses: {summary.money(round(found.lose) / 100)}. "
-               + ("On a whole line both stakes come back and the freebet is gone. " if offer.push and offer.kind == FREEBET else "")
+               + ("" if not offer.push else "On a whole line both stakes come back and the freebet is gone. " if offer.kind == FREEBET else
+                  "On a whole line both stakes come back, so you win and lose nothing. ")
                + "Place both right after each other, and check that both bookmakers settle the game the same way.")

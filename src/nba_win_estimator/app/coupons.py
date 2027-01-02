@@ -203,15 +203,25 @@ def _apart(body: Mapping, mark: str) -> dict:
 
 def leg_of(body: Mapping) -> Leg:
     if real := body.get("player"):
-        return Leg(real["fixture_id"], body["game_date"], body["away"], body["home"], PLAYER, real["side"], float(real["line"]),
+        return Leg(real.get("real_fixture_id") or real["fixture_id"], body["game_date"], body["away"], body["home"], PLAYER, real["side"], float(real["line"]),
                    utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None, body.get("origin", OWN), {},
                    {name: real[name] for name in ("athlete_id", "name", "team", "statistic")})
     real = body.get("winner")
-    fixture_id, market, side = (real["fixture_id"], WINNER, real["side"]) if real else (
+    fixture_id, market, side = (real.get("real_fixture_id") or real["fixture_id"], WINNER, real["side"]) if real else (
         body.get("real_fixture_id") or body["fixture_id"], body["market"], body["side"])
     return Leg(fixture_id, body["game_date"], body["away"], body["home"], market, side,
                float(body["line"]), utc_datetime(body["tipoff_utc"]) if body.get("tipoff_utc") else None,
                body.get("origin", OWN), body.get("shown") or {})
+
+
+def _promo_leg(body: dict) -> dict:
+    """A bet of a promotion under a game that no export has, so that a version before v5.11.0 never settles it: it would use
+    the rule of an ordinary bet. v5.10.1 reads a bet on the winner or on a player from a block of its own."""
+    for name in ("winner", "player"):
+        if name in body:
+            real = body[name]["fixture_id"]
+            return {**body, name: {**body[name], "fixture_id": PROMO_GAME + real, "real_fixture_id": real}}
+    return _apart(body, PROMO_GAME)
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,7 +312,7 @@ class Coupon:
     def body(self) -> dict:
         legs, real = [leg.body() for leg in self.legs], {}
         if self.promo:
-            legs = [one if "winner" in one or "player" in one else _apart(one, PROMO_GAME) for one in legs]
+            legs = [_promo_leg(one) for one in legs]
             real = {"promo": {**self.promo, "stake": self.stake, "payout": self.payout}}
         return {"legs": legs, "stake": self.stake or 1, "payout": self.payout if self.stake else max(2, self.payout), **real,
                 "placed_at_utc": bets_store.text(self.placed_at), "placed_estimated": self.estimated,
@@ -636,6 +646,8 @@ def result_of(coupon: Coupon, manual: Mapping | None, scores: Scores) -> Result:
     state = WON if paid > coupon.stake else REFUNDED if paid == coupon.stake else LOST
     if coupon.promo and manual["result"] in (WON, LOST, REFUNDED):
         state = manual["result"]  # A lost freebet costs nothing and is no refund.
+    elif coupon.free and not paid:
+        state = LOST
     return Result(state, paid, date.fromisoformat(manual["on"]), utc_datetime(manual["at_utc"]), True, found.legs,
                   automatic=found, chosen=manual["result"])
 

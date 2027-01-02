@@ -99,6 +99,11 @@ def test_the_turnover_costs_the_margin_of_every_further_bet():
     assert promotions.value(Offer(FREEBET, 50_00, 3.0, 0.32, turnover=Turnover(25, margin=0.05))).nothing
     # A refund of 50 PLN in cash with one turnover at 16.4%: 41.80 are left, so 24 - 0.52 x 8.20 = 19.736.
     assert worth(REFUND, 50_00, 2.0, 0.48, turnover=Turnover(1, margin=0.164)) == pytest.approx(19.736)
+    # A refund as a freebet has its turnover only when that freebet wins: it wins 50 and keeps 25, so it is worth 12.
+    # 0.48 x 50 - 0.52 x (50 - 12) = 4.24.
+    after = Turnover(10, OF_AMOUNT, 0.05)
+    assert worth(FREEBET, 50_00, 2.0, 0.48, turnover=after) == pytest.approx(12)
+    assert worth(REFUND, 50_00, 2.0, 0.48, refund_as=FREEBET, turnover=after) == pytest.approx(4.24)
     # The stake itself has no turnover: higher odds add 25 PLN, 10 of it stay after 60%: 0.48 x 60 - 26 = 2.80.
     assert worth(BOOST, 50_00, 2.0, 0.48, boosted=2.5, turnover=Turnover(12, margin=0.05)) == pytest.approx(2.80)
 
@@ -139,6 +144,9 @@ def test_covering_the_other_side():
     # Higher odds: 75 or -50. 125 / 1.95 = 64.10, so 64 PLN: 11, or 124.80 - 64 - 50 = 10.80.
     found = promotions.cover(Offer(BOOST, 50_00, 2.0, 0.48, boosted=2.5), 1.95, False)
     assert found.stake == 64_00 and found.win == pytest.approx(11_00) and found.sure == pytest.approx(10_80)
+    # A freebet of 75 at 1.30 wins 22.50. Other side 3.50: 6 PLN leave 16.50 or 15.00, 7 PLN leave 15.50 or 17.50.
+    found = promotions.cover(Offer(FREEBET, 75_00, 1.3, 0.7), 3.5, False)
+    assert (found.stake, found.sure) == (7_00, pytest.approx(15_50))
     # It can also lose whoever wins.
     assert promotions.cover(Offer(NO_TAX, 50_00, 1.9, 0.5, taxed=True), 1.9, True).sure < 0
     # A refund as a freebet and a turnover are averages, so nothing is called sure.
@@ -201,6 +209,11 @@ def test_the_sentences_name_what_is_counted():
     assert "worth nothing" in (text := promo_rows.verdict(eaten, promotions.value(eaten))) and "turnover" in text
     dear = Offer(NO_TAX, 50_00, 1.9, 0.5, taxed=True)
     assert "worth nothing" in (text := promo_rows.verdict(dear, promotions.value(dear))) and "2.50" in text and "costs money" in text
+    # 20 PLN more when it wins, 15 after the turnover: the bonus is not gone, the bet costs 0.45 x 60 - 27.50 = -0.50.
+    close = Offer(BOOST, 50_00, 1.9, 0.45, boosted=2.3, turnover=Turnover(5, margin=0.05))
+    assert "after the turnover the bet still costs money on average, about 0.50" in promo_rows.verdict(close, promotions.value(close))
+    low = Offer(FREEBET, 50_00, 1.1, 0.85, taxed=True)
+    assert "do not cover the tax" in promo_rows.verdict(low, promotions.value(low))
     good = Offer(REFUND, 50_00, 2.0, 0.48, highest_stake=20_00, refund_as=FREEBET, push=0.02)
     found = promotions.value(good)
     text = " ".join([promo_rows.verdict(good, found), *promo_rows.notes_of(good, found)])
@@ -283,17 +296,27 @@ def test_a_promotion_has_its_own_row_and_is_in_nothing_else(world):
     assert picture.profit == 8_50 + 11_00 and picture.week_used == 10_00 + 50_00 + 64_00
 
 
-def test_an_older_version_reads_the_coupon_and_never_settles_it(world):
-    """What v5.10.1 reads: the old fields alone. It knows neither ``promo`` nor ``real_fixture_id``."""
+@pytest.mark.parametrize("market", ["full", "winner", "player"])
+@pytest.mark.parametrize("promo", [{"kind": FREEBET}, {"kind": REFUND, "refund": 50_00, "refund_as": CASH}])
+def test_an_older_version_reads_the_coupon_and_never_settles_it(world, market, promo):
+    """What v5.10.1 reads: the old fields alone. It knows neither ``promo`` nor ``real_fixture_id``, in the bet or in its block."""
     bets = Bets(world)
-    _save(bets, "f", [world.leg(0, DAY)], 50, 82, {"kind": FREEBET})
+    player = {"athlete_id": 1, "name": "A Player", "team": "ATL", "statistic": "points"} if market == "player" else {}
+    leg = replace(world.leg(0, DAY, market, "HOME" if market == "winner" else "OVER", 0.5 if market == "winner" else 220.5), player=player)
+    made = coupons.Coupon("f", (leg,), 0 if promo["kind"] == FREEBET else 50_00, 82_00, NOON,
+                          promo={**promo, **({"amount": 50_00} if promo["kind"] == FREEBET else {})})
+    bets.save([bets_store.Change(bets_store.COUPON, "f", made.body())], NOON)
+    (read,) = coupons.read_coupons(bets.entries)
+    assert (read.legs, read.stake, read.payout, read.promo) == (made.legs, made.stake, made.payout, made.promo)
     body = dict(bets.entries[0].body)
-    assert body["stake"] >= 1 and body["payout"] > body["stake"] and body["legs"][0]["fixture_id"] == "promo:bdl:0"
+    assert body["stake"] >= 1 and body["payout"] > body["stake"]
     del body["promo"]
-    del body["legs"][0]["real_fixture_id"]
+    (bet,) = body["legs"]
+    for block in (bet, bet.get("winner", {}), bet.get("player", {})):
+        block.pop("real_fixture_id", None)
     old = coupons.Coupon("f", tuple(map(coupons.leg_of, body["legs"])), body["stake"], body["payout"], NOON)
     world.game(0, DAY, "19:00", final=(120, 110))
-    assert old.odds and coupons.automatic(old, world.scores).state == OPEN
+    assert old.legs[0].fixture_id == "promo:bdl:0" and old.odds and coupons.automatic(old, world.scores).state == OPEN
 
 
 # --- What a bet costs ------------------------------------------------------------------------------------------------
