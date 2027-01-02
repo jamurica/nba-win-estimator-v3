@@ -35,6 +35,7 @@ ONE_DAY = timedelta(days=1)
 RUN, INPUTS, IMPORT, MY_BETS, RESULTS, STATUS, SETTINGS = "run", "inputs", "import", "my_bets", "results", "status", "settings"
 BUTTONS = {RUN: "Run Daily Update", INPUTS: "Enter", IMPORT: "Import now", MY_BETS: "Open My coupons", RESULTS: "Open Results",
            STATUS: "Open Data status", SETTINGS: "Open Settings"}
+STATUSES, LINES, IMPORTED = "player statuses", "lines", "import"
 PAGES = Path(__file__).resolve().parent / "app_pages"  # Absolute: the app can also start from public_demo.
 
 
@@ -70,6 +71,18 @@ class Known:
 
 def _count(number: int, one: str, more: str) -> str:
     return f"{number} {one if number == 1 else more}"
+
+
+def steps(known: Known) -> list[tuple[str, str]]:
+    """The three steps of the evening that are still missing, in their order: a name, and what is missing. A game that I
+    skipped asks for nothing."""
+    if not known.day or not known.forecast:
+        return []
+    games = [game for game in known.games if game["fixture_id"] not in known.skipped]
+    unread = [game["name"] for game in games if any("checked" in need for need in game["needs"])]
+    bare = [game["name"] for game in games if any("line" in need for need in game["needs"])]
+    found = [(STATUSES, unread), (LINES, bare), (IMPORTED, [game["name"] for game in known.games if game["waiting"]])]
+    return [(name, _count(len(these), "game", "games")) for name, these in found if these]
 
 
 def missing(known: Known) -> tuple[list[Item], list[str]]:
@@ -297,6 +310,10 @@ def _box(current: AppPaths) -> None:
     else:
         with st.container(border=True, gap="xsmall"):
             st.markdown(f"**Still to do for {day}**" if known.day else "**Still to do**")
+            if open_steps := steps(known):
+                with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+                    st.markdown(_steps_text(open_steps), width="stretch")
+                    st.page_link(PAGES / "inputs.py", label="Go to this step", icon=":material/arrow_forward:")
             for item in items:
                 with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                     st.markdown(item.text, width="stretch")
@@ -315,6 +332,13 @@ def _box(current: AppPaths) -> None:
                 if game["name"] in left_out:
                     st.button(f"Show {game['name']} again", key=f"evening_back_{game['fixture_id']}", type="tertiary",
                               disabled=not state.writable, on_click=_dismiss, args=(current, entries, day, game["fixture_id"], False, now))
+
+
+def _steps_text(open_steps: Sequence[tuple[str, str]]) -> str:
+    """The three steps in one line: done, or for how many games one is missing."""
+    found = dict(open_steps)
+    return "Tonight: " + " · ".join(f":material/radio_button_unchecked: **{name}** missing for {found[name]}" if name in found
+                                    else f":material/check_circle: {name}" for name in (STATUSES, LINES, IMPORTED))
 
 
 def _no_games(known: Known) -> str:

@@ -5,9 +5,11 @@ stays until I take the new one for that game: refreshed until tipoff, my line wo
 about zero for a false reason. No player status, tick or flag is touched here, and nothing is imported.
 """
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -19,6 +21,7 @@ from nba_win_estimator import (
     odds_source,
     odds_step,
     pregame,
+    run_state,
 )
 from nba_win_estimator.app import extra_inputs, notes, ui
 from nba_win_estimator.app.input_rows import number
@@ -37,6 +40,8 @@ from nba_win_estimator.market_values import (
 KEEP_TEXT = ("A saved line never moves by itself. The evaluation compares the last line you saved before tipoff with the closing line: "
              "if you took every new line until the start, yours would become the closing line and its value would be about zero for a "
              "false reason. Take a new one only when you would bet at it now.")
+LOCK = Path("app") / "evening.lock"
+BUSY = "Another window is fetching or saving lines right now. Nothing was done here; look again in a moment"
 FIELDS = {FULL: "line", "q1_total": "total_line", "q1_home": "home_line", "q1_away": "away_line"}
 
 
@@ -69,6 +74,30 @@ def _own_lines(fixture: Mapping, saved: Mapping, stored: Mapping[str, float | No
     lines = {market: number(saved.get(name)) if number(saved.get(name)) is not None else stored.get(market) for market, name in FIELDS.items()}
     own = values.own.get(market_values.key(fixture, HANDICAP))
     return {**lines, HANDICAP: own.line if own else None, WINNER: None}
+
+
+@contextmanager
+def alone(data_dir: Path) -> Iterator[None]:
+    """One window at a time asks the bookmakers; ``run_state.LockHeld`` at once when another one does."""
+    with run_state.exclusive_lock(Path(data_dir) / LOCK, wait=0):
+        yield
+
+
+def _ask(current: AppPaths, games: Sequence[Mapping], day: str) -> pregame.Fetched:
+    try:
+        with alone(current.data_dir):
+            return pregame.fetch(current.data_dir, games, day, client=CLIENT, clock=ui.now)
+    except run_state.LockHeld:
+        return pregame.Fetched(problem=BUSY)
+    except OSError as error:
+        return pregame.Fetched(problem=str(error).rstrip("."))
+
+
+def fill_for(offer: pregame.Offer, game: Mapping, saved: Mapping, stored: Mapping[str, float | None], entries: Sequence[Entry],
+             markets: Iterable[str]) -> pregame.Fill:
+    """What these lines bring into the empty fields of one game, and where they differ from mine."""
+    values = market_values.read_values(extra_inputs.entries_of(entries, game))
+    return pregame.fill_of(offer, game, _own_lines(game, saved, stored, values), values, tuple(markets))
 
 
 def read(current: AppPaths, day: str, games: Iterable[Mapping], saved: Callable[[Mapping], Mapping],
@@ -136,7 +165,7 @@ def box(current: AppPaths, state: ui.InputState, lines: Lines, entries: Sequence
         left, right = st.columns([2, 3], vertical_alignment="center")
         tonight = day == min(day, _today(now))
         with left:
-            clicked = st.button("Fetch tonight's lines" if tonight else "Fetch the lines of this date", key=f"fetch_{day}", type="primary",
+            clicked = st.button("Fetch tonight's lines" if tonight else "Fetch the lines of this date", key=f"fetch_{day}",
                                 icon=":material/cloud_download:", disabled=not state.writable or current.demo, width="stretch",
                                 help=notes.DEMO_INPUTS_TEXT if current.demo else "Asks once for each bookmaker below. It fills empty fields; "
                                      "nothing is saved until you save it.")
@@ -149,7 +178,7 @@ def box(current: AppPaths, state: ui.InputState, lines: Lines, entries: Sequence
             st.caption(f"{', '.join(asked)}.{'' if chosen.book else ' You type your lines by hand (Settings).'}{count}")
         if clicked:
             with st.spinner("Asking the bookmakers"):
-                result["done"] = pregame.fetch(current.data_dir, lines.games, day, client=CLIENT, clock=ui.now)
+                result["done"] = _ask(current, lines.games, day)
             st.rerun()
         _said(st.session_state.get(f"fetch_said_{day}"))
         _waiting(current, state, lines, entries, fixtures, saved, unsaved, redraw, now)
@@ -209,10 +238,26 @@ def _waiting(current: AppPaths, state: ui.InputState, lines: Lines, entries: Seq
         _store(current, lines.day, games, lines.fills, entries, fixtures, saved, redraw, now)
 
 
-def _store(current: AppPaths, day: str, games: Sequence[Mapping], fills: Mapping[str, pregame.Fill], entries: Sequence[Entry],
-           fixtures: app_inputs.Fixtures, saved: Callable[[Mapping], Mapping], redraw: Callable[[], None], now: datetime,
-           *, taken: bool = False) -> None:
-    """Save the fetched lines of these games in one step and say what was saved. Everything else of a row stays."""
+@dataclass(frozen=True, slots=True)
+class Written:
+    """Lines that were saved, by game, and why their odds were not."""
+
+    texts: tuple[tuple[str, Mapping[str, pregame.Quote]], ...]
+    problem: str = ""
+
+    def notice(self, day: str, *, taken: bool = False) -> str:
+        """What was really stored: without the market file only the lines of the total and of Q1."""
+        def says(quotes: Mapping[str, pregame.Quote]) -> str:
+            return ", ".join(f"{NAMES[market].lower()} {shown_line(quote.line) if self.problem else quote_text(market, quote)}"
+                             for market, quote in quotes.items() if not self.problem or market in FIELDS) or "nothing"
+
+        return (f"Saved the {'new ' if taken else ''}lines of {len(self.texts)} {'game' if len(self.texts) == 1 else 'games'} of {day}"
+                f"{', without their odds' if self.problem else ''}:\n" + "\n".join(f"- **{name}**: {says(quotes)}" for name, quotes in self.texts))
+
+
+def write(current: AppPaths, day: str, games: Sequence[Mapping], fills: Mapping[str, pregame.Fill], entries: Sequence[Entry],
+          fixtures: app_inputs.Fixtures, saved: Callable[[Mapping], Mapping], now: datetime) -> Written:
+    """Save the fetched lines of these games in one step. Everything else of a row stays. No Streamlit call."""
     hand, rows, built, texts = pregame.typed_origin(entries), [], [], []
     for game in games:
         fill, before = fills[game["fixture_id"]], saved(game)
@@ -223,25 +268,25 @@ def _store(current: AppPaths, day: str, games: Sequence[Mapping], fills: Mapping
         built.append(extra_inputs.build(held, game, {market: number(row.get(name)) for market, name in FIELDS.items()}, None, now=now,
                                         fill=fill, hand=hand))
         texts.append((name_of(game), fill.quotes))
+    app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures, opened={row["fixture_id"]: saved(row) for row in rows}, now=now,
+                          lines_only=True)
+    return Written(tuple(texts), extra_inputs.store(current, built, now))
+
+
+def _store(current: AppPaths, day: str, games: Sequence[Mapping], fills: Mapping[str, pregame.Fill], entries: Sequence[Entry],
+           fixtures: app_inputs.Fixtures, saved: Callable[[Mapping], Mapping], redraw: Callable[[], None], now: datetime,
+           *, taken: bool = False) -> None:
+    """Save the fetched lines of these games and say what was saved."""
     try:
-        app_inputs.save_games(current.data_dir, day, rows, fixtures=fixtures, opened={row["fixture_id"]: saved(row) for row in rows}, now=now,
-                              lines_only=True)
+        written = write(current, day, games, fills, entries, fixtures, saved, now)
     except app_inputs.ChangedError:
         st.session_state["inputs_problem"] = "Another tab saved one of these games in the meantime. Nothing was saved; look again."
         st.rerun()
     except app_inputs.InputError as error:
         ui.errors_box("Nothing was saved", error.errors)
         return
-    st.session_state["inputs_problem"] = problem = extra_inputs.store(current, built, now)
-
-    def says(quotes: Mapping[str, pregame.Quote]) -> str:
-        """What was really stored: without the market file only the lines of the total and of Q1."""
-        return ", ".join(f"{NAMES[market].lower()} {shown_line(quote.line) if problem else quote_text(market, quote)}"
-                         for market, quote in quotes.items() if not problem or market in FIELDS) or "nothing"
-
-    st.session_state["inputs_notice"] = (f"Saved the {'new ' if taken else ''}lines of {len(rows)} "
-                                         f"{'game' if len(rows) == 1 else 'games'} of {day}{', without their odds' if problem else ''}:\n"
-                                         + "\n".join(f"- **{name}**: {says(quotes)}" for name, quotes in texts) + "\n\nImport now records them in the journal.")
+    st.session_state["inputs_problem"] = written.problem
+    st.session_state["inputs_notice"] = f"{written.notice(day, taken=taken)}\n\nImport now records them in the journal."
     redraw()
     st.rerun()
 
