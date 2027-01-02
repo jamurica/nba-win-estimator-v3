@@ -269,7 +269,7 @@ The Stage 10 recalibration study ([protocol](RECALIBRATION_PROTOCOL.md), questio
 - **Display only.** T2 is computed when the exports are written, from the stored line, the stored ensemble total and the calibration residuals of the ensemble version that priced the line. Nothing is written to the journal. T2 prices only lines the stored method priced, so both are scored on the same lines. It has fair odds `(1 − P(push)) / P(side)` and no side, tier or EV: both sides are stored at the same default odds, so an EV would only reflect that assumption. It writes `market_t2.csv`, `market_t2_evaluation.csv` (log loss and Brier score of the no-push P(over) for the stored price, T2 and 0.5 on the fresh settled lines of the As recorded All lines row; descriptive only) and `market_ladder_t2.csv`. Every earlier export is unchanged.
 - **Main line.** T2 assumes the entered line is the bookmaker's main line. Alternative lines of the ladder keep that main line's centre `L + w (F − L)`.
 - **Model signal.** The stored price (robust bias v1), its side, EV and A/B/PASS label are unchanged and remain the fixed method of the [closing line value](#closing-line-value) reading. They are shown as the *model signal (unproven)*: its A and B lines did not reach break-even in development seasons (49.9%, 95% interval 47.8% to 52.0%) or on 2025–26 (48.3% at 1.91). T2 gives no A or B lines.
-- **Q1.** Q1 lines have no historical market test, so they have no T2 price.
+- **Q1.** Q1 lines have no T2 price. On real Q1 lines from 2026 the grades A and B did no better than blind bets, and the [protocol for April 2027](APRIL_2027_PROTOCOL.md) says when the Q1 chances would be drawn to the line in the same way.
 
 ### Drift warnings
 
@@ -983,7 +983,7 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 `start = 0.5 × min(1, usual odds / odds before tax)`
 
 - The usual odds are those stored with my line for that market, or the default odds in Settings when there is no line. Usual odds above 2.00 count as 2.00, because two equal sides never pay more.
-- The odds before tax are the payout divided by the stake, divided by what the chosen tax leaves (1 or 0.88).
+- The odds before tax are the payout divided by the stake, divided by what the [tax of the bookmaker](#stake) leaves (1 or 0.88). The form starts from the tax of my line's bookmaker, and I can change it there.
 - For a double, the product of the usual odds is compared with the odds before tax, and each bet gets the square root of that factor.
 - Odds at or below the usual ones change nothing. The gain or loss of the line is added afterwards, and the chance is never below 0.
 
@@ -991,7 +991,7 @@ The model's P(over) and EV are never used for a stake, because past tests found 
 
 Without an edge the chance times the real odds is then at most 1, whatever the odds. Tonight's proposals use the same start when I typed the odds of the picked side for that very line; at the stored default odds they start at 0.5. The numbers stored with a coupon are those of the proposal.
 
-*Changed on 2026-12-30 (v5.7.0):* before, no real odds were known when a proposal was made. With typed odds a start of 0.5 would propose a side only because the bookmaker gives it less than one half: at 2.20 against 1.65 its chance without the margin is 42.9%. The start is never above 0.5, so this rule only removes or lowers bets. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax that was chosen when the coupon was first typed, so a later change of the tax does not change the past.
+*Changed on 2026-12-30 (v5.7.0):* before, no real odds were known when a proposal was made. With typed odds a start of 0.5 would propose a side only because the bookmaker gives it less than one half: at 2.20 against 1.65 its chance without the margin is 42.9%. The start is never above 0.5, so this rule only removes or lowers bets. The tab *Portfolio* uses the same start, without the gain or loss of the line, for its comparison with luck and for the end of the season. It takes the tax stored with the coupon. A coupon without one, such as every coupon from before v5.11.1, takes what the switch of the page said when it was first typed. So a later change of a tax does not change the past.
 
 **Move from closing lines.** Three groups are read: the full-game total, the Q1 total, and the Q1 total of one team (home and away pooled). A group holds the fresh lines with the grade A or B as recorded, one row per line, with the CLV defined [above](#definition).
 
@@ -1010,7 +1010,7 @@ This is a new use of CLV. The [pre-registered reading](#pre-registered-reading) 
 | Q1 total | 0.048 | 0.0480 [0.0460, 0.0501] | 5,271 errors of the registered Q1 B0 model |
 | Q1, one team | 0.067 | 0.0675 [0.0645, 0.0705] | The same model, home and away pooled |
 
-Against real frequencies: on the same games a line that was better by 1, 2, 3, 4 and 5 points won 2.3, 4.4, 6.7, 9.0 and 11.0 percentage points more often; 0.022 per point gives 2.2 to 11.0. There are no historical Q1 lines. Real first quarters around lines made from the market total and handicap give 0.049 [0.047, 0.051] and 0.068 [0.066, 0.070], so the committed Q1 values are slightly cautious. The values are refitted once a year by hand with `python -m nba_win_estimator.line_value`.
+Against real frequencies: on the same games a line that was better by 1, 2, 3, 4 and 5 points won 2.3, 4.4, 6.7, 9.0 and 11.0 percentage points more often; 0.022 per point gives 2.2 to 11.0. When these values were fitted there were no historical Q1 lines here. Real first quarters around lines made from the market total and handicap give 0.049 [0.047, 0.051] and 0.068 [0.066, 0.070], so the committed Q1 values are slightly cautious. The values are refitted once a year by hand with `python -m nba_win_estimator.line_value`.
 
 **A second bookmaker.** For tonight's A and B picks another bookmaker's line can be typed: `fair line = my line + t × (second line − my line)`.
 
@@ -1034,7 +1034,7 @@ Against real frequencies: on the same games a line that was better by 1, 2, 3, 4
 - **The share *t* of Pinnacle is learned apart** and is stored apart. The closing line is Pinnacle's own. So such pairs show only whether Pinnacle moves towards my bookmaker before tipoff. They cannot show that Pinnacle is right: a Pinnacle that never moves gives *t* = 1, whatever the truth. Therefore *t* starts at one half and its readings may only lower it. A pair is taken at the moment and the odds at which I took my line, not at the last fetch, when Pinnacle would be compared with itself. Lines of Pinnacle that I typed as a second bookmaker no longer enter the *t* of the other bookmakers; readings that are stored stay.
 - **A record** counts how often the sides that a gap favoured really won. It is a description, and no rule reads it.
 
-**How large a gap must be.** At even odds of 1.85 half of the gap has to be worth 4.1 percentage points: 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line. With two thirds of *t* it is 2.5 and 1.8 points in Q1, and for the total more than the page compares. On the evening of 2026-12-30 the main lines of two bookmakers were the same as Pinnacle's in 34 of 48 comparisons and never more than 1.5 points away. A real gap is rare.
+**How large a gap must be.** At even odds of 1.85 half of the gap has to be worth 4.1 percentage points: 3.7 points for the total, 1.7 for the Q1 total and 1.2 for a team's Q1 line. With two thirds of *t* it is 2.5 and 1.8 points in Q1, and for the total more than the page compares. On the evening of 2026-12-30 the main lines of two bookmakers were the same as Pinnacle's in 34 of 48 comparisons and never more than 1.5 points away. A real gap is rare. In the [study of the odds histories](ODDS_HISTORY_PROTOCOL.md#result) this rule gave no bet at the five looks in 505 games of October to December 2026, so "nothing tonight" is the normal answer.
 
 **Simulation (Stage 23B).** 6 million games per case with a true line, two bookmakers that miss it by noise and now and then by a gross error, half-point lines, margins as on that evening and odds rounded to 0.01. For the sides that qualify, the shown chance against the true one, in percent, for a team's Q1 line:
 
@@ -1051,6 +1051,8 @@ One half is right on average only when both err alike. As nobody knows who errs,
 ### Stake
 
 - **Real odds** are payout / stake, so tax is already counted. With *12% tax* the page takes 88% of the stake as played: odds of 1.85 are really 1.63.
+- **The tax belongs to the bookmaker of the line.** *Changed on 2027-01-02 (v5.11.1).* Each line takes the tax that Settings gives its bookmaker, in the proposal, the table beside Pinnacle, the double, the needed gap and the cost. Before, one switch counted for every line of the evening, so a line of a bookmaker with tax could look better than it was. The switch is left for lines whose bookmaker is not known. While Settings does not say whether a bookmaker takes tax, 12% counts and the page asks. Betclic starts without tax.
+- **Only a hint.** A line that pays before its tax and not after it names my bookmaker for typed lines, when that one takes no tax. Its line and odds are not known then, so no stake follows before I type them.
 - **Stake** = a quarter of Kelly at the real odds, at most 2% of the capital per coupon, rounded down to whole PLN; below 1 PLN there is no bet.
 - **Capital** = the last confirmed balance plus the profit settled since then, less money paid out since. Money paid in counts from the next confirmation.
 - **Weekly limit.** All coupons of an NBA week (Sunday to Saturday), placed and proposed, stay within a share of the capital, 5% by default. A coupon belongs to the week of its first game.
@@ -1079,8 +1081,8 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 - Only fresh lines with the grade A or B take part, before tipoff, stored in time and with checked flags in Q1. At most one bet per game: the highest chance first, then the grade, then the cautious EV, then a fixed order.
 - *Best per game* goes through all of them, *Best per day* takes only the first and no double. There is no choice of all lines, because bets on one game often win or lose together, so stakes sized one by one would be too high.
 - **Singles** are proposed when they have positive expected growth at the real odds.
-- **A double** is proposed only when tonight has no single that does, also not one that was placed or whose game has begun, when both bets have a positive EV before tax, and the double has one after tax. It is made of the first two of the order. After any coupon of the program was placed for the night there is none.
-- **Fun plan**: off by default. When nothing has an edge, one single of 1% of the capital, at most one per night and three per week, inside the weekly limit, shown with its average cost at a chance of 50%. Its bet uses up the night also when it was saved as an own choice, for example at another line. It is not a recommendation.
+- **A double** is proposed only when tonight has no single that does, also not one that was placed or whose game has begun, when both bets have a positive EV before tax, and the double has one after tax. One coupon has one bookmaker: of the strongest pick of each game, it takes the first two of the order that are at the same one. Lines whose bookmaker is not known count as one bookmaker, and never join a known one. After any coupon of the program was placed for the night there is none.
+- **Fun plan**: off by default. When nothing has an edge, one single of 1% of the capital, at most one per night and three per week, inside the weekly limit, shown with its [average cost](#what-a-bet-costs). Its bet uses up the night also when it was saved as an own choice, for example at another line. It is not a recommendation.
 - A proposal is stored with its numbers when it is shown, and stored again when it changes or is taken back. A coupon counts as the program's only when it has exactly the proposed bets, on the proposed or a better line and at odds that are still worth taking. A proposal is never recomputed for a past evening.
 
 ### Results and portfolio
@@ -1096,7 +1098,15 @@ For *t*, on synthetic pairs, a reading leaves 0.5 by mistake in 1.0 to 1.6% of c
 
 On average a bet brings (1 − q) × (p × payout − stake). p is the real chance that the page uses, and q is the chance that the points equal a whole line, which brings the stake back: the same value of a point as above, for singles only. The payout is after tax. Example: 20 PLN that pay 33.44 at one half give 0.5 × 33.44 − 20 = −3.28 PLN.
 
-**Cost and luck** in the portfolio split the profit of the total and Q1 coupons that were won or lost in the chosen time. *Expected cost* is the sum of these averages, *luck* is the profit less that sum. From v5.11.0 a coupon keeps the chance that stood on the form when it was saved. One without it takes the start of its bets: one half, and less at odds above the usual ones. A plain one half would call odds of 3.00 a gift. The page says how many coupons that are. Coupons of promotions, tests on the winner, player bets and arbitrage pairs are not in it. The start is one-sided: below the usual odds it stays at one half, although such a bet wins more often. At odds of 1.50 with tax it calls the cost about 34 PLN of every 100, where about 19 is realistic. The form and the portfolio say so. Luck is no skill: a selection that is really better than the chance used here would show as luck as well.
+**For the cost alone, the start goes by the odds in both directions.** *Changed on 2027-01-02 (v5.11.1).* Instead of the one-sided start above it is
+
+`0.5 × usual odds / odds before tax`, never above 95%.
+
+What the line gains or loses stays on top of it. At odds of 1.50 with tax and usual odds of 1.85 this is 61.7%, so 100 PLN cost 100 − 0.617 × 1.32 × 100 = 18.6 PLN. The one-sided start would say 34.
+
+Why do the two differ? They answer two questions. *Should I bet?* There a mistake in favour of the bet costs money, and low odds are no reason to bet: the formula takes the usual margin for granted and knows nothing about the side. So the proposal keeps its start of at most one half, and so do the stored chances and every reading. *What does this bet cost me?* There one half is no careful answer but a wrong one: a bookmaker who pays 1.50 gives the side far more than one half, and the cost would look almost twice as large as it is. At odds above the usual ones both formulas agree.
+
+**Cost and luck** in the portfolio split the profit of the total and Q1 coupons that were won or lost in the chosen time. *Expected cost* is the sum of these averages, *luck* is the profit less that sum. From v5.11.0 a coupon keeps the chance that stood on the form when it was saved. One without it takes the start of its bets. Both are then corrected for odds below the usual ones as above; the stored chance itself stays. The page says how many coupons have none. Coupons of promotions, tests on the winner, player bets and arbitrage pairs are not in it. Luck is no skill: a selection that is really better than the chance used here would show as luck as well.
 
 ### Promotions
 
@@ -1130,7 +1140,8 @@ Written before the first view. A view is my side of a total, a Q1 line or the wi
 ### Limitations
 
 - The chance rests on closing lines typed by hand from one bookmaker, see [above](#limitations-6).
-- Odds below the usual ones keep the start of 0.5, although such a side wins more often. A group of coupons at low odds can therefore look better than luck.
+- Odds below the usual ones keep the start of 0.5 in the readings, although such a side wins more often. A group of coupons at low odds can therefore look better than luck. Only the [cost](#what-a-bet-costs) counts them in both directions.
+- A coupon from before v5.11.1 knows only what the switch said. If the switch was wrong for its bookmaker, its odds before tax are wrong too.
 - That a better line than the close wins more often by *d* per point is an average over games and lines. It does not know the game.
 - The gap to Pinnacle rests on the assumption that nobody knows which of the two bookmakers errs. If Pinnacle errs more than my bookmaker, the shown chance is too high.
 - The winner and the handicap are compared by the radar with bare lines, not by chances.

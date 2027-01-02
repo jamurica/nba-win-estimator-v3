@@ -288,11 +288,14 @@ def test_settings_offer_only_allowed_bookmakers_and_keep_one_for_my_lines(world)
     assert mine.options == ["Typed by hand", "Superbet", "Fortuna"] and mine.value == FORTUNA and "does not allow STS" in _texts(app)
     mine.set_value(SUPERBET).run()
     assert app.selectbox(key=f"setting_pregame_further_{SUPERBET}").options == ["None", "Fortuna"]
-    app.selectbox(key=f"setting_pregame_further_{SUPERBET}").set_value(FORTUNA)
-    app.multiselect(key="setting_pregame_taxed").set_value(["Superbet"])
+    app.selectbox(key=f"setting_pregame_further_{SUPERBET}").set_value(FORTUNA).run()
+    tax = {name: app.button_group(key=f"setting_pregame_tax_{name}") for name in ("Betclic", "Fortuna", "Superbet")}
+    assert [one.value for one in tax.values()] == [False, None, None] and "Fortuna: does it take tax?" in {one.label for one in tax.values()}
+    tax["Superbet"].set_value(True)
     _button(app, "setting_pregame_save").click().run()
     chosen = pregame.chosen(world.entries)
-    assert (chosen.book, chosen.further, chosen.hand, chosen.taxed) == (SUPERBET, FORTUNA, "Betclic", ("Superbet",)) and not app.exception
+    assert (chosen.book, chosen.further, chosen.hand, chosen.taxed, chosen.untaxed) == (SUPERBET, FORTUNA, "Betclic", ("Superbet",), ())
+    assert not app.exception and [chosen.tax_of(name) for name in tax] == [False, None, True]  # An open question stays open.
 
 
 def test_settings_without_a_tested_plan_ask_for_the_check(world):

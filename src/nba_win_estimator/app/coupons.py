@@ -239,6 +239,7 @@ class Coupon:
     pair: Mapping = field(default_factory=dict)  # Of an arbitrage: its id, and the bookmaker, odds and tax of this side.
     promo: Mapping = field(default_factory=dict)  # Of a promotion: its kind, the freebet, and what comes back after a loss.
     chance: float | None = None  # The real chance that the page used when the coupon was saved.
+    tax: str | None = None  # "none" or "12", when it is not the tax that the switch of My bets had then. Since v5.11.1.
 
     @property
     def night(self) -> date:
@@ -317,7 +318,7 @@ class Coupon:
         return {"legs": legs, "stake": self.stake or 1, "payout": self.payout if self.stake else max(2, self.payout), **real,
                 "placed_at_utc": bets_store.text(self.placed_at), "placed_estimated": self.estimated,
                 **({"proposal": dict(self.proposal)} if self.proposal else {}), **({"pair": dict(self.pair)} if self.pair else {}),
-                **({} if self.chance is None else {"chance": round(self.chance, 6)})}
+                **({} if self.chance is None else {"chance": round(self.chance, 6)}), **({} if self.tax is None else {"tax": self.tax})}
 
 
 def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
@@ -334,7 +335,7 @@ def read_coupons(entries: Iterable[Entry]) -> list[Coupon]:
             key, tuple(map(leg_of, body["legs"])), promo.pop("stake", body["stake"]), promo.pop("payout", body["payout"]),
             utc_datetime(body["placed_at_utc"]),
             body["placed_estimated"], entered[key], entry.recorded_at if entry.revision > 1 else None, entry.revision,
-            body.get("proposal") or {}, body.get("pair") or {}, promo, body.get("chance")))
+            body.get("proposal") or {}, body.get("pair") or {}, promo, body.get("chance"), body.get("tax")))
     return sorted(found, key=lambda coupon: (coupon.placed_at, coupon.entered_at, coupon.key))
 
 

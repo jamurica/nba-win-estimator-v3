@@ -225,6 +225,7 @@ with q1_tab:
         _short(today_rows.q1_rows(q1_rows, _q1_prices()), "Each game with its Q1 points and the best of its Q1 lines")
         st.caption("The pick is the best of the game's three Q1 lines: the highest grade, then the highest cautious EV, "
                    "then total, home, away. Game detail shows all three.")
+        ui.q1_grades_note()
     elif q1_rows:
         ui.show(q1_rows, {
             "matchup": "Game", "tipoff_pl": "Tipoff", "source": "Base", "home_missing": "Home missing",
@@ -246,6 +247,7 @@ with q1_tab:
                        for ev in ("ev", "ev_robust")}}, key="today_q1", pinned=("matchup",))
         st.caption("Q1 points are the B0+offsets forecast for the stored missing-core flags (0, 1 or 2+).")
         st.info(notes.Q1_NO_T2_NOTE)
+        ui.q1_grades_note()
         ui.tier_note()
     else:
         st.info("No Q1 forecast for this date.")
@@ -362,6 +364,7 @@ with detail:
     st.subheader("Q1")
     for text in today_rows.q1_lines(flags):
         st.markdown(f"- {text}")
+    ui.q1_grades_note(any((flags or {}).get(f"{market}_tier") for market in ("total", "home", "away")))
     case_table = ui.table("q1_cases")
     cases = [row for row in case_table.rows if row.get("fixture_id") == fixture and row.get("game_date") == day] \
         if ui.available(case_table, quiet=True) else []

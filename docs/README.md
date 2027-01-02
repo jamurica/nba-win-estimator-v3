@@ -16,16 +16,16 @@ New here? Start with the [README of the project](../README.md), then [Research](
 
 ## For the researcher
 
-- [Research](RESEARCH.md): every study with its question, data, rule and result.
+- [Research](RESEARCH.md): every study with its question, data, rule and result. Of one, on real bookmaker prices, only the protocol and the main answers are public.
 - [Methodology](METHODOLOGY.md): how each number is computed, with all results and limits.
 - [Data sources](DATA_SOURCES.md): origin, terms of use, versions and checksums.
 
-Protocols. Except for the first two, v4.0 and Q1, each was committed before its results:
+Protocols. Except for the first two, v4.0 and Q1, each was committed before its results. The one on odds histories was committed on the maintainer's computer first and came here with its results; it says so. The one for April 2027 has no result yet:
 
 | Topic | Protocol |
 |---|---|
 | The ensemble and its replacement | [v4.0 score models](V40_PROTOCOL.md) · [Activation gate](ENSEMBLE_GATE_PROTOCOL.md) · [Team strength M5](TEAM_STRENGTH_PROTOCOL.md) |
-| Against the bookmaker's line | [Market benchmark](MARKET_BENCHMARK_PROTOCOL.md) · [Recalibration](RECALIBRATION_PROTOCOL.md) · [Team lines](TEAM_LINES_PROTOCOL.md) · [Handicaps](HANDICAP_PROTOCOL.md) · [Rare situations and the winner](RARE_SITUATIONS_PROTOCOL.md) |
+| Against the bookmaker's line | [Market benchmark](MARKET_BENCHMARK_PROTOCOL.md) · [Recalibration](RECALIBRATION_PROTOCOL.md) · [Team lines](TEAM_LINES_PROTOCOL.md) · [Handicaps](HANDICAP_PROTOCOL.md) · [Rare situations and the winner](RARE_SITUATIONS_PROTOCOL.md) · [Odds histories](ODDS_HISTORY_PROTOCOL.md) · [April 2027](APRIL_2027_PROTOCOL.md) |
 | Players | [Availability](AVAILABILITY_PROTOCOL.md) · [Player props](PLAYER_PROPS_PROTOCOL.md) · [Shape of P(over)](PLAYER_PROPS_SHAPE_PROTOCOL.md) · [Matchups and blowouts](MATCHUPS_PROTOCOL.md) · [Player value](PLAYER_VALUE_PROTOCOL.md) |
 | First quarter, uncertainty, season | [Q1 points](Q1_PROTOCOL.md) · [Q1 starters](Q1_STARTERS_PROTOCOL.md) · [Uncertainty per game](GAME_UNCERTAINTY_PROTOCOL.md) · [Season simulation](SEASON_PROTOCOL.md) |
 

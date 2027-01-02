@@ -127,6 +127,7 @@ with market:
 
 with q1:
     ui.tier_note()
+    ui.q1_grades_note()
     points = ui.table("q1_point_evaluation")
     if ui.available(points):
         left, middle, right = st.columns(3)
@@ -272,6 +273,7 @@ with clv:
                 "previous_clv": "CLV, calibration median",
             }, formats={"line": ui.POINTS, "closing_line": ui.POINTS, "clv": "%+.1f", "robust_clv": "%+.1f",
                         "previous_clv": "%+.1f"}, key="clv_lines")
+        ui.q1_grades_note(any(str(row.get("market") or "").startswith("Q1") for row in lines.rows))
 
 with win:
     ui.fair_odds_note()

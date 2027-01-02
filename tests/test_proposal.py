@@ -85,7 +85,7 @@ def test_tax_lowers_the_real_odds_and_the_payout():
     assert free.bets[0].odds == pytest.approx(1.85) and free.bets[0].payout == round(free.bets[0].stake * 1.85)
     assert taxed.picks[0].odds == pytest.approx(1.628) and taxed.picks[0].needed == pytest.approx(1 / 1.628)
     assert taxed.bets == () and taxed.picks[0].decision == proposal.TAXED
-    assert proposal.make_bet([taxed.picks[0]], 1000, 0.88).payout == 1628  # 10 PLN at 1.85 pays 16.28.
+    assert proposal.make_bet([taxed.picks[0]], 1000).payout == 1628  # 10 PLN at 1.85 pays 16.28.
 
 
 def test_a_single_after_tax_needs_a_very_high_chance():
@@ -96,7 +96,7 @@ def test_a_single_after_tax_needs_a_very_high_chance():
 
 def test_the_payout_is_rounded_to_the_grosz():
     pick = Desk().tonight(line(odds=1.905)).picks[0]
-    assert proposal.make_bet([pick], 100, 1.0).payout == 191 and proposal.make_bet([pick], 100, 0.88).payout == 168
+    assert proposal.make_bet([pick], 100).payout == 191 and proposal.make_bet([replace(pick, tax=TAX_12)], 100).payout == 168
 
 
 # --- The headline ----------------------------------------------------------------------------------------------
@@ -816,7 +816,7 @@ def test_a_double_does_not_live_on_high_odds():
     desk = Desk()
     pair = [desk.edge(line(number, odds=2.05), 2) for number in range(2)]
     shown = desk.tonight(*pair, choices=TAX)
-    assert proposal.make_bet(shown.picks, 1000, 0.88).gain > 0 and shown.bets == ()
+    assert proposal.make_bet(shown.picks, 1000).gain > 0 and shown.bets == ()
     assert "not even two together in a double" in shown.reason
     rows = {row.state.group: row for row in proposal.distances(shown, VALUES, {"full": 1.95, "q1": 1.85})}
     assert (0.5 + 0.022 * rows["full"].double) ** 2 * 1.95 ** 2 * 0.88 == pytest.approx(1)

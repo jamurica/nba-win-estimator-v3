@@ -5,8 +5,9 @@ chance comes from real_chance.py, never from the model's P(over) or EV. At most 
 chance first, then the grade, the cautious EV and a fixed order.
 
 A stake is a quarter of Kelly at the real odds, at most 2% of the capital per coupon, whole PLN, and inside the weekly
-limit. A double is only proposed when no single of the evening pays at the real odds and none was placed: in practice
-at a bookmaker who keeps 12% tax, charged once per coupon.
+limit. Every line takes the tax of its own bookmaker, as Settings says; the switch of the page counts only for a line whose
+bookmaker is not known. A double is only proposed when no single of the evening pays at the real odds and none was placed: in
+practice at a bookmaker who keeps 12% tax, charged once per coupon. One coupon has one bookmaker, so both its lines are his.
 
 Every proposal is stored as it was shown. It is never computed again with later knowledge.
 """
@@ -21,7 +22,7 @@ from ..bets_store import Change, Entry
 from ..line_value import LineValue
 from ..market_store import Entry as MarketEntry
 from ..market_values import WINNER
-from ..pregame import Offer
+from ..pregame import Chosen, Offer, book_name, chosen
 from ..q1_market import CONFIRMED
 from . import pinnacle, portfolio
 from .coupons import (
@@ -81,6 +82,7 @@ KELLY, CAP = 0.25, 0.02
 # small move by chance, and at odds near 2.00 every small move would be a bet; so no bet is made below a chance of 51.3%.
 HIGHEST_ODDS = 1.95
 FUN_STAKE, FUN_PER_WEEK = 0.01, 3
+SUREST = 0.95  # The highest chance that the cost of a bet is counted with.
 PLN = 100  # Grosz.
 
 BET, IN_DOUBLE, NO_EDGE, TAXED = "Bet it", "Bet it, in the double", "No edge", "Too low after tax"
@@ -128,9 +130,11 @@ class Pick:
 
     line: Line
     chance: Chance
-    odds: float  # Real: after the tax chosen on the page.
+    odds: float  # Real: after the tax at the bookmaker of the line.
     decision: str = NO_EDGE
     players: str = ""  # The players the grade depends on.
+    book: str = ""  # The bookmaker of the line to take; empty when it is not known.
+    tax: str = NO_TAX
 
     @property
     def needed(self) -> float:
@@ -182,6 +186,15 @@ class Bet:
     fun: bool = False
 
     @property
+    def book(self) -> str:
+        """Its bookmaker. A coupon has one, and so one tax."""
+        return self.picks[0].book
+
+    @property
+    def tax(self) -> str:
+        return self.picks[0].tax
+
+    @property
     def lowest_odds(self) -> float:
         """The lowest real odds worth taking."""
         return _lowest(self.chance)
@@ -198,13 +211,14 @@ class Bet:
                 "odds": round(self.odds, 6), "chance": round(self.chance, 6), "lowest_odds": self.lowest_odds}
 
 
-def double_pays(picks: Sequence[Pick], keeps: float) -> bool:
-    """Whether these picks together earn money on average after the tax, with high odds counted as HIGHEST_ODDS."""
-    return math.prod(pick.chance.p * min(pick.line.odds, HIGHEST_ODDS) for pick in picks) * keeps > 1 + 1e-9
+def double_pays(picks: Sequence[Pick]) -> bool:
+    """Whether these picks of one bookmaker together earn money on average after the tax, with high odds counted as HIGHEST_ODDS."""
+    return math.prod(pick.chance.p * min(pick.line.odds, HIGHEST_ODDS) for pick in picks) * KEEPS[picks[0].tax] > 1 + 1e-9
 
 
-def make_bet(picks: Sequence[Pick], stake: int, keeps: float, *, fun: bool = False) -> Bet:
-    odds, chance = keeps, 1.0
+def make_bet(picks: Sequence[Pick], stake: int, *, fun: bool = False) -> Bet:
+    """A coupon at the bookmaker of its picks: one single, or two picks of the same bookmaker."""
+    odds, chance = KEEPS[picks[0].tax], 1.0
     for pick in picks:
         odds *= pick.line.odds
         chance *= EVEN if fun else pick.chance.p
@@ -218,13 +232,9 @@ def make_bet(picks: Sequence[Pick], stake: int, keeps: float, *, fun: bool = Fal
 class Choices:
     """What I chose on the page."""
 
-    tax: str = NO_TAX
+    tax: str = NO_TAX  # Of a line whose bookmaker is not known.
     mode: str = PER_GAME
     fun: bool = False
-
-    @property
-    def keeps(self) -> float:
-        return KEEPS[self.tax]
 
 
 def read_choices(entries: Iterable[Entry], night: date) -> Choices:
@@ -248,7 +258,7 @@ def seen_at(shown: "Evening", picks: Iterable[Pick]) -> datetime | None:
 
 def beside(shown: "Evening", values: Mapping[str, LineValue]) -> list[pinnacle.Row]:
     """The table of the evening. A side that is a pick of tonight has the chance of the pick."""
-    return pinnacle.table(shown.compared.values(), shown.pinnacle_shares, values, shown.choices.keeps, HIGHEST_ODDS,
+    return pinnacle.table(shown.compared.values(), shown.pinnacle_shares, values, lambda one: KEEPS[shown.tax_of(one.book)], HIGHEST_ODDS,
                           {(*pick.line.key, pick.line.side): pick.chance.p for pick in shown.picks if not pick.chance.book})
 
 
@@ -273,6 +283,31 @@ class Evening:
     pinnacle_shares: Mapping[str, Share] | None = None
     usual: Mapping[tuple[str, str, str], float] = field(default_factory=dict)  # The odds of two equal sides, by line.
     past: tuple[pinnacle.Compared, ...] = ()  # Earlier lines beside Pinnacle's, when I took them.
+    books: Chosen = Chosen()  # noqa: RUF009  # Which bookmakers take tax, as Settings says.
+
+    def tax_of(self, book: str) -> str:
+        """The tax of a line: that of its bookmaker, or the switch of the page when the bookmaker is not known."""
+        return self.choices.tax if not book else TAX_12 if self.books.takes_tax(book) else NO_TAX
+
+    def tax_text(self, book: str) -> str:
+        """The bookmaker of a line and the tax that counts for it."""
+        tax = TAXES[self.tax_of(book)].lower()
+        return f"bookmaker not known, {tax}" if not book else f"{book}, {tax}{' until you answer in Settings' if self.books.tax_of(book) is None else ''}"
+
+    @property
+    def unsaid(self) -> tuple[str, ...]:
+        """The bookmakers of tonight's lines of which Settings does not say whether they take tax."""
+        names = [*(one.book for one in self.compared.values()), *(pick.book for pick in self.picks)]
+        return tuple({name.casefold(): name for name in names if name and self.books.tax_of(name) is None}.values())
+
+    def untaxed_at(self, one: "Pick | pinnacle.Row") -> str:
+        """Where a line that only the tax keeps from paying is worth a look: my bookmaker for typed lines, when it takes no
+        tax and the line is another one's. Empty when there is nothing to look at. It is a hint: the line and the odds there
+        are not known, so no coupon follows from it."""
+        book, hand = one.book if isinstance(one, Pick) else one.compared.book, self.books.hand
+        open_now = one.decision not in (*NOT_NOW.values(), HAVE) if isinstance(one, Pick) else one.compared.verdict == pinnacle.USED
+        return hand if (open_now and book and book.casefold() != hand.casefold() and self.books.tax_of(hand) is False
+                        and one.pays_before_tax and not one.pays) else ""
 
     @property
     def state(self) -> str:
@@ -315,8 +350,9 @@ class Evening:
             return "No line of tonight can be bet any more, or not yet: see the reasons below."
         if TAXED in decisions:
             return self._taxed
-        return "No pick has a confirmed edge, " + ("so the right stake is 0 PLN." if self.choices.keeps == 1 else
-                                                   "and the tax makes the bar even higher.")
+        taxes = {pick.tax for pick in self.picks}
+        return "No pick has a confirmed edge, " + ("so the right stake is 0 PLN." if taxes == {NO_TAX} else "and the tax makes the bar even higher."
+                                                   if taxes == {TAX_12} else "and where a tax is taken the bar is even higher.")
 
     @property
     def advice(self) -> str:
@@ -338,7 +374,10 @@ class Evening:
             return "The picks that are left have an edge before the tax, but not after it."
         if self.choices.mode == PER_DAY:
             return "A pick has an edge before the tax, but not after it, and Best per day allows no double."
-        if len({pick.line.fixture_id for pick in self.picks if pick.decision == TAXED}) > 1:
+        taxed = [pick for pick in self.picks if pick.decision == TAXED]
+        if len({pick.line.fixture_id for pick in taxed}) > 1:
+            if not _pair_of(taxed):
+                return "Some picks have an edge before the tax, but not after it, and a double needs two of one bookmaker."
             return "Some picks have an edge before the tax, but not after it, not even two together in a double."
         return "A pick has an edge before the tax, but not after it, and there is no second one for a double."
 
@@ -394,7 +433,8 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     that I typed for the picked side of a line, by line; without them the stored default odds count. ``usual`` holds the
     lines with the odds of two equal sides: a pick whose typed odds are higher starts below one half, as in the form.
     ``offers`` is what the bookmakers showed at every fetch and ``typed`` what I saved beside my lines: from both comes the
-    comparison with Pinnacle, which also takes a line of Pinnacle that I typed as a second bookmaker.
+    comparison with Pinnacle, which also takes a line of Pinnacle that I typed as a second bookmaker. ``typed`` also holds
+    the settings, and with them the tax of every bookmaker.
     """
     night = night or nba_today(now)
     entries = [entry for entry in entries if entry.recorded_at <= now]
@@ -407,6 +447,7 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     seconds = [one for one in seconds if not pinnacle.is_pinnacle(one.book)]
     shares = learn(pairs(seconds, closed), entries, now)
     offers, typed = [offer for offer in offers if offer.at <= now], [entry for entry in typed if entry.recorded_at <= now]
+    taxes = Evening(night, choices, books=chosen(typed))
     past = pinnacle.history(book.lines, typed, offers, theirs, values, now)
     own_shares = pinnacle.shares(past, closed, values, entries, now)
     day = night.isoformat()
@@ -434,7 +475,9 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
             line = replace(line, odds=odds)
         chance = _beside_pinnacle(chance, one, line, own_shares, values[group], states[group].move)
         wait = {pinnacle.GONE: NOT_NOW["gone"], pinnacle.CHANGED: NOT_NOW["changed"]}.get(one.verdict, "")
-        picks.append(Pick(line, chance, line.odds * choices.keeps, _blocked(line, book, now) or wait or NO_EDGE, players_of(line, book)))
+        where = chance.book or one.book
+        tax = taxes.tax_of(where)
+        picks.append(Pick(line, chance, line.odds * KEEPS[tax], _blocked(line, book, now) or wait or NO_EDGE, players_of(line, book), where, tax))
     # Only a bet on a game line blocks a pick or counts as one. A bet on the winner is a test, and the others stand apart.
     tonight = [one for one in portfolio.proven(account.coupons) if any(leg.game_date == day for leg in one.coupon.legs)]
     picks, bets = _choose(picks, tonight, choices, money)
@@ -442,7 +485,7 @@ def evening(book: Book, clv_rows: Iterable[Mapping], entries: Iterable[Entry], s
     fun = fun_nights(account, entries)
     shown = Evening(night, choices, len(games), entered, tuple(sorted(picks, key=lambda pick: pick.order)), tuple(bets), None,
                     placed, sum(money.week[0] <= one <= money.week[1] for one in fun), money, states, shares,
-                    compared=compared, pinnacle_shares=own_shares, usual=equal, past=tuple(past))
+                    compared=compared, pinnacle_shares=own_shares, usual=equal, past=tuple(past), books=taxes.books)
     return _with_fun(shown, fun) if choices.fun and shown.state == NOTHING and not placed else shown
 
 
@@ -506,25 +549,30 @@ def _choose(picks: list[Pick], tonight: Sequence[Settled], choices: Choices, mon
             continue
         room -= stake
         say(pick, BET)
-        bets.append(make_bet([decided[pick.line.key]], stake, choices.keeps))
+        bets.append(make_bet([decided[pick.line.key]], stake))
     # Only when tonight has no single that pays, also not one that I have placed or whose game has begun.
     if not placed and choices.mode == PER_GAME and not any(pick.pays for pick in picks):
-        bets = _double([pick for pick in free if pick.pays_before_tax], choices, money, say, decided)
+        bets = _double([pick for pick in free if pick.pays_before_tax], money, say, decided)
     return list(decided.values()), bets
 
 
-def _double(free: Sequence[Pick], choices: Choices, money: Picture, say, decided: Mapping[tuple, Pick]) -> list[Bet]:
-    """The first two picks of the order from different games, when both pay before the tax and the double after it."""
-    legs: list[Pick] = []
+def _pair_of(free: Iterable[Pick]) -> list[Pick]:
+    """The first two picks of the order from different games and of one bookmaker; empty when there are none. Only the first
+    pick of each game takes part. Lines whose bookmaker is not known belong together, and never to a known one."""
+    first: dict[str, Pick] = {}
     for pick in free:
-        if pick.line.fixture_id not in {leg.line.fixture_id for leg in legs}:
-            legs.append(pick)
-    legs = legs[:2]
-    if len(legs) < 2:
+        first.setdefault(pick.line.fixture_id, pick)
+    legs = list(first.values())
+    return next(([one, other] for place, one in enumerate(legs) for other in legs[place + 1:]
+                 if one.book.casefold() == other.book.casefold()), [])
+
+
+def _double(free: Sequence[Pick], money: Picture, say, decided: Mapping[tuple, Pick]) -> list[Bet]:
+    """The first two picks of one bookmaker, when both pay before the tax and the double after it."""
+    legs = _pair_of(free)
+    if not legs or not double_pays(legs):
         return []
-    if not double_pays(legs, choices.keeps):
-        return []
-    trial = make_bet(legs, PLN, choices.keeps)
+    trial = make_bet(legs, PLN)
     if money.capital is None:
         for pick in legs:
             say(pick, NO_CAPITAL)
@@ -537,7 +585,7 @@ def _double(free: Sequence[Pick], choices: Choices, money: Picture, say, decided
             say(pick, WEAKER)
     for pick in legs:
         say(pick, IN_DOUBLE if stake >= PLN else USED_UP if wanted >= PLN else TOO_SMALL)
-    return [make_bet([decided[pick.line.key] for pick in legs], stake, choices.keeps)] if stake >= PLN else []
+    return [make_bet([decided[pick.line.key] for pick in legs], stake)] if stake >= PLN else []
 
 
 def _bet_key(leg: Leg) -> tuple[str, str, str, str]:
@@ -576,7 +624,7 @@ def _with_fun(shown: Evening, nights: Sequence[date]) -> Evening:
     if block:
         return replace(shown, fun_block=block)
     first = replace(free[0], decision=FUN_ONLY)
-    return replace(shown, fun=make_bet([first], stake, shown.choices.keeps, fun=True),
+    return replace(shown, fun=make_bet([first], stake, fun=True),
                    picks=tuple(first if pick.line.key == first.line.key else pick for pick in shown.picks))
 
 
@@ -584,14 +632,18 @@ def _with_fun(shown: Evening, nights: Sequence[date]) -> Evening:
 
 
 def proposal_body(shown: Evening) -> dict:
-    """The proposal as it is stored: what was proposed, by which choices and from which numbers."""
+    """The proposal as it is stored: what was proposed, by which choices and from which numbers. A bet has a tax of its own
+    only when its bookmaker takes another one than the switch of the page says."""
+    def body(bet: Bet) -> dict:
+        return {**bet.body, **({} if bet.tax == shown.choices.tax else {"tax": bet.tax})}
+
     return {"night": shown.night.isoformat(), "headline": shown.headline, "tax": shown.choices.tax, "mode": shown.choices.mode,
             "capital": shown.money.capital, "week_left": shown.money.week_left,
             "moves": {name: round(state.move, 4) for name, state in shown.states.items()},
             "t": {name: round(share.t, 4) for name, share in shown.shares.items()},
             **({"t_pinnacle": {name: round(share.t, 4) for name, share in shown.pinnacle_shares.items()}}
                if any(pick.chance.from_pinnacle is not None for pick in shown.picks) else {}),
-            "bets": [bet.body for bet in shown.bets], "fun": shown.fun.body if shown.fun else None,
+            "bets": [body(bet) for bet in shown.bets], "fun": body(shown.fun) if shown.fun else None,
             "picks": [pick.leg(PROGRAM).body() for pick in shown.picks]}
 
 
@@ -676,25 +728,54 @@ def start_chance(usual: Sequence[float], odds: float) -> float:
     return EVEN * min(1.0, equal / odds) ** (1 / len(usual))
 
 
-def starts(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable[Line],
-           default_odds: Mapping[str, float]) -> dict[str, float]:
-    """Where each bet of my stored coupons started, by coupon: the rule of the form, without any gain of the line.
+def cost_chance(chance: float, usual: Sequence[float], odds: float) -> float:
+    """The chance that the cost of a coupon is counted with; no rule and no reading uses it.
 
-    The tax is the one chosen when the coupon was typed, or when the proposal of a coupon on paper was shown.
+    The start of a bet is one half at most, also at odds below the usual ones, because low odds are no reason to bet. For what
+    the bet costs they do say something: the bookmaker then gives my side more than one half. So here the start goes by the
+    odds in both directions, and a gain or loss of the line stays on top of it. ``odds`` are before tax.
+    """
+    equal, each = math.prod(min(one, 1 / EVEN) for one in usual), 1 / len(usual)
+    above = max(0.0, EVEN * (equal / odds) ** each - EVEN)
+    return min(SUREST, chance ** each + above) ** len(usual) if above else chance
+
+
+def tax_at(entries: Iterable[Entry], moment: datetime) -> str:
+    """What the switch of the page said at a moment."""
+    said = [entry.body["value"] for entry in entries if entry.kind == bets_store.SETTING and entry.key == TAX and entry.recorded_at <= moment]
+    return said[-1] if said else NO_TAX
+
+
+def _before_tax(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable[Line],
+                default_odds: Mapping[str, float]) -> Iterable[tuple[Coupon, list[float], float]]:
+    """My stored coupons with the usual odds of each bet and their odds before tax.
+
+    The tax is the one stored with the coupon; without one, what the switch said when the coupon was typed, or when the
+    proposal of a coupon on paper was shown.
     """
     taxes = [entry for entry in entries if entry.kind == bets_store.SETTING and entry.key == TAX]
     stored: dict[tuple, Line] = {}
     for line in lines:
         stored.setdefault(line.key, line)
-    found = {}
     for one in coupons:
         coupon = one.coupon
-        typed = coupon.entered_at or coupon.placed_at
-        tax = next((entry.body["value"] for entry in reversed(taxes) if entry.recorded_at <= typed), NO_TAX)
+        tax = coupon.tax or tax_at(taxes, coupon.entered_at or coupon.placed_at)
         usual = [usual_odds(leg, filter(None, [stored.get((leg.fixture_id, leg.game_date, leg.market))]), default_odds)
                  for leg in coupon.legs]
-        found[coupon.key] = start_chance(usual, coupon.odds / KEEPS[tax])
-    return found
+        yield coupon, usual, coupon.odds / KEEPS[tax]
+
+
+def starts(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable[Line],
+           default_odds: Mapping[str, float]) -> dict[str, float]:
+    """Where each bet of my stored coupons started, by coupon: the rule of the form, without any gain of the line."""
+    return {coupon.key: start_chance(usual, odds) for coupon, usual, odds in _before_tax(coupons, entries, lines, default_odds)}
+
+
+def cost_chances(coupons: Iterable[Settled], entries: Iterable[Entry], lines: Iterable[Line],
+                 default_odds: Mapping[str, float]) -> dict[str, float]:
+    """The chance that the cost of each coupon is counted with: from the stored chance, or from the start without one."""
+    return {coupon.key: cost_chance(start_chance(usual, odds) ** len(usual) if coupon.chance is None else coupon.chance, usual, odds)
+            for coupon, usual, odds in _before_tax(coupons, entries, lines, default_odds)}
 
 
 def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue], start: float = EVEN) -> float:
@@ -718,14 +799,39 @@ def leg_chance(leg: Leg, shown: Evening | None, values: Mapping[str, LineValue],
     return max(0.0, start + value.d * max(-value.reach, min(points, value.reach)))
 
 
+def usual_of(legs: Iterable[Leg], shown: Evening, lines: Iterable[Line], default_odds: Mapping[str, float]) -> list[float]:
+    """The odds of two equal sides for each bet of a coupon that I am typing."""
+    lines = list(lines)
+    return [shown.usual.get((leg.fixture_id, leg.game_date, leg.market)) or usual_odds(leg, lines, default_odds) for leg in legs]
+
+
+def bet_cost_chance(bet: Bet, shown: Evening) -> float:
+    """The chance that the cost of a proposed coupon is counted with. The fun plan has no chance but the start."""
+    usual, odds = [shown.usual.get(pick.line.key) or pick.line.odds for pick in bet.picks], bet.odds / KEEPS[bet.tax]
+    return cost_chance(start_chance(usual, odds) if bet.fun else bet.chance, usual, odds)
+
+
+def form_tax(legs: Iterable[Leg], shown: Evening) -> tuple[str, str]:
+    """The tax that a coupon I am typing starts with, and the bookmakers it comes from: those of my stored lines of its games.
+    With one that takes tax it is 12%. Without a known one it is the switch of the page."""
+    books = {}
+    for leg in legs:
+        key = leg.fixture_id, leg.game_date, leg.market
+        pick = next((pick for pick in shown.picks if (pick.line.key, pick.line.side, pick.chance.line) == (key, leg.side, leg.line)), None)
+        if name := pick.book if pick else shown.compared[key].book if key in shown.compared else "":
+            books[name.casefold()] = name
+    taxes = {shown.tax_of(name) for name in books.values()} or {shown.choices.tax}
+    return TAX_12 if TAX_12 in taxes else NO_TAX, " and ".join(books.values())
+
+
 def coupon_chance(legs: Sequence[Leg], shown: Evening, values: Mapping[str, LineValue], lines: Iterable[Line],
-                  default_odds: Mapping[str, float], odds: float | None) -> float | None:
-    """The chance of the coupon I am typing at its real odds, payout divided by stake. None with a bet on the winner or a player."""
+                  default_odds: Mapping[str, float], odds: float | None, tax: str | None = None) -> float | None:
+    """The chance of the coupon I am typing at its real odds, payout divided by stake. None with a bet on the winner or a player.
+    Without ``tax`` it is that of ``form_tax``."""
     if any(leg.market in (WINNER, PLAYER) for leg in legs):
         return None
-    lines = list(lines)
-    usual = [shown.usual.get((leg.fixture_id, leg.game_date, leg.market)) or usual_odds(leg, lines, default_odds) for leg in legs]
-    start = EVEN if odds is None else start_chance(usual, odds / shown.choices.keeps)
+    usual = usual_of(legs, shown, lines, default_odds)
+    start = EVEN if odds is None else start_chance(usual, odds / KEEPS[tax or form_tax(legs, shown)[0]])
     return math.prod(leg_chance(leg, shown, values, start) for leg in legs)
 
 
@@ -760,7 +866,7 @@ def skipped(entries: Iterable[Entry], coupons: Iterable[Settled], scores: Scores
             first = min((leg.tipoff for leg in legs if leg.tipoff), default=entry.recorded_at)
             if first > now:
                 continue  # Still to be placed.
-            coupon = Coupon(f"paper:{night}:{number}", legs, bet["stake"], bet["payout"], entry.recorded_at)
+            coupon = Coupon(f"paper:{night}:{number}", legs, bet["stake"], bet["payout"], entry.recorded_at, tax=bet.get("tax"))
             found.append(Settled(coupon, automatic(coupon, scores)))
     return found
 
@@ -777,6 +883,7 @@ class Distance:
     single: float  # Points needed.
     double: float | None  # Points that each bet of a double needs; None without tax.
     reach: float
+    tax: str = NO_TAX
 
     @property
     def possible(self) -> bool:
@@ -785,15 +892,17 @@ class Distance:
 
 
 def distances(shown: Evening, values: Mapping[str, LineValue], default_odds: Mapping[str, float]) -> list[Distance]:
-    """The three groups with the points they need, at tonight's usual odds or the default ones."""
+    """The three groups with the points they need, at tonight's usual odds or the default ones, each with the tax of that line.
+    Without a pick it is the tax of the bookmaker of my fetched lines, or else the switch of the page."""
     rows = []
-    keeps = shown.choices.keeps
     for group, state in shown.states.items():
-        prices = sorted(pick.line.odds for pick in shown.picks if GROUP[pick.line.market] == group)
-        odds = prices[len(prices) // 2] if prices else default_odds["full" if group == "full" else "q1"]
+        prices = sorted((pick.line.odds, pick.tax) for pick in shown.picks if GROUP[pick.line.market] == group)
+        odds, tax = prices[len(prices) // 2] if prices else (default_odds["full" if group == "full" else "q1"],
+                                                            shown.tax_of(book_name(shown.books.book)))
+        keeps = KEEPS[tax]
         value = values[group]
         both = None if keeps == 1 else needed_move(min(odds, HIGHEST_ODDS) * math.sqrt(keeps), value)
-        rows.append(Distance(state, odds, needed_move(min(odds * keeps, HIGHEST_ODDS), value), both, value.reach))
+        rows.append(Distance(state, odds, needed_move(min(odds * keeps, HIGHEST_ODDS), value), both, value.reach, tax))
     return rows
 
 

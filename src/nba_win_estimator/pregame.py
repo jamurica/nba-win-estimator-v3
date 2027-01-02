@@ -30,7 +30,9 @@ from .odds_source import (
 from .pregame_store import FETCH, GAMES, LINES, Row
 
 BOOK, FURTHER, HAND, TAXED = "pregame_book", "pregame_further", "pregame_hand", "pregame_taxed"  # Settings.
+UNTAXED = "pregame_untaxed"  # Since v5.11.1: the bookmakers of which I said that they take no tax. Older versions do not read it.
 HAND_START = "Betclic"  # At which bookmaker I bet when I type a line myself. The source does not cover it.
+TAX_FREE = HAND_START  # It starts without tax; every other bookmaker waits for my answer.
 AGAIN = timedelta(minutes=3)  # A second click within this time uses the stored answer.
 OLD = market_values.TOGETHER  # From this age a page asks for a new fetch before a bet.
 LISTS = 2  # The list of games is asked for once per date, and once more when it misses one of my games.
@@ -55,14 +57,28 @@ class Chosen:
     further: str = ""
     hand: str = HAND_START
     taxed: tuple[str, ...] = ()  # Names of the bookmakers that take 12% tax from the stake.
+    untaxed: tuple[str, ...] = ()  # Names of those that take none.
 
     @property
     def slugs(self) -> tuple[str, ...]:
         """Mine first, then the reference, then the further one."""
         return tuple(dict.fromkeys(filter(None, (self.book, REFERENCE, self.further))))
 
+    @property
+    def mine(self) -> str:
+        """The name of the bookmaker that my lines come from."""
+        return book_name(self.book) or self.hand
+
+    def tax_of(self, name: str) -> bool | None:
+        """Whether a bookmaker takes the tax; None while I have not said it."""
+        asked = name.casefold()
+        if asked in {one.casefold() for one in self.taxed}:
+            return True
+        return False if asked in {one.casefold() for one in (*self.untaxed, TAX_FREE)} else None
+
     def takes_tax(self, name: str) -> bool:
-        return name.casefold() in {one.casefold() for one in self.taxed}
+        """Whether the tax is counted: also while I have not said it, because a bet should not look better than it is."""
+        return self.tax_of(name) is not False
 
 
 def chosen(entries: Iterable[Entry]) -> Chosen:
@@ -72,7 +88,7 @@ def chosen(entries: Iterable[Entry]) -> Chosen:
     read = lambda name: str(market_store.setting(entries, name, "") or "")  # noqa: E731
     book, further = (slug if slug in allowed else "" for slug in (read(BOOK), read(FURTHER)))
     return Chosen(book, "" if further == book else further, read(HAND) or HAND_START,
-                  tuple(market_store.setting(entries, TAXED, ()) or ()))
+                  *(tuple(market_store.setting(entries, name, ()) or ()) for name in (TAXED, UNTAXED)))
 
 
 # --- One answer of the source ----------------------------------------------------------------------------------

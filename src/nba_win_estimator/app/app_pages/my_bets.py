@@ -7,7 +7,7 @@ and proposal of nba_win_estimator.app; what I save goes to data/bets/bets.sqlite
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
-from math import ceil, floor, prod
+from math import ceil, floor
 from uuid import uuid4
 
 import altair as alt
@@ -82,8 +82,6 @@ TABLE_ROWS, TABLE_HEIGHT = 8, 560
 SINGLE, DOUBLE = "Single", "Double"
 SIDES = {"OVER": "Over", "UNDER": "Under"}
 AUTOMATIC = "Automatic"
-LOW_BY = 0.10  # Odds this much below the usual ones are no longer those of two equal sides.
-LOW_ODDS = " Rather less: at odds this low your side wins more often than the one half that the page takes."
 CHOSEN_BY = {TEST: WINNER_NAME, PLAYERS: "Player bet", PAIR: "Arbitrage pair", PROMO: "Promotion"}  # Else who chose it.
 RESULTS = (AUTOMATIC, WON, LOST, REFUNDED, coupons.OTHER)
 TAX_TEXT = "Copy the amount from the coupon, stake included. Tax is then already counted, whichever bookmaker you use."
@@ -107,6 +105,10 @@ def _whole_pln(value: int) -> str:
 def _coloured(value: int) -> str:
     text = _money(value)
     return f":{'blue' if value > 0 else 'orange'}[{text}]" if value else text
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _whole(text: str) -> str:
@@ -308,12 +310,13 @@ def _setting_revision(name: str) -> int:
     return entry.revision if entry else 0
 
 
-def _choices_box() -> proposal.Choices:
+def _choices_box() -> tuple[proposal.Choices, st.delta_generator.DeltaGenerator]:
+    """My choices, and the place under them for the tax of every line, which the page knows only after them."""
     stored = proposal.read_choices(entries, today)
     with st.container(border=True):
         left, middle, right = st.columns(3, gap="medium")
         with left:
-            tax = st.segmented_control("Bookmaker", list(proposal.TAXES), format_func=proposal.TAXES.get, default=stored.tax,
+            tax = st.segmented_control("Tax of a line without a known bookmaker", list(proposal.TAXES), format_func=proposal.TAXES.get, default=stored.tax,
                                        key=f"bets_tax_{_setting_revision(proposal.TAX)}", **KEEP) or stored.tax
             real = default_odds["full"] * proposal.KEEPS[tax]
             st.caption(f"10 {CURRENCY} at {default_odds['full']:.2f} pays {10 * real:.2f} {CURRENCY}, so the real odds are {real:.2f}.")
@@ -327,12 +330,32 @@ def _choices_box() -> proposal.Choices:
             fun = st.toggle("Fun plan", value=stored.fun, key=f"bets_fun_{_setting_revision(proposal.FUN_PLAN)}", **KEEP)
             st.caption("One small coupon when nothing has an edge: 1% of capital, at most one a night and three a week. It costs "
                        "money on average, and the page shows how much.")
+        taxes = st.container()
     chosen = proposal.Choices(tax, mode, fun)
     if chosen != stored and not blocked:
         changes = [proposal.choice_change(entries, name, value, today) for name, value, before in (
             (proposal.TAX, tax, stored.tax), (proposal.MODE, mode, stored.mode), (proposal.FUN_PLAN, fun, stored.fun)) if value != before]
         _save([change for change in changes if change], "")
-    return chosen
+    return chosen, taxes
+
+
+def _taxes_text(shown: proposal.Evening) -> None:
+    """Which tax counts for which line of tonight, and the one question to Settings."""
+    counts: dict[str, int] = {}
+    for one in shown.compared.values():
+        counts[one.book] = counts.get(one.book, 0) + 1
+    if counts:
+        st.caption("Each line takes the tax that Settings gives its bookmaker. Tonight: " + "; ".join(
+            f"{summary.plural(count, 'line')}, {shown.tax_text(name)}{'' if name else ' as chosen here'}" for name, count in sorted(counts.items(), key=lambda one: (not one[0], one[0])))
+            + "." + ("" if "" in counts else " So the choice of the tax above changes nothing tonight."))
+    if shown.unsaid:
+        names = " and ".join(shown.unsaid)
+        st.info(f"Does {names} take 12% tax from your stake? Say it once in Settings, under \"Lines before the games\". Until then the page "
+                "counts 12%.", icon=":material/help:")
+
+
+def _look_text(name: str) -> str:
+    return f"Without tax this would pay. Worth a look at {name}: type its line and odds on Inputs."
 
 
 def _keep(shown: proposal.Evening) -> None:
@@ -378,7 +401,8 @@ def _better_text(line: summary.Line, side: str, shown: proposal.Evening) -> str:
     one = shown.compared.get(line.key)
     if one is None or one.verdict in (pinnacle.GONE, pinnacle.CHANGED):
         return ""
-    found = accounts.better(one, side, one.odds(side) or line.odds, offers, my_books, values[real_chance.GROUP[line.market]])
+    found = accounts.better(one, side, one.odds(side) or line.odds, offers, my_books, values[real_chance.GROUP[line.market]],
+                            unknown_taxed=shown.choices.tax == proposal.TAX_12)
     if found is None:
         return ""
     tax = ", tax taken off" if found.taxed else ""
@@ -386,23 +410,20 @@ def _better_text(line: summary.Line, side: str, shown: proposal.Evening) -> str:
             f"your line{tax}.")
 
 
-def _cost_text(average: float, legs: Sequence[Leg], *, fun: bool = False) -> str:
-    """What the bet costs on average, beside its stake. ``average`` is in grosz, below 0 for a cost."""
+def _cost_text(chance: float, stake: int, payout: int, legs: Sequence[Leg], *, shown: float, fun: bool = False) -> str:
+    """What the bet costs on average, beside its stake. ``chance`` is that of proposal.cost_chance. Where it is above the
+    ``shown`` one, the sentence says so."""
+    average = portfolio.average(chance, stake, payout, _push(legs))
     amount = _plain(abs(round(average)))
     if round(average) == 0:
         text = "On average this bet costs you nothing and brings you nothing."
     elif average < 0:
-        text = f"On average this bet costs you about **{amount}**{', at a 50% chance' if fun else ''}."
+        text = f"On average this bet costs you about **{amount}**{f', at a {summary.percent(chance)} chance' if fun else ''}."
     else:
         text = f"On average this bet brings you about **{amount}**."
+    if chance > shown + 0.005 and not fun:
+        text += f" Your odds are below the usual ones, so this counts with a chance of {summary.percent(chance)}; the real chance stays the careful one."
     return text + (" On a whole line a push brings the stake back, and that is counted." if _push(legs) else "")
-
-
-def _below_usual(legs: Sequence[Leg], real: float) -> bool:
-    """Whether the coupon pays clearly less than two equal sides would, also with the tax taken. The page still starts at one
-    half then. The payout does not say whether a tax is in it, so without one only lower odds are called low."""
-    usual = prod(proposal.usual_odds(leg, usual_lines, default_odds) for leg in legs)
-    return real / proposal.KEEPS[proposal.TAX_12] < usual - LOW_BY
 
 
 def _push(legs: Sequence[Leg]) -> float:
@@ -415,14 +436,16 @@ def _bet_card(bet: proposal.Bet, number: int, shown: proposal.Evening) -> None:
         st.markdown(f"**{kind}{', for fun' if bet.fun else ''}** · stake")
         st.markdown(f"### {_plain(bet.stake)}")
         legs = [pick.leg(coupons.OWN) for pick in bet.picks]
-        st.markdown(_cost_text(portfolio.average(bet.chance, bet.stake, bet.payout, _push(legs)), legs, fun=bet.fun))
+        st.markdown(_cost_text(proposal.bet_cost_chance(bet, shown), bet.stake, bet.payout, legs, shown=bet.chance, fun=bet.fun))
         for pick in bet.picks:
-            where = f", at {pick.chance.book}" if pick.chance.book else ""
-            st.markdown(f"**{_whole(pick.text)}**  \n{_whole(pick.line.game)}{where}, grade {pick.line.grade}")
+            st.markdown(f"**{_whole(pick.text)}**  \n{_whole(pick.line.game)}, grade {pick.line.grade}")
             if pick.players:
                 st.caption(f":material/person_alert: {pick.players}.")
             if text := "" if pick.chance.book else _better_text(pick.line, pick.line.side, shown):
                 st.caption(f":material/compare_arrows: {text}")
+        st.caption(f":material/storefront: {_capital(shown.tax_text(bet.book))}.")
+        if name := "" if bet.fun else next(filter(None, map(shown.untaxed_at, bet.picks)), ""):
+            st.caption(f":material/lightbulb: {_look_text(name)}")
         if text := _old(proposal.seen_at(shown, bet.picks)):
             st.warning(text, icon=":material/schedule:")
         lowest = "" if bet.fun else f"  \nSkip it below real odds of **{bet.lowest_odds:.2f}**"
@@ -455,6 +478,7 @@ def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) ->
                             f"{line.tipoff.astimezone(WARSAW):%H:%M}")
             with middle:
                 st.markdown(f"My line {_whole(f'**{line.line:.1f}** at {typed or line.odds:.2f}')}{'' if typed else ' (default odds)'}  \n"
+                            + (f"{_capital(shown.tax_text(shown.compared[line.key].book))}  \n" if line.key in shown.compared else "") +
                             f"Our number {'–' if row.number is None else f'**{row.number:.1f}**'}")
             with right:
                 st.button("I bet this", key=f"bets_pick_{place}", on_click=_fill_pick, args=(line,), width="stretch",
@@ -463,28 +487,35 @@ def _tonights_picks(shown: proposal.Evening, chosen: list[tonight_picks.Row]) ->
                 st.caption(f":material/person_alert: {row.players}.")
             if text := "" if row.closed else _better_text(line, line.side, shown):
                 st.caption(f":material/compare_arrows: {text}")
+            if name := shown.untaxed_at(row.pick) if row.pick and not row.closed else "":
+                st.caption(f":material/lightbulb: {_look_text(name)}")
             if row.pick and row.pick.decision in (proposal.NOT_NOW["gone"], proposal.NOT_NOW["changed"]):
                 st.caption(f":material/sync_problem: {row.pick.decision}.")
             if row.closed or (row.pick and row.pick.decision == proposal.HAVE):
                 st.caption(f"{row.closed or proposal.HAVE}.")
+    ui.q1_grades_note(any(row.line.market != "full" for row in chosen))
 
 
 # --- Beside Pinnacle -------------------------------------------------------------------------------------------
 
 
 def _gap_sizes(shown: proposal.Evening) -> str:
-    """How large a gap has to be, at even odds of 1.85: when the learned share of it is real, and with the caution."""
+    """How large a gap has to be, at even odds of 1.85: when the learned share of it is real, and with the caution. Once for
+    every tax that one of tonight's lines has."""
     odds, names = 1.85, {"full": "the total", "q1_total": "the Q1 total", "q1_home": "one team's Q1 line"}
 
-    def sizes(part: float) -> str:
-        found = {name: pinnacle.needed_gap(odds * shown.choices.keeps, part * shown.pinnacle_shares[real_chance.family(market)].t,
+    def sizes(tax: str, part: float) -> str:
+        found = {name: pinnacle.needed_gap(odds * proposal.KEEPS[tax], part * shown.pinnacle_shares[real_chance.family(market)].t,
                                            values[real_chance.GROUP[market]]) for market, name in names.items()}
         return ", ".join(f"{'no gap is large enough' if size is None else f'{_need(size)} points'} for {name}" for name, size in found.items())
 
     shares = {share.t for share in shown.pinnacle_shares.values()}
     part = "half" if shares == {real_chance.T_START} else "the learned share"
-    return (f"How large must a gap be? At even odds of {odds:.2f}{' after 12% tax' if shown.choices.keeps < 1 else ''}, if {part} of it is real: "
-            f"{sizes(1)}. The page asks for more, because the largest gaps are often errors: {sizes(pinnacle.CAUTION)}.")
+    taxes = [tax for tax in proposal.TAXES if tax in {shown.tax_of(one.book) for one in shown.compared.values()}]
+    name = {proposal.NO_TAX: "without tax" if len(taxes) > 1 else "", proposal.TAX_12: "after 12% tax"}
+    return "How large must a gap be? " + " ".join(
+        f"At even odds of {odds:.2f} {name[tax]}".rstrip() + f", if {part} of it is real: {sizes(tax, 1)}. The page asks for more, because the "
+        f"largest gaps are often errors: {sizes(tax, pinnacle.CAUTION)}." for tax in taxes)
 
 
 def _pinnacle_box(shown: proposal.Evening) -> None:
@@ -525,6 +556,8 @@ def _pinnacle_table(rows: Sequence[pinnacle.Row], shown: proposal.Evening) -> No
             return f"{name}  \nType your odds first"
         extra = "" if not row.pays else f"  \nfrom odds of {real_chance.lowest_odds(row.chance):.2f}" + (
             "" if (*one.key, one.side) in graded else ", but no grade A or B")
+        if untaxed := shown.untaxed_at(row):
+            extra = f"  \nWithout tax it would pay: look at {untaxed}" + ("" if (*one.key, one.side) in graded else ", but no grade A or B")
         return f"{name}  \n{summary.percent(row.chance)}, needs {summary.percent(row.needed)}{extra}"
 
     def odds(first: float | None, second: float | None, missing: str) -> str:
@@ -532,7 +565,8 @@ def _pinnacle_table(rows: Sequence[pinnacle.Row], shown: proposal.Evening) -> No
 
     st.table(pd.DataFrame([{
         "Line": f"**{_whole(row.compared.line.game)}**  \n{real_chance.market_name(row.compared.line.market)}",
-        "Yours": f"{row.compared.line.line:.1f}  \n{odds(row.compared.first, row.compared.second, 'odds not typed')}",
+        "Yours": f"{row.compared.line.line:.1f}  \n{odds(row.compared.first, row.compared.second, 'odds not typed')}  \n"
+                 f"{_capital(shown.tax_text(row.compared.book))}",
         "Pinnacle": f"{row.compared.other:.1f}  \n{odds(row.compared.other_first, row.compared.other_second, 'typed by you')}",
         "Pinnacle favours": says(row),
     } for row in rows]), hide_index=True, border="horizontal", alt="My lines of tonight beside Pinnacle's, large gaps first")
@@ -623,7 +657,7 @@ def _picks_table(shown: proposal.Evening) -> None:
     st.table(pd.DataFrame([{
         "Pick": f"{_whole(pick.line.game)}  \n**{_whole(pick.line.market_pick)}**", "Grade": f"**{pick.line.grade}**",
         **({} if shown.equal else {"Real chance": f"**{summary.percent(pick.chance.p)}**"}),
-        "Odds": f"{pick.line.odds:.2f}" + _odds_note(pick, shown),
+        "Odds": f"{pick.line.odds:.2f}{_odds_note(pick, shown)}  \n{_capital(shown.tax_text(pick.book))}",
         "Needed": summary.percent(pick.needed),
         "Second line": proposal.second_text(pick) or "–",
         "Decision": pick.decision + (f"  \n{pick.players}." if pick.players else ""),
@@ -755,7 +789,7 @@ def _distance_box(shown: proposal.Evening) -> None:
             needed = row.single if row.possible or row.double is None else row.double
             st.progress(1.0 if not needed else min(1.0, state.move / needed), 
                         text=f"{floor(10 * state.move + 1e-6) / 10:.1f} of {_need(needed)} points")
-            text = f"At real odds of {row.odds * shown.choices.keeps:.2f}."
+            text = f"At real odds of {row.odds * proposal.KEEPS[row.tax]:.2f}, {proposal.TAXES[row.tax].lower()}."
             if row.double is not None:
                 text = (f"A single needs {_need(row.single)}" + ("" if row.possible else ", more than the page ever counts")
                         + f"; each bet of a double needs {_need(row.double)}.")
@@ -792,8 +826,10 @@ def _money_box(shown: proposal.Evening) -> None:
 def _tonight() -> None:
     with st.container():  # Written after the choices below it, which it needs.
         top = st.container()
-        choices = _choices_box()
+        choices, taxes = _choices_box()
         shown = _evening(choices)
+        with taxes:
+            _taxes_text(shown)
         _keep(shown)
         with top:
             st.caption(f"{today:%A} {summary.day_text(today)}")
@@ -809,6 +845,7 @@ def _tonight() -> None:
                 _tonights_picks(shown, chosen)
                 if not shown.bets and shown.picks:
                     st.markdown(shown.advice)
+                    st.caption(notes.NOTHING_TONIGHT_TEXT)
                 if chosen:
                     _same_picks(shown, chosen)
             if shown.fun:
@@ -966,10 +1003,23 @@ def _promo_fields(stake: float | None) -> dict:
     return {"kind": kind, "refund": coupons.grosz(stake if refund is None else refund), "refund_as": way}
 
 
-def _chance(legs: Sequence[Leg], missing: int, paid: int | None, pays: int | None, shown: proposal.Evening) -> float | None:
+def _chance(legs: Sequence[Leg], missing: int, paid: int | None, pays: int | None, shown: proposal.Evening, tax: str) -> float | None:
     """The real chance of the coupon in the form; None while a game is missing, or for a bet on the winner or a player."""
     ready = bool(paid and pays and pays > paid > 0)
-    return proposal.coupon_chance(legs, shown, values, usual_lines, default_odds, pays / paid if ready else None) if legs and not missing else None
+    return proposal.coupon_chance(legs, shown, values, usual_lines, default_odds, pays / paid if ready else None, tax) if legs and not missing else None
+
+
+def _tax_field(legs: Sequence[Leg], shown: proposal.Evening, saved: Coupon | None, before: str) -> str:
+    """The tax in the payout of the coupon. It starts from the bookmaker of my line and can be changed, because I may place the
+    bet elsewhere. It says only what the odds before tax were; the payout itself is never changed."""
+    tax, names = proposal.form_tax(legs, shown)
+    if saved:
+        tax, names = saved.tax or before, ""
+    chosen = st.segmented_control("Tax in this payout", list(proposal.TAXES), format_func=proposal.TAXES.get, default=tax,
+                                  key=_key(f"tax_{tax}"), **KEEP) or tax
+    st.caption(f"Starts from your line at {names}. Change it when you place the bet at another bookmaker." if names else
+               "As it was when you saved the coupon." if saved else "The bookmaker of this line is not known, so it starts from the choice on the tab Tonight.")
+    return chosen
 
 
 def _before_you_save(legs: list[Leg], chance: float | None, stake: float | None, payout: float | None, editing: Settled | None,
@@ -1060,17 +1110,19 @@ if add_tab.open:
                     st.caption(f"Proposed stake: {_plain(proposed['stake'])}{lowest}. Copy the stake and the payout from the bookmaker.")
                 cost_line = st.empty()  # Written when the chance is known.
                 st.caption(TAX_TEXT)
+                evening, before = _evening(), proposal.tax_at(entries, editing.coupon.entered_at if editing else now)
+                tax = _tax_field(chosen, evening, editing.coupon if editing else None, before) if chosen and all(
+                    leg.market in summary.MARKET for leg in chosen) else before
                 promo = _promo_fields(stake)
                 placed_at, estimated = _placed_fields(day, chosen, editing.coupon if editing else None)
             legs = chosen
             missing = (2 if shape == DOUBLE else 1) - len(legs)
             shown_week = portfolio.picture(account, today, now=now) if portfolio.week_of(day) == portfolio.week_of(today) else None
-            evening = _evening()
             paid, pays = coupons.grosz(stake), coupons.grosz(payout)
-            chance = None if promo.get("kind") in (FREEBET, BOOST, NO_TAX) else _chance(legs, missing, paid, pays, evening)
+            chance = None if promo.get("kind") in (FREEBET, BOOST, NO_TAX) else _chance(legs, missing, paid, pays, evening, tax)
             if chance is not None and not promo and paid and pays and pays > paid:
-                cost_line.markdown(_cost_text(portfolio.average(chance, paid, pays, _push(legs)), legs)
-                                   + (LOW_ODDS if _below_usual(legs, pays / paid) else ""))
+                counted = proposal.cost_chance(chance, proposal.usual_of(legs, evening, usual_lines, default_odds), pays / paid / proposal.KEEPS[tax])
+                cost_line.markdown(_cost_text(counted, paid, pays, legs, shown=chance))
             with aside:
                 _before_you_save(legs, chance, stake, payout, editing, promo)
             with fields:
@@ -1085,7 +1137,8 @@ if add_tab.open:
                 to_save, guard, sure = [], {}, True
                 if made:
                     made = replace(made, pair=editing.coupon.pair if editing and not promo else {},
-                                   chance=_stored_chance(made, chance, editing.coupon if editing else None))
+                                   chance=_stored_chance(made, chance, editing.coupon if editing else None),
+                                   tax=tax if made.kind == LINES and tax != before else None)
                     # The Demo stores nothing, so there the proposal on the tab Tonight counts as stored.
                     made, why = proposal.with_origin(made, [*entries, *proposal.as_stored(evening, now)] if current.demo else entries)
                     st.caption(why)
@@ -1253,14 +1306,14 @@ def _kinds_table(kinds: list[portfolio.Kind]) -> None:
                "only total and Q1 bets. A double with a player bet stands with the player bets, and a freebet has no stake of yours.")
 
 
-def _cost_box(shown: portfolio.Picture, starts: Mapping[str, float]) -> None:
+def _cost_box(shown: portfolio.Picture, chances: Mapping[str, float]) -> None:
     """The profit of a chosen time, of which expected cost and of which luck."""
     day = shown.day
     times = {"This week": shown.week[0], "Last 30 days": day - timedelta(days=29), "All": None}
     with st.container(border=True):
         st.markdown("**Cost and luck**")
         chosen = st.segmented_control("Time", list(times), default="All", key="bets_cost_time", label_visibility="collapsed", **KEEP) or "All"
-        found = portfolio.cost(shown.coupons, starts, times[chosen])
+        found = portfolio.cost(shown.coupons, chances, times[chosen])
         if not found.coupons:
             st.caption("No total or Q1 coupon was won or lost in this time.")
             return
@@ -1271,8 +1324,8 @@ def _cost_box(shown: portfolio.Picture, starts: Mapping[str, float]) -> None:
         st.markdown("The expected cost is what these coupons would bring on average at their real chances, and luck is everything above or below it.")
         st.caption(f"{summary.plural(found.coupons, 'total and Q1 coupon')}, won or lost." + (
             f" {found.without} of them {'has' if found.without == 1 else 'have'} no stored chance, from before v5.11.0 or typed without one: for "
-            f"{'it' if found.without == 1 else 'them'} one half counts for every bet, less at odds above your usual ones." if found.without else "")
-            + " At odds below your usual ones a bet wins more often than one half, so its cost is overstated here and the luck looks too good.")
+            f"{'it' if found.without == 1 else 'them'} one half counts for every bet at your usual odds." if found.without else "")
+            + " At odds below your usual ones a bet wins more often than one half, and that is counted here.")
 
 
 def _portfolio() -> None:
@@ -1325,7 +1378,7 @@ def _portfolio() -> None:
                    "your usual ones, because the bookmaker then gives your side less. Refunds are in no rate. People remember winners more easily, so the table also shows the "
                    "profit without the coupons added later.")
         if portfolio.proven(shown.coupons):
-            _cost_box(shown, starts)
+            _cost_box(shown, proposal.cost_chances(shown.coupons, entries, usual_lines, default_odds))
     if not past:
         _outdated_box()
         left, right = st.columns(2)
@@ -1521,10 +1574,17 @@ def _typed(name: str) -> None:
     st.session_state[_pair_key(f"at_{name}")] = ui.now()
 
 
+def _typed_book(number: int) -> None:
+    """The tax starts from the bookmaker I typed; it can still be changed."""
+    if name := (st.session_state.get(_pair_key(f"book_{number}")) or "").strip():
+        st.session_state[_pair_key(f"tax_{number}")] = my_books.takes_tax(name)
+
+
 def _pair_side(number: int, name: str, lined: bool) -> tuple[arbitrage.Price | None, str]:
     with st.container(border=True):
         st.markdown(f"**{name}**")
-        book = st.text_input("Bookmaker", key=_pair_key(f"book_{number}"), max_chars=40, placeholder="Optional", **KEEP).strip()
+        book = st.text_input("Bookmaker", key=_pair_key(f"book_{number}"), max_chars=40, placeholder="Optional", on_change=_typed_book, args=(number,),
+                             help="The tax below starts from what Settings says about it.", **KEEP).strip()
         left, right = st.columns(2)
         with left:
             odds = st.number_input("Odds", value=None, min_value=1.0, step=0.01, format="%.2f", key=_pair_key(f"odds_{number}"),
@@ -1533,6 +1593,8 @@ def _pair_side(number: int, name: str, lined: bool) -> tuple[arbitrage.Price | N
             line = st.number_input("Line", value=None, step=0.5, format="%.1f", key=_pair_key(f"line_{number}"),
                                    on_change=_typed, args=(number,), **KEEP) if lined else None
         taxed = st.toggle("12% tax is taken from the stake", key=_pair_key(f"tax_{number}"), **KEEP)
+        if book and my_books.tax_of(book) is None:
+            st.caption(f"Settings does not say whether {book} takes tax, so it starts with 12%.")
     if odds is None or (lined and line is None):
         return None, book
     return arbitrage.Price(odds, taxed, line, book), book
@@ -1692,5 +1754,5 @@ if promotions_tab.open:
     with promotions_tab:
         promotion_tab.draw(promotion_tab.Around(
             {game.fixture_id: game for game in scores.games(today) if game.tipoff and game.tipoff > now and not scores.fixtures[game.fixture_id].off(
-                today.isoformat())}, today.isoformat(), offers, default_odds, values, now, proposal.read_choices(entries, today).tax == proposal.TAX_12),
+                today.isoformat())}, today.isoformat(), offers, default_odds, values, now, my_books, proposal.read_choices(entries, today).tax == proposal.TAX_12),
             _fill_promo, lambda leg: _fill_promo(leg, {"kind": coupons.COVER}))

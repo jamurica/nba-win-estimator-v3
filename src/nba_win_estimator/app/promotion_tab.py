@@ -10,6 +10,7 @@ import streamlit as st
 from .. import market_values, promotions
 from ..line_value import LineValue
 from ..market_values import WINNER
+from ..pregame import Chosen, book_name
 from ..pregame import Offer as Fetch
 from ..promotions import (
     BOOST,
@@ -31,6 +32,7 @@ KEEP = {"persist_state": "session"}
 STAKE_NAMES = {FREEBET: "The freebet", BOOST: "Your stake", REFUND: "Your stake", promotions.NO_TAX: "Your stake"}
 REFUNDS = {CASH: "Cash", FREEBET: "A freebet"}
 REFUND_KINDS = tuple(REFUNDS)
+ANOTHER = "Another one"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +45,8 @@ class Around:
     default_odds: Mapping[str, float]
     values: Mapping[str, LineValue]
     now: datetime
-    taxed: bool  # My bookmaker takes the tax, as chosen on the tab Tonight.
+    books: Chosen  # My bookmakers, and which of them take the tax.
+    taxed: bool  # Whether a bookmaker that I do not name takes it, as chosen on the tab Tonight.
 
 
 def _key(name: str) -> str:
@@ -59,6 +62,18 @@ def _money(label: str, name: str, *, example: str = "", help_text: str | None = 
 def _odds(label: str, name: str, *, example: str = "", help_text: str | None = None) -> float | None:
     return st.number_input(label, value=None, min_value=1.01, max_value=100.0, step=0.01, format="%.2f", key=_key(name),
                            placeholder=example or None, help=help_text, **KEEP)
+
+
+def _tax(around: Around, name: str, label: str, start: str, *, unnamed: bool, help_text: str | None = None) -> bool:
+    """The bookmaker and its tax. The tax starts from Settings for the chosen one and can be changed here."""
+    books = around.books
+    names = list({one.casefold(): one for one in (books.mine, books.hand, book_name(books.further), *books.taxed, *books.untaxed) if one}.values())
+    chosen = st.selectbox(label, [*names, ANOTHER], index=names.index(start) if start in names else len(names), key=_key(f"{name}_book"), **KEEP)
+    taxed = unnamed if chosen == ANOTHER else books.takes_tax(chosen)
+    found = st.toggle("It takes 12% tax", value=taxed, key=_key(f"{name}_{chosen}_{taxed}"), help=help_text, **KEEP)
+    if chosen != ANOTHER and books.tax_of(chosen) is None:
+        st.caption(f"Settings does not say whether {chosen} takes tax, so it starts with 12%.")
+    return found
 
 
 def _bet(around: Around) -> tuple[promo_rows.Bet, Leg | None]:
@@ -117,8 +132,8 @@ def draw(around: Around, place: Callable[[Leg | None, Mapping], None], cover: Ca
                              help_text="The decimal odds your bookmaker shows for this bet, before tax" + (" and without the offer." if kind == BOOST else "."))
             with right:
                 boosted = _odds("Higher odds", "boosted", example="For example 2.50") if kind == BOOST else None
-            taxed = st.toggle("This bookmaker takes 12% tax", value=around.taxed, key=_key(f"taxed_{around.taxed}"),
-                              help="Also from a freebet. For the offer No tax switch it on: that is what you save.", **KEEP)
+            taxed = _tax(around, "taxed", "Bookmaker of the offer", around.books.mine, unnamed=around.taxed,
+                         help_text="Also from a freebet. For the offer No tax switch it on: that is what you save.")
         with st.container(border=True):
             st.markdown("**The terms of the offer**")
             left, right = st.columns(2)
@@ -142,7 +157,8 @@ def draw(around: Around, place: Callable[[Leg | None, Mapping], None], cover: Ca
                 same = _odds("Odds of your side", "same", example="Optional")
             with right:
                 other = _odds("Odds of the other side", "other", example="Optional", help_text="Needed to cover the other side.")
-            other_taxed = st.toggle("It takes 12% tax", key=_key("other_taxed"), **KEEP)
+            second = next((one for one in (book_name(around.books.further), around.books.hand) if one and one != around.books.mine), "")
+            other_taxed = _tax(around, "other_taxed", "Its name", second, unnamed=False)
     with answer:
         if amount is None or odds is None or (kind == BOOST and boosted is None):
             st.info("Type the amount and the odds.", icon=":material/calculate:")

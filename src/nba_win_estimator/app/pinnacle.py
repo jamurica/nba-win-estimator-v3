@@ -21,7 +21,7 @@ both lines does.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -390,16 +390,17 @@ class Row:
     chance: float
     needed: float
     pays: bool  # Whether the gap is large enough at these odds.
+    pays_before_tax: bool = False
 
     @property
     def lowest_odds(self) -> float:
         return 1 / self.chance
 
 
-def table(compared: Iterable[Compared], shares: Mapping[str, Share], values: Mapping[str, LineValue], keeps: float, cap: float,
-          chances: Mapping[tuple[str, str, str, str], float] | None = None) -> list[Row]:
-    """The lines that could be compared, large gaps first. ``chances`` are those of tonight's picks by line and side, so
-    that this table and the proposal never name two numbers for one bet."""
+def table(compared: Iterable[Compared], shares: Mapping[str, Share], values: Mapping[str, LineValue],
+          keeps: Callable[[Compared], float], cap: float, chances: Mapping[tuple[str, str, str, str], float] | None = None) -> list[Row]:
+    """The lines that could be compared, large gaps first. ``keeps`` is what the tax at the bookmaker of a line leaves, ``chances``
+    are those of tonight's picks by line and side, so that this table and the proposal never name two numbers for one bet."""
     rows = []
     for one in compared:
         if one.verdict not in SHOWN:
@@ -409,8 +410,9 @@ def table(compared: Iterable[Compared], shares: Mapping[str, Share], values: Map
         chance = (chances or {}).get((*one.key, side))
         if chance is None:
             chance = one.chance(side, shares[family(one.line.market)], value)
-        real = min(odds * keeps, cap)
-        rows.append(Row(one, odds, one.odds(side) is not None, chance, 1 / real, chance * real > 1 + SMALL))
+        real = min(odds * keeps(one), cap)
+        rows.append(Row(one, odds, one.odds(side) is not None, chance, 1 / real, chance * real > 1 + SMALL,
+                        chance * min(odds, cap) > 1 + SMALL))
     # A gap of one point is worth more in a team's Q1 line than in a full game, so the order goes by what it is worth.
     return sorted(rows, key=lambda row: (-round(abs(row.compared.gap) * values[GROUP[row.compared.line.market]].d, 9),
                                          row.compared.line.tipoff, row.compared.key))

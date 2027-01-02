@@ -236,6 +236,28 @@ with st.container(border=True):
             st.session_state["settings_notice"] = f"Saved. Daily Update {'fetches' if wanted else 'does not fetch'} closing lines."
             st.rerun()
 
+def _tax_answers(used: list[str], set_now: pregame.Chosen) -> tuple[list[str], list[str]]:
+    """One question for each bookmaker that I use or have answered for. The answers as they are stored: who takes tax and who
+    does not. An open question is stored nowhere, and until it is answered 12% counts."""
+    try:
+        bets = bets_store.read(bets_store.bets_path(current.data_dir), read_only=current.demo)
+    except bets_store.BetsError:
+        bets = []
+    lines = [pregame.book_name(str(entry.body.get("book") or "")) for entry in market_store.latest(entries, market_store.OWN).values()]
+    asked = [*used, str(bets_store.setting(bets, "bookmaker", "") or ""), *sorted(set(lines)), *set_now.taxed, *set_now.untaxed]
+    places = {name.casefold(): name for name in reversed(asked) if name and "pinnacle" not in name.casefold()}
+    st.markdown("**Tax on your stake**")
+    st.caption("Each line on My bets takes the tax of its bookmaker. While a question is open, 12% counts.")
+    answers = {True: [], False: []}
+    options = {True: "12% tax", False: "No tax"}
+    for name in sorted(places.values(), key=str.casefold):
+        answer = st.segmented_control(f"{name}{'' if set_now.tax_of(name) is not None else ': does it take tax?'}", list(options), format_func=options.get,
+                                      default=set_now.tax_of(name), key=f"setting_pregame_tax_{name}", disabled=locked)
+        if answer is not None and not (answer is False and name.casefold() == pregame.TAX_FREE.casefold()):
+            answers[answer].append(name)
+    return answers[True], answers[False]
+
+
 with st.container(border=True):
     st.subheader("Lines before the games")
     st.markdown("A button on Inputs can fetch the lines and the exact odds of the evening from the same source. They fill empty fields; you save "
@@ -260,13 +282,12 @@ with st.container(border=True):
                                     "compares both. It never changes which line is yours, and it costs one more request for each fetch.")
     hand = st.text_input("Where I bet when I type a line by hand", value=set_now.hand, max_chars=40, key="setting_pregame_hand", disabled=locked, width=420,
                          help="It is stored with each line that you type, so that Evaluation can describe your lines by bookmaker.").strip()
-    places = list(dict.fromkeys(filter(None, [hand, *names.values(), *set_now.taxed])))
-    taxed = st.multiselect("These bookmakers take 12% tax from my stake", places, default=[name for name in places if set_now.takes_tax(name)],
-                           key="setting_pregame_taxed", disabled=locked,
-                           help="Used only to compare the same bet at two bookmakers and to look for arbitrage pairs.")
+    taxed, untaxed = _tax_answers([hand, names.get(mine, ""), names.get(further, "")], set_now)
     if st.button("Save the settings for lines before the games", type="primary", icon=":material/save:", key="setting_pregame_save", disabled=locked):
-        wanted_values = {pregame.BOOK: mine, pregame.FURTHER: further, pregame.HAND: hand or pregame.HAND_START, pregame.TAXED: list(taxed)}
-        stored_values = {pregame.BOOK: set_now.book, pregame.FURTHER: set_now.further, pregame.HAND: set_now.hand, pregame.TAXED: list(set_now.taxed)}
+        wanted_values = {pregame.BOOK: mine, pregame.FURTHER: further, pregame.HAND: hand or pregame.HAND_START, pregame.TAXED: taxed,
+                         pregame.UNTAXED: untaxed}
+        stored_values = {pregame.BOOK: set_now.book, pregame.FURTHER: set_now.further, pregame.HAND: set_now.hand, pregame.TAXED: list(set_now.taxed),
+                         pregame.UNTAXED: list(set_now.untaxed)}
         try:
             market_store.save(market_store.store_path(current.data_dir), [market_store.setting_change(entries, name, value)
                               for name, value in wanted_values.items() if value != stored_values[name]], now=ui.now())

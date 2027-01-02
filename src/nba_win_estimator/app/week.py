@@ -19,7 +19,7 @@ from ..matchups_lines import MOVED, VOID
 from ..player_status import OUT
 from ..team_trends import Played
 from . import coupons as coupon_rules
-from . import portfolio
+from . import notes, portfolio
 from .summary import (
     CURRENCY,
     LOST,
@@ -308,7 +308,7 @@ def _table(rows: Sequence[Mapping]) -> list[str]:
 def markdown(found: Review, made: datetime) -> str:
     """The review as a file for myself. It holds my coupons, so it belongs in the private outputs folder."""
     parts = [("Average error", _table(error_rows(found))), ("The five largest misses of our totals", _table(miss_rows(found))),
-             ("Picks", _table(pick_rows(found))), ("My coupons", _table(coupon_rows(found))), ("Closing lines", _table(closing_rows(found))),
+             ("Picks", [*_table(pick_rows(found)), "", notes.Q1_GRADES_TEXT]), ("My coupons", _table(coupon_rows(found))), ("Closing lines", _table(closing_rows(found))),
              ("Still to type", [f"- {one.text}{f' ({days_text(one)})' if days_text(one) else ''}" for one in found.todo] or ["Nothing."]),
              ("Too late", [f"- {text}" for text in found.gone] or ["Nothing."])]
     lines = [f"# NBA week {found.week.text}", "", WARNING, "", f"{plural(found.games, 'finished game')}. Made on {made:%Y-%m-%d %H:%M} Poland time. "

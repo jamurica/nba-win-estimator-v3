@@ -395,6 +395,7 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 | **All-Star break** | Several days without games. Daily Update succeeds with no forecasts | Nothing. A good moment for a backup and a look at Evaluation |
 | **Neutral-site games** | Known ones are listed in the code (`NEUTRAL_GAMES`). One that is not played on its date gives a warning at every update; an unknown one does not stop Daily Update: it is forecast as a normal home game, with a home advantage that does not exist | Report an unknown one at once, best before Daily Update issues its forecasts: a stored forecast stays as it is. The calendar needs a code update. See [A neutral-site game changes](#a-neutral-site-game-changes) |
 | **End of the regular season** | Rest days and resting starters, which the models do not see | Flag absences carefully. Readiness counts stop: they count regular-season games only |
+| **First week after the regular season** | The odds histories of the season can still be downloaded | [April: the odds histories](#april-the-odds-histories) |
 | **Play-in and playoffs** | Full-game forecasts and total lines continue. **No Q1 forecasts or Q1 lines**: Q1 covers regular-season games at a home venue only. Model comparisons, readiness and gates count regular-season games at a home venue only | Keep running Daily Update. Expect the gates and readiness to stand still |
 | **Offseason** | No games. After 2027-07-01 imports, updates, trainings and fits stop; backup, rebuild and the evaluations still run | Steps 2, 3 and 7 of the list below **by 2027-07-01**, the rest when you like |
 
@@ -409,6 +410,15 @@ The code knows the 2026–27 season: opening night 2026-10-20, NBA Cup final 202
 7. Refit the player model of Matchups for the next season: see [The player model of Matchups](#the-player-model-of-matchups). Then read your player lines by the rule of the [Matchups protocol](MATCHUPS_PROTOCOL.md#reading-my-player-lines-after-the-season).
 8. Read **After the season** on Season in View: the saved chances against what happened. One season is little evidence, so it is no reason by itself to change the strength it uses.
 9. Get the code update with the next season's calendar. The format of the playoffs and the tie-break rules of Season in View have to be checked with it (`season_rules.py`).
+
+### April: the odds histories
+
+The [protocol for April 2027](APRIL_2027_PROTOCOL.md) needs the odds histories of the regular season from 1 January 2027. The program does not fetch them. In the **first week after the regular season, 12 to 18 April 2027**:
+
+1. Choose an evening without other fetches: no *Fetch tonight's lines* and no Check Closing Line Source while it runs, so that the requests do not get in each other's way.
+2. Run your own download script, the one of December. Keep the files outside this repository: they hold bookmakers' prices and are not for publication.
+3. Check that every game from 1 January to 11 April is there, and write down the ones that are missing. Do not look at a price beside a result.
+4. Score once by the protocol. A second scoring of the same games is not allowed.
 
 ## 6. If … then …
 
@@ -647,6 +657,16 @@ Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
 $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
+
+### Going back from v5.11.1 to v5.11.0
+
+Nothing has to be restored. Close the app, run `git switch --detach` with the merge commit of v5.11.0 (`140645e`), and start the app again. Every file keeps its format. While v5.11.0 runs:
+
+- **one switch on My bets counts for every line again.** Set it to *12% tax* before you look at lines of a bookmaker with tax;
+- your answer *No tax* for a bookmaker is not read, and your answer *12% tax* is, as before, used only to compare two bookmakers;
+- a coupon saved in v5.11.1 with a tax of its own is read with the tax of the switch. This touches only its comparison with luck and the end of the season, never its money.
+
+To return: close the app, `git switch main`.
 
 ### Going back from v5.11.0 to v5.10.1
 
@@ -897,7 +917,7 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Lines before the games | My lines come from | Typed by hand | Typed by hand, and Fortuna or Superbet when the plan allows them. Kept in the market file |
 | Lines before the games | Further bookmaker | None | The other one of the two |
 | Lines before the games | Where I bet when I type a line by hand | Betclic | Any name |
-| Lines before the games | These bookmakers take 12% tax from my stake | None | Those above |
+| Lines before the games | Tax on your stake, one answer for each bookmaker you use | No answer, and then 12% counts; Betclic: no tax | 12% tax, No tax. Used for every line on My bets, and as the start on Promotions and Arbitrage |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.
@@ -922,6 +942,8 @@ New line revisions store the odds and thresholds in force when they are imported
 | Promised and real | No conclusion below 100 lines with a win or a loss per market |
 | My bets, stake | A quarter of Kelly, at most 2% of the capital per coupon, whole PLN; odds above 1.95 count as 1.95 |
 | My bets, coupon typed by hand | Its chance starts at 0.5 × usual odds / odds before tax, at most 0.5; the usual odds are those of your stored line, or the default odds in Settings |
+| My bets, tax | 12% of the stake at every bookmaker for which Settings has no other answer; the switch on the page only for a line without a known bookmaker; a double only of two lines of one bookmaker |
+| My bets, cost of a bet | 0.5 × usual odds / odds before tax in both directions, at most 95%; only for the sentence about the cost and for *Cost and luck* |
 | My bets, readings | At 100, 200, 300… lines with a closing line (80% coverage), with the interval of the CLV reading; and at 100, 200, 300… pairs, with a two-sided 99% interval of 2,000 resamples of whole games, seed 2027 |
 | My bets, second bookmaker | Both lines within 10 minutes; a second look from a gap of 3 points, 1.5 in Q1 |
 | Start as Out after missed games | From 2 games in a row; 1 is only a mark |

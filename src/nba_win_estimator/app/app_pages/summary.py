@@ -3,6 +3,7 @@
 The page only draws. Every number and every rule is in nba_win_estimator.app.summary, computed from the exports.
 """
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -212,6 +213,11 @@ def _bets_table(lines: list[summary.Line], stakes: dict, key: str, alt: str) -> 
                  column_config={name: st.column_config.Column(width=width, help=EV_HELP if name == "Cautious EV" else None)
                                 for name, width in widths.items()})
     _bet_notes(lines)
+    ui.q1_grades_note(_has_q1(lines))
+
+
+def _has_q1(lines: Iterable[summary.Line]) -> bool:
+    return any(summary.MARKET[line.market].product != "full" for line in lines)
 
 
 def _tonight_profit(row: summary.TonightRow) -> str:
@@ -428,6 +434,7 @@ if tonight.open:
                 height=TONIGHT_HEIGHT if len(night.rows) > TABLE_ROWS else "content")
             st.caption("Times are Poland time; odds are the stored ones. PASS picks are listed only when you stake "
                        f"them. {notes.CAUTIOUS_EV_TEXT}")
+            ui.q1_grades_note(_has_q1(row.line for row in night.rows))
             if any(row.line.older_method for row in night.rows):
                 st.caption(OLDER_TEXT)
             st.caption(tonight_picks.difference_text(_my_bets_mode(), view))
@@ -481,6 +488,7 @@ if results.open:
                     _grade_chart(name, cells)
             st.caption("Every finished pick, whatever your stakes and strategy. The upright mark is the win rate needed "
                        "to break even at the stored odds. Refunds are left out.")
+            ui.q1_grades_note(_has_q1(picks))
         else:
             st.caption("No finished pick matches the filters yet.")
         with st.container(border=True):
@@ -567,6 +575,7 @@ if bets.open:
             st.caption("Newest first. *not bet* marks the finished picks that your strategy or your stakes skipped. A "
                        "refunded bet gives the stake back. *Refunded, game postponed* means that the game was postponed "
                        "or moved after the choice; such a bet is not counted as settled.")
+            ui.q1_grades_note(_has_q1(shown))
             if any(line.older_method for line in shown):
                 st.caption(OLDER_TEXT)
             if any(line.earlier for line in shown):
@@ -612,6 +621,7 @@ def _week() -> None:
     if found.misses:
         st.caption("The facts are what the app has stored about the game. They are not an explanation.")
     _week_table("Picks", week.pick_rows(found), "")
+    ui.q1_grades_note(_has_q1(line for line in book.lines if line.game_date in chosen and line.grade in ("A", "B")))
     _week_table("Your coupons", week.coupon_rows(found), "No coupon in this week.")
     if found.open_coupons:
         st.caption(f"{summary.plural(found.open_coupons, 'coupon')} without a result yet.")
