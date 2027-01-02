@@ -24,6 +24,7 @@ from nba_win_estimator.app import (
     demo_bets,
     input_rows,
     input_wizard,
+    report_waits,
     runs,
     ui,
 )
@@ -55,6 +56,7 @@ class Item:
     go: str
     place: int = 0  # The step of the game on Inputs.
     skip: bool = False  # A game that may be left out on purpose.
+    side: str = ""  # A team of the game that needs me now: its report is overdue, or the game is near.
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +67,7 @@ class Known:
     day: str | None  # The NBA date with the next games that are listed.
     next_day: str | None = None  # The next date with games after everything that is listed, from the schedule.
     next_games: int = 0
-    games: Sequence[Mapping] = ()  # Of ``day``, not started, with what is missing under ``needs`` and ``waiting``.
+    games: Sequence[Mapping] = ()  # Of ``day``, not started, with what is missing under ``needs``, ``teams`` and ``waiting``.
     forecast: bool = True  # Daily Update has issued forecasts for ``day``.
     ran: datetime | None = None  # When Daily Update last ended without an error.
     ended: Sequence[datetime] = ()  # When known games without an accepted score ended.
@@ -87,7 +89,7 @@ def steps(known: Known) -> list[tuple[str, str]]:
     if not known.day or not known.forecast:
         return []
     games = [game for game in known.games if game["fixture_id"] not in known.skipped]
-    unread = [game["name"] for game in games if any("checked" in need for need in game["needs"])]
+    unread = [game["name"] for game in games if game.get("teams")]
     bare = [game["name"] for game in games if any("line" in need for need in game["needs"])]
     found = [(STATUSES, unread), (LINES, bare), (IMPORTED, [game["name"] for game in known.games if game["waiting"]])]
     return [(name, _count(len(these), "game", "games")) for name, these in found if these]
@@ -105,15 +107,19 @@ def missing(known: Known) -> tuple[list[Item], list[str]]:
     elif ended:
         text = f"{_count(ended, 'game has', 'games have')} ended since the last Daily Update"
         items.append(Item("daily", text, RUN if wanted else STATUS))
-    waiting = 0
+    waiting, urgent = 0, []
     for place, game in enumerate(known.games):
         waiting += bool(game["waiting"])
-        if not game["needs"]:
+        teams = game.get("teams", ())
+        if not game["needs"] and not teams:
             continue
         if game["fixture_id"] in known.skipped:
             left_out.append(game["name"])
         else:
-            items.append(Item(game["fixture_id"], f"**{game['name']}**: {', '.join(game['needs'])}", INPUTS, game.get("place", place), True))
+            now = next((one.side for one in teams if one.needs_me), "")
+            item = Item(game["fixture_id"], (f"{report_waits.NEEDS_BADGE} " if now else "") + f"**{game['name']}**: " + "; ".join(
+                filter(None, (", ".join(game["needs"]), *report_waits.grouped(teams)))), INPUTS, game.get("place", place), True, now)
+            (urgent if now else items).append(item)
     if waiting:
         items.append(Item("import", f"{_count(waiting, 'game is', 'games are')} saved but not imported yet", IMPORT))
     if known.closing:
@@ -128,7 +134,7 @@ def missing(known: Known) -> tuple[list[Item], list[str]]:
     if known.reviews:
         items.append(Item("results", f"{_count(known.reviews, 'result needs', 'results need')} your review", RESULTS))
     items += [Item(f"failed{number}", text, STATUS) for number, text in enumerate(known.failed)]
-    return items, left_out
+    return urgent + items, left_out  # What needs me now stands first.
 
 
 # --- Reading ---------------------------------------------------------------------------------------------------
@@ -157,7 +163,7 @@ def dismissal(day: str, fixture_id: str) -> str:
     return f"evening|{day}|{fixture_id}"
 
 
-def _needs(game: Mapping, saved: Mapping, seen: Mapping, stored: input_rows.Stored, fixtures: app_inputs.Fixtures) -> list[str]:
+def _needs(game: Mapping, saved: Mapping, stored: input_rows.Stored, fixtures: app_inputs.Fixtures) -> list[str]:
     """What has neither been saved nor stored for a game that is still to come."""
     identifier, found = game["fixture_id"], []
     line, q1 = stored.line_in_time or stored.line, stored.q1_in_time or stored.q1
@@ -169,12 +175,6 @@ def _needs(game: Mapping, saved: Mapping, seen: Mapping, stored: input_rows.Stor
         if all(input_rows.number(value) is None for name in input_rows.Q1_LINES for value in (
                 saved.get(f"{name}_line"), q1.get(f"{name}_line"), inputs.get(f"stored_{name}_line"))):
             found.append("no Q1 lines")
-        unchecked = [str(game[f"{side}_team_id"]) for side in input_rows.SIDES if not (
-            seen.get(f"{side}_missing") or q1.get(f"{side}_missing") or inputs.get(f"stored_{side}_missing"))]
-        if len(unchecked) == 2:
-            found.append("nobody's status checked")
-        elif unchecked:
-            found.append(f"{unchecked[0]} not checked")
     return found
 
 
@@ -185,14 +185,15 @@ def _games(current: AppPaths, fixtures: app_inputs.Fixtures, day: str, entries: 
         saved_rows = {}
     stored, context = input_rows.journal(), input_wizard.Context(current, ui.input_state(current), fixtures, day, saved_rows, None, None,
                                                                  {}, now, input_rows.journal(), entries)
-    found = []
+    found, waits = [], context.waiting()
     for place, game in enumerate(input_wizard.games_of(fixtures, day)):
         if not input_rows.ahead(game, now):
             continue
         saved = input_wizard.saved_of(saved_rows, game)
         seen, held = context.seen(saved, game), stored(game)
         found.append({**game, "name": f"{game['away_team_id']} @ {game['home_team_id']}", "place": place,
-                      "needs": _needs(game, saved, seen, held, fixtures),
+                      "needs": _needs(game, saved, held, fixtures),
+                      "teams": [one for one in waits if one.fixture_id == game["fixture_id"]],
                       "waiting": input_rows.standing(seen, game, fixtures, held, now).waiting if saved else []})
     return found
 
@@ -283,8 +284,7 @@ def _go(current: AppPaths, known: Known, item: Item, day: str) -> None:
             st.rerun()
     else:
         if item.go == INPUTS:
-            st.session_state[f"wizard_step_{known.day}"] = item.place
-            st.session_state[f"inputs_mode_{known.day}"] = "Game by game"
+            input_wizard.open_team(known.day, item.place, item.side)
         elif item.go == MY_BETS:
             st.session_state["bets_tab"] = "My coupons"
         st.switch_page(PAGES / f"{item.go}.py")
@@ -331,7 +331,7 @@ def _box(current: AppPaths) -> None:
             for item in items:
                 with st.container(horizontal=True, vertical_alignment="center", gap="small"):
                     st.markdown(item.text, width="stretch")
-                    if st.button(BUTTONS[item.go], key=f"evening_{item.key}{'' if item.go in (RUN, IMPORT) else '_open'}", disabled=item.go in (RUN, IMPORT) and not state.writable):
+                    if st.button("Check by hand" if item.side else BUTTONS[item.go], key=f"evening_{item.key}{'' if item.go in (RUN, IMPORT) else '_open'}", disabled=item.go in (RUN, IMPORT) and not state.writable):
                         _go(current, known, item, day)
                     if item.skip:
                         st.button("Skip tonight", key=f"evening_skip_{item.key}", type="tertiary", disabled=not state.writable,

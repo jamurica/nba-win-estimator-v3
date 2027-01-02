@@ -15,13 +15,13 @@ def _name(player: Mapping) -> str:
 
 
 def report(day: str, games: Sequence[Mapping], people: Sequence, now: datetime) -> Report:
-    """Two rows or three for each team, a player nobody lists, and one team that has not submitted yet."""
+    """Two rows or three for each team, a player nobody lists, and the home teams of the first and the last game that have not submitted yet."""
     found = []
     for place, game in enumerate(games):
         teams = {}
         for side in ("away", "home"):
             team = game[f"{side}_team_id"]
-            if place == len(games) - 1 and side == "home" and len(games) > 1:
+            if place in (0, len(games) - 1) and side == "home" and len(games) > 1:
                 teams[team] = Team(team, WAITING)
                 continue
             members = [one.player for one in people if (one.fixture_id, one.side) == (game["fixture_id"], side)]

@@ -47,6 +47,17 @@ def world(app_dir, monkeypatch):  # noqa: F811
     return app_dir
 
 
+@pytest.fixture
+def bare(world):
+    """The same evening with nothing in the journal either, so that a team without a report is open."""
+    for file, emptied in (("q1_fixtures.csv", False), ("market_fixtures.csv", False), ("q1_journal.csv", True), ("market_journal.csv", True)):
+        path = app_inputs.exports_dir(world) / file
+        rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+        write_csv(path, tuple(rows[0]), [] if emptied else [{key: "" if key.startswith("stored_") else value for key, value in row.items()} for row in rows])
+    st.cache_data.clear()
+    return world
+
+
 def text(at="01/17/26 12:30 PM", *, second=True, **teams):
     said = {"DAL": [(name("DAL", 2), "Out", "Knee; Sprain")], "DEN": [(name("DEN", 1), "Questionable", "Hip; Soreness")],
             "MIA": [(name("MIA", 3), "Out", "Rest")], "CHI": "NOT YET SUBMITTED", **teams}
@@ -90,18 +101,20 @@ def files(folder):
     return {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
 
 
-def test_reading_shows_everything_and_saves_nothing(world):
+def test_reading_shows_everything_and_saves_nothing(bare):
+    world = bare
     before = files(world)
     app = read(_open("inputs"), text())
     words = _texts(app)
     assert "12:30 PM Eastern (18:30 in Poland)" in words and "Nothing of it is saved yet" in words
-    assert "**CHI** (MIA @ CHI) has not submitted its report yet" in words
+    assert ":gray-badge[:material/hourglass_empty: Wait] **CHI** (MIA @ CHI): not submitted in the report of 18:30, expected by 20:00." in words
     assert "ticks Absences checked for DAL, DEN, MIA" in words
     assert f"{name('DEN', 8, turned=False)} (DEN, Out)" in words and "Is that right?" in words
     assert files(world) == before
 
 
-def test_one_button_saves_the_preview_and_ticks_the_teams_that_submitted(world):
+def test_one_button_saves_the_preview_and_ticks_the_teams_that_submitted(bare):
+    world = bare
     app = take(read(_open("inputs"), text()))
     first, second = saved(world)[FIRST], saved(world)[SECOND]
     assert first["away_checked"] and first["home_checked"] and second["away_checked"] and not second.get("home_checked")
@@ -113,7 +126,7 @@ def test_one_button_saves_the_preview_and_ticks_the_teams_that_submitted(world):
     row, = stored(world)
     assert row.body["teams"] == {"DAL": "submitted", "DEN": "submitted", "MIA": "submitted", "CHI": "waiting"}
     assert [one["reason"] for one in row.body["rows"]] == ["Knee; Sprain", "Hip; Soreness", "Rest"]
-    assert "Took over the report" in _texts(app) and "Not complete in it: CHI" in _texts(app)
+    assert "Took over the report" in _texts(app) and "not submitted in the report of 18:30" in _texts(app)
 
 
 def test_the_result_is_the_same_as_setting_the_statuses_by_hand(world):
@@ -288,3 +301,121 @@ def test_a_damaged_record_is_a_sentence_and_not_a_crash(world):
     report_store.save(market_store.store_path(world), report_store.Taken(SLATE_DAY, NOW, NOW, {}))
     app = _open("inputs")
     assert not app.exception and any("damaged" in error.value for error in app.error)
+
+
+# --- A team that has not submitted -----------------------------------------------------------------------------
+
+
+CHI_KEY = f"report_hand_{SLATE_DAY}_{SECOND}_home"
+
+
+def at(monkeypatch, minutes):
+    """Move the clock of the page to so many minutes after 1:00 PM Eastern, 19:00 in Poland."""
+    monkeypatch.setattr(ui, "now", lambda: NOW + timedelta(minutes=minutes))
+
+
+def links(app):
+    return [element.proto.url for element in app.get("link_button") if "nba.com" not in element.proto.url]
+
+
+def check_by_hand(app, status="Uncertain"):
+    """Chicago's first player gets a status in the game that the button opened."""
+    _button(app, CHI_KEY).click().run()
+    assert not app.exception and app.session_state[f"wizard_step_{SLATE_DAY}"] == 1
+    choice = next(one for one in app.segmented_control if one.key.startswith(f"wizard_{SLATE_DAY}_") and one.key.endswith("home_status_demo-CHI-1"))
+    choice.set_value(status).run()
+    next(one for one in app.button if one.label == "Save and next").click().run()
+    assert not app.exception
+    return app
+
+
+def test_the_button_opens_the_players_with_the_two_links_and_one_sentence(bare):
+    app = take(read(_open("inputs"), text()))
+    assert links(app) == []  # Dallas and Denver are checked.
+    _button(app, CHI_KEY).click().run()
+    assert links(app) == ["https://www.espn.com/nba/team/injuries/_/name/chi", "https://www.sofascore.com/"]
+    assert "best set to *Uncertain*, unless the player is surely out" in _texts(app)
+    assert any(f".st-key-team_{SLATE_DAY}_home" in one.proto.body for one in app.get("html"))
+    app.run()
+    assert not any("scrollIntoView" in one.proto.body for one in app.get("html"))  # The page moves once.
+
+
+def test_a_typed_field_has_to_be_saved_before_another_game_opens(bare):
+    app = take(read(_open("inputs"), text()))
+    next(item for item in app.text_input if (item.key or "").endswith("_line")).set_value("221.5").run()
+    assert _button(app, CHI_KEY).disabled
+
+
+def test_checked_by_hand_first_and_then_named_by_a_newer_report(bare, monkeypatch):
+    app = check_by_hand(take(read(_open("inputs"), text())))
+    assert saved(bare)[SECOND]["home_checked"] and statuses(bare, SECOND, "home")[name("CHI", 1, turned=False)] == "Uncertain"
+    assert "Every team is checked" in _texts(app) and not any((one.key or "") == CHI_KEY for one in app.button)
+    assert "MIA @ CHI**: no report" not in _texts(_open("today")) and "CHI: " not in _texts(_open("today"))
+    at(monkeypatch, 30)
+    app = read(app, text(at="01/17/26 01:15 PM", CHI=[(name("CHI", 1), "Out", "Rest")]))
+    row = next(one for _, one in app.dataframe[0].value.iterrows() if one["Player"] == name("CHI", 1, turned=False))
+    assert (row["Now"], row["By the report"], row["After the button"]) == ("Uncertain", "Out", "→ Out")
+    assert row["Note"] == "Yours, saved at 19:00, is older than this report"
+    take(app)
+    assert statuses(bare, SECOND, "home")[name("CHI", 1, turned=False)] == "Out"
+
+
+def test_checked_by_hand_after_the_time_of_the_report_stays_mine(bare, monkeypatch):
+    app = take(read(_open("inputs"), text()))
+    at(monkeypatch, 30)
+    app = read(check_by_hand(app), text(at="01/17/26 01:15 PM", CHI=[(name("CHI", 1), "Out", "Rest")]))
+    row = next(one for _, one in app.dataframe[0].value.iterrows() if one["Player"] == name("CHI", 1, turned=False))
+    assert (row["Now"], row["By the report"], row["After the button"]) == ("Uncertain", "Out", "Uncertain")
+    assert "yours is Uncertain, the report says Out" in _texts(app)
+    take(app)
+    assert statuses(bare, SECOND, "home")[name("CHI", 1, turned=False)] == "Uncertain"
+
+
+def test_a_team_checked_by_hand_that_is_still_missing_in_the_next_report_asks_for_nothing(bare, monkeypatch):
+    app = check_by_hand(take(read(_open("inputs"), text())))
+    at(monkeypatch, 120)
+    app = read(app, text(at="01/17/26 02:45 PM"))
+    assert "Needs you" not in _texts(app) and "nothing is needed: CHI" in _texts(app)
+    take(app)
+    assert statuses(bare, SECOND, "home")[name("CHI", 1, turned=False)] == "Uncertain"
+
+
+def test_one_team_submitted_and_the_other_overdue(bare, monkeypatch):
+    app = take(read(_open("inputs"), text()))
+    assert "worth reading from 20:00 on: CHI is expected by then" in _texts(app)
+    at(monkeypatch, 61)
+    app.run()
+    assert "Needs you] **CHI** (MIA @ CHI): not submitted in the report of 18:30, it was expected by 20:00. Read a newer report" in _texts(app)
+    today = _open("today")
+    words = _texts(today)
+    assert words.index("Needs you") < words.index("a result")
+    assert "**MIA @ CHI**: no total line, no Q1 lines; CHI: not submitted in the report of 18:30, it was expected by 20:00" in words
+    hand = _button(today, f"evening_{SECOND}_open")
+    assert hand.label == "Check by hand"
+    hand.click().run()
+    assert not today.exception and today.session_state[f"wizard_step_{SLATE_DAY}"] == 1
+    assert "https://www.sofascore.com/" in links(today)
+
+
+def test_without_any_report_the_box_says_when_they_are_expected(bare):
+    assert "No report of this date is read yet. The teams are expected to submit by 20:00, the last one by 21:00." in _texts(_open("inputs"))
+
+
+def test_a_second_day_of_a_back_to_back_comes_from_the_games_of_the_day_before(bare):
+    from nba_win_estimator.app import input_wizard
+
+    path = app_inputs.exports_dir(bare) / "results_queue.csv"
+    rows = list(csv.DictReader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+    write_csv(path, tuple(rows[0]), [*rows, {**rows[0], "fixture_id": "SYNTH-99", "game_date": "2026-01-16", "home_team_id": "CHI", "away_team_id": "ATL"}])
+    st.cache_data.clear()
+    context = input_wizard.Context(None, None, app_inputs.read_fixtures(bare), SLATE_DAY, {}, None, None, {}, NOW, None)
+    assert context.played_before() == {"CHI", "ATL"}
+
+
+def test_no_page_for_checking_by_hand_is_read_by_the_program():
+    from nba_win_estimator import report_times
+    from nba_win_estimator.app import report_waits
+
+    for module in (report_times, report_waits):
+        words = open(module.__file__, encoding="utf-8").read()
+        assert not any(part in words for part in ("urllib", "requests", "http.client", "urlopen"))

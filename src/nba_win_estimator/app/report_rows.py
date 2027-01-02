@@ -22,6 +22,7 @@ from datetime import date, datetime
 
 from nba_win_estimator import app_inputs, injury_report, player_status
 from nba_win_estimator.app.finder import Found, plain
+from nba_win_estimator.app.report_waits import clock
 from nba_win_estimator.current_data import utc_datetime
 from nba_win_estimator.injury_report import (
     EMPTY,
@@ -96,6 +97,7 @@ class Side:
     checked: bool  # Saved as checked before.
     ready: bool = False
     text: str = ""  # Why it is not ready.
+    listed: bool = True  # There are players whose status can be set.
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,7 +337,7 @@ def compare(report: Report, day: date, games: Iterable[Mapping], people: Sequenc
             if state in (ABSENT, EMPTY) and members and answers.get(f"looked|{identifier}|{side}") == LOOKED:
                 part, state = Team(team, SUBMITTED), LOOKED
             if not members or state not in (SUBMITTED, LOOKED):
-                sides.append(Side(identifier, side, team, pair, state, checked, text=_why(state, checked, bool(members))))
+                sides.append(Side(identifier, side, team, pair, state, checked, text=_why(state, checked, bool(members)), listed=bool(members)))
                 if part is not None:
                     stored_rows += [_stored(team, one, "") for one in part.rows]
                 continue
@@ -427,7 +429,7 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
             keep = answers.get(question.key, MINE) != THEIRS
             return Line(one, DECIDE, word, reason, now if keep else said, "You saved this game after the time of the report, so yours stays" if later else
                         "Yours is later than the last report, which said the same", True, keep), question
-        note = "Yours is older than this report. "
+        note = f"Yours, saved at {clock(set_at, report.at)}, is older than this report. "
     if entry is None:
         missed = player_status.missed_last(player)
         note += (f"Out until now after {missed} missed games. " if player_status.preselected(player) and now == OUT else "") + \

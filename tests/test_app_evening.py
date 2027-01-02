@@ -40,10 +40,10 @@ def test_daily_update_is_named_without_forecasts_or_when_games_have_ended_since(
 
 
 def test_a_game_is_named_with_what_it_needs_and_can_be_skipped_for_the_date():
-    known = _with(needs=["no total line", "nobody's status checked"])
+    known = _with(needs=["no total line", "no Q1 lines"])
     items, left_out = missing(known)
     assert [(item.text, item.go, item.skip) for item in items] == [
-        ("**A @ B**: no total line, nobody's status checked", evening.INPUTS, True)] and not left_out
+        ("**A @ B**: no total line, no Q1 lines", evening.INPUTS, True)] and not left_out
     assert missing(replace(known, skipped=frozenset({"G1"}))) == ([], ["A @ B"])
     assert missing(replace(READY, skipped=frozenset({"G1"}))) == ([], [])  # Nothing is missing, so nothing was left out.
 
@@ -99,7 +99,7 @@ def test_the_list_stands_on_today_and_on_operations_and_a_game_can_be_skipped(ap
     _rows(app_dir, "q1_journal.csv", lambda rows: rows.clear())
     st.cache_data.clear()
     app = _open(page)
-    assert "**DAL @ DEN**: no total line, no Q1 lines, nobody's status checked" in _texts(app)
+    assert "**DAL @ DEN**: no total line, no Q1 lines; DAL and DEN: no report read yet, expected by 21:00" in _texts(app)
     _button(app, "evening_skip_SYNTH-03").click().run()
     assert "**DAL @ DEN**:" not in _texts(app) and "Skipped tonight: DAL @ DEN." in _texts(app)
     assert len(market_store.read(market_store.store_path(app_dir))) == len(change) + 1

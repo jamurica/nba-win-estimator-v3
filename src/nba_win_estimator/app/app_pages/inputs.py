@@ -12,6 +12,7 @@ changes (``roster_tab``).
 """
 
 from collections.abc import Mapping
+from dataclasses import replace
 
 import pandas as pd
 import streamlit as st
@@ -375,13 +376,15 @@ def _date(day: str, *, find: bool = True) -> None:
     except ValueError as error:
         st.error(f"The saved inputs of {day} could not be read: {error}")
         saved_rows = {}
+    context = input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds, issues, moment, stored, market_entries)
     lines = fetch_box.Lines(day, ())
     if find:
         games = input_wizard.games_of(fixtures, day)
         row_of = lambda game: input_wizard.saved_of(saved_rows, game)  # noqa: E731
         own = {game["fixture_id"]: row_of(game) for game in games}
         unsaved = _unsaved(day) or finder.waiting(day)
-        report_box.box(current, state, day, games, own, player_rows.listed(changes), fixtures, unsaved, lambda: _redraw(day), moment)
+        report_box.box(current, state, day, games, own, player_rows.listed(changes), fixtures, unsaved, lambda: _redraw(day), moment,
+                       flagged=context.flagged, before_day=context.played_before())
         lines = fetch_box.read(current, day, games, row_of, _stored_lines, _open_markets, market_entries, moment)
         evening_chain.box(current, state, lines, market_entries, _stored_lines, _open_markets, unsaved, f"report_{day}" in st.session_state,
                           lambda: _redraw(day), moment)
@@ -390,8 +393,7 @@ def _date(day: str, *, find: bool = True) -> None:
     mode = st.radio("Entry", MODES, horizontal=True, key=f"inputs_mode_{day}", label_visibility="collapsed",
                     persist_state="page")
     if mode == MODES[0]:
-        input_wizard.render(input_wizard.Context(current, state, fixtures, day, saved_rows, market_odds, q1_odds,
-                                                 issues, moment, stored, market_entries, lines.fills))
+        input_wizard.render(replace(context, fills=lines.fills))
     else:
         _table(day, saved_rows, lines.fills)
 

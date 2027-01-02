@@ -1,5 +1,13 @@
 # Changelog
 
+## v5.12.1: Teams that have not submitted their injury report
+
+- **Wait or act.** For each team without a complete report the app says *Wait*, with the time by which its report is expected in Poland, or *Needs you*: that time has passed, or the game starts within 90 minutes. Only the second is marked, and it stands first. You see it under the table of the report, beside the team on Inputs and in the evening list. [Guide](docs/USER_GUIDE_APP.md#teams-that-have-not-submitted) · [Rule and source](docs/DATA_SOURCES.md#when-a-report-is-expected)
+- **Check by hand,** a button at such a team, opens its players with two links to pages that you read yourself: the team's injuries on ESPN, and Sofascore. Both links are settings and can be empty. The app reads nothing from them.
+- **A newer report:** the page says from when on it is worth reading again. There is no timer and no download.
+- **A status of yours that an official report replaces** is named with the time at which you saved it. The rules are those of v5.12.0.
+- Forecasts, prices, grades, stakes, readings and the journal are identical to v5.12.0 for the same inputs, and that version still opens every file.
+
 ## v5.12.0: The evening with fewer clicks
 
 - **Read the injury report,** a box on Inputs: drop in the PDF of the official report or paste its text, look at one table of the evening, and take the statuses over with one button. The teams that submitted are ticked as checked, the others are named. An unclear name is asked and never guessed. A status of yours that is later than the report stays. Long absences and Roster changes are only compared. A newer report shows only what is new. The program downloads nothing from the NBA. The reader was checked with real reports: every word is taken by its place on the page, and a second reading has to agree on every player and status. [Guide](docs/USER_GUIDE_APP.md#read-the-injury-report) · [Source](docs/DATA_SOURCES.md#nba-injury-report)

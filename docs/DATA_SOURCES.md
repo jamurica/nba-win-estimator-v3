@@ -172,6 +172,21 @@ From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed
 - **What is not in the repository:** no report and no part of one. The tests and the Demo use invented names.
 - **Use.** The statuses work like typed ones: only the core five change the Q1 price, and the time of saving counts, not the time of the report.
 
+### When a report is expected
+
+*From v5.12.1. Source: <https://www.nba.com/injury-report>, season 2026-27, read on 2027-01-02. In the code it stands in one place, `report_times.py`.*
+
+| Game | A team reports on the day of the game |
+|---|---|
+| After 5 p.m. local time | between 11 a.m. and 1 p.m. local time |
+| At 5 p.m. local time or earlier | between 8 and 10 a.m. local time |
+| Second day of a back-to-back | by 1 p.m. local time; here also for an early game |
+
+- **Whose local time is not said.** So the time is worked out for the home cities of both teams, each by its own clock, and the later one counts. On a neutral court too.
+- **It is called *expected*,** because teams are often late. The page also asks for a first report by 5 p.m. of the day before. That is not used here.
+- **A back-to-back** is seen from the games that the app knows. When the day before was never loaded, the ordinary time counts; that makes a difference only for an early game.
+- **The links for checking by hand** (ESPN, Sofascore) are only links. The program reads nothing from these pages.
+
 ## OddsPapi closing lines
 
 *Read on 2026-12-30. The real answers were looked at on the same day with the maintainer's own key. Used only after the check has passed and the maintainer has switched the step on.*

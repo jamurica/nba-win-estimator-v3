@@ -15,8 +15,10 @@ from nba_win_estimator.app import (
     demo_report,
     finder,
     input_rows,
+    input_wizard,
     notes,
     report_rows,
+    report_waits,
     ui,
 )
 from nba_win_estimator.app.paths import AppPaths
@@ -30,6 +32,8 @@ HOW = ("Open the official report, save the PDF and drop it here, or paste its te
        "Nothing is saved before you have seen it.")
 SILENCE = ("The report lists only players who are not fully available. A listed player it does not name is proposed as Available; the note says "
            "where he had another status. Long absences and Roster changes are compared and never changed here.")
+HAND = ("Times are in Poland. They come from the rules of the NBA, and teams are often late. **Check by hand** opens the players of the "
+        "team below, with links to two pages that you read yourself.")
 COLUMNS = {"player": "Player", "team": "Team", "now": "Now", "report": "By the report", "after": "After the button", "reason": "Reason", "note": "Note"}
 
 
@@ -79,8 +83,10 @@ def _pasted(day: str, key: str) -> None:
 
 
 def box(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mapping], saved: Mapping[str, Mapping], listed: Mapping,
-        fixtures: app_inputs.Fixtures, unsaved: bool, redraw: Callable[[], None], now: datetime) -> None:
-    """Draw the box for one date. ``unsaved``: something typed on this date is not saved yet. ``redraw`` opens its fields anew."""
+        fixtures: app_inputs.Fixtures, unsaved: bool, redraw: Callable[[], None], now: datetime, *, flagged: Callable[[Mapping, str], bool],
+        before_day: frozenset[str] = frozenset()) -> None:
+    """Draw the box for one date. ``unsaved``: something typed on this date is not saved yet. ``redraw`` opens its fields anew.
+    ``flagged`` tells a team that was checked, and ``before_day`` are the teams that played on the date before."""
     open_games = [game for game in games if game["fixture_id"] in fixtures.q1 and input_rows.ahead(game, now)]
     if not open_games:
         return
@@ -91,9 +97,10 @@ def box(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mappi
         st.markdown(f"**{TITLE}**")
         st.caption(HOW)
         _source(current, state, day, open_games, people, now)
+        states, at = report_waits.of_report(before, day)
+        waiting = report_waits.teams(day, open_games, now, states=states, at=at, done=flagged, before=before_day)
         if last is not None:
-            waiting = [team for team, how in last.body["teams"].items() if how not in (injury_report.SUBMITTED, report_rows.LOOKED)]
-            st.caption(f"Last taken over: the report of {when(last.at)}." + (f" Not complete in it: {', '.join(waiting)}." if waiting else ""))
+            st.caption(f"Last taken over: the report of {when(last.at)}." + ("" if waiting else " Every team is checked."))
         if problem:
             st.error(f"{problem} No report can be taken over until this is solved.")
             return
@@ -101,6 +108,10 @@ def box(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mappi
             st.error(f"{refused.rstrip('.')}. Nothing was saved.", title="This report was not used")
         report = st.session_state.get(f"report_{day}")
         if report is None:
+            if last is not None:
+                _waiting(day, games, waiting, unsaved, now)
+            elif text := report_waits.expected_range(waiting, now):
+                st.caption(text)
             return
         try:
             injury_report.check_for(report, date.fromisoformat(day), now, last.at if last else None)
@@ -111,7 +122,28 @@ def box(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mappi
         preview = report_rows.compare(report, date.fromisoformat(day), open_games, people, saved, before=before,
                                       season=season.rows if ui.available(season, quiet=True) else [],
                                       answers=st.session_state.setdefault(f"report_answers_{day}", {}))
-        _preview(current, state, day, games, saved, people, preview, fixtures, unsaved, redraw, now, again=last is not None)
+        sides = {(one.fixture_id, one.side): one for one in preview.sides}
+        # The made-up report of the Demo shows its teams although the journal of the Demo holds all flags.
+        handled = lambda game, side: not current.demo and flagged(game, side) or (one := sides.get((game["fixture_id"], side))) is None \
+            or one.ready or one.state in (injury_report.SUBMITTED, report_rows.LOOKED)  # noqa: E731
+        waiting = report_waits.teams(day, open_games, now, states={one.team: one.state for one in preview.sides}, at=report.at,
+                                     done=handled, before=before_day)
+        _preview(current, state, day, games, saved, people, preview, fixtures, unsaved, redraw, now, again=last is not None, waiting=waiting)
+
+
+def _waiting(day: str, games: Sequence[Mapping], waiting: Sequence[report_waits.Waiting], unsaved: bool, now: datetime) -> None:
+    """The teams without a complete report: those that need me first and marked, each with a way to its players."""
+    if not waiting:
+        return
+    places = {game["fixture_id"]: place for place, game in enumerate(games)}
+    st.markdown("**Teams without a complete report**")
+    for one in waiting:
+        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+            st.markdown(f"{one.badge} **{one.team}** ({one.game}): {one.text}", width="stretch")
+            st.button("Check by hand", key=f"report_hand_{day}_{one.fixture_id}_{one.side}", on_click=input_wizard.open_team,
+                      args=(day, places[one.fixture_id], one.side), disabled=unsaved,
+                      help="Save or discard what you typed on this date first." if unsaved else None)
+    st.caption(" ".join(filter(None, (report_waits.read_again(waiting, now), HAND))))
 
 
 def _source(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mapping], people: Sequence[finder.Found], now: datetime) -> None:
@@ -154,7 +186,7 @@ def _ask(day: str, question: report_rows.Question, enabled: bool) -> None:
 
 def _preview(current: AppPaths, state: ui.InputState, day: str, games: Sequence[Mapping], saved: Mapping[str, Mapping],
              people: Sequence[finder.Found], preview: report_rows.Preview, fixtures: app_inputs.Fixtures, unsaved: bool,
-             redraw: Callable[[], None], now: datetime, *, again: bool) -> None:
+             redraw: Callable[[], None], now: datetime, *, again: bool, waiting: Sequence[report_waits.Waiting]) -> None:
     key, old = f"report_take_{day}_{preview.digest}", st.session_state.get(f"report_shown_{day}")
     if old and old != key and st.session_state.get(old):
         st.warning("Something changed after you saw this preview, so nothing was saved. Look at it again.", icon=":material/sync_problem:")
@@ -188,7 +220,12 @@ def _preview(current: AppPaths, state: ui.InputState, day: str, games: Sequence[
         with st.expander(f"Names you answered before ({len(settled)})"):
             for question in settled:
                 _ask(day, question, state.writable)
-    left = [one for one in preview.sides if not one.ready]
+    _waiting(day, games, waiting, unsaved, now)
+    named = {(one.fixture_id, one.side) for one in waiting}
+    left = [one for one in preview.sides if not one.ready and (one.fixture_id, one.side) not in named]
+    if settled := [one for one in left if one.listed and one.state not in (injury_report.SUBMITTED, report_rows.LOOKED)]:
+        st.caption(f"Not complete in this report, and checked already, so nothing is needed: {', '.join(one.team for one in settled)}. What you saved stays.")
+        left = [one for one in left if one not in settled]
     if left:
         st.warning("\n".join(f"- **{one.team}** ({one.game}) {one.text}" for one in left), title="Not taken over from this report",
                    icon=":material/hourglass_empty:")

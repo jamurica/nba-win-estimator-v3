@@ -64,7 +64,7 @@ The full routine, with screenshots, is in the app guide: [The daily routine](USE
 
 1. Start the app with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Operations → Daily Update** for today. The run panel ends with a status line such as `Success | 8 upcoming, …`.
-3. **Inputs → Read the injury report**: drop the PDF in, look at the table, **Take over these statuses**. Teams without a report yet are named. By hand it works as before: mark who is *Out* or *Uncertain* and tick **Absences checked** for each team. GTD, Questionable and Doubtful all mean *Uncertain*.
+3. **Inputs → Read the injury report**: drop the PDF in, look at the table, **Take over these statuses**. Teams without a report yet are named, with *Wait* or *Needs you* and a button **Check by hand**. By hand it works as before: mark who is *Out* or *Uncertain* and tick **Absences checked** for each team. GTD, Questionable and Doubtful all mean *Uncertain*.
 4. **Inputs → Fetch lines, save and import**. Without a bookmaker in Settings type the lines, save, and press **Import now**.
 5. *Not imported yet* should be empty afterwards. The first line of the evening list on Today shows a step that is missing.
 6. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
@@ -711,6 +711,10 @@ $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
 
+### Going back from v5.12.1 to v5.12.0
+
+`git switch --detach 767aaa5`, and start the app again. Every file opens as before. Only the two links for checking by hand are not known there: they stay in `data/inputs/settings.json` until settings are saved in v5.12.0, and are the proposed ones again afterwards.
+
 ### Going back from v5.12.0 to v5.11.1
 
 Nothing has to be restored. **First remove the Windows task**, if you made one: `Unregister-ScheduledTask -TaskName 'NBA Daily Update'`. v5.11.1 does not have the file that it starts. Then close the app, run `git switch --detach` with the merge commit of v5.11.1 (`a223f15`), and start the app again. Every file keeps its format. While v5.11.1 runs:
@@ -977,6 +981,8 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Q1 | Q1 promotion minimum games (N) | 300 | 100–5000 |
 | Q1 | Q1 non-inferiority margin (M) | 0.05 points | 0.01–0.50 |
 | Links | NBA injury report link | `https://www.nba.com/players/injury-report` | An `https://` address |
+| Links | Checking by hand, link 1 | `https://www.espn.com/nba/team/injuries/_/name/{team}` | An `https://` address, or empty for no link. `{team}` becomes the short name that ESPN gives the team |
+| Links | Checking by hand, link 2 | `https://www.sofascore.com/` | The same |
 | Closing lines by themselves | Fetch closing lines in Daily Update | Off | On only after the check has passed. Kept in the market file |
 | Closing lines by themselves | Your own bookmaker | None | None, and those of STS, Superbet and Fortuna that the last check found. A description only |
 | Lines before the games | My lines come from | Typed by hand | Typed by hand, and Fortuna or Superbet when the plan allows them. Kept in the market file |
