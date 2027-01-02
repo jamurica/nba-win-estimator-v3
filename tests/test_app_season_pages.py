@@ -150,7 +150,7 @@ def test_player_bets_and_pairs_enter_no_count_of_the_game_lines(demo):
     first = _open("summary", summary_tab="Strategies").table[0].value
     entries = bets_store.read(bets_store.bets_path(demo), read_only=True)
     kinds = {coupon.kind for coupon in coupons.read_coupons(entries)}
-    assert {coupons.PLAYERS, coupons.PAIR, coupons.LINES, coupons.TEST} == kinds
+    assert {coupons.PLAYERS, coupons.PAIR, coupons.LINES, coupons.TEST, coupons.PROMO} == kinds
     assert _open("summary", summary_tab="Strategies").table[0].value.equals(first)
 
 

@@ -202,6 +202,9 @@ def test_the_backup_holds_my_bets_and_lists_them_in_the_receipt(tmp_path):
     without = control_panel.backup_bundle(data)
     assert "bets/bets.sqlite3" not in _receipt(without) and not (without / "bets").exists()
     path = _bets(data, "c1", "c2")
+    bets_store.save(path, [
+        bets_store.Change(bets_store.COUPON, "offer", {"stake": 1, "promo": {"kind": "freebet", "amount": 5000, "stake": 0, "payout": 8200}}),
+        bets_store.Change(bets_store.VIEW, "bdl:1|2027-01-10|full", {"side": "OVER", "percent": 58, "reason": "form"})], now=NOW)
     before = path.read_bytes()
     with closing(sqlite3.connect(path)) as page:  # The app may be open.
         page.execute("BEGIN")
@@ -209,7 +212,8 @@ def test_the_backup_holds_my_bets_and_lists_them_in_the_receipt(tmp_path):
         backup = control_panel.backup_bundle(data)
     assert _receipt(backup)["bets/bets.sqlite3"] == _sha(backup / "bets/bets.sqlite3")
     assert json.loads((backup / "receipt.json").read_bytes())["problems"] == _problems(without)
-    assert bets_store.read(backup / "bets/bets.sqlite3") == bets_store.read(path)
+    assert (saved := bets_store.read(backup / "bets/bets.sqlite3")) == bets_store.read(path)
+    assert {entry.kind for entry in saved} == {bets_store.COUPON, bets_store.VIEW} and any("promo" in entry.body for entry in saved)
     assert path.read_bytes() == before
 
 
@@ -288,10 +292,12 @@ def test_the_backup_holds_my_odds_and_roster_changes_and_names_a_damaged_file(tm
 def test_the_backup_holds_the_saved_season_simulations_and_names_a_damaged_file(tmp_path):
     data = _data_dir(tmp_path)
     path, name = season_store.store_path(data), "season/season.sqlite3"
-    season_store.save(path, [(season_store.DAY, "2027-01-10", {"simulations": 10_000})], now=NOW)
+    season_store.save(path, [(season_store.DAY, "2027-01-10", {"simulations": 10_000}),
+                              (season_store.STRENGTH_OF_DAY, "2027-01-10", {"used": True, "handicaps": 200})], now=NOW)
     backup = control_panel.backup_bundle(data)
     assert _receipt(backup)[name] == _sha(backup / name)
-    assert season_store.read(backup / name, season_store.DAY) == season_store.read(path, season_store.DAY) != {}
+    for kind in (season_store.DAY, season_store.STRENGTH_OF_DAY):
+        assert season_store.read(backup / name, kind) == season_store.read(path, kind) != {}
     path.write_bytes(b"no database " * 200)
     text, _ = control_panel._backup(data)
     assert f"{name}: not saved" in text

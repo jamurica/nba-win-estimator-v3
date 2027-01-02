@@ -68,7 +68,7 @@ def test_the_start_date_never_moves_when_the_step_is_switched_off_and_on_again(a
 
 def test_the_two_trial_records_stand_on_their_own_tabs_and_say_that_nothing_is_proved(app_dir):  # noqa: F811
     app = _open("evaluation")
-    assert ["Winner (Test)", "Rare situations"] == [tab.label for tab in app.tabs][-2:]
+    assert ["Winner (Test)", "Rare situations", "My view"] == [tab.label for tab in app.tabs][-3:]
     paper = next(item.value for item in app.dataframe if "Really won" in item.value.columns)
     assert list(paper["Sides"]) == ["EV above 0"] * 3 + ["EV of at least 10%"] * 3
     assert list(paper["Games"]) == ["All", "Clean", "Check"] * 2
