@@ -21,6 +21,7 @@ assert page  # The fixture of the other file.
 
 
 PICKS = "Tonight's picks"
+NO_TAX_SAID = {"pregame_untaxed": ["Fortuna", "Superbet", "Betbook"]}  # The answer in Settings. The tax has tests of its own.
 
 
 def lines(page: Page, *rows, clv=()) -> None:
@@ -209,7 +210,7 @@ def test_the_fun_plan_offers_one_coupon_with_its_cost(page):
     app.toggle(key="bets_fun_0").set_value(True)
     fine(app.run())
     assert headline(app) == PICKS and "Fun plan, 1 of 3 this week" in texts(app)
-    assert "On average this bet costs you about **0.75 PLN**, at a 50% chance." in texts(app) and "Skip it below" not in texts(app)
+    assert "On average this bet costs you about **0.75 PLN**, at a 50.0% chance." in texts(app) and "Skip it below" not in texts(app)
     button(app, "I placed this coupon").click()
     fine(app.run())
     copied(page, app)
@@ -246,6 +247,7 @@ def test_a_second_line_counts_only_when_both_were_looked_at_together(page):
 
 def test_my_line_is_confirmed_first_and_a_large_gap_asks_for_a_second_look(page):
     capital(page, 1000)
+    ready(page.folder, **NO_TAX_SAID)
     lines(page, (2, "OVER", 224.5, "A"))
     app = show(page)
     button(app, "My line is still 224.5").click()
@@ -397,7 +399,7 @@ def test_my_typed_odds_replace_the_default_in_the_proposal(page):
     typed(page, "full", 224.5, 1.70, 2.05)
     app = show(page)
     assert headline(app) == PICKS and "**224.5** at 1.70" in texts(app).replace("\u00a0", " ")
-    assert list(app.table[0].value["Needed"]) == ["58.8%"] and list(app.table[0].value["Odds"]) == ["1.70"]
+    assert list(app.table[0].value["Needed"]) == ["58.8%"] and list(app.table[0].value["Odds"]) == ["1.70  \nBookmaker not known, no tax"]
     typed(page, "full", 224.5, 1.97, 1.97)  # Two equal sides: it starts at one half.
     app = show(page)
     assert headline(app) == "One single tonight" and list(app.table[0].value["Needed"]) == ["51.3%"]  # 1.97 counts as 1.95.
@@ -408,7 +410,7 @@ def test_my_typed_odds_replace_the_default_in_the_proposal(page):
     app = show(page)
     assert headline(app) == PICKS and list(app.table[0].value["Real chance"]) == [f"**{even - 0.5 + 1.65 / 3.85:.1%}**"]
     typed(page, "full", 223.5, 1.60, 2.20)  # For another line than the priced one: the default counts.
-    assert list(show(page).table[0].value["Odds"]) == ["1.85 (default)"]
+    assert list(show(page).table[0].value["Odds"]) == ["1.85 (default)  \nBookmaker not known, no tax"]
 
 
 def test_a_winner_coupon_is_typed_and_stands_apart(page):
@@ -460,7 +462,7 @@ def mine_at(page, line, first, second, *, book=FORTUNA, minutes=2, game=2, marke
 def test_the_table_names_the_normal_case_and_how_large_a_gap_must_be(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"), (3, "UNDER", 215.5, "PASS"))
-    ready(page.folder)
+    ready(page.folder, **NO_TAX_SAID)
     mine_at(page, 224.5, 1.92, 1.88)
     fetched(page, FORTUNA, ("full", 224.5, 1.92, 1.88))
     fetched(page, PIN, ("full", 225.5, 1.93, 1.93))
@@ -470,14 +472,14 @@ def test_the_table_names_the_normal_case_and_how_large_a_gap_must_be(page):
     assert "if half of it is real: 3.7 points for the total, 1.7 points for the Q1 total, 1.3 points for one team's Q1 line" in text
     table = next(one.value for one in app.table if "Pinnacle favours" in one.value)
     assert list(table.columns) == ["Line", "Yours", "Pinnacle", "Pinnacle favours"]
-    assert table["Yours"][0] == "224.5  \n1.92 / 1.88" and table["Pinnacle"][0] == "225.5  \n1.93 / 1.93"
+    assert table["Yours"][0] == "224.5  \n1.92 / 1.88  \nFortuna, no tax" and table["Pinnacle"][0] == "225.5  \n1.93 / 1.93"
     assert table["Pinnacle favours"][0].startswith("Over, 1.2 points  \n50.") and "Suggested stake: 0 PLN" in text
 
 
 def test_a_checked_gap_becomes_a_bet_and_an_old_one_asks_for_a_new_fetch(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"))
-    ready(page.folder)
+    ready(page.folder, **NO_TAX_SAID)
     mine_at(page, 224.5, 1.95, 1.85)
     fetched(page, FORTUNA, ("full", 224.5, 1.95, 1.85))
     fetched(page, PIN, ("full", 228.5, 1.9, 1.9))
@@ -499,7 +501,7 @@ def test_a_checked_gap_becomes_a_bet_and_an_old_one_asks_for_a_new_fetch(page):
 def test_my_other_account_is_named_where_the_same_bet_is_better(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"))
-    ready(page.folder, further=SUPERBET)
+    ready(page.folder, further=SUPERBET, **NO_TAX_SAID)
     mine_at(page, 224.5, 1.90, 1.90)
     for book, odds in ((FORTUNA, (1.90, 1.90)), (SUPERBET, (1.99, 1.80)), (PIN, (1.92, 1.92))):
         fetched(page, book, ("full", 224.5, *odds), ("winner", None, *((2.2, 1.7) if book == FORTUNA else (1.6, 2.0))))
@@ -514,7 +516,7 @@ def test_my_other_account_is_named_where_the_same_bet_is_better(page):
 def test_a_typed_line_that_still_stands_is_confirmed_with_one_click(page):
     capital(page, 1000)
     lines(page, (2, "OVER", 224.5, "A"))
-    ready(page.folder)
+    ready(page.folder, **NO_TAX_SAID)
     mine_at(page, 224.5, 1.90, 1.90, book="Betclic", minutes=30)
     fetched(page, PIN, ("full", 225.5, 1.93, 1.93))
     app = show(page)

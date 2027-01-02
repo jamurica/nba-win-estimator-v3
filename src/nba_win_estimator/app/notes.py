@@ -46,8 +46,13 @@ T2_NOTE = (
 )
 
 Q1_NO_T2_NOTE = (
-    "Q1 lines have no T2 price: there is no historical test of Q1 lines against the market, so the study could not "
-    "fit one. The Q1 model signal below is unproven."
+    "Q1 lines have no T2 price: Stage 10 had no old Q1 lines to fit one on. The Q1 model signal below is unproven."
+)
+
+Q1_GRADES_TEXT = "**Q1 grades**: on real bookmaker lines from 2026, A and B did no better than blind bets."
+NOTHING_TONIGHT_TEXT = (
+    "**Nothing tonight is the normal answer.** With today's rule the gap to Pinnacle gave no bet at any of five looks in 505 games of 2026. "
+    "So no fetch is needed only to look for bets: one look between 18:30 and 20:00 Poland time is enough."
 )
 
 LADDER_T2_TEXT = "Alternative lines priced with T2 around the stored main line."
@@ -157,7 +162,7 @@ SUMMARY_CHANGED_TEXT = (
 SUMMARY_PAST_TESTS = (
     "Past tests (the project's Stage 12 study): on full-game lines of 2022–23 to 2024–25, every one of these ways to "
     "choose bets, and a graded line picked at random, lost about 8 PLN per 100 PLN staked at odds of 1.85. Coin flips "
-    "lose 7.50 PLN. Q1 lines were not tested."
+    "lose 7.50 PLN. That study had no Q1 lines."
 )
 
 SUMMARY_SCOREBOARD_TEXT = (

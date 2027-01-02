@@ -219,7 +219,7 @@ def test_the_sums_are_those_of_the_program(tmp_path):
         if theirs.verdict == program.USED:
             share = Share("q1", 0.5)
             assert seen.chance()[0] == pytest.approx(theirs.chance(side, share, value))
-            row, = program.table([theirs], {"q1": share, "full": share}, {GROUP[market]: value}, 1.0, HIGHEST_ODDS)
+            row, = program.table([theirs], {"q1": share, "full": share}, {GROUP[market]: value}, lambda _: 1.0, HIGHEST_ODDS)
             assert bool(seen.pays()[0]) == (row.pays and bool(theirs.side))
             paid += row.pays
     assert paid > 5

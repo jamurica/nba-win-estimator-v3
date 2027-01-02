@@ -135,18 +135,23 @@ def test_a_payout_with_the_offer_in_it_gives_no_chance(page, kind):
 def test_the_cost_is_named_and_low_odds_say_that_it_is_less(page):
     app = page.open("Add a coupon")
     fill(app, [(2, "OVER", 224.5)], 20, 33.44)
-    # 0.5 x 33.44 - 20 = -3.28.
-    assert "On average this bet costs you about **3.28" in texts(app)
-    assert "Rather less" not in texts(app)  # 1.90 with tax is an ordinary line, whatever tax is chosen on Tonight.
-    widget(app, "number_input", "_payout").set_value(26.0)
+    low = "Your odds are below the usual ones, so this counts with a chance of"
+    # 33.44 for 20 is 1.672. Without tax these are low odds: 0.5 x 1.85 / 1.672 = 55.3%, so -1.50.
+    assert "On average this bet costs you about **1.50" in texts(app) and f"{low} 55.3%" in texts(app)
+    # With 12% tax in it the odds were 1.90, an ordinary line above the usual 1.85: 0.5 x 1.85 / 1.90 = 48.7% gives -3.72.
+    widget(app, "button_group", "_tax_none").set_value("12")
     fine(app.run())
-    assert "Rather less: at odds this low" in texts(app)
+    assert "On average this bet costs you about **3.72" in texts(app) and low not in texts(app)
+    # The example of the task, 1.50 before tax: about 19 per 100 and not 34.
+    widget(app, "number_input", "_payout").set_value(26.40)
+    fine(app.run())
+    assert "On average this bet costs you about **3.72" in texts(app) and f"{low} 61.7%" in texts(app)
 
 
 def test_the_portfolio_splits_the_profit(page):
     # Won: 20 at 1.672, chance one half: +13.44, expected -3.28, luck +16.72.
     made = coupons.make_coupon("a", (page.world.leg(0, "2027-01-09"),), 20, 33.44, at("2027-01-09"), estimated=False, scores=page.world.scores, now=page.moment)
-    page.bets.save([Change(COUPON, "a", replace(made, chance=0.5).body())], page.moment)
+    page.bets.save([Change(COUPON, "a", replace(made, chance=0.5, tax="12").body())], page.moment)
     app = page.open("Portfolio")
     assert (_metric(app, "Of which expected cost"), _metric(app, "Of which luck")) == ("\u22123.28 PLN", "+16.72 PLN")
     assert "no stored chance" not in texts(app) and "luck is everything above or below it" in texts(app)

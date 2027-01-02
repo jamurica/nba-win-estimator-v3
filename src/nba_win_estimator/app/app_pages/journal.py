@@ -55,6 +55,7 @@ with q1:
             "uncertain_players": "Uncertain players", "returning_players": "First game back",
             "pricing_method": "Pricing method",
         }, formats={"total_line": ui.POINTS, "home_line": ui.POINTS, "away_line": ui.POINTS}, key="journal_q1")
+        ui.q1_grades_note()
     finals = ui.table("q1_results")
     if ui.available(finals, quiet=True):
         st.subheader("Q1 scores")

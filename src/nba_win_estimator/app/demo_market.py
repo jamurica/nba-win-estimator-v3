@@ -95,7 +95,8 @@ def entries(games: Sequence[Mapping], now: datetime) -> list[Entry]:
         "passed": True, "at_utc": utc_text(now - timedelta(days=9)), "lines": ["Fictional check for the Demo"], "markets": {},
         "books": list(BOOKS[:2]), "plan": dict.fromkeys(BOOKS, odds_step.ALLOWED) | {"sts.pl": odds_step.REFUSED}, "calls": 7}),
         now - timedelta(days=9))
-    for name, value in ((pregame.BOOK, BOOKS[0]), (pregame.FURTHER, BOOKS[1])):
+    for name, value in ((pregame.BOOK, BOOKS[0]), (pregame.FURTHER, BOOKS[1]), (pregame.TAXED, ["Fortuna", "Superbet"]),
+                        (pregame.UNTAXED, ["Betbook"])):
         save(Change(SETTING, name, {"value": value}), now - timedelta(days=9))
     for game in games:
         at = now - timedelta(minutes=50)

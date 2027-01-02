@@ -399,22 +399,19 @@ def push_chance(coupon_legs: Sequence, d: Mapping[str, float]) -> float:
     return d[leg.market]
 
 
-def cost(coupons: Iterable[Settled], starts: Mapping[str, float], since: date | None = None) -> Cost:
+def cost(coupons: Iterable[Settled], chances: Mapping[str, float], since: date | None = None) -> Cost:
     """The profit from ``since`` on, of which expected and of which luck. It adds up: a sum over coupons is the sum of both.
 
-    The chance is the one stored with the coupon. One without it takes that of ``starts`` for each bet: one half, less at
-    odds above the usual ones.
+    ``chances`` comes from proposal.cost_chances: the one stored with the coupon, or one half for each bet, more at odds below
+    the usual ones and less above them.
     """
     count = profit = without = 0
     expected = 0.0
     for one in proven(coupons):
         if not one.decided or (since is not None and one.result.on < since):
             continue
-        chance = one.coupon.chance
-        if chance is None:
-            chance, without = starts[one.coupon.key] ** len(one.coupon.legs), without + 1
-        count, profit = count + 1, profit + one.profit
-        expected += average(chance, one.coupon.stake, one.coupon.payout)
+        count, profit, without = count + 1, profit + one.profit, without + (one.coupon.chance is None)
+        expected += average(chances[one.coupon.key], one.coupon.stake, one.coupon.payout)
     return Cost(count, profit, expected, without)
 
 

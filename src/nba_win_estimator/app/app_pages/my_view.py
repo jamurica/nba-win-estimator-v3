@@ -108,6 +108,7 @@ for game in sorted((game for game in scores.fixtures.values() if game.game_date 
     mine = [f"{view.text}, {views.percent(view.chance)}" for market in views.VIEW_MARKETS
             if (view := held.get(views.view_key(game.fixture_id, day, market)))]
     st.caption(f":material/lock: {game.away} @ {game.home} has started, so your view is locked: {'; '.join(mine) or 'you wrote none'}.")
+ui.q1_grades_note(sight and any(line.game_date == day and line.market != "full" for line in book.lines))
 for game in games[day]:
     lines = {market: views.start_line(game, market, book.lines, own, offers) for market in views.VIEW_MARKETS}
     with st.container(border=True):

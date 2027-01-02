@@ -35,16 +35,18 @@ def books(chosen: Chosen) -> tuple[str, ...]:
     return tuple(filter(None, (chosen.book, chosen.further))) if chosen.further else ()
 
 
-def better(one: Compared, side: str, odds: float, offers: Iterable[Offer], chosen: Chosen, value: LineValue) -> Better | None:
+def better(one: Compared, side: str, odds: float, offers: Iterable[Offer], chosen: Chosen, value: LineValue, *,
+           unknown_taxed: bool = False) -> Better | None:
     """The best price of this bet at the other accounts, or None when mine is the best one.
 
     ``odds`` are mine for this side. A line that is better by a point adds d to the chance that my own odds give; the tax is
-    taken off where Settings says that the bookmaker takes it.
+    taken off at every bookmaker of which Settings does not say that it takes none. ``unknown_taxed`` is the tax of a line of
+    mine whose bookmaker is not known.
     """
     line = one.line
     chance, found = one.p_mine if side == "OVER" else 1 - one.p_mine, []
     keeps = lambda name: arbitrage.KEEP if chosen.takes_tax(name) else 1.0  # noqa: E731
-    mine = chance * odds * keeps(one.book)
+    mine = chance * odds * (keeps(one.book) if one.book else arbitrage.KEEP if unknown_taxed else 1.0)
     game = {"fixture_id": line.fixture_id, "game_date": line.game_date, "away_team_id": line.away, "home_team_id": line.home}
     day = pregame.of_day(offers, game)
     for slug in books(chosen):

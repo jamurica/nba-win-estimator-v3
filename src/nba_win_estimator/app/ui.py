@@ -110,6 +110,12 @@ def tier_note() -> None:
     st.info(notes.TIER_NOTE)
 
 
+def q1_grades_note(shown: bool = True) -> None:
+    """The sentence beside every place that shows a grade of a Q1 line."""
+    if shown:
+        st.caption(notes.Q1_GRADES_TEXT)
+
+
 def t2_note() -> None:
     st.info(notes.T2_NOTE.format(w=shrink_setting().w))
 

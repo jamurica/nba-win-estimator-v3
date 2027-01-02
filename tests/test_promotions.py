@@ -348,7 +348,7 @@ def test_the_cost_adds_up_over_coupons_and_a_double(world):
     world.game(0, DAY, "19:00", final=(120, 110))
     world.game(1, DAY, "20:30", final=(120, 110))
     settled = coupons.settle_all(bets.entries, world.scores)
-    starts = {one.coupon.key: 0.5 for one in settled}
+    starts = {one.coupon.key: one.coupon.chance or 0.5 for one in settled}  # As proposal.cost_chances gives them at the usual odds.
     found = portfolio.cost(settled, starts)
     assert (found.coupons, found.without) == (3, 1)
     assert found.profit == 13_44 + 20_00 - 10_00
@@ -358,7 +358,8 @@ def test_the_cost_adds_up_over_coupons_and_a_double(world):
     assert portfolio.cost(settled, starts, date(2027, 1, 11)) == portfolio.Cost()
     # A double without a stored chance has one half for each of its bets.
     double = replace(settled[2], coupon=replace(settled[2].coupon, chance=None))
-    assert portfolio.cost([double], starts).expected == pytest.approx(0.25 * 30_00 - 10_00)
+    chances = proposal.cost_chances([double], [], [], {"full": 3.0 ** 0.5, "q1": 1.85})
+    assert portfolio.cost([double], chances).expected == pytest.approx(0.25 * 30_00 - 10_00)
 
 
 def test_the_chance_is_kept_with_the_coupon(world):

@@ -46,7 +46,8 @@ class Night:
     """What the bookmakers showed and what I saved, in memory."""
 
     def __init__(self):
-        self.entries, self.offers = [], []
+        """Settings says that neither bookmaker takes tax; the tax has tests of its own in test_bookmaker_tax.py."""
+        self.entries, self.offers = [Entry(1, market_store.SETTING, pregame.UNTAXED, 1, NOW - timedelta(days=30), {"value": ["Fortuna", "Superbet"]})], []
 
     def show(self, book, mine, *quotes, minutes=0):
         """One fetch of one market, minutes after the line was entered."""
@@ -236,7 +237,7 @@ def test_without_a_fetch_every_evening_is_as_before():
     shown = evening(desk, Night(), mine, other)
     text = bets_store._json(proposal.proposal_body(shown))
     assert "pinnacle" not in text and shown.picks == desk.tonight(mine, other).picks
-    assert not pinnacle.table(shown.compared.values(), shown.pinnacle_shares, VALUES, 1.0, 1.95)
+    assert not pinnacle.table(shown.compared.values(), shown.pinnacle_shares, VALUES, lambda one: 1.0, 1.95)
 
 
 def test_a_typed_and_a_fetched_line_give_the_same_chance_and_stake():
@@ -254,7 +255,7 @@ def test_the_table_puts_the_gap_that_is_worth_most_first_and_knows_what_pays():
         market_store.game_key(game_of(full)): {"full": (Quote(223.5, 1.9, 1.9),)},
         market_store.game_key(game_of(team)): {"q1_home": (Quote(28.0, 1.9, 1.9),)}}))
     found = pinnacle.tonight([full, team], night.entries, night.offers, (), (), VALUES, NOW)
-    rows = pinnacle.table(found.values(), FLAT, VALUES, 1.0, 1.95)
+    rows = pinnacle.table(found.values(), FLAT, VALUES, lambda one: 1.0, 1.95)
     assert [row.compared.key for row in rows] == [team.key, full.key]  # 1.5 points of a team's Q1 line are worth more than 2 of a total.
     assert not rows[1].pays and rows[1].needed == pytest.approx(1 / 1.9)
 
@@ -354,7 +355,7 @@ def test_the_shown_chance_is_not_above_the_true_one_with_the_cautious_part():
 
 # --- Two accounts ----------------------------------------------------------------------------------------------
 
-TWO = pregame.Chosen(FORTUNA, SUPERBET)
+TWO = pregame.Chosen(FORTUNA, SUPERBET, untaxed=("Fortuna", "Superbet"))
 
 
 def test_the_better_price_of_the_other_account_counts_line_odds_and_tax():
@@ -366,7 +367,7 @@ def test_the_better_price_of_the_other_account_counts_line_odds_and_tax():
     # (0.5 + 0.022) x 1.88 = 0.981 beats 0.5 x 1.93 = 0.965.
     assert (best.book, best.line, best.odds) == ("Superbet", 220.5, 1.88) and best.more == pytest.approx(0.522 * 1.88 - 0.95)
     assert accounts.better(one, "OVER", 1.9, night.offers, replace(TWO, taxed=("Superbet",)), VALUES["full"]) is None
-    assert accounts.better(one, "OVER", 1.9, night.offers, pregame.Chosen(FORTUNA), VALUES["full"]) is None  # Not switched on.
+    assert accounts.better(one, "OVER", 1.9, night.offers, replace(TWO, further=""), VALUES["full"]) is None  # Not switched on.
     assert accounts.better(replace(one, at=one.at + 11 * MINUTE), "OVER", 1.9, night.offers, TWO, VALUES["full"]) is None
 
 
@@ -490,7 +491,7 @@ def test_without_my_odds_a_gap_counts_only_against_a_side():
         one = Night().show(PIN, mine, (value + 1, 1.9, 1.9)).compare(mine)
         group = VALUES[real_chance.GROUP[market]]
         assert one.verdict == BARE and one.chance("OVER", FLAT["q1"], group) == 0.5 and one.chance("UNDER", FLAT["q1"], group) < 0.5
-    row = pinnacle.table([one], FLAT, VALUES, 1.0, 1.95)[0]
+    row = pinnacle.table([one], FLAT, VALUES, lambda one: 1.0, 1.95)[0]
     assert not row.known and not row.pays
 
 
