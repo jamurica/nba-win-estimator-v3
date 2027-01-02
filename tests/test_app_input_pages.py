@@ -323,7 +323,19 @@ def test_settings_save_the_injury_report_link(app_dir):
     next(button for button in app.button if button.label == "Save link").click().run()
     assert app_inputs.load_settings(app_dir)["app"]["injury_report_url"] == "https://example.org/injuries"
     app = _open("inputs")
-    assert {element.proto.url for element in app.get("link_button")} == {"https://example.org/injuries"}
+    assert {element.proto.url for element in app.get("link_button")} == {"https://example.org/injuries"}  # Every team of the Demo is checked.
+
+
+def test_settings_keep_an_emptied_link_for_checking_by_hand(app_dir):
+    app = _open("settings")
+    first, second = (app.text_input(key=f"setting_app_hand_link_{number}_0") for number in (1, 2))
+    assert first.value == "https://www.espn.com/nba/team/injuries/_/name/{team}" and second.value == "https://www.sofascore.com/"
+    second.set_value("")
+    next(button for button in app.button if button.label == "Save link").click().run()
+    saved = app_inputs.load_settings(app_dir)
+    assert (saved["app"]["hand_link_1"], saved["app"]["hand_link_2"]) == (None, "")
+    assert app_inputs.hand_links(saved, "GSW") == [("espn.com", "https://www.espn.com/nba/team/injuries/_/name/gs")]
+    assert app.text_input(key="setting_app_hand_link_2_1").value == ""
 
 
 def test_operations_start_a_direct_operation_and_a_dated_daily_update(app_dir, started):

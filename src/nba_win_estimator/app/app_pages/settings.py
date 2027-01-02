@@ -27,7 +27,7 @@ from nba_win_estimator.q1_comparison import GateSettings
 from nba_win_estimator.q1_market import Q1Settings
 from nba_win_estimator.v41_market import MarketSettings
 
-INTEGER, DECIMAL, CHOICE, TEXT = "integer", "decimal", "choice", "text"
+INTEGER, DECIMAL, CHOICE, TEXT, LINK = "integer", "decimal", "choice", "text", "link"
 MARKET, Q1, GATE = MarketSettings(), Q1Settings(), GateSettings()
 # Block, key, label, kind, default shown, choices or (step, format), help.
 FIELDS = {
@@ -67,6 +67,9 @@ FIELDS = {
     "app": (
         ("injury_report_url", "NBA injury report link", TEXT, app_inputs.INJURY_REPORT_URL, None,
          "Shown on each game of the Inputs page. An https:// address; change it if the NBA moves the report."),
+        *((name, f"Checking by hand, link {number}", LINK, app_inputs.HAND_LINK_PROPOSALS[name], None,
+           "Opens beside a team without a complete report. The app reads nothing from it. {team} becomes the short name that ESPN gives "
+           "the team. Empty the field and the link is gone.") for number, name in enumerate(app_inputs.HAND_LINKS, 1)),
     ),
 }
 TITLES = {"training": "Training", "market": "Total-line pricing", "q1": "Q1 pricing and promotion gate",
@@ -100,6 +103,9 @@ def _field(block: str, field: tuple, saved: Mapping, *, disabled: bool) -> objec
     key, label, kind, default, extra, help_text = field
     widget_key = f"setting_{block}_{key}_{version}"
     hint = f"Blank uses the default: {default}." + (f" {help_text}" if help_text else "")
+    if kind == LINK:  # An empty field is an answer here: no link.
+        return st.text_input(label, value=default if saved.get(key) is None else str(saved[key]), key=widget_key, disabled=disabled,
+                             max_chars=app_inputs.URL_LIMIT, help=help_text)
     if kind == TEXT:
         value = saved.get(key)
         return st.text_input(label, value="" if value is None else str(value), key=widget_key, disabled=disabled,

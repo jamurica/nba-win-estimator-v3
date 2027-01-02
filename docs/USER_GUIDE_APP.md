@@ -77,7 +77,7 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belongs to the NBA date of the evening before. A banner gives the slate status from the last Daily Update.
 
-**The evening list** stands at the top of Today, and also on Operations. Its first line shows the three steps of the evening, *player statuses*, *lines* and *import*: done, or for how many games one is missing, with a link to Inputs. Below it names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line, without Q1 lines or with nobody's status checked, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. When [Daily Update runs by itself](#daily-update-by-itself), the time and the result of the last run stand above the list, and a question that it left for you is the first item. On a day without games it names the next date with games.
+**The evening list** stands at the top of Today, and also on Operations. Its first line shows the three steps of the evening, *player statuses*, *lines* and *import*: done, or for how many games one is missing, with a link to Inputs. Below it names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line or without Q1 lines, teams that are not checked yet, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. For a team that is not checked it says what is true: *no report read yet* or *not submitted* in the last one, and the time by which it is expected. A game with a team that [needs you](#teams-that-have-not-submitted) is marked, stands first and has the button **Check by hand**. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. When [Daily Update runs by itself](#daily-update-by-itself), the time and the result of the last run stand above the list, and a question that it left for you is the first item. On a day without games it names the next date with games.
 
 **The line radar** is a blue box that appears only when it has something to say: a game where your bookmaker's total or handicap is at least 1.5 points from the *market line*, the middle line of other bookmakers that you typed on [Inputs](#your-odds-the-winner-and-the-market-line). When you typed none, the Pinnacle line of your last [fetch](#fetch-tonights-lines) stands in, and the box names it. Both lines must have been typed, or confirmed, at most 10 minutes apart. It names both lines, the difference and the side it favours. From 3 points on it first asks you to check both lines, because a typing error is then more likely. It uses no model of ours and shows no grade, stake or EV. **How good is it?** In 12 seasons (2006–07 to 2017–18) such sides won 57.8% of 1,536 cases (95% range 54.9% to 60.7%), but only 55.4% of the 498 cases of 2015–18 (50.1% to 60.7%), and odds of 1.85 need 54.1%. The limit of 1.5 was chosen after looking at those data, the old lines had no times, and our own [Stage 16 study](HANDICAP_PROTOCOL.md) did not confirm the lower limit of 1 point. Expect about 14 cases a season at one bookmaker.
 
@@ -598,7 +598,7 @@ At the top of each date. The report fills the player statuses of the whole eveni
 4. **Answer the questions**, if there are any.
 5. **Take over these statuses.** It saves what the table shows and ticks **Absences checked** for the teams that submitted their report.
 
-![Inputs, a made-up injury report on the Demo data](user-guide-assets/app-inputs-report.png)
+![Inputs, a made-up injury report with two teams that have not submitted, on the Demo data](user-guide-assets/app-inputs-report.png)
 
 | The report says | Status |
 |---|---|
@@ -607,7 +607,7 @@ At the top of each date. The report fills the player statuses of the whole eveni
 | Probable, Available | **Available** |
 | Nothing about a listed player, and his team has submitted | **Available**. The report only lists who is not fully available |
 
-- **A team that has not submitted yet** stays as it is and is named. Read a newer report later.
+- **A team that has not submitted yet** stays as it is and is named, see [below](#teams-that-have-not-submitted).
 - **Names.** Accents, capital letters and suffixes such as Jr. do not matter. Only one clear match counts. A name that could be a listed player is asked, also when only half of a double family name fits, and his team waits for your answer. Names of players who are not listed stand in a folded list.
 - **Your own status wins when it is later than the report.** It stays, and a question lets you take the one of the report instead. An older one of yours is replaced, with a note. A flag that you typed without names stays until you choose *Use the report*.
 - **Long absences and [Roster changes](#roster-changes)** are compared and never changed here.
@@ -617,6 +617,20 @@ At the top of each date. The report fills the player statuses of the whole eveni
 - **What was read is kept** in your private data, for a review after the season: the time of the report, statuses and reasons.
 
 On the Demo *Show a made-up report* shows the table with invented entries.
+
+##### Teams that have not submitted
+
+Often only one team of a game has submitted its report. Every team without a complete one is listed under the table, as in the picture above, and beside its players in *Game by game*:
+
+- **Wait:** its report is expected by the time shown, in Poland.
+- **Needs you:** that time has passed, or the game starts within 90 minutes. Only these are marked, and they stand first.
+
+The time comes from the [rules of the NBA](DATA_SOURCES.md#when-a-report-is-expected): in most evenings 19:00 to 22:00, earlier for a game in the afternoon. It is only *expected*, because teams are often late. Below the list stands from when on a newer report is worth reading. The page does not look by itself; it counts the time when you open it or click.
+
+**Check by hand** opens the players of that team, with two links to open outside the app: its injuries on ESPN, and Sofascore. You can change or empty both on Settings. The app reads nothing from these pages. Set the statuses, tick **Absences checked** and save. The team then asks for nothing more.
+
+- **A status from an unofficial page is best set to *Uncertain*,** unless the player is surely out.
+- **It stays yours, with its time.** When a newer official report names the team, the table shows both and proposes the one of the report. A status that you saved after the time of the report stays, and the page asks.
 
 #### Fetch lines, save and import
 
@@ -782,7 +796,7 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
 - **Q1 pricing and promotion gate:** the same for Q1, whether only confirmed flags are priced, and the Q1 promotion minimum games and non-inferiority margin;
-- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted.
+- **Links:** the address of the NBA injury report the Inputs page links to. Blank uses the NBA's page, <https://www.nba.com/players/injury-report>; change it if the NBA moves the report. Only an `https://` address is accepted. The two links for [checking a team by hand](#teams-that-have-not-submitted) stand there too; empty one and it is gone. `{team}` in an address becomes the short name that ESPN gives the team.
 - **My bets:** the weekly limit, 5% of the capital unless you change it (1 to 10%). It is kept with your coupons and applies at once.
 - **Closing lines by themselves:** the switch and your own bookmaker, see [above](#closing-lines-by-themselves).
 - **Lines before the games:** where your lines come from, typed by hand, Fortuna or Superbet; a further bookmaker if you have two accounts; the bookmaker of the lines you type, Betclic at the start; and for each bookmaker you use whether it takes 12% tax from your stake. [My bets](#my-bets) prices every line with the tax of its bookmaker. A bookmaker without an answer counts with 12%; Betclic starts without tax. Your lines come from one fixed bookmaker, never from the better of two for a pick: that would spoil every later reading. Only names that your plan allows are offered.
@@ -835,7 +849,7 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
    The evening list at the top of Today says what is still missing, now and after every step. In short: **Daily Update, the injury report, lines and import with one button, My bets, and a fresh look at the bookmaker right before a bet.**
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
-3. **Player statuses.** On Inputs [read the injury report](#read-the-injury-report), look at the table and press *Take over these statuses*. Teams without a report yet are named; read a newer one later.
+3. **Player statuses.** On Inputs [read the injury report](#read-the-injury-report), look at the table and press *Take over these statuses*. Teams without a report yet are named: *Wait* with a time, or *Needs you* with the button [Check by hand](#teams-that-have-not-submitted).
 4. **Lines and import.** Press [Fetch lines, save and import](#fetch-lines-save-and-import). Or use the single steps: [Fetch tonight's lines](#fetch-tonights-lines), look at them, *Save these lines for all games*, and **Import now**. Without a bookmaker in Settings, type them in the next step.
 5. **Enter by hand what is left.** Inputs opens on today's games, game by game:
    1. News that holds for many games, such as a trade or a season-ending injury, goes once to [Roster changes](#roster-changes).

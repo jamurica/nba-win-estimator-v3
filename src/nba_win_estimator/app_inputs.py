@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import closing_lines, run_state
 from .current_data import LEAGUE_ZONE, utc_datetime
@@ -45,11 +46,15 @@ OPERATION_KEYS = ("model_id", "reason", "refresh_start", "refresh_end", "conflic
 MARKET_KEYS = ("odds", "a_ev", "b_ev", "max_range", "bias_min_games", "credible_level")
 Q1_KEYS = ("odds", "a_ev", "b_ev", "require_confirmed", "bias_min_games", "credible_level", "min_games", "margin")
 Q1_OPERATION_KEYS = ("model_id", "reason", "conflict_id", "conflict_preference", "accept")
-APP_KEYS = ("injury_report_url",)
+HAND_LINKS = ("hand_link_1", "hand_link_2")  # Pages that I open myself when a team is checked by hand.
+APP_KEYS = ("injury_report_url", *HAND_LINKS)
 SETTING_BLOCKS = {"training": TRAINING_KEYS, "market": MARKET_KEYS, "q1": Q1_KEYS, "app": APP_KEYS}
 # The NBA's injury report page; the season pages of official.nba.com redirect to it. A setting can replace it.
 INJURY_REPORT_URL = "https://www.nba.com/players/injury-report"
 URL_LIMIT = 500
+# The program opens and reads none of these. {team} stands for the short name that ESPN gives a team.
+HAND_LINK_PROPOSALS = {"hand_link_1": "https://www.espn.com/nba/team/injuries/_/name/{team}", "hand_link_2": "https://www.sofascore.com/"}
+ESPN_SHORT = {"GSW": "gs", "NOP": "no", "NYK": "ny", "SAS": "sa", "UTA": "utah", "WAS": "wsh"}  # The others: our name in small letters.
 
 IDENTITY = ("fixture_id", "game_date", "away_team_id", "home_team_id")
 LINE_FIELDS = ("line", "notes")
@@ -303,16 +308,27 @@ def settings_errors(settings: Mapping) -> list[str]:
 
 
 def _link_settings(values: Mapping) -> None:
-    url = values.get("injury_report_url")
-    if url is None:
-        return
-    if not isinstance(url, str) or not re.fullmatch(r"https://[^\s/]+\.[^\s]+", url) or len(url) > URL_LIMIT:
-        raise ValueError(f"The injury report link must be an https:// address of at most {URL_LIMIT} characters")
+    for name, label in (("injury_report_url", "The injury report link"), *((name, "A link for checking by hand") for name in HAND_LINKS)):
+        url = values.get(name)
+        if url is None or url == "" and name in HAND_LINKS:
+            continue
+        if not isinstance(url, str) or not re.fullmatch(r"https://[^\s/]+\.[^\s]+", url) or len(url) > URL_LIMIT:
+            raise ValueError(f"{label} must be an https:// address of at most {URL_LIMIT} characters")
 
 
 def injury_report_url(settings: Mapping) -> str:
     """The saved injury report link, or the NBA's page when none is saved."""
     return (settings.get("app") or {}).get("injury_report_url") or INJURY_REPORT_URL
+
+
+def hand_links(settings: Mapping, team: str) -> list[tuple[str, str]]:
+    """The pages to look at by hand for a team, name and address. A field that I emptied gives none."""
+    saved, found = settings.get("app") or {}, []
+    for name in HAND_LINKS:
+        url = HAND_LINK_PROPOSALS[name] if saved.get(name) is None else saved[name]
+        if url:
+            found.append(((urlsplit(url).hostname or url).removeprefix("www."), url.replace("{team}", ESPN_SHORT.get(team, team.lower()))))
+    return found
 
 
 def save_settings(data_dir: Path, settings: Mapping, *, now: datetime | None = None) -> dict:
@@ -323,13 +339,19 @@ def save_settings(data_dir: Path, settings: Mapping, *, now: datetime | None = N
         unknown = set(values) - set(keys)
         if unknown:
             raise InputError([f"Unknown {block} setting {sorted(unknown)[0]}"])
-        clean[block].update({key: _blank(values.get(key)) for key in keys})
+        clean[block].update({key: _link(key, values.get(key)) if key in HAND_LINKS else _blank(values.get(key)) for key in keys})
     errors = settings_errors(clean)
     if errors:
         raise InputError(errors)
     record = {"format": FORMAT, "saved_at_utc": _now(now), **clean}
     write_json(inputs_dir(data_dir) / SETTINGS_FILE, record)
     return record
+
+
+def _link(name: str, value: object) -> object:
+    """An emptied field stays empty: that link is not wanted. The proposed address is kept as no choice of mine."""
+    value = value.strip() if isinstance(value, str) else value
+    return None if value == HAND_LINK_PROPOSALS[name] else value
 
 
 def _blank(value: object) -> object:

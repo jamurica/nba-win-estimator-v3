@@ -1,5 +1,7 @@
 """Fetch lines, save and import with one click: the same as the three clicks, and never more than once."""
 
+from datetime import UTC, datetime
+
 import pytest
 
 pytest.importorskip("streamlit")
@@ -25,6 +27,7 @@ from nba_win_estimator.app import (  # noqa: E402
     runs,
 )
 from nba_win_estimator.app.demo import SLATE_DAY  # noqa: E402
+from nba_win_estimator.app.report_waits import Waiting  # noqa: E402
 
 
 @pytest.fixture
@@ -161,15 +164,18 @@ def test_a_line_that_another_window_saved_during_the_fetch_stays(world, jobs, mo
     assert (own.line, own.first) == (199.5, None)  # Not the odds of another line.
 
 
-def game(name, *needs, waiting=(), fixture=None):
-    return {"fixture_id": fixture or name, "name": name, "needs": list(needs), "waiting": list(waiting)}
+def game(name, *needs, waiting=(), fixture=None, teams=()):
+    return {"fixture_id": fixture or name, "name": name, "needs": list(needs), "teams": list(teams), "waiting": list(waiting)}
+
+
+def team(code):
+    return Waiting("G", "home", code, "", datetime(2026, 12, 29, 19, tzinfo=UTC), False, "no report read yet", "expected by 20:00")
 
 
 def test_the_evening_list_names_the_steps_that_are_missing():
     def known(*games, **more):
-        from datetime import UTC, datetime
         return evening.Known(datetime(2026, 12, 29, tzinfo=UTC), "2026-12-29", games=games, **more)
-    both = known(game("A", "no total line", "no Q1 lines", "nobody's status checked"), game("B", "BOS not checked"))
+    both = known(game("A", "no total line", "no Q1 lines", teams=[team("PHI")]), game("B", teams=[team("BOS")]))
     assert evening.steps(both) == [("player statuses", "2 games"), ("lines", "1 game")]
     assert evening.steps(known(game("A", waiting=["line"]))) == [("import", "1 game")]
     assert evening.steps(known(game("A", "no total line"), skipped=frozenset({"A"}))) == []

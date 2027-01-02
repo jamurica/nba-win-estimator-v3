@@ -13,13 +13,23 @@ from datetime import date, datetime
 
 import streamlit as st
 
-from nba_win_estimator import app_inputs, market_values, player_status, pregame, roster
+from nba_win_estimator import (
+    app_inputs,
+    market_store,
+    market_values,
+    player_status,
+    pregame,
+    report_store,
+    report_times,
+    roster,
+)
 from nba_win_estimator.app import (
     extra_inputs,
     fetch_box,
     input_rows,
     mark_box,
     player_rows,
+    report_waits,
     runs,
     ui,
 )
@@ -33,7 +43,7 @@ from nba_win_estimator.app.input_rows import (
 )
 from nba_win_estimator.app.paths import AppPaths
 from nba_win_estimator.closing_lines import MARKET_LABELS
-from nba_win_estimator.market_store import Entry
+from nba_win_estimator.market_store import Entry, MarketError
 from nba_win_estimator.q1_market import q1_settings
 from nba_win_estimator.v41_market import market_settings
 
@@ -41,6 +51,8 @@ CLOSING_NOTE = ("The closing line is the last line before tipoff, not a live (in
                 "for 7 days.")
 LATE_TEXT = "Stored after tipoff, so late; they do not count: "
 MISSED_TEXT = "Saved but never imported, and can no longer be imported: "
+UNOFFICIAL = ("A status from an unofficial page is best set to *Uncertain*, unless the player is surely out. What you set stays yours, with its "
+              "time; a newer official report shows both and proposes its own.")
 Q1_LABELS = {"b0": "B0", "b0_offsets": "B0+offsets", "ridge": "Challenger"}
 
 
@@ -128,6 +140,29 @@ class Context:
         """A saved row as the import reads it, with the roster changes in force."""
         return roster.seen_row(saved, self.entries, self.now, mark_box.tipoff_of(fixture)) if saved else {}
 
+    def flagged(self, fixture: Mapping, side: str) -> bool:
+        """Whether a team has a flag, saved or in the journal, so that nothing is asked about it."""
+        name, held = f"{side}_missing", self.stored(fixture)
+        return bool(self.seen(saved_of(self.saved, fixture), fixture).get(name) or (held.q1_in_time or held.q1).get(name)
+                    or (self.fixtures.q1.get(fixture["fixture_id"]) or {}).get(f"stored_{name}"))
+
+    def played_before(self) -> frozenset[str]:
+        """The teams that also play on the date before, by the games that the exports know."""
+        table = ui.table("results_queue")
+        known = table.rows if ui.available(table, quiet=True) else []
+        return report_times.played_before(date.fromisoformat(self.day), (
+            *known, *self.fixtures.q1.values(), *self.fixtures.market.values(), *self.fixtures.closing.values()))
+
+    def waiting(self) -> list[report_waits.Waiting]:
+        """The teams of this date that are not checked, by the last report that was taken over."""
+        try:
+            taken = report_store.read(market_store.store_path(self.current.data_dir), day=self.day, read_only=self.current.demo)
+        except (MarketError, OSError):
+            taken = ()  # The box of the report says why.
+        states, at = report_waits.of_report(taken, self.day)
+        games = [game for game in games_of(self.fixtures, self.day) if game["fixture_id"] in self.fixtures.q1]
+        return report_waits.teams(self.day, games, self.now, states=states, at=at, done=self.flagged, before=self.played_before())
+
 
 def _forecasts() -> tuple[dict[str, tuple[str, float | None]], dict[str, tuple[str, float | None]]]:
     """The forecast total of each fixture (ensemble, or the Champion in a Fallback row) and its priced Q1 total."""
@@ -169,12 +204,26 @@ def _status_key(context: Context, version: int, identifier: str, side: str, play
     return _key(context, version, identifier, f"{side}_status_{player_status.player_key(player)}")
 
 
+def _by_hand(context: Context, one: report_waits.Waiting, settings: Mapping) -> None:
+    """Beside a team without a complete report: wait or act, and the pages I may read myself."""
+    st.markdown(f"{one.badge} {one.text}")
+    if links := app_inputs.hand_links(settings, one.team):
+        with st.container(horizontal=True, gap="small"):
+            for place, (name, url) in enumerate(links):
+                st.link_button(name, url, icon=":material/open_in_new:", type="tertiary",
+                               key=f"hand_link_{context.day}_{one.fixture_id}_{one.side}_{place}")
+    st.caption(UNOFFICIAL)
+
+
 def _absences(context: Context, version: int, fixture: Mapping, side: str, players: list[dict], saved: Mapping,
-              journal: Mapping, *, enabled: bool) -> tuple[bool, list[dict]] | None:
+              journal: Mapping, *, enabled: bool, waiting: report_waits.Waiting | None = None,
+              settings: Mapping | None = None) -> tuple[bool, list[dict]] | None:
     """The status of each listed player of one team, and whether its absences were checked; None without a list.
     ``journal`` holds the stored flags."""
     team = fixture.get(f"{side}_team_id") or side
     st.markdown(f"**{team}** ({side})")
+    if waiting:
+        _by_hand(context, waiting, settings or {})
     identifier = fixture["fixture_id"]
     if not players:
         if saved.get(f"{side}_checked"):
@@ -300,11 +349,12 @@ def _step(context: Context, version: int, index: int, games: list[dict], forecas
     ticks = {}
     if q1:
         st.caption(f"{player_rows.STATUS_HELP} {player_rows.CORE_NOTE}")
-        columns = st.columns(2)
+        columns, waits = st.columns(2), {one.side: one for one in context.waiting() if one.fixture_id == identifier}
         for column, side in zip(columns, SIDES, strict=True):
-            with column:
+            with column.container(key=_place(context.day, side)):
                 ticks[side] = _absences(context, version, fixture, side, players[side], opened, inputs or {},
-                                        enabled=writable)
+                                        enabled=writable, waiting=waits.get(side), settings=settings)
+        _move_to_team(context.day)
         typed = {side: tick[1] for side, tick in ticks.items() if tick and tick[0]}
         player_rows.show_cases({side: app_inputs.flag_from_ticks(player_status.core_out(typed[side]))
                                 if side in typed else opened.get(f"{side}_missing") for side in SIDES}, typed)
@@ -477,6 +527,28 @@ def discard(day: str) -> None:
     """Create the open step of a date again from the saved values."""
     st.session_state.pop(f"wizard_opened_{day}", None)
     st.session_state[f"wizard_version_{day}"] = st.session_state.get(f"wizard_version_{day}", 0) + 1
+
+
+def open_team(day: str, step: int, side: str) -> None:
+    """Show the game of a team, game by game, and move the page to the players of that team once."""
+    if st.session_state.get(f"wizard_step_{day}", 0) != step:
+        st.session_state[f"wizard_step_{day}"] = step
+        discard(day)
+    st.session_state[f"inputs_mode_{day}"] = "Game by game"
+    st.session_state[f"wizard_team_{day}"] = side
+
+
+def _place(day: str, side: str) -> str:
+    return f"team_{day}_{side}"
+
+
+def _move_to_team(day: str) -> None:
+    """The fields of a game stand far below the boxes of the evening, so the page is moved there after the click."""
+    with st.container():  # Always there, so that nothing below it changes its place.
+        if side := st.session_state.pop(f"wizard_team_{day}", None):
+            st.html(f"<script>(() => {{ const team = document.querySelector('.st-key-{_place(day, side)}'); if (team) "
+                    "{ team.style.scrollMarginTop = '5rem'; team.scrollIntoView({block: 'start'}); } })();</script>",
+                    unsafe_allow_javascript=True)
 
 
 def _go(day: str, step: int) -> None:
