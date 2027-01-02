@@ -17,6 +17,7 @@ $env:PYTHONPATH = 'src'
 | `--data-dir DIR` | The data folder; `data` in the project folder when left out. It must exist |
 | `--date YYYY-MM-DD` | The NBA Eastern date: today or tomorrow |
 | `--offline` | Fit Q1 models from the box-score snapshots already saved |
+| `--unattended` | Only with `daily`, used by [Daily Update by itself](MAINTENANCE_GUIDE.md#daily-update-by-itself): nothing is trained, and a training that is due is reported as a question. A new data folder is refused |
 | `--recipe five` or `four` | Only with `train-ensemble`: the members of the new ensemble, M1–M4 and M5b (`five`, the default) or M1–M4 (`four`). The menu trains five. Every training first prints its recipe and the command for four |
 | `--reason TEXT` | Only with `train` and `train-ensemble`: why, for the model registry. A second Candidate in one season needs the technical reason here |
 | `--accept CODE` | Only with `train-ensemble` and `fit-q1`: confirms the list that the last run showed, with the code it printed. Another list needs another code. For `train-ensemble` these are the games left out of the training, or the Candidate that would be replaced; for `fit-q1` the final scores corrected after the training |

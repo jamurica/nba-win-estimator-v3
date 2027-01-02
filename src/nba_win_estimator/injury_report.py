@@ -283,7 +283,7 @@ def read_pdf(data: bytes) -> Report:
         import pypdf
     except ImportError:
         raise NoReader("Reading a PDF needs the package pypdf, which is not installed yet: close the app and run "
-                       "`.venv\\Scripts\\python.exe -m pip install -e .[app,ensemble]` in the project folder. Until then paste the text of the report") from None
+                       "`.venv\\Scripts\\python.exe -m pip install -e \".[app,ensemble]\"` in the project folder. Until then paste the text of the report") from None
     found: list[str] = []
     try:
         pages = pypdf.PdfReader(io.BytesIO(data)).pages

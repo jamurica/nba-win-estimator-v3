@@ -71,7 +71,7 @@ def test_a_player_whom_a_submitted_report_does_not_name_is_available_with_a_mark
     preview = see([("Other, Man", "Out", "Rest")], members)
     found = line(preview, "Arvo Testman")
     assert (found.kind, found.proposal, found.word) == (rows.CHANGE, FREE, rows.NOT_NAMED)
-    assert "Out after 3 missed games until now" in found.note and "names only players who are not fully available" in found.note
+    assert "Out until now after 3 missed games" in found.note and "only lists who is not fully available" in found.note
     assert [row.name for _, row in preview.unlisted] == ["Other, Man", "Nobody, Listed"]
 
 
@@ -86,7 +86,7 @@ def test_long_absences_and_roster_changes_are_only_compared():
     members = people(member("Arvo Testman", UNSURE, player_group="long_absence"), member("Bruno Sample", OUT, roster_status=OUT))
     preview = see([("Testman, Arvo", "Out", "Knee"), ("Sample, Bruno", "Probable", "Hip")], members)
     assert proposals(preview) == {"Arvo Testman": UNSURE, "Bruno Sample": OUT}
-    assert all("differs from the report" in one.note and one.kind == rows.COMPARED for one in preview.lines if one.found.side == "away")
+    assert all("It differs from the report" in one.note and one.kind == rows.COMPARED for one in preview.lines if one.found.side == "away")
 
 
 @pytest.mark.parametrize("name", ["Testman, A", "Testman, Arvid", "Arvo, Testman", "Testmann, Arvo"])
@@ -154,7 +154,7 @@ def test_my_later_status_is_kept_and_an_earlier_one_is_replaced():
     chosen = see(text, members, saved=checked(members, AT + timedelta(minutes=5)), answers={question.key: rows.THEIRS})
     assert proposals(chosen)["Arvo Testman"] == OUT
     earlier = see(text, members, saved=checked(members, AT - timedelta(minutes=5)))
-    assert proposals(earlier)["Arvo Testman"] == OUT and "before this report" in line(earlier, "Arvo Testman").note
+    assert proposals(earlier)["Arvo Testman"] == OUT and "older than this report" in line(earlier, "Arvo Testman").note
 
 
 def test_a_newer_report_shows_only_what_is_new():

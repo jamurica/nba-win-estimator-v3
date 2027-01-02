@@ -30,7 +30,7 @@ HOW = ("Open the official report, save the PDF and drop it here, or paste its te
        "Nothing is saved before you have seen it.")
 SILENCE = ("The report lists only players who are not fully available. A listed player it does not name is proposed as Available; the note says "
            "where he had another status. Long absences and Roster changes are compared and never changed here.")
-COLUMNS = {"player": "Player", "team": "Team", "now": "Status now", "report": "Status by the report", "reason": "Reason", "what": "What the button does"}
+COLUMNS = {"player": "Player", "team": "Team", "now": "Now", "report": "By the report", "after": "After the button", "reason": "Reason", "note": "Note"}
 
 
 def when(at: datetime) -> str:
@@ -125,7 +125,7 @@ def _source(current: AppPaths, state: ui.InputState, day: str, games: Sequence[M
             _hold(day, lambda: demo_report.report(day, games, people, now))
             st.rerun()
     with right:
-        st.file_uploader("Drop the PDF here", type="pdf", key=file_key, on_change=_dropped, args=(day, file_key), disabled=not state.writable)
+        st.file_uploader("Drop the PDF here", type="pdf", key=file_key, max_upload_size=injury_report.MOST_BYTES // 1_000_000, on_change=_dropped, args=(day, file_key), disabled=not state.writable)
     with st.expander("Paste the text instead", icon=":material/content_paste:"):
         st.text_area("Text of the whole report", key=text_key, height=120, disabled=not state.writable,
                      placeholder="Open the report, press Ctrl+A and Ctrl+C, then Ctrl+V here")
@@ -160,14 +160,17 @@ def _preview(current: AppPaths, state: ui.InputState, day: str, games: Sequence[
     shown = preview.shown
     if shown:
         ui.show([{"player": line.found.player["athlete_name"], "team": line.found.team, "now": line.now,
-                  "report": line.word if line.word not in report_rows.STATUS_OF or report_rows.STATUS_OF[line.word] == line.word
-                  else f"{line.word} → {report_rows.STATUS_OF[line.word]}", "reason": line.reason, "what": _what(line)} for line in shown],
+                  "report": line.word, "after": _after(line, preview), "reason": line.reason, "note": line.note} for line in shown],
                 COLUMNS, key=f"report_table_{day}", pinned=("player",), height=min(36 * (len(shown) + 1) + 2, 430),
-                widths={"what": 420, "reason": 240}, alt="Each listed player with his status now and by the report")
+                widths={"player": 140, "team": 55, "now": 80, "report": 100, "after": 115, "reason": 190, "note": 330}, alt="Each listed player with his status now and by the report")
     if again:
         hidden = len(preview.lines) - len(shown)
         st.caption(f"{'Only what is new since the last report is shown' if shown else 'Nothing is new since the last report'}. "
                    f"{hidden} {'player is' if hidden == 1 else 'players are'} as before.")
+    if silent := [line for line in shown if line.kind == report_rows.CHANGE and line.word == report_rows.NOT_NAMED]:
+        st.markdown(":material/visibility: **Not named in the report, and not Available until now:** " + ", ".join(
+            f"{line.found.player['athlete_name']} ({line.found.team}, {line.now})" for line in silent)
+            + ". The report only lists who is not fully available, so they are proposed as Available. Is that right?")
     st.caption(SILENCE)
     answers = st.session_state[f"report_answers_{day}"]
     open_now = [one for one in preview.questions if one.default is None or not one.key.startswith("name|")]
@@ -209,11 +212,11 @@ def _preview(current: AppPaths, state: ui.InputState, day: str, games: Sequence[
         _save(current, day, games, saved, people, preview, fixtures, redraw, now)
 
 
-def _what(line: report_rows.Line) -> str:
-    done = {report_rows.CHANGE: f"{line.now} → {line.proposal}" if line.proposal != line.now else f"stays {line.now}",
-            report_rows.DECIDE: f"keeps {line.now}" if line.proposal == line.now else f"{line.now} → {line.proposal}",
-            report_rows.ASK: "waits for you", report_rows.SAME: "no change", report_rows.COMPARED: "no change"}[line.kind]
-    return f"{done}. {line.note}" if line.note else done
+def _after(line: report_rows.Line, preview: report_rows.Preview) -> str:
+    """The status after the button. A team that is not taken over stays as it is, whatever the report says of this player."""
+    if line.kind != report_rows.ASK and not any((one.fixture_id, one.side) == (line.found.fixture_id, line.found.side) for one in preview.ready):
+        return f"{line.now}, stays"
+    return "waits for you" if line.kind == report_rows.ASK else f"→ {line.proposal}" if line.proposal != line.now else line.now
 
 
 def _save(current: AppPaths, day: str, games: Sequence[Mapping], saved: Mapping[str, Mapping], people: Sequence[finder.Found],

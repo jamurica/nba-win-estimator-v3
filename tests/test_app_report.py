@@ -97,6 +97,7 @@ def test_reading_shows_everything_and_saves_nothing(world):
     assert "12:30 PM Eastern (18:30 in Poland)" in words and "Nothing of it is saved yet" in words
     assert "**CHI** (MIA @ CHI) has not submitted its report yet" in words
     assert "ticks Absences checked for DAL, DEN, MIA" in words
+    assert f"{name('DEN', 8, turned=False)} (DEN, Out)" in words and "Is that right?" in words
     assert files(world) == before
 
 

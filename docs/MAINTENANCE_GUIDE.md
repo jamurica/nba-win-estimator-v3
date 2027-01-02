@@ -17,8 +17,8 @@ Operation numbers are the numbers of the `update_forecasts.cmd` menu. The Data s
 | ☐ | Read the evening list: it names only what is still missing | Today, Operations | – |
 | ☐ | Run Daily Update for today. Expect `Success` or `Review` | Operations | 1 Daily Update |
 | ☐ | Check the slate banner and that no row says *Stale* | Today | – |
-| ☐ | Fetch tonight's lines and save them for all games, or type them | Inputs | – |
-| ☐ | Mark the players who are out or uncertain, then import | Inputs | Import now (14 + 15) |
+| ☐ | Read the injury report, look at the table, take it over; or mark the players by hand | Inputs | – |
+| ☐ | Fetch lines, save and import; or type them, save and import | Inputs | Import now (14 + 15) |
 | ☐ | Only while the automatic closing lines are off or failed: after tipoff, enter the closing lines (within 7 days) and import | Inputs (earlier dates: Archive tab) | Import now |
 | ☐ | Enter a score for a game with no result, or settle a conflict | Results | 2 Import Manual Results, 10 Resolve Result Conflict |
 | ☐ | If you bet: record every coupon you placed, winners and losers alike | My bets | – |
@@ -64,9 +64,9 @@ The full routine, with screenshots, is in the app guide: [The daily routine](USE
 
 1. Start the app with `start_app.cmd` and open <http://127.0.0.1:8501>.
 2. **Operations → Daily Update** for today. The run panel ends with a status line such as `Success | 8 upcoming, …`.
-3. **Inputs → Fetch tonight's lines**, look at them, **Save these lines for all games**. Without a bookmaker in Settings, type the lines in the next step.
-4. **Inputs**, game by game: mark who is *Out* or *Uncertain*, tick **Absences checked** for each team, enter the lines that were not fetched, **Save and next**. GTD, Questionable and Doubtful all mean *Uncertain*.
-5. **Import now**. *Not imported yet* should be empty afterwards.
+3. **Inputs → Read the injury report**: drop the PDF in, look at the table, **Take over these statuses**. Teams without a report yet are named. By hand it works as before: mark who is *Out* or *Uncertain* and tick **Absences checked** for each team. GTD, Questionable and Doubtful all mean *Uncertain*.
+4. **Inputs → Fetch lines, save and import**. Without a bookmaker in Settings type the lines, save, and press **Import now**.
+5. *Not imported yet* should be empty afterwards. The first line of the evening list on Today shows a step that is missing.
 6. **Today**: read the priced lines. **Advanced stats** shows the full tables. If you learn later who plays, change the status on Inputs and **Import now** again before tipoff.
 7. **My bets**, if you bet. Prices older than 10 minutes ask for a new fetch, and a fresh look at the bookmaker comes right before every bet.
 8. Closing lines: with the [automatic step](#the-closing-line-source) on, Daily Update fetches them. Otherwise enter them after tipoff and **Import now** again. You have 7 days.
@@ -78,7 +78,7 @@ What the status of a run means:
 | Status | Meaning | What to do |
 |---|---|---|
 | `Success` | Everything ran and nothing needs attention | Nothing |
-| `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, stale team box scores, a failed drift check, ensemble gate, T2 step or player-forecast step, a file that another program has open, or a model file missing from a backup | Read the message, then section 6 |
+| `Review` | It ran, but something needs a look: a message, a result conflict, an input issue, a training notice, fallback games on the slate, line or Q1 issues, stale team box scores, a failed drift check, ensemble gate, T2 step, player-forecast step or second copy of the backup, a question that Daily Update by itself left for you, a file that another program has open, or a model file missing from a backup | Read the message, then section 6 |
 | `Error` | The operation stopped. Data refreshes keep the last verified journal, and `daily_forecasts_last_good.csv` keeps the last good slate | Read the message, then section 6 |
 
 ## 3. Weekly checks
@@ -140,6 +140,44 @@ Models → **Drift warnings** has two checks. They are warnings only: nothing ch
 | **Total bias (last 30 NBA dates)** | *Within limits* | The median total error is further from zero than 2.576 × √(v0 + SE²), where v0 is the season-to-season variance of earlier seasons in `season_bias.json` | The line prices already allow for bias. Note it; check the bias prior in the offseason (section 5) |
 
 The log-loss reference (mean 0.626, per-game sd 0.370, 7,214 games of 2020–21 to 2025–26) is committed in `src/nba_win_estimator/drift_reference.json` with its provenance. A total MAE alarm is not used: in the Stage 10 study it never fired, so it is too insensitive to be useful.
+
+### Daily Update by itself
+
+Windows can start Daily Update once a day. It is off at the start, and the program never creates, changes or removes a Windows task: you run these commands yourself. Settings shows them with your folder and your time already filled in.
+
+**Switch it on**
+
+1. Settings → **Daily Update by itself**: set the time (10:30 in Poland is proposed: the results of the night are in, and the evening is far away), switch it on, save.
+2. Open PowerShell from the Start menu, without administrator rights, and create the task:
+
+```powershell
+$root = 'C:\path\to\nba-win-estimator-v3'   # the folder of the project
+$action = New-ScheduledTaskAction -Execute "$root\.venv\Scripts\pythonw.exe" -Argument 'auto_daily.pyw' -WorkingDirectory $root
+$trigger = New-ScheduledTaskTrigger -Daily -At '10:30'
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'NBA Daily Update' -Action $action -Trigger $trigger -Settings $settings
+```
+
+**Look at it:** when it last started and when it starts next. Result 0 means that the program ended, also when it had nothing to do. How Daily Update ended stands on Today.
+
+```powershell
+Get-ScheduledTask -TaskName 'NBA Daily Update' | Get-ScheduledTaskInfo
+```
+
+**Remove it**
+
+```powershell
+Unregister-ScheduledTask -TaskName 'NBA Daily Update'
+```
+
+**Another time:** change it in Settings, remove the task and create it again. The task has its own copy of the time.
+
+**What the run does**
+
+- It is the same Daily Update, with the same lock and the same launcher, for today's NBA date. Its log is on Operations.
+- It does nothing when the switch is off, when an operation is running, or when it already ran by itself on this day in Poland. So to pause it, the switch is enough.
+- It trains, activates and confirms nothing. With **Auto train** on and enough new games it asks on Today; a Daily Update that you start yourself then trains as before.
+- The computer must be on and you must be signed in. Windows does not catch up on a missed start, and the program does not either: Today names the day, and the next Daily Update brings in everything that is missing.
 
 ### Backups
 
@@ -537,7 +575,7 @@ The same entry lets the finished season pass its check next summer (*Season … 
 
 | Backup | When | Where | Contains |
 |---|---|---|---|
-| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); `bets/bets.sqlite3`, your coupons, payments and confirmed balances, if you use My bets; `matchups/matchups.sqlite3`, the saved player forecasts and your player lines; from v5.7.0 `market/market.sqlite3`, your odds, market lines, marks and roster changes; from v5.8.0 `season/season.sqlite3`, the saved simulations of Season in View; and `receipt.json` with the SHA-256 of every file |
+| **9 Backup Database** | When you run it | `data/backups/journal_and_models_<UTC time>/` | The journal, checked for integrity and row counts; `exports/modeling/holdout/model_parameters.json`; `models/v32/registry.json` and every artifact; from v4.7.1 every JSON file under `data/inputs` (input source, settings, lines and flags per date, manual scores); `bets/bets.sqlite3`, your coupons, payments and confirmed balances, if you use My bets; `matchups/matchups.sqlite3`, the saved player forecasts and your player lines; from v5.7.0 `market/market.sqlite3`, your odds, market lines, marks and roster changes, from v5.12.0 with the injury reports that you took over; from v5.8.0 `season/season.sqlite3`, the saved simulations of Season in View; and `receipt.json` with the SHA-256 of every file |
 | Journal migration | Automatically, before a code version changes the journal schema | `data/backups/forecast_ledger_pre_<label>_<UTC time>.sqlite3` | The journal before the change: `pre_v41`, `pre_v42`, `pre_q1v1`, `pre_clv`. Needed to go back to older code. `pre_statuses` is the journal before its first player status; going back to v5.2.1 does not need it |
 | Last good slate | When a data refresh fails | `data/exports/current/daily_forecasts_last_good.csv` | The last slate with state `ready` |
 
@@ -638,9 +676,21 @@ A new backup holds every forecast, coupon and input that an older one holds, bec
 - **keep the newest five** `journal_and_models_*` folders;
 - **keep the newest one of each older week**;
 - **keep every file `*_pre_*`**. Only they lead back to older code;
-- **copy the newest folder to another drive** once a month and after each training. A backup on the same drive does not help when the drive fails.
+- **keep a copy of the newest folder on another drive.** A backup on the same drive does not help when the drive fails. [The second copy](#the-second-copy) does it for you; without it copy the folder by hand once a month and after each training.
 
 The rest you may delete by hand, in the Windows Explorer. Delete a whole folder and nothing inside one. **The program never deletes a backup by itself.** When something has just gone wrong, delete nothing until the restore worked.
+
+### The second copy
+
+**Settings → A second copy of the backup:** type a folder on another drive, for example `E:\NBA backup`. It must exist. Empty means no copy.
+
+- Daily Update copies the newest `journal_and_models_*` folder there, at most once every 7 days, reads every file of the copy again and compares it with the checksums in `receipt.json`. Its summary says so.
+- **It makes no backup itself.** Run **9 Backup Database** once a week as before; when there is nothing newer to copy, the summary says that.
+- **When the drive is missing** the summary says it and the update goes on. The next Daily Update tries again.
+- **A copy that differs** from the backup ends the update with `Review`. The incomplete copy stays there with `.part` in its name; you may delete it.
+- **It never deletes or overwrites anything**, there or here. The rule above says which copies you may delete by hand.
+
+To restore from the other drive, copy the folder back to `data/backups` and follow [Restoring safely](#restoring-safely).
 
 ### My bets only
 
@@ -657,6 +707,16 @@ Copy-Item "$backup\bets\bets.sqlite3" "$data\bets"
 $receipt = Get-Content "$backup\receipt.json" -Raw | ConvertFrom-Json
 (Get-FileHash "$data\bets\bets.sqlite3" -Algorithm SHA256).Hash.ToLower() -eq $receipt.sha256.'bets/bets.sqlite3'   # must print True
 ```
+
+### Going back from v5.12.0 to v5.11.1
+
+Nothing has to be restored. **First remove the Windows task**, if you made one: `Unregister-ScheduledTask -TaskName 'NBA Daily Update'`. v5.11.1 does not have the file that it starts. Then close the app, run `git switch --detach` with the merge commit of v5.11.1 (`a223f15`), and start the app again. Every file keeps its format. While v5.11.1 runs:
+
+- the injury reports that you took over stay in `market.sqlite3` and are not shown. The statuses that came from them are ordinary statuses;
+- the switch of Daily Update by itself and the folder of the second copy are not read;
+- a status that you change there counts as yours when you return.
+
+To return: close the app, `git switch main`, and create the task again if you want it.
 
 ### Going back from v5.11.1 to v5.11.0
 
@@ -868,11 +928,13 @@ Durations are from the operation log on the maintainer's PC in December 2026. Up
 | `data/bets/bets.sqlite3` | My bets: coupons, results set by hand, payments, confirmed balances, second lines, stored proposals and readings, and the page's own settings; from v5.11.0 your views. Append-only: a correction is a new revision. Written only by the app's pages My bets, My view, Evaluation (the names of a reading) and Settings, never by an operation. Private; made with the first thing you save |
 | `data/matchups/matchups.sqlite3` | Matchups: player forecasts before each game, what the players did, your player lines and the numbers of Evaluation → Players. Append-only: a correction is a new revision. It grows by about 30 KB for each saved version of a game, so to some tens of MB in a season. Written by Daily Update, by Import Q1 Inputs and by the page |
 | `data/matchups/model/` | The player model of the season, `player-model-<season>-*.npz`, and its unfinished steps while it is being built. It can be built again from the box scores |
-| `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date; from v5.9.0 also every line the bookmakers showed at your fetches before the games, in the table `quotes`. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
+| `data/market/market.sqlite3` | Everything optional from Inputs: your odds, winner odds, handicaps, market lines, marks and roster changes, closing prices of the winner and the handicap, what the automatic step did, and its start date; from v5.9.0 also every line the bookmakers showed at your fetches before the games, in the table `quotes`; from v5.12.0 the injury reports that you took over, in the table `reports`: time, statuses and reasons. Append-only: a correction is a new revision. Written by the app and by Daily Update. It never holds the key. Private |
 | `data/season/season.sqlite3` | Season in View: the simulation of each NBA date, the real end of a season, and the parts of the M5b forecasts for *Why this forecast*; from v5.11.0 each date a second time with the strength of the market, or why not. Append-only. About 10 to 25 KB per date, twice that with the market. Written by Daily Update only. A date that was never saved is not made up later |
 | `outputs/week_<first>_to_<last>.md` | A week in review you saved. It holds your own coupons, so keep it private. A second file of the same week gets a number |
 | `data/exports/current/winner_evaluation.csv`, `winner_games.csv`, `rare_evaluation.csv`, `rare_cases.csv`, `season_players.csv`, `games_ahead.csv` | The winner test, the rare situations, the players of the season by team and the next dates with games. From v5.7.0 |
 | `data/app/runs/` | One folder per app run (`run.json`, `output.log`); `active.json` while a run is going |
+| `data/app/auto_daily.json`, `auto_daily.lock`, `evening.lock` | When Daily Update last ran by itself and how it ended, and two locks: for that run, and for fetching the lines in one window at a time |
+| `auto_daily.pyw` | What the Windows task starts, see [Daily Update by itself](#daily-update-by-itself) |
 | `data/app/launcher.json`, `data/app/interrupted/` | What the launcher runs now, and the records of runs that were cut off |
 | `data/backups/` | Backups (section 7) |
 | `outputs/` | Your workbooks from version 4, no longer updated; see [Old workbooks in outputs](#old-workbooks-in-outputs) |
@@ -918,6 +980,9 @@ A blank field uses the default. The Settings page checks every value with the sa
 | Lines before the games | Further bookmaker | None | The other one of the two |
 | Lines before the games | Where I bet when I type a line by hand | Betclic | Any name |
 | Lines before the games | Tax on your stake, one answer for each bookmaker you use | No answer, and then 12% counts; Betclic: no tax | 12% tax, No tax. Used for every line on My bets, and as the start on Promotions and Arbitrage |
+| Daily Update by itself | Let the Windows task run Daily Update | Off | On, Off. Kept in the market file |
+| Daily Update by itself | Time in Poland | 10:30 | HH:MM. The Windows task has its own copy |
+| A second copy of the backup | Folder on another drive | Empty: no copy | A folder that exists and is not inside the project. Kept in the market file |
 | My bets | Weekly limit | 5% of the capital | 1–10%. Kept in the bets file, not in `settings.json`, because older versions would drop it there |
 
 New line revisions store the odds and thresholds in force when they are imported; earlier revisions keep theirs.

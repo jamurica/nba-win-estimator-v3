@@ -161,6 +161,16 @@ $env:PYTHONPATH = 'src'
 
 From the Q1 Points Estimator v1.0, Q1 settings, flags, lines and notes are typed in the app and saved under `data/inputs`; up to v4.9.1 they could be typed in a private Q1 workbook. Missing-core flags, Q1 lines and notes are private user input, stored in the local journal with their import time. The import time is the recording time, not the bookmaker's quote time. The project does not download Q1 odds. Fitted Q1 models and Q1 exports stay local. The archived Q1 Demo workbook, `excel/archive/NBA_Q1_Estimator_v1.0.xlsx`, contains only fictional Q1 forecasts, flags, lines, players, models and results for the synthetic Demo fixtures.
 
+## NBA injury report
+
+*From v5.12.0. Read on Inputs, only from a file or a text that the user gives.*
+
+- **The program downloads nothing from the NBA.** The user opens the official page, saves the report and drops it in, or pastes its text. Whether an automatic download is allowed for this use is not clear, so the program is not built on it. The link is only a link.
+- **What is read:** the time of the report, and for each game of the date the teams with player, status and reason. A page that is missing or a layout that is not known refuses the whole report.
+- **What is kept:** for each report that was taken over its time, the named players of the teams of that evening with status and reason, and what was saved from it, in the table `reports` of `data/market/market.sqlite3`. It is private and append-only, for a review after the season. The file itself is not kept.
+- **What is not in the repository:** no report and no part of one. The tests and the Demo use invented names.
+- **Use.** The statuses work like typed ones: only the core five change the Q1 price, and the time of saving counts, not the time of the report.
+
 ## OddsPapi closing lines
 
 *Read on 2026-12-30. The real answers were looked at on the same day with the maintainer's own key. Used only after the check has passed and the maintainer has switched the step on.*

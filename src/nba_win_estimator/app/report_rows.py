@@ -349,7 +349,7 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
     if player.get("roster_status") or player["player_group"] == LONG_ABSENCE:
         return Line(one, COMPARED, word, reason, now, _compared(player, now, said, entry), fresh), None
     if key in matched.open:
-        return Line(one, ASK, "?", "", now, "a name in the report may be his: answer below", True), None
+        return Line(one, ASK, "?", "", now, "A name in the report may be his: answer below", True), None
     doubt = ""
     if len(words) > 1:
         doubt = f"The report names **{player['athlete_name']}** twice with different statuses."
@@ -365,7 +365,7 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
         answer = answers.get(question.key)
         answer = answer if answer in STATUSES else None
         return Line(one, ASK if answer is None else CHANGE if answer != now else SAME, "?" if len(words) > 1 or entry is None else word, reason,
-                    answer or now, "needs your answer below" if answer is None else "your answer", True, answer is not None), question
+                    answer or now, "Needs your answer below" if answer is None else "Your answer", True, answer is not None), question
     if now == said:
         return Line(one, SAME, word, reason, now, "", fresh), None
     note = ""
@@ -373,18 +373,18 @@ def _line(one: Found, row: Mapping, report: Report, part: Team, matched: _Matche
         set_at = _moment(row.get("saved_at_utc"))
         later = set_at is None or set_at > report.at
         if not fresh and before is not None and before["hand"] and before["status"] == now:
-            return Line(one, SAME, word, reason, now, "yours, as you decided before", False, True), None
+            return Line(one, SAME, word, reason, now, "Yours, as you decided before", False, True), None
         if later or not fresh:
             question = Question(f"keep|{report.at.isoformat()}|{one.key}", one.team, f"**{player['athlete_name']}**: yours is {now}, the report says "
                                 f"{word}{f' ({said})' if word != said else ''}.", ((MINE, f"Keep {now}"), (THEIRS, f"Take {said}")), MINE)
             keep = answers.get(question.key, MINE) != THEIRS
-            return Line(one, DECIDE, word, reason, now if keep else said, "you saved yours later than this report" if later else
-                        "you saved yours after the last report, and this one says the same as before", True, keep), question
-        note = "You saved yours before this report. "
+            return Line(one, DECIDE, word, reason, now if keep else said, "Yours is later than this report and stays" if later else
+                        "Yours is later than the last report, which said the same", True, keep), question
+        note = "Yours is older than this report. "
     if entry is None:
         missed = player_status.missed_last(player)
-        note += (f"Out after {missed} missed games until now. " if player_status.preselected(player) and now == OUT else "") + \
-            "The report names only players who are not fully available"
+        note += (f"Out until now after {missed} missed games. " if player_status.preselected(player) and now == OUT else "") + \
+            "The report only lists who is not fully available"
     return Line(one, CHANGE, word, reason, said, note.strip().rstrip("."), fresh), None
 
 
@@ -392,10 +392,10 @@ def _compared(player: Mapping, now: str, said: str, entry: Row | None) -> str:
     """What a long absence or a roster change looks like beside the report. It is changed by hand only."""
     what = str(player.get("roster") or "on the Roster changes tab") if player.get("roster_status") else "long absence"
     if now == said:
-        return what
+        return what[:1].upper() + what[1:]
     if entry is None:
-        return f"{what}: the report does not name him, so look whether he is back. Not changed here"
-    return f"{what}: differs from the report. Not changed here"
+        return f"{what[:1].upper()}{what[1:]}, not changed here. The report does not name him: is he back?"
+    return f"{what[:1].upper()}{what[1:]}, not changed here. It differs from the report"
 
 
 def _body(sides: Sequence[Side], lines: Sequence[Line], rows: Sequence[Mapping], names: Mapping[str, Mapping], last: Taken | None) -> dict:

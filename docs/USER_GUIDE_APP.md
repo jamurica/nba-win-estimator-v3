@@ -77,7 +77,7 @@ The sidebar groups the pages into **View**, **Enter** and **Run**. Below them it
 
 The dates are NBA dates (US Eastern): a game at 1:30 in the night in Poland belongs to the NBA date of the evening before. A banner gives the slate status from the last Daily Update.
 
-**The evening list** stands at the top of Today, and also on Operations. It names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line, without Q1 lines or with nobody's status checked, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. On a day without games it names the next date with games.
+**The evening list** stands at the top of Today, and also on Operations. Its first line shows the three steps of the evening, *player statuses*, *lines* and *import*: done, or for how many games one is missing, with a link to Inputs. Below it names only what is still missing for the date, each with one click to the right place: a Daily Update that has not run or is older than the last results, games without a total line, without Q1 lines or with nobody's status checked, values saved but not imported, a coupon without a result, a result that needs your review, and a step of the last update that failed. Closing lines appear only when the [automatic step](#closing-lines-by-themselves) is on and failed. When nothing is missing it says *All set for tonight*. A game you leave out on purpose can be skipped for that date with one click, and brought back the same way. When [Daily Update runs by itself](#daily-update-by-itself), the time and the result of the last run stand above the list, and a question that it left for you is the first item. On a day without games it names the next date with games.
 
 **The line radar** is a blue box that appears only when it has something to say: a game where your bookmaker's total or handicap is at least 1.5 points from the *market line*, the middle line of other bookmakers that you typed on [Inputs](#your-odds-the-winner-and-the-market-line). When you typed none, the Pinnacle line of your last [fetch](#fetch-tonights-lines) stands in, and the box names it. Both lines must have been typed, or confirmed, at most 10 minutes apart. It names both lines, the difference and the side it favours. From 3 points on it first asks you to check both lines, because a typing error is then more likely. It uses no model of ours and shows no grade, stake or EV. **How good is it?** In 12 seasons (2006–07 to 2017–18) such sides won 57.8% of 1,536 cases (95% range 54.9% to 60.7%), but only 55.4% of the 498 cases of 2015–18 (50.1% to 60.7%), and odds of 1.85 need 54.1%. The limit of 1.5 was chosen after looking at those data, the old lines had no times, and our own [Stage 16 study](HANDICAP_PROTOCOL.md) did not confirm the lower limit of 1 point. Expect about 14 cases a season at one bookmaker.
 
@@ -587,6 +587,47 @@ A blank cell keeps the value the journal holds. Q1 values are accepted only for 
 
 ![Inputs page on the Demo data](user-guide-assets/app-inputs.png)
 
+#### Read the injury report
+
+At the top of each date. The report fills the player statuses of the whole evening, and nothing is saved before you have seen it.
+
+1. **Open the official report** and save the PDF. The program downloads nothing from the NBA by itself. [Why](DATA_SOURCES.md#nba-injury-report)
+2. **Drop the PDF** into the field. Or open *Paste the text instead*, paste the text of all pages and press **Read this text**.
+3. **Look at the table:** each listed player with his status now, the word of the report, the status after the button, and the reason. What changes stands first. Below it stand the players who were not *Available* and whom the report does not name.
+4. **Answer the questions**, if there are any.
+5. **Take over these statuses.** It saves what the table shows and ticks **Absences checked** for the teams that submitted their report.
+
+![Inputs, a made-up injury report on the Demo data](user-guide-assets/app-inputs-report.png)
+
+| The report says | Status |
+|---|---|
+| Out | **Out** |
+| Doubtful, Questionable | **Uncertain** |
+| Probable, Available | **Available** |
+| Nothing about a listed player, and his team has submitted | **Available**. The report only lists who is not fully available |
+
+- **A team that has not submitted yet** stays as it is and is named. Read a newer report later.
+- **Names.** Accents, capital letters and suffixes such as Jr. do not matter. Only one clear match counts. A name that could be a listed player is asked, and his team waits for your answer. Names of players who are not listed stand in a folded list.
+- **Your own status wins when it is later than the report.** It stays, and a question lets you take the one of the report instead. An older one of yours is replaced, with a note. A flag that you typed without names stays until you choose *Use the report*.
+- **Long absences and [Roster changes](#roster-changes)** are compared and never changed here.
+- **A possible trade is asked:** a listed player whom the report names for another team, or who last played for another team, is never taken for healthy.
+- **A newer report** shows only what is new since the last one. What you changed in between is asked once.
+- **Refused, with a sentence and without saving anything:** a report of another date, one older than the last one, one with a missing page, and one with another layout. Then set the statuses by hand, as below.
+- **What was read is kept** in your private data, for a review after the season: the time of the report, statuses and reasons.
+
+On the Demo *Show a made-up report* shows the table with invented entries.
+
+#### Fetch lines, save and import
+
+After the statuses one button does the rest: it fetches the lines, saves them and starts **Import now**. They are the same three steps as below, with the same checks and the same number of requests.
+
+- **Before it starts,** one line says which bookmakers it asks, how many requests that can cost and how many are left.
+- **It fills only what is empty.** What you typed and what is saved stays.
+- **It stops at the first step that fails** and says which one. What was done stays done: after a failed fetch nothing is saved, and lines that did arrive wait in their fields.
+- It waits while something on the date is not saved yet. A second click or a second window does nothing twice.
+
+Use the single buttons when you want to look at the lines before they are saved.
+
 #### Fetch tonight's lines
 
 One button at the top of each date brings the lines and the exact odds of the whole evening from your bookmaker and puts Pinnacle's beside them. It needs the free OddsPapi key of [Closing lines by themselves](#closing-lines-by-themselves), and the choice of your bookmaker in **Settings → Lines before the games**. Until you choose one, you type your lines by hand as before.
@@ -595,7 +636,7 @@ One button at the top of each date brings the lines and the exact odds of the wh
 2. **Look at them,** game by game or in the table. A line that you type over a fetched one takes the fetched odds away with it: type your own.
 3. **Save these lines for all games.** One click saves them, and the page lists what it saved. Player statuses, *Absences checked* and flags stay as they are, game by game, and the evening list still asks for them. **Import now** stays your own click.
 
-![Inputs, the box with the fetched lines, on the Demo data](user-guide-assets/app-inputs-fetch.png)
+![Inputs, the button for all steps and the box with the fetched lines, on the Demo data](user-guide-assets/app-inputs-fetch.png)
 
 - **What you typed wins.** A field with a value is never filled over. If you bet at Betclic, which the source does not have, type your line there: it is stored as a typed line of Betclic.
 - **A saved line never moves by itself.** After a later fetch the page says *Total was 221.5, now 223.0*. **Use the new line** takes it, for that game only. A line that you saved after that fetch is not named. Take it only when you would bet at it now. If you took every new line until the start, your line would become the closing line and its closing line value would be about zero for a false reason.
@@ -735,7 +776,7 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 
 **Results** lists the games that can take a manual score now, games with an open result conflict, and games you saved a score for, newest date first. A score can be typed from six hours after the scheduled tipoff, also when the results provider still lists the game as scheduled or in progress; from three hours when the game was last read before its tipoff. Until then the box *Waiting for a final score* names the game and the time. Type a score only when you know that the game was played to its end on that date: a postponed or moved game must not get one. When the provider finishes the game later, it confirms your score or opens a conflict. Enter whole home and away scores from 1 to 250; a tie is refused. Clear both scores of a row to remove it. *Import Manual Results* records them, and Daily Update reads them as well. An open conflict is settled with Resolve Result Conflict on the Operations page.
 
-**Settings** has seven blocks:
+**Settings** has nine blocks:
 
 - **Training:** seasons, window, review and training thresholds, auto train;
 - **Total-line pricing:** default odds, the model signal's A and B minimum EV and A maximum model range, the minimum games for the current bias and the credible level;
@@ -744,8 +785,23 @@ From then on every Daily Update asks for games that tipped off in the last 7 day
 - **My bets:** the weekly limit, 5% of the capital unless you change it (1 to 10%). It is kept with your coupons and applies at once.
 - **Closing lines by themselves:** the switch and your own bookmaker, see [above](#closing-lines-by-themselves).
 - **Lines before the games:** where your lines come from, typed by hand, Fortuna or Superbet; a further bookmaker if you have two accounts; the bookmaker of the lines you type, Betclic at the start; and for each bookmaker you use whether it takes 12% tax from your stake. [My bets](#my-bets) prices every line with the tax of its bookmaker. A bookmaker without an answer counts with 12%; Betclic starts without tax. Your lines come from one fixed bookmaker, never from the better of two for a pick: that would spoil every later reading. Only names that your plan allows are offered.
+- **Daily Update by itself:** a switch, off at the start, and the time, see [below](#daily-update-by-itself).
+- **A second copy of the backup:** a folder on another drive, empty at the start. Daily Update then copies the newest backup there at most once every 7 days and compares every checksum. Without the drive it says so and goes on. It deletes nothing, there or here.
 
 Each block has its own Save button. A blank field uses the default shown in it. Every block is checked with the control panel's own validators; an invalid value saves nothing and is listed. New line revisions store the default odds and model-signal thresholds in force when they are imported; earlier revisions keep theirs.
+
+#### Daily Update by itself
+
+Windows can start Daily Update once a day, for example at 10:30, while the computer is on.
+
+1. In **Settings → Daily Update by itself** set the time, switch it on and save.
+2. Open **Commands for PowerShell** there and run the first block yourself, once. The program never creates a task. [The commands, how to look at the task and how to remove it](MAINTENANCE_GUIDE.md#daily-update-by-itself)
+
+![Settings, Daily Update by itself, on the Demo data](user-guide-assets/app-settings-automatic.png)
+
+- It is the same Daily Update as with the button. It does nothing when the switch is off, when an operation is running or when it already ran by itself on that day.
+- **It decides nothing for you:** it trains nothing, activates nothing and confirms nothing. What needs an answer is the first item on Today.
+- **Today says when it last ran by itself and how that ended.** A day on which it did not run is named. Nothing is made up for, because one Daily Update brings in everything that is missing.
 
 #### My view
 
@@ -776,23 +832,24 @@ The **run panel** in the sidebar follows a running operation: its name, elapsed 
 ## The daily routine
 
 1. **Start the app** with `start_app.cmd` and open <http://127.0.0.1:8501>.
-   The evening list at the top of Today says what is still missing, now and after every step. In short: **Daily Update, fetch the lines, save them, player statuses, Import now, My bets, and a fresh look at the bookmaker right before a bet.**
+   The evening list at the top of Today says what is still missing, now and after every step. In short: **Daily Update, the injury report, lines and import with one button, My bets, and a fresh look at the bookmaker right before a bet.**
 2. **Daily Update.** On Operations, keep the NBA date on today and press *Daily Update*. The sidebar follows the run; it ends with a status line such as `Success | 8 upcoming, …`. Daily Update settles finished games, lists today's games for input and issues the forecasts.
-3. **Fetch and save the lines.** On Inputs press [Fetch tonight's lines](#fetch-tonights-lines), look at them, and press *Save these lines for all games*. Without a bookmaker in Settings, type them in the next step.
-4. **Enter the player statuses, and what the fetch did not bring.** Inputs opens on today's games, game by game:
+3. **Player statuses.** On Inputs [read the injury report](#read-the-injury-report), look at the table and press *Take over these statuses*. Teams without a report yet are named; read a newer one later.
+4. **Lines and import.** Press [Fetch lines, save and import](#fetch-lines-save-and-import). Or use the single steps: [Fetch tonight's lines](#fetch-tonights-lines), look at them, *Save these lines for all games*, and **Import now**. Without a bookmaker in Settings, type them in the next step.
+5. **Enter by hand what is left.** Inputs opens on today's games, game by game:
    1. News that holds for many games, such as a trade or a season-ending injury, goes once to [Roster changes](#roster-changes).
-   2. Open the injury report with the link. Type each name in **Find a player** and set his status there, or for each team mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
+   2. Without the PDF of the injury report: open it with the link. Type each name in **Find a player** and set his status there, or for each team mark who is *Out* or *Uncertain* (see [Player statuses](#player-statuses)) and tick **Absences checked**, also when everybody is available.
    3. Enter the total line and the Q1 lines of the game when they were not fetched; a whole number becomes .5 by itself. If you want, open the optional odds and market lines.
    4. Press **Save and next**, or **Skip** a game you do not follow. If a value is invalid, nothing is saved and every problem is listed; correct it and save again.
 
    The summary after the last game lists the saved values that are not imported yet. The Table mode does the same in one table.
-5. **Import now.** Press *Import now*. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
-6. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
-7. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
-8. **If you bet**, open [My bets](#my-bets) before tipoff. When its prices are older than 10 minutes, fetch the lines again. Look at the bookmaker right before you bet, and compare the real odds with the lowest ones worth taking. Enter every coupon you place there. On Sunday confirm the balance.
-9. **After tipoff, the closing lines.** With [the automatic step](#closing-lines-by-themselves) on there is nothing to do. Otherwise note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
-10. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
-11. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
+6. **Import now**, after every change by hand. It runs Import Market Lines and then Import Q1 Inputs as one run; Q1 runs even when the line import reports issues. When it ends, the stored columns show the new values, *Not imported yet* is empty and the Issues column shows any problem.
+7. **Read the forecasts.** On Today, the Total lines and Q1 tabs show one row per game with the pick, the cautious EV and the grade of the unproven model signal. *Advanced stats* adds the T2 price and the full tables.
+8. **Before tipoff, when something changes** (a new line, or you learn that an uncertain player plays or not), correct the game, save and press Import now again. Each import records a new revision.
+9. **If you bet**, open [My bets](#my-bets) before tipoff. When its prices are older than 10 minutes, fetch the lines again. Look at the bookmaker right before you bet, and compare the real odds with the lowest ones worth taking. Enter every coupon you place there. On Sunday confirm the balance.
+10. **After tipoff, the closing lines.** With [the automatic step](#closing-lines-by-themselves) on there is nothing to do. Otherwise note the last line offered before tipoff, not a live line. From tipoff, enter it in the closing fields of the game and Import now; for an earlier date, open the **Archive** tab, which says which dates still miss one. You have 7 days; Daily Update also imports saved closing lines.
+11. **Next day.** Daily Update settles yesterday's games. If a game has no result, the update still issues the forecasts of the other games, ends with Review and names it; Results lists it as soon as a score can be typed. A game where the API and a saved score disagree is there as well. Enter the score, Save, and press *Import Manual Results*, or use *Resolve Result Conflict* for an open conflict.
+12. **When the Learning Monitor says so.** Evaluate, train and, if a candidate passes the gate, change the model on Operations (see below).
 
 ## Operations and confirmations
 
@@ -906,6 +963,11 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | A game has odds but no EV at your odds | They were typed for another line than the priced one | Look at the odds again on Inputs for the present line, then Save |
 | Settings says that *the stored bookmaker was not found by the last check* | The source does not list this name, so it is not asked for. The closing lines of Pinnacle are not affected | Choose a bookmaker from the list, or None, and save |
 | *Lines before the games* offers only *Typed by hand* | The plan was not tested yet, or it allows none of the bookmakers | Run Check Closing Line Source on Operations, then look again |
+| *This report was not used* on Inputs | The sentence says why: another date, older than the last one, a missing page, or a layout that the page does not know | Save the PDF again and drop it in. If the layout is not known, set the statuses by hand |
+| *Something changed after you saw this preview, so nothing was saved* | A status, a line or the report changed after the table was drawn | Look at the table again and press the button |
+| A PDF cannot be read because a package is missing | The app was installed before v5.12.0 | `.venv\Scripts\python.exe -m pip install -e ".[app,ensemble]"`, or paste the text |
+| *Stopped at: Fetch*, *Save* or *Import* | One step of the button failed, with the reason | What was done before stays. Use the single button of that step when the reason is gone |
+| *Daily Update by itself … did not start* or *did not run on …* | An operation was running, the computer was off or the Windows task is missing | Run Daily Update once. [The task](MAINTENANCE_GUIDE.md#daily-update-by-itself) |
 | *The lines were not all fetched* on Inputs | The reason stands there: no answer, no key, no requests left, or the plan does not allow the bookmaker | Type the lines, or try again later. Everything else works |
 | My bets says *Your bookmaker no longer shows this line* | At the last fetch your bookmaker had another line | On Inputs press *Use the new line* if you would bet at it, then Import now |
 | My bets says *You saved another line on Inputs: import it first* | The journal still holds the earlier line | Press Import now |

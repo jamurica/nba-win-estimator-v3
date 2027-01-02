@@ -344,7 +344,7 @@ with st.container(border=True):
 
 with st.container(border=True):
     st.subheader("A second copy of the backup")
-    st.markdown("Daily Update can copy the newest backup of operation **12 Back Up Journal And Models** to a folder on another drive, at most once every "
+    st.markdown("Daily Update can copy the newest backup of operation **9 Backup Database** to a folder on another drive, at most once every "
                 "7 days, and compares every checksum. It deletes nothing, there or here. Without the drive it says so and goes on.")
     folder = second_copy.folder_of(entries)
     typed_folder = st.text_input("Folder on another drive", value=folder, max_chars=240, key="setting_copy_folder", disabled=locked,

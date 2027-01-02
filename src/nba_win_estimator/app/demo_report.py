@@ -26,6 +26,6 @@ def report(day: str, games: Sequence[Mapping], people: Sequence, now: datetime) 
                 continue
             members = [one.player for one in people if (one.fixture_id, one.side) == (game["fixture_id"], side)]
             rows = [Row(_name(members[number]), *SAYS[number]) for number in SAYS if number < len(members) and (number + place) % 4 != 3]
-            teams[team] = Team(team, SUBMITTED, (*rows, Row(f"{team}-15, Demo player", "Out", "G League - Two-Way")))
+            teams[team] = Team(team, SUBMITTED, (*rows, Row(f"Sampleton, {team}", "Out", "G League - Two-Way")))
         found.append(Game(date.fromisoformat(day), game["away_team_id"], game["home_team_id"], teams))
     return Report(now.replace(second=0, microsecond=0), 1, tuple(found))

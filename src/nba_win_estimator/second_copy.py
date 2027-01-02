@@ -56,7 +56,7 @@ def same_drive(text: str, data_dir: Path) -> bool:
 
 
 def newest_backup(data_dir: Path) -> Path | None:
-    """The newest folder of operation 12 that has its receipt."""
+    """The newest folder of 9 Backup Database that has its receipt."""
     found = [path for path in (Path(data_dir) / "backups").glob("journal_and_models_*") if (path / RECEIPT).is_file()]
     return max(found, key=lambda path: path.name, default=None)
 
@@ -121,9 +121,9 @@ def step(data_dir: Path, now: datetime) -> dict[str, str]:
         if last and timedelta(0) <= now - utc_datetime(last["at_utc"]) < EVERY:
             return {}
         if backup is None:
-            return {"second_copy": "There is no backup yet for the second copy. Run operation 12 Back Up Journal And Models"}
+            return {"second_copy": "There is no backup yet for the second copy. Run 9 Backup Database"}
         if backup.name == last.get("backup"):
-            return {"second_copy": f"The second copy already has the newest backup, {backup.name}. Make a new one with operation 12"}
+            return {"second_copy": f"The second copy already has the newest backup, {backup.name}. Make a new one with 9 Backup Database"}
         if not Path(text).is_dir():
             return {"second_copy": f"No second copy was made, because {text} is not there. Connect the drive; the next Daily Update tries again"}
         target = copy(backup, Path(text), now)
