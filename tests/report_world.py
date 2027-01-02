@@ -29,12 +29,18 @@ def report(*games, at="12/29/26 05:30 PM"):
 
 
 def pdf(*pages):
-    """A small PDF with these pages, each a list of cells ``(left, height, text)``. Nothing but the standard library."""
+    """A small PDF with these pages, each a list of cells ``(left, depth, text)``, drawn as the real report is: the page is
+    turned upside down and every word is a piece of its own. Nothing but the standard library."""
     objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
     kids = []
     for cells in pages:
-        drawn = b"\n".join(b"BT /F1 8 Tf 1 0 0 1 %d %d Tm (%s) Tj ET" % (left, height, text.encode("cp1252").replace(b"\\", b"\\\\").replace(
-            b"(", b"\\(").replace(b")", b"\\)")) for left, height, text in cells)
+        drawn = [b"1 0 0 -1 0 595 cm -100 Tz"]
+        for left, depth, text in cells:
+            for word in text.split(" "):
+                shown = word.encode("cp1252").replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
+                drawn.append(b"BT /F1 -10 Tf %.2f %.2f Td (%s) Tj ET" % (left, depth, shown))
+                left += 5 * len(word) + 3
+        drawn = b"\n".join(drawn)
         objects.append(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(drawn), drawn))
         objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>"
                        % len(objects))
@@ -49,18 +55,23 @@ def pdf(*pages):
     return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, table)
 
 
-COLUMNS = {"date": 20, "time": 85, "game": 145, "team": 205, "name": 330, "status": 450, "reason": 520}
+COLUMNS = {"date": 24, "time": 120, "game": 200, "team": 265, "name": 426, "status": 587, "reason": 667}
 
 
-def cells(number, count, rows, at="12/29/26 05:30 PM"):
-    """A page as cells. A row is a dict by column; a text with a line break is a cell of several lines."""
-    found = [(20, 570, f"Injury Report: {at}"), (700, 570, f"Page {number} of {count}")]
-    for name, title in zip(COLUMNS.values(), ("Game Date", "Game Time", "Matchup", "Team", "Player Name", "Current Status", "Reason"), strict=True):
-        found.append((name, 550, title))
-    height = 535
+def cells(number, count, rows, at="12/29/26 05:30 PM", moved=None):
+    """A page as cells, arranged as in the real report. A row is a dict by column; a text with a line break is a cell of
+    several lines, which stand evenly around the height of the row. Only the first page has the heading. ``moved`` shifts a
+    column: ``{"reason": 7}``."""
+    found = [(288, 62, f"Injury Report: {at}"), (398, 545, f"Page {number} of {count}")]
+    if number == 1:
+        found += [(left - 1, 115, title) for left, title in zip(COLUMNS.values(), (
+            "Game Date", "Game Time", "Matchup", "Team", "Player Name", "Current Status", "Reason"), strict=True)]
+    top = 125 if number == 1 else 75
     for row in rows:
+        tall = 8 + 14 * max(text.count("\n") + 1 for text in row.values())
         for column, text in row.items():
-            for place, line in enumerate(text.split("\n")):
-                found.append((COLUMNS[column], height - 10 * place, line))
-        height -= 10 * max(text.count("\n") + 1 for text in row.values()) + 6
+            lines = text.split("\n")
+            for place, line in enumerate(lines):
+                found.append((COLUMNS[column], top + tall / 2 + 14 * (place - (len(lines) - 1) / 2) + (moved or {}).get(column, 0), line))
+        top += tall
     return found

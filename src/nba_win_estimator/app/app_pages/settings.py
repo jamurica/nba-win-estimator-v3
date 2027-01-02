@@ -315,8 +315,8 @@ def _save_settings(wanted: Mapping[str, object], notice: str) -> None:
 
 with st.container(border=True):
     st.subheader("Daily Update by itself")
-    st.markdown("Windows can start Daily Update once a day while the computer is on. The app creates no task: you run the commands below yourself, "
-                "once. The switch decides whether the task does anything. A run by itself trains nothing, activates nothing and confirms "
+    st.markdown("Windows can start Daily Update once a day. When the computer is off at that time, it starts once as soon as the computer is on "
+                "again. The app creates no task: you run the commands below yourself, once. The switch decides whether the task does anything. A run by itself trains nothing, activates nothing and confirms "
                 "nothing. A question waits for you at the top of Today.")
     was_on, was_at = auto_daily.switched_on(entries), auto_daily.start_time(entries)
     left, right = st.columns(2, vertical_alignment="bottom")

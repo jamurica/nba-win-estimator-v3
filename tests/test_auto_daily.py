@@ -120,6 +120,26 @@ def test_missed_days_are_named_and_not_made_up_for(app_dir, root):  # noqa: F811
     assert "did not run on 2026-12-30, 2026-12-31" in text
 
 
+def test_a_start_that_windows_makes_up_for_runs_once_and_a_day_without_the_computer_is_named(app_dir, root):  # noqa: F811
+    """The computer is off at 10:30. Windows starts the run when it is on again, on the same day or on a later one."""
+    stub(root)
+    entries = switch(app_dir)
+    evening = RUN + timedelta(hours=8)  # 18:30 in Poland.
+    note, later = auto_daily.notes(app_dir, entries, evening)[-2:]
+    assert "did not run on 2026-12-28" in note.text and note.bad  # The day before, when the computer was never on.
+    assert "has not run today at 10:30" in later.text and "2026-12-29" not in note.text + later.text and not later.bad
+    assert go(app_dir, root, evening).startswith("Success")
+    assert "already ran" in go(app_dir, root, evening + timedelta(minutes=5)) and len(calls(root)) == 1
+    text = " ".join(one.text for one in auto_daily.notes(app_dir, entries, evening + timedelta(hours=1)))
+    assert "today at 18:30 ended with Success" in text and "did not run on 2026-12-28:" in text and "has not run today" not in text
+    # Off for two days, and on again early in the morning: that is the run of the new day, and 10:30 adds none.
+    morning = datetime(2027, 1, 1, 6, 0, tzinfo=UTC)
+    assert go(app_dir, root, morning).startswith("Success") and "already ran" in go(app_dir, root, RUN + timedelta(days=3))
+    assert len(calls(root)) == 2
+    text = " ".join(one.text for one in auto_daily.notes(app_dir, entries, morning + timedelta(hours=6)))
+    assert "did not run on 2026-12-30, 2026-12-31:" in text and "has not run today" not in text
+
+
 @pytest.mark.parametrize(("now", "missed"), [
     (datetime(2026, 12, 28, 9, 29, tzinfo=UTC), 0), (datetime(2026, 12, 28, 9, 59, tzinfo=UTC), 0),
     (datetime(2026, 12, 28, 10, 0, tzinfo=UTC), 1), (datetime(2026, 12, 28, 23, 30, tzinfo=UTC), 1)])
@@ -159,7 +179,7 @@ def test_the_commands_name_one_task_and_quote_the_folder():
     found = auto_daily.commands("C:\\Kuba's folder\\nba", "10:30")
     assert all("'NBA Daily Update'" in command for command in found.values())
     create = found["Create the task"]
-    assert "$root = 'C:\\Kuba''s folder\\nba'" in create and "-Daily -At '10:30'" in create and "StartWhenAvailable" not in create
+    assert "$root = 'C:\\Kuba''s folder\\nba'" in create and "-Daily -At '10:30'" in create and "-StartWhenAvailable" in create
     assert "auto_daily.pyw" in create and (Path(__file__).resolve().parents[1] / "auto_daily.pyw").is_file()
     assert "RunLevel" not in create and "Password" not in create
 

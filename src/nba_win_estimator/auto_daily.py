@@ -5,8 +5,9 @@ setting is on, no operation is running and no run by itself has started yet on t
 run as the button in the app, with the same lock and the same launcher, and with ``--unattended``: nothing is trained,
 activated or confirmed. What needs an answer waits in the app.
 
-``data/app/auto_daily.json`` says when it last ran and how it ended. A day on which it did not run is named, never made
-up for: Daily Update always brings in everything that is missing, so the next run is enough.
+``data/app/auto_daily.json`` says when it last ran and how it ended. When the computer was off at the time of the task,
+Windows starts it once as soon as it is on again, also on a later day; the guard of one run a day stays. A day on which
+the computer was never on is named, never made up for: Daily Update always brings in everything that is missing.
 """
 
 import json
@@ -207,11 +208,15 @@ def notes(data_dir: Path, entries: Sequence[Entry], now: datetime) -> list[Note]
         words = {STARTED: "is running now", BROKEN: "ended unexpectedly. Run Daily Update, and look at the log on Operations",
                  SKIPPED: f"did not start: {text}"}.get(state, f"ended with {state}{f': {text}' if state != 'Success' and text else ''}")
         found.append(Note(f"{LABEL} {_clock_text(at, now)} {words}.", state in (BROKEN, SKIPPED, "Error")))
-    held = record.get("missed")
-    days = [*(map(str, held) if isinstance(held, list) else ()), *(day.isoformat() for day in missed_days(entries, record, now))]
+    held, missed = record.get("missed"), missed_days(entries, record, now)
+    earlier = [day for day in missed if day < _day(now)]
+    days = [*(map(str, held) if isinstance(held, list) else ()), *(day.isoformat() for day in earlier)]
     if days:
-        found.append(Note(f"It did not run on {', '.join(days)}: the computer was off, or the Windows task is missing. Nothing is made up for, "
-                          "because one Daily Update brings in everything that is missing.", bool(missed_days(entries, record, now))))
+        found.append(Note(f"It did not run on {', '.join(days)}: the computer was off on that day, or the Windows task is missing. Nothing is made up for, "
+                          "because one Daily Update brings in everything that is missing.", bool(earlier)))
+    if len(earlier) < len(missed):
+        found.append(Note(f"It has not run today at {start_time(entries)}. When the computer was off then, Windows starts it once, some minutes after it "
+                          "is on again. If nothing comes, look at the Windows task."))
     return found
 
 
@@ -231,7 +236,7 @@ def commands(root: str, at: str) -> dict[str, str]:
             f"$root = {quoted(folder)}",
             "$action = New-ScheduledTaskAction -Execute \"$root\\.venv\\Scripts\\pythonw.exe\" -Argument 'auto_daily.pyw' -WorkingDirectory $root",
             f"$trigger = New-ScheduledTaskTrigger -Daily -At {quoted(at)}",
-            "$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
+            "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries",
             f"Register-ScheduledTask -TaskName {quoted(TASK)} -Action $action -Trigger $trigger -Settings $settings")),
         "Look at it": f"Get-ScheduledTask -TaskName {quoted(TASK)} | Get-ScheduledTaskInfo",
         "Remove it": f"Unregister-ScheduledTask -TaskName {quoted(TASK)}",

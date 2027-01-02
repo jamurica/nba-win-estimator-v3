@@ -154,7 +154,7 @@ Windows can start Daily Update once a day. It is off at the start, and the progr
 $root = 'C:\path\to\nba-win-estimator-v3'   # the folder of the project
 $action = New-ScheduledTaskAction -Execute "$root\.venv\Scripts\pythonw.exe" -Argument 'auto_daily.pyw' -WorkingDirectory $root
 $trigger = New-ScheduledTaskTrigger -Daily -At '10:30'
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'NBA Daily Update' -Action $action -Trigger $trigger -Settings $settings
 ```
 
@@ -177,7 +177,10 @@ Unregister-ScheduledTask -TaskName 'NBA Daily Update'
 - It is the same Daily Update, with the same lock and the same launcher, for today's NBA date. Its log is on Operations.
 - It does nothing when the switch is off, when an operation is running, or when it already ran by itself on this day in Poland. So to pause it, the switch is enough.
 - It trains, activates and confirms nothing. With **Auto train** on and enough new games it asks on Today; a Daily Update that you start yourself then trains as before.
-- The computer must be on and you must be signed in. Windows does not catch up on a missed start, and the program does not either: Today names the day, and the next Daily Update brings in everything that is missing.
+- **The computer was off at that time:** `-StartWhenAvailable` lets Windows start the missed run once, some minutes after the computer is on again and you are signed in. It stays at one run by itself on a day. Until then Today says that it has not run yet.
+- **A day on which the computer was never on** is not made up for. Today names it, and the next Daily Update brings in everything that is missing.
+- A missed run that starts after midnight is the one run of the new day, so nothing starts at 10:30. When the last results are then not in yet, the evening list on Today asks for a Daily Update: start it yourself.
+- A Daily Update that you start yourself does not count as the run by itself. When the computer is first on in the evening, wait some minutes for the run, or start Daily Update yourself and let the second one end before you fetch the lines.
 
 ### Backups
 

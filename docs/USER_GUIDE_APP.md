@@ -593,6 +593,7 @@ At the top of each date. The report fills the player statuses of the whole eveni
 
 1. **Open the official report** and save the PDF. The program downloads nothing from the NBA by itself. [Why](DATA_SOURCES.md#nba-injury-report)
 2. **Drop the PDF** into the field. Or open *Paste the text instead*, paste the text of all pages and press **Read this text**.
+   The PDF is the better way: in it every word has its place, and the page reads the table twice and compares. In a pasted text a reason is shown only when it is clear whose it is.
 3. **Look at the table:** each listed player with his status now, the word of the report, the status after the button, and the reason. What changes stands first. Below it stand the players who were not *Available* and whom the report does not name.
 4. **Answer the questions**, if there are any.
 5. **Take over these statuses.** It saves what the table shows and ticks **Absences checked** for the teams that submitted their report.
@@ -612,7 +613,7 @@ At the top of each date. The report fills the player statuses of the whole eveni
 - **Long absences and [Roster changes](#roster-changes)** are compared and never changed here.
 - **A possible trade is asked:** a listed player whom the report names for another team, or who last played for another team, is never taken for healthy.
 - **A newer report** shows only what is new since the last one, also a new name that is not among your listed players. What you changed in between is asked once.
-- **Refused, with a sentence and without saving anything:** a report of another date, one older than the last one, one with a missing page or with its pages in another order, and one with another layout. Then set the statuses by hand, as below.
+- **Refused, with a sentence and without saving anything:** a report of another date, one older than the last one, one with a missing page or with its pages in another order, and one with another layout. A PDF is also refused when one row is not whole, or when the two readings do not agree on every player and status. Then set the statuses by hand, as below.
 - **What was read is kept** in your private data, for a review after the season: the time of the report, statuses and reasons.
 
 On the Demo *Show a made-up report* shows the table with invented entries.
@@ -792,7 +793,7 @@ Each block has its own Save button. A blank field uses the default shown in it. 
 
 #### Daily Update by itself
 
-Windows can start Daily Update once a day, for example at 10:30, while the computer is on.
+Windows can start Daily Update once a day, for example at 10:30. When the computer is off at that time, it starts once, some minutes after the computer is on again.
 
 1. In **Settings → Daily Update by itself** set the time, switch it on and save.
 2. Open **Commands for PowerShell** there and run the first block yourself, once. The program never creates a task. [The commands, how to look at the task and how to remove it](MAINTENANCE_GUIDE.md#daily-update-by-itself)
@@ -801,7 +802,7 @@ Windows can start Daily Update once a day, for example at 10:30, while the compu
 
 - It is the same Daily Update as with the button. It does nothing when the switch is off, when an operation is running or when it already ran by itself on that day.
 - **It decides nothing for you:** it trains nothing, activates nothing and confirms nothing. What needs an answer is the first item on Today.
-- **Today says when it last ran by itself and how that ended.** A day on which it did not run is named. Nothing is made up for, because one Daily Update brings in everything that is missing.
+- **Today says when it last ran by itself and how that ended.** A day on which the computer was never on is named. Nothing is made up for, because one Daily Update brings in everything that is missing.
 
 #### My view
 
@@ -967,7 +968,8 @@ The app shows whatever the last run wrote. If an export is older than the curren
 | *Something changed after you saw this preview, so nothing was saved* | A status, a line or the report changed after the table was drawn | Look at the table again and press the button |
 | A PDF cannot be read because a package is missing | The app was installed before v5.12.0 | `.venv\Scripts\python.exe -m pip install -e ".[app,ensemble]"`, or paste the text |
 | *Stopped at: Fetch*, *Save* or *Import* | One step of the button failed, with the reason | What was done before stays. Use the single button of that step when the reason is gone |
-| *Daily Update by itself … did not start* or *did not run on …* | An operation was running, the computer was off or the Windows task is missing | Run Daily Update once. [The task](MAINTENANCE_GUIDE.md#daily-update-by-itself) |
+| *Daily Update by itself … did not start* or *did not run on …* | An operation was running, the computer was off on that day or the Windows task is missing | Run Daily Update once. [The task](MAINTENANCE_GUIDE.md#daily-update-by-itself) |
+| *It has not run today at …* | The computer was off at that time. Windows starts it once, some minutes after it is on again | Wait some minutes, or run Daily Update yourself |
 | *The lines were not all fetched* on Inputs | The reason stands there: no answer, no key, no requests left, or the plan does not allow the bookmaker | Type the lines, or try again later. Everything else works |
 | My bets says *Your bookmaker no longer shows this line* | At the last fetch your bookmaker had another line | On Inputs press *Use the new line* if you would bet at it, then Import now |
 | My bets says *You saved another line on Inputs: import it first* | The journal still holds the earlier line | Press Import now |
